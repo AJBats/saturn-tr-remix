@@ -306,9 +306,9 @@
     .align 2
     .if \z == 0
 .LfrX\@:    .long   (353 << 16) - 1
-.LfrY\@:    .long   (225 << 16) - 1
+.LfrY\@:    .long   (241 << 16) - 1
     .endif
-.LedgeY\@:  .long   112 << 16
+.LedgeY\@:  .long   120 << 16
     .if \c
 .LshadeMax\@: .long  8191
     .endif
@@ -379,7 +379,7 @@ _roomProjectAsm:
 .LedgeX:    .long   176 << 16
 .LzFast:    .long   Z_FAST
 .LfrXz:     .long   (353 << 16) - 1
-.LfrYz:     .long   (225 << 16) - 1
+.LfrYz:     .long   (241 << 16) - 1
 .Lloops:
     .long   .Lrooms000, .Lrooms100, .Lrooms010, .Lrooms110, .Lrooms001, .Lrooms101
 

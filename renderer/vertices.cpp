@@ -19,7 +19,7 @@ namespace render {
 #define VIEW_MIN_F      (64 << FIXED_SHIFT)
 #define VIEW_MAX_F      (VIEW_DIST << FIXED_SHIFT)
 #define FRAME_WIDTH     352
-#define FRAME_HEIGHT    224
+#define FRAME_HEIGHT    240
 #define P_MAX           0x007FF000  // projected 2047 << 12
 #define XY_MAX          0x007FFF00  // view x, y whose >> 8 fits in 16 bits
 #define DIV_ENTRIES     1281        // divTable's, z >> 4 of what's held to the far plane

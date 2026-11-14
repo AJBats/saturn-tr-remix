@@ -77,7 +77,7 @@ extern "C" int32_t gFocalScale;
 #define LCTAU_BY_LINE   0x8000      // a word for each line
 
 #define CENTER_X        176
-#define CENTER_Y        112
+#define CENTER_Y        (SCREEN_HEIGHT / 2)
 #define FOCAL           256
 #define LAST_LINE       (SCREEN_HEIGHT - 1)
 #define MATRIX_TIMES    4           // the matrix's 10 fraction bits go furthest big
