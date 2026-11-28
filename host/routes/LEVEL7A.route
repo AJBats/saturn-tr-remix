@@ -78,16 +78,16 @@ face 90
 keys UP 12
 wait 300
 # across the grating's hole (the two rats in the water under it wake), shot
-# through it
+# through it from its west side as they come under it
 goto 9 24064 56832
 hop 90.0 0 0 9 26112 56832
 wait 60
 draw
 fight 8192
-hunt 13
-shoot 13 900
-hunt 14
-shoot 14 900
+lures eager
+safe 13 9 24064 56832
+safe 14 9 24064 56832
+lures far
 # down into the water and through the tunnel to the room beyond, out by the
 # stairs' foot (the rat in its water fought), up to the first rusty key
 swimto 18 26962 -5800 67418
@@ -150,8 +150,9 @@ pickup 32
 # back up to the top ledge, a jump to the passage past the crevice, down to
 # the gray ledge (it wakes a crocodile in the room of slides below), down the
 # slides to the flat spot over the last one; the shotgun, on down to the
-# floor: the crocodiles fought as they come, the one in the passage behind
-# the slides woken; the large medipack in the room beyond (its rat comes)
+# floor: the crocodiles fought as they come (the first, awake below, shot
+# from the flat spot first), the one in the passage behind the slides woken;
+# the large medipack in the room beyond (its rat comes)
 reach 26 60928 60928
 reach 27 62976 57856
 goto 29 62976 54784
@@ -170,6 +171,7 @@ safe 41
 # running jump to the corner ledge, a jump on along the wall, down to the
 # ledge under the crevice; along the crevice to the doorway, the switch (the
 # door beyond)
+reach 32 62976 47616
 goto 32 62976 47616
 creep 32 63300 47616
 face 90
@@ -201,12 +203,13 @@ goto 40 53760 41472
 fight 8192
 switch 51
 pickup 46
-hunt 49
 shoot 49 900
 # into the pool and through to the second silver key's room: the two
 # crocodiles of the main pool lured to its water and shot; the twisty tunnels
 # to the U-shaped tunnel off the main pool, secret 2 in its dip (magnum clips)
-goto 46 44544 41472
+goto 40 48640 43520
+reach 46 46592 43520
+reach 46 44544 41472
 safe 0 46 44544 41472
 safe 1 46 44544 41472
 pickup 92
