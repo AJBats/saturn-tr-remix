@@ -27,10 +27,11 @@ pickup 6
 # between the paws to the chest, round to the back of the head, up into its
 # alcove: shells and the sapphire key
 goto 6 25088 25088
+wait 30
 hunt 20
 shoot 20 900
-pickup 3
 pickup 4
+pickup 3
 pickup 21
 goto 12 31232 33280
 reach 13 30208 35328
@@ -101,12 +102,16 @@ push 28 0 1
 reach 18 41472 28160
 hop 0.0 5 2 20 41472 31232
 push 30 90 1
+# (the mutant that comes for her from room 25 shot first, from a spot it can't reach)
+safe 33
 goto 20 42496 33280
 draw
 shoot 33 600
 switch 32
-# the second block pushed on, up it, a running jump to the gold ledge, up
-# through the open trapdoor: the switch (the cat temple's trapdoor)
+# the second block pushed on (back first to where she shot from: from the
+# switch the planner finds no way round), up it, a running jump to the gold
+# ledge, up through the open trapdoor: the switch (the cat temple's trapdoor)
+goto 20 42496 33280
 push 30 90 1
 reach 20 44544 31232
 reach 24 44544 28160
@@ -136,9 +141,10 @@ goto 16 55808 29184
 pickup 84
 switch 25
 # the two panthers in the room under the hall, shot from the hall's narrow
-# ledge; the clips in the alcove behind the cat statue
-safe 87 54 53760 30208
-safe 88 54 53760 30208
+# ledge, just north of the crystal on its middle; the clips in the alcove
+# behind the cat statue
+safe 87 54 53760 30464
+safe 88 54 53760 30464
 pickup 26
 # back to the switch, pulled again: the hall back as it was before it, dark
 # (the Saturn's lit hall, room 60, lacks the trigger of secret 3 that room 54
