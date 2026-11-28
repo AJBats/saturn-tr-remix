@@ -956,6 +956,17 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 361. A centaur's torso doesn't tilt to its rocket's pitch, so Lara's shots miss where retail's hit
+*Closed 2026-11-28: git log: "A centaur's torso tilts to its rocket's pitch, as retail's". As it fires, the centaur's neck takes the rocket's pitch; in its stop state the neck goes back to 0.*
+- This is retail's CentaurControl (06030cf8): case 2 writes the new effect's x_rot to the creature's neck, case 1 writes 0. TRX's centaur does the same.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen; the centaur's head and neck read from retail's memory) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail: Tihocan's last centaur (item 88) died one hit sooner in retail, at the host's tick 579,472.
+  - Lara's arm aims and the seed were alike. Retail's centaur held its neck at -2004 where ours held 0, which moves the torso's spheres, the ones Lara's shots test.
+  - On about one shot in three, one of our pistols missed where retail's hit: 2 damage instead of 4.
+- With the fix, ours plays Tihocan to the end of retail's run as retail does.
+
 ### 360. A save crystal beside a keyhole turns to Lara as she uses the key, so it pushes her farther off
 *Closed 2026-11-28: git log: "The items after a hole's ring meet Lara as the use left her, as retail's". Her collisions with the items around her stop at the item whose collision opens the ring (a hole, the Midas hand, a crystal's "Save Game?"). They go on from there when the ring shuts, after the chosen item is used.*
 

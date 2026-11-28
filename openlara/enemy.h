@@ -3786,6 +3786,7 @@ struct Centaur : Gunman
         {
             case STATE_STOP:
             {
+                extraE->rotNeck = 0;
                 if (nextState)
                     return nextState;
                 if (tinfo.canAttack && tinfo.dist < DIST_REAR)
@@ -3819,8 +3820,12 @@ struct Centaur : Gunman
             {
                 if (!nextState)
                 {
+                    // its torso tilts to the rocket's pitch till it next
+                    // stops (CentaurControl's neck), where Lara's shots meet it
                     nextState = STATE_AIM;
-                    fire(ITEM_CENTAUR_BULLET, _vec3i(11, 415, 41), 13);
+                    if (ItemObj* fx = fire(ITEM_CENTAUR_BULLET, _vec3i(11, 415, 41), 13)) {
+                        extraE->rotNeck = fx->angle.x;
+                    }
                 }
                 break;
             }
