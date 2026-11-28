@@ -34,6 +34,8 @@ lever 35
 # (Pierre in the passage beyond, fought till he goes); down the stairs, the
 # chomping blades, into the room of pressure pads: its crocodile, the
 # magnum clips and two shells; the three pads (the secret's door)
+goto 33 40448 79360 600
+shoot 23 900
 goto 33 40448 79360
 fight 8192
 safe 23
@@ -203,6 +205,8 @@ wait 30
 pickup 8
 pickup 7
 expect secrets 2
+# (a moment first: the crocodile elsewhere as she swims by)
+wait 81
 # down the rest of the chute into the lake, straight across it (a crocodile
 # in the water), out on the gray ledge: the crocodile shot from the water's
 # edge; up the rocks to the switch (the underwater door); through the
