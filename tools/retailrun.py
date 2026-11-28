@@ -535,9 +535,9 @@ def main():
             # no game tick for six minutes: held somewhere the replay doesn't
             # lead it out of (a level's load, its in-game film and a movie between
             # levels, Qualopec's after its film, take less)
-            still = still + 1 if index == last else 0
+            still = still + step if index == last else 0
             last = index
-            if still >= 72 and not args.items:
+            if still >= 6 * 60 * 60 and not args.items:
                 held_report(m, args, index, script, code, vars_off, window)
                 break
             if vblanks % 36000 == 0:
