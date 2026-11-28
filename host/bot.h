@@ -2353,6 +2353,24 @@ static bool traverse(int32 roomIndex, int32 x, int32 z, int16 heading, bool left
 
 // An item of the ring used, as a player does it: START opens the ring, left
 // turns it till the item is in front, Action takes it and uses it.
+// Action on the ring's item; then nothing till the ring has shut (a press on
+// the way out reaches her as a jump), but the lead bar waits, shown, for a
+// second Action (as retail's ring), given once it has come to rest
+static void ringTake(InvSlot slot)
+{
+    step(IK_A);
+    int32 still = 0;
+    bool again = (slot != SLOT_LEADBAR);
+    for (int32 i = 0; i < 200 && inventory.state != INV_STATE_NONE; i++)
+    {
+        still = (inventory.state == INV_STATE_SHOW && inventory.nextState == INV_STATE_NONE &&
+                 inventory.frameIndex == inventory.frameTarget) ? still + 1 : 0;
+        bool press = !again && still >= 2;
+        step(press ? IK_A : 0);
+        again = again || press;
+    }
+}
+
 static bool ringUse(InvSlot slot)
 {
     if (!inventory.counts[slot] || lara()->health <= 0)
@@ -2379,12 +2397,7 @@ static bool ringUse(InvSlot slot)
         fail("the item isn't on the ring's page");
         return false;
     }
-    // Action once on the item; then nothing till the ring has shut, or a
-    // press on the way out reaches her as a jump
-    step(IK_A);
-    for (int32 i = 0; i < 200 && inventory.state != INV_STATE_NONE; i++) {
-        step(0);
-    }
+    ringTake(slot);
     settle(60);
     // a weapon is taken in hand, not used up
     return inventory.counts[slot] < had || (slot >= SLOT_PISTOLS && slot <= SLOT_AMMO_UZIS);
@@ -3307,10 +3320,7 @@ static bool useHole(int32 index)
     }
     // Action once on the item; then nothing till the ring has shut, or a
     // press on the way out reaches her as a jump
-    step(IK_A);
-    for (int32 i = 0; i < 200 && inventory.state != INV_STATE_NONE; i++) {
-        step(0);
-    }
+    ringTake(slot);
     // in: the item gone from the ring (the hole's own status is cleared again
     // when what it opens is triggered)
     for (int32 i = 0; i < 200 && inventory.counts[slot] == had; i++) {
