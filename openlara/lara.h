@@ -3541,14 +3541,19 @@ struct Lara : ItemObj
                 {
                     if (frame == animLength)
                     {
-                        if ((input & IN_ACTION) && weaponFire(arm))
+                        // the arm recoils on a click of an empty gun too
+                        // (retail's AnimatePistols, the recoil set whatever
+                        // FireWeapon says), the flash for a round only
+                        if (input & IN_ACTION)
                         {
+                            if (weaponFire(arm))
+                            {
+                                arm->flash.timer = params.flashTimer;
+                                arm->flash.offset = params.flashOffset;
+                                arm->flash.intensity = params.flashIntensity << 8;
+                            }
                             anim = ANIM_PISTOLS_FIRE;
                             frame = 0;
-
-                            arm->flash.timer = params.flashTimer;
-                            arm->flash.offset = params.flashOffset;
-                            arm->flash.intensity = params.flashIntensity << 8;
                         }
                     } else {
                         frame++;

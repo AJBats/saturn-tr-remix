@@ -374,12 +374,14 @@ struct Inventory
 
         // retail's Inv_AddItem (060196d8): a gun takes in the boxes she
         // carried and a box's worth of its own, and its copies in the level
-        // become boxes; a box goes into the gun she has, or into the ring
+        // become boxes; a box goes into the gun she has, or into the ring. A
+        // gun she has already is one more of it, no rounds: retail finds it in
+        // the ring before it looks at what it is (Pierre's magnums in Tihocan)
         for (int32 w = WEAPON_MAGNUMS; w < WEAPON_NONE; w++)
         {
             const GunSlots &g = gGunSlots[w];
             int16 &ammo = playersExtra[0].ammo[w];
-            if (slot == g.gun)
+            if (slot == g.gun && !counts[slot])
             {
                 ammo += (counts[g.ammo] + 1) * g.box;
                 counts[g.ammo] = 0;

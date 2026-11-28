@@ -956,6 +956,25 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 364. An empty gun's click doesn't recoil the arm, so the switch to the pistols comes a tick early
+*Closed 2026-11-28: git log: "An empty gun's click recoils the arm and a second gun gives no rounds, as retail's". The arm takes the recoil on any Action at the end of its aim; the flash only comes when a round fires.*
+- Retail's AnimatePistols sets the recoil frame whatever FireWeapon returns. The holster then snaps the arm from the recoil to the aim's end for a tick before lowering.
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen; the arms read from retail's memory tick by tick) · Fix: trivial*
+
+- **Found 2026-11-28**, Obelisk, as the magnums ran dry (host tick 780,206).
+  - Retail's arms went 4, 24, 4, 3 and ours 4, 3. So retail's draw of the pistols, and its first shot, came a tick after ours.
+  - The seed parted for one tick. With the fix the records stay alike through it.
+
+### 363. Picking up a gun she already has gives a box of rounds, where retail's gives none
+*Closed 2026-11-28: same commit as 364. Inventory::add counts a second copy of a gun she has, with no rounds and no swap of its copies in the level.*
+- Retail's Inv_AddItem (060196d8), like the PC's, first looks for the item in the ring and adds one to its quantity. Only an item not in the ring reaches the gun cases that give rounds.
+
+*Severity: visible · Confidence: confirmed (retail's magnum rounds read at its save states and tick by tick through the pick-up) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail. Pierre's magnums in Tihocan (host tick 582,697) gave ours 50 rounds and retail's none.
+  - The difference showed in Obelisk, 100,000 ticks later: retail's magnums ran dry on a shot where ours fired both guns.
+
 ### 362. The last sector of a level's floor data can take a ceiling slope from the first mesh's bytes
 *Closed 2026-11-28: git log: "A level's floor data ends with a word of no type, as retail's memory has it". pack_level.py writes a 0 after the floor data.*
 - Retail's GetCeiling (060109d4), like the PC's, checks the word after a floor tilt for a ceiling tilt, even when the tilt ends the sector's data.
