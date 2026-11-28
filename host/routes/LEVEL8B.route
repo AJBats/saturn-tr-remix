@@ -18,15 +18,16 @@ goto 68 65024 57856
 goto 68 67072 57856
 safe 87
 # the third block pulled out twice; hung from the hole in the passage's
-# floor (the panther below wakes), pulled up; magnums out, down the hole and
-# the angled block, the panther fought below (from the edge it comes too
-# near under her to aim at)
+# floor (the panther below wakes), pulled up; healed if low, magnums out,
+# down the hole and the angled block, the panther fought below (from the
+# edge it comes too near under her to aim at)
 pull 40 180 2
 goto 73 61952 61952
 face 180
 keys DOWN+B 40
 keys UP+B 90
 wait 100
+use small 700
 weapon magnums
 goto 73 61952 61952
 goto 74 61952 64512
@@ -62,6 +63,9 @@ goto 60 60928 51200
 weapon magnums
 goto 60 62976 50688
 fight 8192
+# (back to the doorway's spot: from where the fight leaves her the planner
+# takes the long way round)
+goto 60 62976 50688
 switch 69
 # out by the right window onto the bridge: the Eye of Horus from the column;
 # down into the pool: clips on the bottom; out onto the column's ledge from
@@ -87,6 +91,9 @@ face 90
 keys DOWN+B 40
 keys UP+B 10
 wait 100
+# (fought where they come: from the doorway they keep out of her aim)
+draw
+fight 8192
 safe 65 51 46592 65024
 safe 66 51 46592 65024
 # on up the tall room: the square ledges, the block at the top of the steps,
@@ -97,8 +104,10 @@ reach 47 46592 68096
 goto 47 45568 66048
 reach 46 45568 65024
 safe 57 47 45568 66048
-# down the stairs: the switch on the ivy ledge (the bridge to the Ankh); the
-# fenced ledge below: a small medipack and two lots of clips
+# back up onto the ledge at the doorway, down the stairs: the switch on the
+# ivy ledge (the bridge to the Ankh); the fenced ledge below: a small
+# medipack and two lots of clips
+reach 46 45568 65024
 switch 61
 pickup 49
 pickup 50
@@ -184,10 +193,9 @@ keys B 46
 keys B+RIGHT 600
 wait 80
 switch 38
-# up the upper steps (the mummy above wakes), shot from two steps down as
-# it comes (it's lured: from below it's out of sight)
+# up the upper steps (the mummy above wakes), hunted down from below
 goto 37 37376 52736
-safe 48 37 37376 54272
+hunt 48
 # the highest room: the small medipack behind the ornament, the switches
 # (the bridge to the Seal of Anubis, the gold door)
 pickup 47
@@ -240,10 +248,11 @@ goto 67 34304 34304
 safe 84 67 34304 34304
 pickup 83
 pickup 10
-# the four artifacts in the obelisk's sides (the exit opens); out past the
-# sphinx
-usehole 4
+# the four artifacts in the obelisk's sides (the exit opens; the west side
+# first: from the sphinx the way to the south side slides her into the moat);
+# out past the sphinx
 usehole 5
+usehole 4
 usehole 7
 usehole 6
 endlevel 9 24064 20992
