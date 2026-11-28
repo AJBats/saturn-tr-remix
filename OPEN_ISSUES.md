@@ -956,6 +956,13 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 358. The ring takes the lead bar as it comes forward, where retail's waits for a second Action
+*Closed 2026-11-28: git log: "The lead bar waits for a second Action in the ring, as retail's". onItem takes the lead bar only on a new Action once it is shown. Retail's Option_DoInventory (06026880) takes keys, puzzle items, medipacks and the scion at once, but has no case for the lead bar (0x7f), so the ring waits in its selected state for another select press. The bot gives that press.*
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen: the ring held on the Lead Bar until a second press was fed) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail: at Palace Midas' hand, retail's ring sat on the Lead Bar after the one press ours needed, and the run could go no further. With the second press, retail plays all of Palace Midas as ours does, to its end.
+
 ### 357. A creature far from Lara reads her as far, where retail's squared distance wraps and reads her as near
 *Closed 2026-11-28: git log: "A creature's squared distance to Lara wraps in 32 bits, as retail's". tinfo.dist2 is dx² + dz² in 32 bits with no clamp, as retail's CreatureAIInfo (06009950: two mul.l, an add). Ours set 0x7FFFFFFF past 32000 apart (the PC's clamp). Past about 46340 apart the sum wraps, often negative, and retail's signed compares then read Lara as near. tinfo.dist is 0 for a wrapped value, so the host's root compares fall the same way.*
 

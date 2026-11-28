@@ -1540,6 +1540,14 @@ struct Inventory
         switch (slot)
         {
             case SLOT_LEADBAR:
+                // Option_DoInventory (06026880) has no case for it, so it
+                // isn't taken as it comes forward: a second Action takes it
+                if (lara->isKeyHit(IN_ACTION))
+                {
+                    nextState = INV_STATE_CLOSE;
+                    useSlot = slot;
+                }
+                break;
             case SLOT_KEY_ITEM_1:
             case SLOT_KEY_ITEM_2:
             case SLOT_KEY_ITEM_3:
