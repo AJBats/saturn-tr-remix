@@ -956,6 +956,17 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 360. A save crystal beside a keyhole turns to Lara as she uses the key, so it pushes her farther off
+*Closed 2026-11-28: git log: "The items after a hole's ring meet Lara as the use left her, as retail's". Her collisions with the items around her stop at the item whose collision opens the ring (a hole, the Midas hand, a crystal's "Save Game?"). They go on from there when the ring shuts, after the chosen item is used.*
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen; the crystal's yaw read from retail's memory) · Fix: small*
+
+- **Found 2026-11-28** by the bot's chained run played by retail, at Tihocan's room 89 crystal (the host's tick 570,077).
+  - Retail's KeyHoleCollision (0602b30c) runs the ring inside the tick and uses the key as it returns, so the items later in LaraBaddieCollision's loop see her in the use-key state.
+  - Ours opened the ring and went on with the loop with her still standing with Action held. The crystal in the next room copied her yaw, as its collision does before testing her place.
+  - Turned 90°, the crystal's push box put its long side across her path. Running at it later, she stopped 231 units from its centre, where retail's Lara stops at 120.
+- With the fix, ours plays that stretch as retail does (1,086 ticks). All the host's records from the game's start to the end of Tihocan are otherwise unchanged.
+
 ### 359. A flying or swimming creature can change rooms twice a tick, where retail's changes once, by its top
 *Closed 2026-11-28: git log: "A flyer changes rooms once a tick, by its top, as retail's". The fly branch of updateLocation drops its first updateRoom. At the end it finds the room and floor where the creature's top was before the climb, as retail's CreatureAnimation does (GetFloor at the start height, one ItemNewRoom at the end), and moves it there once.*
 

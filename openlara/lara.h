@@ -143,6 +143,8 @@ enum {
 
 EWRAM_DATA Lara* players[MAX_PLAYERS];
 EWRAM_DATA CollisionInfo cinfo;
+static ItemObj* gRingOpener;    // the item whose collision opened the ring (Lara::collideObjects)
+static int32 gRingOpenerRoom;   // and its room's place in her list
 
 const WeaponParams weaponParams[WEAPON_MAX] = {
     { // WEAPON_PISTOLS
@@ -335,30 +337,46 @@ struct Lara : ItemObj
 
     void updateObjectsCollision()
     {
-        if (health <= 0)
-            return;
+        if (health > 0) {
+            collideObjects(0, NULL);
+        }
+    }
 
+    // Her collisions with the items of her room and the rooms beside it, in
+    // retail's order (LaraBaddieCollision, 0600e9ac), from the AT'th room on
+    // (after the item AFTER in it). A ring an item's collision opens (a
+    // hole's, the Midas hand's, a crystal's "Save Game?") stops them at that
+    // item: retail's KeyHoleCollision (0602b30c) and its kin run the ring
+    // inside the tick and use what was chosen as it returns, so the items
+    // after the hole meet her as the use left her (a crystal beyond doesn't
+    // turn to her). Here the ring takes ticks of its own: they go on as it
+    // shuts (collideAfterRing).
+    void collideObjects(int32 at, ItemObj* after)
+    {
+        const bool ringShut = (inventory.state == INV_STATE_NONE);
         Room* adjRooms[MAX_ROOM_LIST];
         int32 adjCount = room->getAdjRooms(adjRooms);
-        for (int32 r = 0; r < adjCount; r++)
+        for (int32 r = at; r < adjCount; r++)
         {
-            ItemObj* item = adjRooms[r]->firstItem;
+            ItemObj* item = after ? after->nextItem : adjRooms[r]->firstItem;
+            after = NULL;
 
-            while (item)
+            for (; item; item = item->nextItem)
             {
-                if ((item->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
-                {
-                    if (item->flags & ITEM_FLAG_COLLISION)
-                    {
-                        vec3i d = pos - item->pos;
+                if ((item->flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE || !(item->flags & ITEM_FLAG_COLLISION))
+                    continue;
 
-                        if (abs(d.x) < 4096 && abs(d.y) < 4096 && abs(d.z) < 4096)
-                        {
-                            item->collide(this, &cinfo);
-                        }
+                vec3i d = pos - item->pos;
+                if (abs(d.x) < 4096 && abs(d.y) < 4096 && abs(d.z) < 4096)
+                {
+                    item->collide(this, &cinfo);
+                    if (ringShut && inventory.state != INV_STATE_NONE)
+                    {
+                        gRingOpener = item;
+                        gRingOpenerRoom = r;
+                        return;
                     }
                 }
-                item = item->nextItem;
             }
         }
 
@@ -367,30 +385,19 @@ struct Lara : ItemObj
         inventory.useSlot = SLOT_MAX;
     }
 
-    // A ring a hole (or the Midas hand) opened has shut on an item: retail's
-    // KeyHoleCollision (0602b30c) and its kin open the ring from inside the
-    // tick, as she meets the hole, and use what was chosen as it returns, in
-    // that same tick. Here the ring takes ticks of its own, so the use comes
-    // as it shuts, before the tick after steps her on.
-    void useChosenAtHole()
+    // A ring an item's collision opened has shut: what was chosen used at it,
+    // then the rest of that tick's collisions, before the tick after steps
+    // her on.
+    void collideAfterRing()
     {
-        Room* adjRooms[MAX_ROOM_LIST];
-        int32 adjCount = room->getAdjRooms(adjRooms);
-        for (int32 r = 0; r < adjCount; r++)
-        {
-            for (ItemObj* item = adjRooms[r]->firstItem; item; item = item->nextItem)
-            {
-                bool hole = (item->type >= ITEM_KEYHOLE_1 && item->type <= ITEM_KEYHOLE_4) ||
-                            (item->type >= ITEM_PUZZLEHOLE_1 && item->type <= ITEM_PUZZLEHOLE_4) || item->type == ITEM_MIDAS_HAND;
-                if (!hole || (item->flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
-                    continue;
-                vec3i d = pos - item->pos;
-                if (abs(d.x) < 4096 && abs(d.y) < 4096 && abs(d.z) < 4096) {
-                    item->collide(this, &cinfo);
-                }
-            }
+        ItemObj* opener = gRingOpener;
+        gRingOpener = NULL;
+        if (!opener)
+            return;
+        if (inventory.useSlot != SLOT_MAX) {
+            opener->collide(this, &cinfo);
         }
-        inventory.useSlot = SLOT_MAX;
+        collideObjects(gRingOpenerRoom, opener);
     }
 
     // Retail's LaraBaddieCollision (0600e9ac): no hit pose unless something
