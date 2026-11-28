@@ -798,8 +798,6 @@ struct Enemy : ItemObj
 
         if (extraE->nav.zoneType == ZONE_FLY)
         {
-            updateRoom();
-
             // retail's CreatureAnimation: up or down toward the waypoint at its
             // climb speed, back off a floor it's under or a ceiling its top is
             // over, and its pitch eases to its climb a degree a tick
@@ -854,7 +852,17 @@ struct Enemy : ItemObj
             int32 pitch = hSpeed ? phd_atan(hSpeed, -dy) : 0;
             angle.x = angleLerp(angle.x, pitch, ANGLE_1);
 
-            updateRoom();
+            // its room and floor where its top was before the climb, the one
+            // change of room in the tick (retail reads them at that height
+            // and moves it to that room once, at the end): its place in the
+            // room's list, which creatures check each other in, as retail's
+            Room* next = room->getRoom(pos.x, y, pos.z);
+            if (next != room)
+            {
+                room->remove(this);
+                next->add(this);
+            }
+            roomFloor = next->getSector(pos.x, pos.z)->getFloor(pos.x, y, pos.z);
         }
         else
         {

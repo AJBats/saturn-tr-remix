@@ -956,6 +956,14 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 359. A flying or swimming creature can change rooms twice a tick, where retail's changes once, by its top
+*Closed 2026-11-28: git log: "A flyer changes rooms once a tick, by its top, as retail's". The fly branch of updateLocation drops its first updateRoom. At the end it finds the room and floor where the creature's top was before the climb, as retail's CreatureAnimation does (GetFloor at the start height, one ItemNewRoom at the end), and moves it there once.*
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen; the room's item list read from retail's memory) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail: two water crocodiles in the Cistern's flooded room 0 (the host's tick 448,998). Ours had re-added one at the head of the room's list, from a second room change in one tick. So the other, checking only the creatures before it in the list (CreatureCreature), found it in its way and stopped, where retail's swam on. Their moods and the seeds parted 200 ticks later.
+- With the fix, ours plays the Cistern's start as retail does (36,476 ticks).
+
 ### 358. The ring takes the lead bar as it comes forward, where retail's waits for a second Action
 *Closed 2026-11-28: git log: "The lead bar waits for a second Action in the ring, as retail's". onItem takes the lead bar only on a new Action once it is shown. Retail's Option_DoInventory (06026880) takes keys, puzzle items, medipacks and the scion at once, but has no case for the lead bar (0x7f), so the ring waits in its selected state for another select press. The bot gives that press.*
 
