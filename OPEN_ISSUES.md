@@ -956,6 +956,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 362. The last sector of a level's floor data can take a ceiling slope from the first mesh's bytes
+*Closed 2026-11-28: git log: "A level's floor data ends with a word of no type, as retail's memory has it". pack_level.py writes a 0 after the floor data.*
+- Retail's GetCeiling (060109d4), like the PC's, checks the word after a floor tilt for a ceiling tilt, even when the tilt ends the sector's data.
+- Past the level's last entry, retail's memory holds a pointer's top half (0x0023 in Khamoon), which is no tilt. Ours held the first mesh's words (0003 0013): a ceiling tilt of 19.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen; the sector and its floor data read from retail's memory) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail, in Khamoon's room 50 (host tick 650,974).
+  - The sector holds `8002 ff00` (floor tilt, end), the last entry of the level's floor data.
+  - Lara jumped up under it. Retail's ceiling there is flat at 0, so she bumped her head and dropped. Our false slope put the ceiling 2,265 units up, and she rose through it.
+- With the fix, ours follows retail through the jump. Every host record from the game's start to the end of Tihocan is unchanged.
+
 ### 361. A centaur's torso doesn't tilt to its rocket's pitch, so Lara's shots miss where retail's hit
 *Closed 2026-11-28: git log: "A centaur's torso tilts to its rocket's pitch, as retail's". As it fires, the centaur's neck takes the rocket's pitch; in its stop state the neck goes back to 0.*
 - This is retail's CentaurControl (06030cf8): case 2 writes the new effect's x_rot to the creature's neck, case 1 writes 0. TRX's centaur does the same.

@@ -1270,8 +1270,12 @@ class Packer:
 
         rooms = self.write_rooms(out)
 
+        # and a word of no type after the last: a floor tilt ending a sector's
+        # data is followed by a look at the word after it for a ceiling tilt
+        # (retail's GetCeiling, 060109d4, as the PC's); past the level's last
+        # entry retail's memory holds a pointer's top half, never a tilt
         floors = out.align4()
-        out.pack(f"{len(lvl.floors)}H", *lvl.floors)
+        out.pack(f"{len(lvl.floors) + 1}H", *lvl.floors, 0)
 
         simplified = self.diet()
         self.turn_textures(simplified)
