@@ -53,16 +53,19 @@ HOST = os.environ.get('HOST_LOGIC', 'build/host/logic')
 # Low work RAM retail leaves alone: its bottom. The inventory ring, opened in a
 # level, writes 0x00200000..0x00200100; a level's data fills it from higher up
 # down (the Caves from 0x00245d10, Lost Valley lower: it wrote over a tick
-# table that reached 0x00245c00). Everything here is below 0x0020e000, zero in
-# Lost Valley; the tick table is a window the driver keeps filled ahead.
+# table that reached 0x00245c00), and the ring opened by START keeps a 64 KB
+# picture under the level's data (the Cistern's from 0x00209870; the biggest
+# levels' some 19 KB lower). Everything here is below 0x00203a00; the tick
+# table is a window the driver keeps filled ahead, the ring read every STEP.
 STUB = 0x00201000       # to 0x00201400, its vars in it
-RING = 0x00201400       # 256 entries of 96 bytes, to 0x00207400
-SCRIPT = 0x00207400     # to 0x0020b400
-TABLE = 0x0020B400      # to 0x0020d400: entry i of the tick table at i % WINDOW
-WINDOW = 4096
+RING = 0x00201400       # 64 entries of 96 bytes, to 0x00202c00
+SCRIPT = 0x00202C00     # to 0x00203200
+TABLE = 0x00203200      # to 0x00203a00: entry i of the tick table at i % WINDOW
+WINDOW = 1024
 OURS_END = TABLE + WINDOW * 2
 MAX_SCRIPT = (TABLE - SCRIPT) // 2
-RING_SIZE = 256
+RING_SIZE = 64
+STEP = 60               # vblanks between reads: a tick takes one at least, the ring holds 64
 POOL = 0x06037644       # S_UpdateInput's pool word for the pad scan
 CONTROL_PHASE = 0x0600F66C
 LEVEL = 0x06060CB4
@@ -435,12 +438,19 @@ def main():
             # this replay's tables (one that runs as the state's did up to its tick
             # but parts later, a bot run after a fix, resumes too): the script from
             # where the state's run had moved it to (none in a state from before)
-            script.base = m.word(STUB + vars_off + 36)
+            # (its position folded into the base: this run's script may be shorter)
+            script.base = m.word(STUB + vars_off + 36) + m.word(STUB + vars_off + 24)
+            poke(m, STUB + vars_off + 24, struct.pack('>I', 0))
             script.write(m)
             window.fill(m, m.word(STUB + vars_off + 4))
-            # the patches as they are now (a state keeps those of the run that saved it)
+            # the patches and the stub's code and table places as they are now (a
+            # state keeps those of the run that saved it; its counts stay)
             for addr, data, why in PATCHES:
                 poke(m, addr, data)
+            poke(m, STUB, code[:vars_off])
+            poke(m, STUB + vars_off + 8, struct.pack('>2I', TABLE, RING))
+            poke(m, STUB + vars_off + 20, struct.pack('>I', SCRIPT))
+            poke(m, RING, bytes(RING_SIZE * ENTRY))
             print(f'resumed at game tick {m.word(STUB + vars_off + 4)}', flush=True)
         if not resume:
             arm(m, want, window, script, code, vars_off, len(kept) if args.items else 0xFFFFFFFF, args.watch)
@@ -453,7 +463,7 @@ def main():
         next_save = (since // args.save_every + 1) * args.save_every if args.save_every else 0
         vblanks = 0
         # the game runs a tick in two vblanks at most: the ring holds 512 vblanks' worth
-        step = 300      # (with --items the game holds before the tick after the last: no overshoot)
+        step = STEP     # (with --items the game holds before the tick after the last: no overshoot)
         last, still = -1, 0
         part = None     # the first record that differs: the run stops a few ticks on
         checked = since     # records before it compared
