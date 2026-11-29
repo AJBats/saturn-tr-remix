@@ -342,14 +342,15 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
 
             cinfo.offset = boxPushOut(meshBox, objBox);
 
+            // a push out past her radius is a hit in front, whichever way it
+            // goes, and a mesh she overlaps a hit even with no push (retail's
+            // CollideStaticObjects)
             bool flip = (cinfo.quadrant > 1);
 
             if (cinfo.quadrant & 1) {
                 if (abs(cinfo.offset.z) > cinfo.radius) {
                     cinfo.offset.z = cinfo.pos.z - p.z;
-                    if ((cinfo.offset.x < 0 && cinfo.quadrant == 1) || (cinfo.offset.x > 0 && cinfo.quadrant == 3)) {
-                        cinfo.type = CT_FRONT;
-                    }
+                    cinfo.type = CT_FRONT;
                 } else if (cinfo.offset.z != 0) {
                     cinfo.offset.x = 0;
                     cinfo.type = ((cinfo.offset.z > 0) ^ flip) ? CT_RIGHT : CT_LEFT;
@@ -359,9 +360,7 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
             } else {
                 if (abs(cinfo.offset.x) > cinfo.radius) {
                     cinfo.offset.x = cinfo.pos.x - p.x;
-                    if ((cinfo.offset.z < 0 && cinfo.quadrant == 0) || (cinfo.offset.z > 0 && cinfo.quadrant == 2)) {
-                        cinfo.type = CT_FRONT;
-                    }
+                    cinfo.type = CT_FRONT;
                 } else if (cinfo.offset.x != 0) {
                     cinfo.offset.z = 0;
                     cinfo.type = ((cinfo.offset.x > 0) ^ flip) ? CT_LEFT : CT_RIGHT;
@@ -370,7 +369,7 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
                 }
             }
 
-            cinfo.staticHit = (cinfo.offset.x != 0 || cinfo.offset.z != 0);
+            cinfo.staticHit = true;
 
             return true;
         }

@@ -956,6 +956,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 366. A static mesh's push past Lara's radius isn't always a hit in front, so she isn't deflected as retail's is
+*Closed 2026-11-28: git log: "A static mesh's push past her radius is a hit in front, as retail's". collideStatic makes that push CT_FRONT whichever way it goes, and marks a static hit for any mesh she overlaps.*
+- Retail's CollideStaticObjects (0600e318) has no condition on the push's sign.
+- OpenLara's version added one, so the other way left the collision type empty.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen; Lara's pitch and fall speed read before each tick) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail, in Natla's Mines' room 4, under water (host tick 851,138).
+  - Lara swam into a static mesh and was pushed out 710 units on both sides.
+  - Retail's swim collision deflected her pitch by 2° (UW_WALLDEFLECT, a front hit above 35°) and ours didn't. She drifted a unit a tick, and minutes later the runs parted for good.
+- With the fix, ours plays the Mines as retail does to the end of its record. All host records from the game's start to the end of the Sanctuary are unchanged.
+
 ### 365. A flyer flies on into a box of another zone, where retail's is put back at the sector's edge
 *Closed 2026-11-28: git log: "A flyer is put back from a box of another zone, as retail's". updateLocation's bad-box test compares the zones for flyers too, by the fly zones.*
 - Retail's CreatureAnimation (0600b000) picks the creature's zone list by its LOT (fly, ground, ground 2) and makes no exception for flyers.
