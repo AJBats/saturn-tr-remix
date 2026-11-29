@@ -69,6 +69,12 @@ endif
 ifdef UNLIT
 CFLAGS  += -DUNLIT    # a lighting study: no light or fog, every texel as its colour table has it
 endif
+ifdef FOV_SCALE
+CFLAGS  += -DFOV_SCALE=$(FOV_SCALE)        # a resolution study: the view's focal length, 2^14 = 256 px
+endif
+ifdef FOV_SCALE_Y
+CFLAGS  += -DFOV_SCALE_Y=$(FOV_SCALE_Y)    # and the y row's own
+endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
