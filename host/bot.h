@@ -3900,18 +3900,37 @@ static bool kite(ItemObj* foe, int32 x0, int32 z0, int32 x1, int32 z1, int32 nea
     bool fleeing = false;
     for (int32 i = 0; i < most && foe->health > 0 && lara()->health > 0; i++)
     {
+        // healed above 500 when it falls to that: the great mutant grabs
+        // and kills her near it only then (retail's AbortionControl)
+        if (lara()->health <= 500)
+        {
+            InvSlot slot = inventory.counts[SLOT_MEDIKIT_SMALL] ? SLOT_MEDIKIT_SMALL : SLOT_MEDIKIT_BIG;
+            if (inventory.counts[slot] && ringUse(slot)) {
+                printf("  kite: a medipack, health %d\n", lara()->health);
+                continue;
+            }
+        }
         const Lara* l = lara();
         const ExtraInfoLara* e = l->extraL;
         int32 d = distTo(foe->pos.x, foe->pos.z);
         if (!fleeing && d < near)
         {
+            // of the corners she isn't at, the one whose way there keeps
+            // farthest from it (cornered, she runs on along an edge, not
+            // past it across the box)
             double best = -1;
             for (int32 c = 0; c < 4; c++)
             {
                 int32 cx = (c & 1) ? x1 : x0, cz = (c & 2) ? z1 : z0;
-                double dd = hypot(double(cx - foe->pos.x), double(cz - foe->pos.z));
-                if (dd > best) {
-                    best = dd;
+                if (distTo(cx, cz) < 300)
+                    continue;
+                double sx = cx - l->pos.x, sz = cz - l->pos.z;
+                double fx = foe->pos.x - l->pos.x, fz = foe->pos.z - l->pos.z;
+                double t = (fx * sx + fz * sz) / (sx * sx + sz * sz);
+                t = t < 0 ? 0 : (t > 1 ? 1 : t);
+                double clear = hypot(fx - t * sx, fz - t * sz);
+                if (clear > best) {
+                    best = clear;
                     tx = cx;
                     tz = cz;
                 }
