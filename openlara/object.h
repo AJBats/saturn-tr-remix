@@ -433,6 +433,10 @@ bool explodingDeath(ItemObj* item, uint32 meshBits, int32 damage)
     matrixRotateYXZ(item->angle.x, item->angle.y, item->angle.z);
     matrixFrame(&frame->pos, angles);
 
+    // the creature's head and neck turns at their bones, as retail's (its
+    // AI data, as getJoint)
+    const int16* extraAngles = (item->type != ITEM_LARA && item->extra) ? (const int16*)item->extra : NULL;
+
     for (int32 i = 0; i < model.count; i++)
     {
         if (i)
@@ -440,6 +444,12 @@ bool explodingDeath(ItemObj* item, uint32 meshBits, int32 damage)
             if (node->flags & 1) matrixPop();
             if (node->flags & 2) matrixPush();
             matrixFrame(&node->pos, ++angles);
+            if (extraAngles)
+            {
+                if (node->flags & NODE_FLAG_ROTY) matrixRotateY(*extraAngles++);
+                if (node->flags & NODE_FLAG_ROTX) matrixRotateX(*extraAngles++);
+                if (node->flags & NODE_FLAG_ROTZ) matrixRotateZ(*extraAngles++);
+            }
             node++;
         }
 

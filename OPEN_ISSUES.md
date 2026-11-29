@@ -970,6 +970,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 377. An exploding creature's parts start without its head and neck turns
+*Closed 2026-11-29: git log: "An exploding creature's parts start with its head and neck turns, as retail's". explodingDeath applies the extra angles at flagged bones, as getJoint does.*
+
+- Retail's ExplodingDeath (06031c64) walks the creature's bones as its drawing does: at a bone flagged for a turn it applies the creature's head and neck angles from its AI data, then takes the next mesh's place.
+- Ours walked the bones without them, so every part past a turned neck started some units off retail's.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles and a 326-slot host; the effects listed from retail's memory) · Fix: trivial*
+
+- **Found 2026-11-29** in Atlantis's fleshy ramp room (host tick 1,008,734). A shooting mutant burst; one damaging part started (7, 8, 23) units from retail's and hit the floor a tick later. Its explosion outlived retail's by a tick, so with the effects full one lava blob fewer was made.
+  - Forty ticks on, Lara's health and position parted from retail's.
+- With the fix that part starts where retail's does. The whole old chain's host records are unchanged; the bot's final chain changes in Atlantis (host tick 977,352).
+
 ### 376. A closed door leaves its sectors open while Lara is within 2 sectors of it, where retail's shuts them
 *Closed 2026-11-29: git log: "A closed door shuts its sectors whoever is near, as retail's". Door::action shuts them unless Lara stands on one of the door's tiles on its floor (TRX's guard), not within 2 sectors (TR1X 2.0's rule).*
 
