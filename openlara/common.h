@@ -471,7 +471,9 @@ extern uint8* vramPtr;
 #define MAX_SPHERES         32
 #define MAX_MATRICES        8
 #define MAX_ROOMS           139 // LEVEL7A
+#ifndef MAX_ITEMS               // (a host test build may give effects retail's own 100: -DMAX_ITEMS=310)
 #define MAX_ITEMS           256
+#endif
 #define MAX_EFFECTS         100     // retail's FX array (4000 bytes, 40 each): those of MAX_ITEMS that are effects
 #define MAX_MODELS          ITEM_MAX
 #define MAX_MESHES          512
