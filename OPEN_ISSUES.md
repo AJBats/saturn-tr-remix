@@ -271,6 +271,7 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 - **Found 2026-11-29** in Atlantis's room 93 (host tick 1,014,446). With the effects full, retail's smoke held a slot ours had freed, so ours made one lava blob more than retail that tick and the seeds parted.
 - What shows: nothing in play (the smoke is near invisible either way). It matters only while the effects are full (issue 374).
 - Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
+- **Seen 2026-11-29:** retail's run of the bot's game shows the puff as an orange lava-blob flame over the trap for a moment (room 93, host tick 1,014,466; its effect list at 1,014,460 had object 160 at the dart's start point, 64000 -10752 56220). Started from the title straight into Atlantis, retail's object 160 reads 0 sprites (state build/retail_spots/dart378/spot.mc0), so that retail draws no puff, as ours.
 
 ### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
 *Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles) · Fix: trivial · Decision: 5 KB of high work RAM*
@@ -281,6 +282,7 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 - **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 946,441): three lava emitters near room 6 bring the free slots down to the guard's 16, at 30 blobs. Ours stops making them; retail's go on at three a tick. (A 310-slot host parts the same way at 84 blobs, host tick 946,574.)
   - What shows: fewer lava blobs while the pool is full, so fewer to dodge. The game's seed parts from retail's there, and the creatures after it act differently.
   - Every other level fits: the most items anywhere else is the Colosseum's 134, which leaves 122.
+  - **Seen in both games 2026-11-29**, Lara on the ledge into the lava room (corridor room 6 at 59904 10240 41700, heading 0xF000), the three emitters on: ours 28 to 30 effects even at a fresh level start (210 slots taken from the start); a 330-slot test build (`OPT="-Os -DMAX_ITEMS=330"`) 75 to 90; retail 64 to 85.
 - **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
   - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
   - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
@@ -293,6 +295,7 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 - **Retail's DartEmitterControl (`060302e4`)** places the dart by the emitter's facing: 0xC000 x +412, 0x8000 z +412, 0 z -412, and for +x it tests 0x3FEC (`0603047c`), not 0x4000. Every +x emitter in the data faces 0x4000, so its darts start at the emitter itself, 412 nearer Lara than the other three facings' darts.
 - **Ours, PC TR1 and TRX** (`TRX/src/trx/game/objects/traps/dart_emitter.c`, `case DEG_90: x = -412`) start them 412 behind the emitter, as the other facings.
 - The retail runs patch the test to 0x4000 (PATCHES in tools/retailrun.py) so they can follow on. The user's call: keep ours (PC, TRX) or copy the Saturn's.
+- **What shows (2026-11-29, the Caves' dart corridor in both games from the bot's run):** an emitter sits in the middle of the floor square in front of its hole, so ours' darts and their puffs come out 100 units in front of the hole; retail's +x darts and puffs appear 512 out, in mid-air.
 
 ## Inventory, HUD, saves and game flow
 
