@@ -956,6 +956,17 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 365. A flyer flies on into a box of another zone, where retail's is put back at the sector's edge
+*Closed 2026-11-28: git log: "A flyer is put back from a box of another zone, as retail's". updateLocation's bad-box test compares the zones for flyers too, by the fly zones.*
+- Retail's CreatureAnimation (0600b000) picks the creature's zone list by its LOT (fly, ground, ground 2) and makes no exception for flyers.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen; the winged mutant's room, box and mood read from retail's memory) · Fix: trivial*
+
+- **Found 2026-11-28** by the bot's chained run played by retail. The Sanctuary's winged mutant (item 41) was pathing to Lara the long way round (host tick 816,897).
+  - Retail put it back at z 55,296, the sector's edge, and it kept attacking.
+  - Ours flew on into box 278 (fly zone 2, not Lara's 4) and turned bored. It wandered off to a corner of room 5 that no spot in reach can see, so the route could never kill it.
+- With the fix, ours plays that stretch as retail does. All host records from the game's start to the end of Obelisk are unchanged.
+
 ### 364. An empty gun's click doesn't recoil the arm, so the switch to the pistols comes a tick early
 *Closed 2026-11-28: git log: "An empty gun's click recoils the arm and a second gun gives no rounds, as retail's". The arm takes the recoil on any Action at the end of its aim; the flash only comes when a round fires.*
 - Retail's AnimatePistols sets the recoil frame whatever FireWeapon returns. The holster then snaps the arm from the recoil to the aim's end for a tick before lowering.

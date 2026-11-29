@@ -671,8 +671,10 @@ struct Enemy : ItemObj
         int32 height, nextHeight;
         boxHeights(sector, boxHeight, height, nextHeight);
 
+        // a box in another zone is bad for a flyer too, by the fly zones
+        // (retail's CreatureAnimation, 0600b000)
         if (sector->boxIndex == NO_BOX ||
-            (extraE->nav.zoneType != ZONE_FLY && tinfo.boxIndex != NO_BOX && zones[tinfo.boxIndex] != zones[sector->boxIndex]) ||
+            (tinfo.boxIndex != NO_BOX && zones[tinfo.boxIndex] != zones[sector->boxIndex]) ||
             (boxHeight - height > extraE->nav.stepHeight) ||
             (boxHeight - height < extraE->nav.dropHeight))
         {
