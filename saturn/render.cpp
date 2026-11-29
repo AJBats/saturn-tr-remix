@@ -437,6 +437,13 @@ Room** renderWalk(Room* cameraRoom)
 
 // --- the shaded copies of colour tables ----------------------------------------
 
+// A lighting study: the colour tables hold their colours as light 16 - SHADE_LIFT leaves them (the
+// packer's BASE_LIGHT = 8 x that), so that light adds nothing and each step from it one level.
+#ifndef SHADE_LIFT
+#define SHADE_LIFT  0
+#endif
+#define SHADE_LEVEL(shade)  X_MIN(31 - int32(shade) + SHADE_LIFT, 31)
+
 // TR shade 0 (lit) .. 31 (dark) as a gouraud level (16 = colour unchanged:
 // brighter from shade 15 down, darker from 16 up, in even steps to black, as
 // the original), and as a VDP1 gouraud entry.
@@ -707,7 +714,7 @@ static void roomsDarkInit(uint32 count)
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
 #ifndef UNLIT
-            for (int32 shade = 31; shade >= 0 && brightest + (31 - shade) - 16 <= DARK_LIMIT; shade--) {
+            for (int32 shade = 31; shade >= 0 && brightest + SHADE_LEVEL(shade) - 16 <= DARK_LIMIT; shade--) {
                 from = shade;
             }
 #endif
@@ -1073,7 +1080,7 @@ static void shadesFade()
 #ifdef UNLIT
         const uint32 c = uint32(X_MAX(16 + now, 0));
 #else
-        const uint32 c = uint32(X_MAX(31 - g + now, 0));
+        const uint32 c = uint32(X_MAX(SHADE_LEVEL(g) + now, 0));
 #endif
         gShadeLevel[g] = c;
         gShadeGouraud[g] = (c << 10) | (c << 5) | c;
@@ -1288,7 +1295,7 @@ void renderInit()
 #ifdef UNLIT
         uint32 c = 16;      // a lighting study: every shade draws its texels unchanged
 #else
-        uint32 c = 31 - g;
+        uint32 c = SHADE_LEVEL(g);
 #endif
         gShadeLevel[g] = c;
         gShadeGouraud[g] = (c << 10) | (c << 5) | c;

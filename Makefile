@@ -75,6 +75,9 @@ endif
 ifdef FOV_SCALE_Y
 CFLAGS  += -DFOV_SCALE_Y=$(FOV_SCALE_Y)    # and the y row's own
 endif
+ifdef SHADE_LIFT
+CFLAGS  += -DSHADE_LIFT=$(SHADE_LIFT)    # a lighting study: the light that adds nothing is 16 less this
+endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
