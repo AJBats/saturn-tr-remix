@@ -262,26 +262,6 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 
 ## Level logic, traps and objects
 
-### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
-*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 400-slot host; retail's object table read from a state) · Fix: small · Decision: copy retail's stale count?*
-
-- Retail's dart smoke (object 160, its control 06030608) steps a frame every 3 ticks and is gone when its frame passes the object's sprite count.
-- Atlantis lays out no smoke sprites, and retail's object table isn't cleared between levels: in Atlantis object 160 still reads 7 sprites (from index 44, where Atlantis keeps its lava blobs). So retail's smoke lives 21 ticks and draws lava frames.
-- Ours finds no smoke sprites and removes it at its first frame step, 3 ticks on.
-- **Found 2026-11-29** in Atlantis's room 93 (host tick 1,014,446). With the effects full, retail's smoke held a slot ours had freed, so ours made one lava blob more than retail that tick and the seeds parted.
-- What shows: nothing in play (the smoke is near invisible either way). It matters only while the effects are full (issue 374).
-- Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
-- **Seen 2026-11-29:** retail's run of the bot's game shows the puff as an orange lava-blob flame over the trap for a moment (room 93, host tick 1,014,466; its effect list at 1,014,460 had object 160 at the dart's start point, 64000 -10752 56220). Started from the title straight into Atlantis, retail's object 160 reads 0 sprites (state build/retail_spots/dart378/spot.mc0), so that retail draws no puff, as ours.
-
-### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
-*Severity: subtle · Confidence: confirmed (retail run in Mednafen) · Fix: trivial · Decision: keep or copy*
-
-- **Found 2026-11-20** by the playtest bot's Caves run played by retail (tools/retailrun.py): at Lara's tick 427 retail's dart was 412 units further along than ours.
-- **Retail's DartEmitterControl (`060302e4`)** places the dart by the emitter's facing: 0xC000 x +412, 0x8000 z +412, 0 z -412, and for +x it tests 0x3FEC (`0603047c`), not 0x4000. Every +x emitter in the data faces 0x4000, so its darts start at the emitter itself, 412 nearer Lara than the other three facings' darts.
-- **Ours, PC TR1 and TRX** (`TRX/src/trx/game/objects/traps/dart_emitter.c`, `case DEG_90: x = -412`) start them 412 behind the emitter, as the other facings.
-- The retail runs patch the test to 0x4000 (PATCHES in tools/retailrun.py) so they can follow on. The user's call: keep ours (PC, TRX) or copy the Saturn's.
-- **What shows (2026-11-29, the Caves' dart corridor in both games from the bot's run):** an emitter sits in the middle of the floor square in front of its hole, so ours' darts and their puffs come out 100 units in front of the hole; retail's +x darts and puffs appear 512 out, in mid-air.
-
 ## Inventory, HUD, saves and game flow
 
 ### 198. Animation interpolation lerps relative matrices, not two full stacks
@@ -962,14 +942,36 @@ word. Of the same kind and already open: 264, 265, 266.
 
 | Issue | The question | TRX |
 |---|---|---|
-| 316 | Darts from +x emitters: start 412 behind (ours, PC) or at the emitter (retail Saturn)? Suggested: keep ours. | 412 behind |
-| 378 | A dart's smoke: our 3 ticks, or retail's 21 from an earlier level's stale sprite count? Suggested: keep ours. | not checked |
 
-Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots, the guard gone), after seeing the lava in both builds.
+Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots, the guard gone), after seeing the lava in both builds. 316 and 378 keep ours: darts from the hole, no smoke in Atlantis.
 
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 400-slot host; retail's object table read from a state) · Fix: small · Decision: copy retail's stale count?*
+
+- Retail's dart smoke (object 160, its control 06030608) steps a frame every 3 ticks and is gone when its frame passes the object's sprite count.
+- Atlantis lays out no smoke sprites, and retail's object table isn't cleared between levels: in Atlantis object 160 still reads 7 sprites (from index 44, where Atlantis keeps its lava blobs). So retail's smoke lives 21 ticks and draws lava frames.
+- Ours finds no smoke sprites and removes it at its first frame step, 3 ticks on.
+- **Found 2026-11-29** in Atlantis's room 93 (host tick 1,014,446). With the effects full, retail's smoke held a slot ours had freed, so ours made one lava blob more than retail that tick and the seeds parted.
+- What shows: nothing in play (the smoke is near invisible either way). It matters only while the effects are full (issue 374).
+- Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
+- **Seen 2026-11-29:** retail's run of the bot's game shows the puff as an orange lava-blob flame over the trap for a moment (room 93, host tick 1,014,466; its effect list at 1,014,460 had object 160 at the dart's start point, 64000 -10752 56220). Started from the title straight into Atlantis, retail's object 160 reads 0 sprites (state build/retail_spots/dart378/spot.mc0), so that retail draws no puff, as ours.
+
+### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
+*Closed 2026-11-29: kept ours (the user's call, as PC TR1 and TRX): darts come out of the hole whichever way the trap faces. The retail runs keep patching retail's 0x3FEC test to 0x4000 (PATCHES in tools/retailrun.py).*
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen) · Fix: trivial · Decision: keep or copy*
+
+- **Found 2026-11-20** by the playtest bot's Caves run played by retail (tools/retailrun.py): at Lara's tick 427 retail's dart was 412 units further along than ours.
+- **Retail's DartEmitterControl (`060302e4`)** places the dart by the emitter's facing: 0xC000 x +412, 0x8000 z +412, 0 z -412, and for +x it tests 0x3FEC (`0603047c`), not 0x4000. Every +x emitter in the data faces 0x4000, so its darts start at the emitter itself, 412 nearer Lara than the other three facings' darts.
+- **Ours, PC TR1 and TRX** (`TRX/src/trx/game/objects/traps/dart_emitter.c`, `case DEG_90: x = -412`) start them 412 behind the emitter, as the other facings.
+- The retail runs patch the test to 0x4000 (PATCHES in tools/retailrun.py) so they can follow on. The user's call: keep ours (PC, TRX) or copy the Saturn's.
+- **What shows (2026-11-29, the Caves' dart corridor in both games from the bot's run):** an emitter sits in the middle of the floor square in front of its hole, so ours' darts and their puffs come out 100 units in front of the hole; retail's +x darts and puffs appear 512 out, in mid-air.
 
 ### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
 *Closed 2026-11-29: git log: "Room for retail's 100 effects in every level: 320 item slots, no lava guard". MAX_ITEMS 320 (+4,864 bytes of bss, code -16; Atlantis's most at once in the bot's whole game was 314, the tightest level arena now the Colosseum's 41.6 KB spare); the lava emitter's 16-free guard gone. Atlantis's lava at the ledge, Mednafen: 72 to 90 blobs, as retail's 64 to 85; render 8.7 -> 10.5 ms there, 30 fps. The Great Pyramid's opening walk now ignores the great mutant (the seed reaches it differently).*

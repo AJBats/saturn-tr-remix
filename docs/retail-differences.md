@@ -7,7 +7,7 @@ Every issue below is in OPEN_ISSUES.md under its number, with the retail code it
 ## How far it goes
 
 - **Tick for tick with retail:** from a new game to Atlantis, host tick 1,014,446 of some 1,092,000: the Caves through Natla's Mines, and about three quarters of Atlantis.
-- **Not compared yet:** the rest of Atlantis (some 23,000 ticks) and the Great Pyramid (some 55,000). The run stops at a dart's smoke that lives on retail's stale sprite count (issue 378). The next step patches retail's object 160 there, as the bubbles are, and plays on.
+- **Not compared yet:** the rest of Atlantis (some 23,000 ticks) and the Great Pyramid (some 55,000). The run stopped at a dart's smoke that lives on retail's stale sprite count (issue 378, ours kept); the retail run now clears that count as Atlantis comes, so it can play on.
 
 One switch lets retail be followed where nothing can follow it exactly. It's used only from Natla's Mines' lava room on, and only for this check:
 
@@ -71,7 +71,7 @@ Only the random numbers, a frame of an animation, or a creature's inner state di
 
 | # | What differed | Found in | Now |
 |---|---|---|---|
-| 378 | A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count | Atlantis | open: keep ours? (your call) |
+| 378 | A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count | Atlantis | kept ours (your call) |
 | 375 | An exploding creature draws a random number for a body part the full effects can't make | Atlantis | fixed |
 | 372 | Lara's double draws a random number as Atlantis starts, where retail's draws none | Atlantis | fixed |
 | 368 | The Saturn's drawing takes the draw random numbers, so with the effect limit its game parts from the host's | Natla's Mines | fixed |
@@ -94,16 +94,13 @@ Only the random numbers, a frame of an animation, or a creature's inner state di
 | 320 | A creature exactly a quarter turn off its way turns at half its rate | Caves | fixed |
 | 318 | Running into a wall, Lara answers the pad a tick early | Caves | fixed |
 | 317 | Pulling a switch, Lara's animation starts a frame on, and the switch a step behind | Caves | fixed |
-| 316 | Darts from an emitter facing +x start at the emitter, not 412 behind it | Caves | open: keep ours? (your call) |
-
-## Left for you
-
-- **378:** a dart's smoke lives 3 ticks in ours; retail's lives 21 in Atlantis on a sprite count left from an earlier level. Suggested: keep ours.
-- **316:** darts from an emitter facing +x start 412 behind it in ours (PC's way), at the emitter in retail Saturn's. Suggested: keep ours.
+| 316 | Darts from an emitter facing +x start at the emitter, not 412 behind it | Caves | kept ours (your call) |
 
 ## Retail bugs we don't copy
 
 - **99** (your call, as TRX): the gorilla's turn back after a sidestep tests its own flag.
+- **316** (your call, as PC and TRX): darts from traps facing east come out of the hole, not half a square out in mid-air.
+- **378** (your call): no dart smoke in Atlantis, which has no smoke pictures; retail draws its lava blobs on a count left from Tihocan.
 - **336** (your call, as TRX): a creature with no AI slot turns no head sphere (retail reads the turns from address 0).
 - **376** (as TRX): a door never shuts on the tile Lara stands on (retail shuts her inside the wall).
 
