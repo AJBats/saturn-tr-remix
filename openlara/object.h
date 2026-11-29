@@ -647,9 +647,12 @@ struct LavaEmitter : Object
         if (ItemObj::sFreeCount <= 16)
             return;
 
-        ItemObj* fx = ItemObj::add(ITEM_LAVA_PARTICLE, room, pos, int16((rand_logic() - 0x4000) * 2));
+        // its random numbers drawn once it has an effect (retail's
+        // LavaEmitterControl: none when CreateEffect gives none)
+        ItemObj* fx = ItemObj::add(ITEM_LAVA_PARTICLE, room, pos, 0);
         if (fx)
         {
+            fx->angle.y = int16((rand_logic() - 0x4000) * 2);
             fx->hSpeed = int16(rand_logic() >> 10);
             fx->vSpeed = int16(-rand_logic() / 200);
             fx->frameIndex = int16((4 * rand_logic()) / 0x7FFF);

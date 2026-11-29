@@ -956,6 +956,20 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 367. Effects have no limit of their own, and the lava emitter draws a random number even when it makes nothing
+*Closed 2026-11-28: git log: "Effects are 100 at most and the lava emitter draws after it has one, as retail's". ItemObj::add gives no effect past MAX_EFFECTS (100) alive. The lava emitter makes its particle before drawing its random numbers.*
+- Retail's g_Effects is 4000 bytes at 40 each (0601adf4 CreateEffect returns none past them).
+- Retail's LavaEmitterControl draws only once CreateEffect gave it one.
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen; retail's live effects counted from its active list) · Fix: small*
+
+- **Found 2026-11-28** in Natla's Mines' lava room (host tick 861,098). Retail's pool was full (lava 81, splashes 10, bubbles 3 or 4), one emitter made nothing, and its draws were 8 where ours were 12.
+- **Left as a known difference, not fixable:** how many bubbles and splash pieces Lara makes comes from retail's draw random numbers (GetRandomDraw, 06016940).
+  - Its renderer also takes from that sequence every frame (DrawGunFlash, DrawLaraInt, DrawLightning), so no host can follow it.
+  - Wherever the pool runs full, whether a lava particle is made, and so the game's seed, depends on drawing. Ours fills at 860,766, retail's at 861,098.
+- Our item pool also holds only 46 effects in Atlantis (210 items of 256), where retail always has 100.
+- All host records from the game's start to the end of the Sanctuary are unchanged.
+
 ### 366. A static mesh's push past Lara's radius isn't always a hit in front, so she isn't deflected as retail's is
 *Closed 2026-11-28: git log: "A static mesh's push past her radius is a hit in front, as retail's". collideStatic makes that push CT_FRONT whichever way it goes, and marks a static hit for any mesh she overlaps.*
 - Retail's CollideStaticObjects (0600e318) has no condition on the push's sign.

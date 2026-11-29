@@ -256,6 +256,7 @@ bool gameLoad()
     ItemObj::sFirstActive = NULL;
     ItemObj::sFirstFree = items + level.itemsCount;
     ItemObj::sFreeCount = MAX_ITEMS - level.itemsCount;
+    gEffectsCount = 0;
 
     uint8* ptr = gSaveData;
     ItemObj* item = items;
@@ -423,6 +424,7 @@ void gameLoadLevel(const void* data)
     }
         ItemObj::sFirstFree = items + level.itemsCount;
     ItemObj::sFreeCount = MAX_ITEMS - level.itemsCount;
+    gEffectsCount = 0;
 
     for (int32 i = 0; i < MAX_PLAYERS; i++)
     {
@@ -535,29 +537,9 @@ void startLevel(LevelID id)
     }
 }
 
-// What retail keeps as effects, not items (its FX list: gun flashes,
-// splashes, blood, missiles, flames...)
 static bool isEffect(const ItemObj* item)
 {
-    switch (item->type)
-    {
-        case ITEM_EXPLOSION:
-        case ITEM_SPLASH:
-        case ITEM_BUBBLE:
-        case ITEM_BLOOD:
-        case ITEM_SMOKE:
-        case ITEM_RICOCHET:
-        case ITEM_SPARKLES:
-        case ITEM_MUZZLE_FLASH:
-        case ITEM_MUTANT_BULLET:
-        case ITEM_CENTAUR_BULLET:
-        case ITEM_BODY_PART:
-        case ITEM_LAVA_PARTICLE:
-        case ITEM_FLAME:
-            return true;
-        default:
-            return false;
-    }
+    return isEffectType(item->type);
 }
 
 // Retail's ControlPhase: every item's control, then every effect's, newest

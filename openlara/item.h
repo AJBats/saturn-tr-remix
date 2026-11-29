@@ -804,8 +804,41 @@ bool ItemObj::moveTo(const vec3i &point, ItemObj* item, bool lerp)
     return (pos == p && angle == item->angle);
 }
 
+EWRAM_DATA int32 gEffectsCount;     // the effects alive, MAX_EFFECTS at most
+
+// What retail keeps as effects, not items (its FX list: gun flashes,
+// splashes, blood, missiles, flames...)
+bool isEffectType(int32 type)
+{
+    switch (type)
+    {
+        case ITEM_EXPLOSION:
+        case ITEM_SPLASH:
+        case ITEM_BUBBLE:
+        case ITEM_BLOOD:
+        case ITEM_SMOKE:
+        case ITEM_RICOCHET:
+        case ITEM_SPARKLES:
+        case ITEM_MUZZLE_FLASH:
+        case ITEM_MUTANT_BULLET:
+        case ITEM_CENTAUR_BULLET:
+        case ITEM_BODY_PART:
+        case ITEM_LAVA_PARTICLE:
+        case ITEM_FLAME:
+            return true;
+        default:
+            return false;
+    }
+}
+
 ItemObj* ItemObj::add(ItemType type, Room* room, const vec3i &pos, int32 angleY)
 {
+    // retail's effects are 100 at most (its FX array, 4000 bytes): its
+    // CreateEffect gives none past them
+    const bool effect = isEffectType(type);
+    if (effect && gEffectsCount >= MAX_EFFECTS)
+        return NULL;
+
     if (!ItemObj::sFirstFree) {
         ASSERT(false);
         return NULL;
@@ -814,6 +847,7 @@ ItemObj* ItemObj::add(ItemType type, Room* room, const vec3i &pos, int32 angleY)
         ItemObj* item = ItemObj::sFirstFree;
     ItemObj::sFirstFree = item->nextItem;
     ItemObj::sFreeCount--;
+    gEffectsCount += effect;
 
     // the slot can still hold the flags of an item of the last level: a full
     // trigger mask among them makes the constructor activate it, and an effect
@@ -844,6 +878,7 @@ void ItemObj::remove()
         nextItem = ItemObj::sFirstFree;
     ItemObj::sFirstFree = this;
     ItemObj::sFreeCount++;
+    gEffectsCount -= isEffectType(type);
 }
 
 void ItemObj::activate()
