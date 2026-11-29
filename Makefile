@@ -66,6 +66,9 @@ CFLAGS  := -m2 -mb $(OPT) -Wall -D__SATURN__ -Isaturn -Iopenlara -Irenderer -I$(
 ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
 endif
+ifdef UNLIT
+CFLAGS  += -DUNLIT    # a lighting study: no light or fog, every texel as its colour table has it
+endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif

@@ -24,7 +24,7 @@ SHARED_HOME = os.path.join(MAIN, 'build', 'mednafen_home')
 
 def main():
     name, cue = sys.argv[1], os.path.abspath(sys.argv[2]).replace('\\', '/')
-    shot = sys.argv[4:6] if len(sys.argv) > 3 and sys.argv[3] == '--shot' else None
+    shot = sys.argv[sys.argv.index('--shot') + 1:][:2] if '--shot' in sys.argv else None
     seed = sys.argv[sys.argv.index('--home') + 1] if '--home' in sys.argv else SHARED_HOME
     ipc = os.path.join(ROOT, 'build', f'view_{name}_ipc')
     home = os.path.join(ROOT, 'build', f'view_{name}_home')

@@ -113,6 +113,56 @@ def write(f, lba, off, data):
         off += n
 
 
+LIST_SEND = 0x8005E9B4      # a0: a list of primitives, handed to the GPU by DMA
+TITLE = 0x80058EEC          # the title, which this disc never shows: room for the hook
+TITLE_CALL_2 = 0x80028BCC   # the main loop's second call of it (back from a level)
+
+
+def unlit(f, exe_lba, text, number):
+    """Lighting off: before a list goes to the GPU, every textured polygon and rectangle in it gets the
+    GPU's raw texture bit (command bit 0), which draws texels as they are, not times the vertex colour.
+    Untextured primitives keep their colours. The hook lies over the title's code; the title's second
+    call starts the level again instead."""
+    hook = [
+        0x00804021,     # move t0,a0
+        0x3C0B00FF,     # lui t3,0x00ff
+        0x356BFFFF,     # ori t3,t3,0xffff     the list's end
+        0x3C0E8000,     # lui t6,0x8000
+        # loop:
+        0x8D090000,     # lw t1,0(t0)          tag: length << 24 | next
+        0x00000000,
+        0x00095602,     # srl t2,t1,24
+        0x11400009,     # beq t2,zero,next
+        0x00000000,
+        0x910A0007,     # lbu t2,7(t0)         the command
+        0x00000000,
+        0x314C00A4,     # andi t4,t2,0xa4      a polygon or rectangle, textured
+        0x240D0024,     # li t5,0x24
+        0x158D0003,     # bne t4,t5,next
+        0x00000000,
+        0x354A0001,     # ori t2,t2,1
+        0xA10A0007,     # sb t2,7(t0)
+        # next:
+        0x012B4024,     # and t0,t1,t3
+        0x110B0003,     # beq t0,t3,done
+        0x00000000,
+        0x08000000 | ((TITLE + 4 * 4) >> 2 & 0x3FFFFFF),    # j loop
+        0x010E4025,     # or t0,t0,t6
+        # done: the two instructions the jump here replaced
+        0x3C030400,     # lui v1,0x400
+        0x3C028007,     # lui v0,0x8007
+        0x08000000 | ((LIST_SEND + 8) >> 2 & 0x3FFFFFF),    # j back
+        0x00000000,
+    ]
+    def at(addr):
+        return addr - text + 0x800
+    old = read(f, exe_lba, at(LIST_SEND) + 8)[at(LIST_SEND):]
+    if old != bytes.fromhex('0004033c0780023c'):
+        raise SystemExit(f'not the disc this was read from: {old.hex()} at the list send')
+    write(f, exe_lba, at(TITLE), struct.pack(f'<{len(hook)}I', *hook))
+    write(f, exe_lba, at(LIST_SEND), struct.pack('<2I', 0x08000000 | (TITLE >> 2 & 0x3FFFFFF), 0))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('cue')
@@ -121,6 +171,7 @@ def main():
     ap.add_argument('yaw')
     ap.add_argument('level', nargs='?', default='LEVEL7A')
     ap.add_argument('number', nargs='?', type=int, default=8)
+    ap.add_argument('--unlit', action='store_true', help='every textured primitive drawn as its texels alone')
     a = ap.parse_args()
     room, x, y, z = map(int, re.fullmatch(r'(\d+)@(-?\d+):(-?\d+):(-?\d+)', a.spot).groups())
     yaw = int(a.yaw, 0)
@@ -161,6 +212,8 @@ def main():
         if old != bytes.fromhex('bb63010c'):
             raise SystemExit(f'not the disc this was read from: {old.hex()} at the title call')
         write(f, exe_lba, off, struct.pack('<I', 0x24020000 | a.number))     # li v0,number
+        if a.unlit:
+            unlit(f, exe_lba, text, a.number)
     print(f'{a.out}/tomb.cue: {a.level}, Lara room {room} at {x} {y} {z} heading {yaw:#06x}')
 
 

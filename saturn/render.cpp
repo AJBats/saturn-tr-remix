@@ -569,6 +569,9 @@ static bool seenAtFloor(uint32 t)
 // no such place for a room with a face that shows there.
 static uint16 roomBlack(const Room &room)
 {
+#ifdef UNLIT
+    return 0;
+#endif
     for (int32 k = 0; k < room.info->quadsCount; k++)
     {
         if (seenAtFloor(room.data.quads[k].flags & 0x3FFF))
@@ -703,9 +706,11 @@ static void roomsDarkInit(uint32 count)
             }
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
+#ifndef UNLIT
             for (int32 shade = 31; shade >= 0 && brightest + (31 - shade) - 16 <= DARK_LIMIT; shade--) {
                 from = shade;
             }
+#endif
         }
         m.skip = (m.skip & 3) | (from << 2);
     }
@@ -1065,7 +1070,11 @@ static void shadesFade()
     faded = now;
     for (int32 g = 0; g < 32; g++)
     {
+#ifdef UNLIT
+        const uint32 c = uint32(X_MAX(16 + now, 0));
+#else
         const uint32 c = uint32(X_MAX(31 - g + now, 0));
+#endif
         gShadeLevel[g] = c;
         gShadeGouraud[g] = (c << 10) | (c << 5) | c;
     }
@@ -1276,7 +1285,11 @@ void renderInit()
     // shade g as a gouraud level, in even steps to black
     for (int32 g = 0; g < 32; g++)
     {
+#ifdef UNLIT
+        uint32 c = 16;      // a lighting study: every shade draws its texels unchanged
+#else
         uint32 c = 31 - g;
+#endif
         gShadeLevel[g] = c;
         gShadeGouraud[g] = (c << 10) | (c << 5) | c;
     }
