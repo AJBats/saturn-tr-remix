@@ -1547,11 +1547,16 @@ struct Lara : ItemObj
             return true;
         }
 
+        // retail's LaraLandedBad (0601e62c): the floor of the sector under
+        // her feet, an object on it taken from her head's height (762 up),
+        // and that floor's triggers: one closing over her head as she drops
+        // isn't under her (a shut trapdoor over lava: the lava's)
         int32 y = pos.y;
-        pos.y += cinfo.m.floor;
+        const Sector* sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
+        pos.y = sector->getFloor(pos.x, y - 762, pos.z);
         roomFloor = pos.y;
 
-        checkTrigger(cinfo.trigger, this);
+        checkTrigger(gLastFloorData, this);
 
         pos.y = y;
 

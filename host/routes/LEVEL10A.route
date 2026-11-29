@@ -107,7 +107,8 @@ goto 93 68096 32256
 pickup 82
 # secret 1: onto the cabin roof, a jump into the opening west, up into the
 # passage, through its door; down the slope backwards to hang as the trapdoor
-# opens, dropped onto it once it shuts; up into the secret room
+# opens, pulled up once it shuts (as Stella's: let go, she lands in the lava
+# under it); up into the secret room
 weapon pistols
 goto3 30 68608 -8448 29184 400
 reach 32 63488 29184
@@ -119,7 +120,8 @@ creep 103 62976 35400
 face 180
 keys DOWN+B 40
 keys B 160
-wait 60
+keys UP+B 10
+wait 100
 pickup 94
 pickup 95
 switch 97

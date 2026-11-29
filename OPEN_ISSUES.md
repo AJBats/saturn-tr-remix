@@ -956,6 +956,19 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 370. A landing takes the collision's floor, so Lara dropping under a shut trapdoor over lava lands on it alive
+*Closed 2026-11-29: git log: "A landing finds the floor under her feet, as retail's LaraLandedBad". c_checkLanding takes the sector under her feet, objects from her head's height, and that floor's triggers; the Mines route pulls up from the trapdoor's hang.*
+
+- Retail's LaraLandedBad (0601e62c) finds the floor anew: the sector under her feet (GetFloor at her y), its height with objects taken from her head's height (GetHeight at y - 762), and that floor's triggers (TestTriggers on what GetHeight found).
+- Ours took the collision's middle floor and its trigger. A shut trapdoor at her hands' height is in the collision's probe but not over her head, so ours stood her on it where retail tests the lava under it and burns her.
+
+*Severity: game-changing · Confidence: confirmed (retail run in Mednafen with no bubbles on either side; Lara read tick by tick) · Fix: small*
+
+- **Found 2026-11-29** by the bot's Natla's Mines route played by retail (host tick 873,690, room 103). For secret 1 the route slid her backwards to hang at the trapdoor's edge and let go once it shut.
+  - Both snapped her up 874 units onto the trapdoor. Retail's health went to -1 that tick and she died in the lava's flames; ours stood up.
+- Stella's walkthrough has her **pull up** from that hang ("Pull up and the trapdoor will close again so Lara can stand on it"). The route now does.
+- With the fix, every host record of the bot's whole chain is unchanged up to that tick.
+
 ### 369. Dead Lara's collision takes slopes as walls, so her body is pushed off a slope retail's lies on
 *Closed 2026-11-29: git log: "Dead Lara's collision takes no slope as a wall, as retail's". STATE_DEATH's collision sets the default's gaps without stopOnSlant.*
 
