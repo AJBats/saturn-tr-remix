@@ -366,12 +366,21 @@ struct Enemy : ItemObj
         setNextBox(boxIndex);
     }
 
-    void updateNavigation()
+    // the way's next spot (retail's CalculateTarget, in its CreatureMood)
+    void findWaypoint()
     {
         tinfo.waypoint = extraE->nav.getWaypoint(tinfo.boxIndex, pos);
         extraE->waypointX = tinfo.waypoint.x;
         extraE->waypointY = tinfo.waypoint.y;
         extraE->waypointZ = tinfo.waypoint.z;
+    }
+
+    // and the turn toward it (retail's CreatureTurn); found: already found
+    void updateNavigation(bool found = false)
+    {
+        if (!found) {
+            findWaypoint();
+        }
 
         if (health > 0) {
             turnTo(tinfo.waypoint.x, tinfo.waypoint.z, extraE->maxTurn);
@@ -3571,6 +3580,7 @@ struct Mutant : Gunman
             }
         }
 
+        bool found = false;
         if (type == ITEM_MUTANT_1)
         {
             if (state == STATE_FLY)
@@ -3578,8 +3588,13 @@ struct Mutant : Gunman
                 if ((turnSpeed & FLY_MODE) && mood != MOOD_ESCAPE && checkZone()) {
                     turnSpeed &= ~FLY_MODE;
                 }
+                // retail's CreatureMood holds the way's search and its next
+                // spot: out of fly mode it comes before the air's settings,
+                // so the way is the ground's and it keeps its height
                 if (!(turnSpeed & FLY_MODE)) {
                     updateMood(true);
+                    findWaypoint();
+                    found = true;
                 }
                 air();
                 updateTargetInfo();
@@ -3598,7 +3613,7 @@ struct Mutant : Gunman
             updateMood(true);
         }
 
-        updateNavigation();
+        updateNavigation(found);
 
         switch (state)
         {

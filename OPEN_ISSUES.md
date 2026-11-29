@@ -956,6 +956,19 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 373. A winged mutant just taken off finds its way in the air, where retail's still takes the ground's
+*Closed 2026-11-29: git log: "A winged mutant out of fly mode finds its way on the ground's settings, as retail's". Mutant::update finds the waypoint before air() when flying out of fly mode, and only turns after.*
+
+- Retail's FlyerControl (06030ffc) sets the ground's path settings each tick. Flying but out of fly mode, it calls CreatureMood (0600a0fc) on them, then sets the air's (fly 32) for CreatureAnimation.
+  - CreatureMood holds the way's search and its next spot (CalculateTarget), so that spot is the ground's and the flyer keeps its height.
+- Ours ran the mood first but searched the way after the air's settings, so the flyer climbed toward Lara 32 a tick and turned.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; the flyer read from retail's memory tick by tick) · Fix: small*
+
+- **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 939,715). A flyer hatched in room 9 took off; ours rose and turned while retail's flew on level and straight.
+  - Twelve ticks later the seeds parted (host tick 939,727): retail drew 5 random numbers that tick, ours 1.
+- With the fix, that flyer matches retail's on every tick of its life (5,260 ticks). The whole old chain's host records are unchanged.
+
 ### 372. Lara's double draws a random number as Atlantis starts, where retail's draws none
 *Closed 2026-11-29: git log: "Lara's double takes no random turn as Atlantis starts, as retail's". The Enemy constructor's turn skips the double as it skips the mummy.*
 
