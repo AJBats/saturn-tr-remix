@@ -2,7 +2,9 @@
 running: its own automation and home folders (build/view_NAME_ipc, _home; the
 home a copy of the main checkout's settings and firmware), sound on.
 
-    python -I tools/view.py NAME CUE [--shot FRAME FILE | --mute]
+    python -I tools/view.py NAME CUE [--shot FRAME FILE | --mute] [--home DIR]
+
+--home: the settings and firmware to copy instead (the PlayStation's: the main checkout's build/ps1/home).
 
 --mute: a window without sound (a second one beside the first). With --shot, no window to play: runs to FRAME, saves a screenshot and quits.
 The window stays until the user closes it; this script returns once the game
@@ -23,6 +25,7 @@ SHARED_HOME = os.path.join(MAIN, 'build', 'mednafen_home')
 def main():
     name, cue = sys.argv[1], os.path.abspath(sys.argv[2]).replace('\\', '/')
     shot = sys.argv[4:6] if len(sys.argv) > 3 and sys.argv[3] == '--shot' else None
+    seed = sys.argv[sys.argv.index('--home') + 1] if '--home' in sys.argv else SHARED_HOME
     ipc = os.path.join(ROOT, 'build', f'view_{name}_ipc')
     home = os.path.join(ROOT, 'build', f'view_{name}_home')
     lock = os.path.join(home, 'mednafen.lck')
@@ -33,10 +36,10 @@ def main():
         sys.exit(f'a Mednafen is already running on {home}')
     os.makedirs(ipc, exist_ok=True)
     os.makedirs(os.path.join(home, 'firmware'), exist_ok=True)
-    shutil.copy(os.path.join(SHARED_HOME, 'mednafen.cfg'), home)
-    for f in os.listdir(os.path.join(SHARED_HOME, 'firmware')):
+    shutil.copy(os.path.join(seed, 'mednafen.cfg'), home)
+    for f in os.listdir(os.path.join(seed, 'firmware')):
         if not os.path.exists(os.path.join(home, 'firmware', f)):
-            shutil.copy(os.path.join(SHARED_HOME, 'firmware', f), os.path.join(home, 'firmware', f))
+            shutil.copy(os.path.join(seed, 'firmware', f), os.path.join(home, 'firmware', f))
     action, ack_file = os.path.join(ipc, 'mednafen_action.txt'), os.path.join(ipc, 'mednafen_ack.txt')
     for f in (action, ack_file):
         if os.path.exists(f):
