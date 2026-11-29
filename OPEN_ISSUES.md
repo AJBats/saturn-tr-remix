@@ -970,6 +970,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 376. A closed door leaves its sectors open while Lara is within 2 sectors of it, where retail's shuts them
+*Closed 2026-11-29: git log: "A closed door shuts its sectors whoever is near, as retail's". Door::action shuts them unless Lara stands on one of the door's tiles on its floor (TRX's guard), not within 2 sectors (TR1X 2.0's rule).*
+
+- Retail's DoorControl (06025e94) shuts a closed door's four sectors every tick, whoever is near.
+- Ours skipped that while Lara was within 2 sectors. The rule is TR1X 2.0's (its LaraDoorCollision), taken for retail's when the audit read TR1X (issue 122). Current TRX keeps only its point: a door doesn't shut on the tile Lara stands on, or she'd be inside the wall.
+- So near a door that had just closed, ours let Lara walk into its sector where retail's front probe meets the wall.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles and a 326-slot host) · Fix: trivial*
+
+- **Found 2026-11-29** in Atlantis's pillar room (room 42, host tick 1,001,989). Door 95 was closed in both. Retail stopped Lara walking at the sector beside it; ours turned her 5° off the corner's side wall and walked on.
+- Now retail's rule, with TRX's guard: no shut while Lara stands on one of the door's tiles on its floor. Our Lara then stops as retail's does. The old chain's and the final chain's host records are unchanged (only the no-bubbles chain meets the case).
+
 ### 375. An exploding creature draws a random number for a body part the full effects can't make
 *Closed 2026-11-29: git log: "An exploding creature draws a part's numbers once it has an effect, as retail's". explodingDeath adds the part with no turn and draws its turn, speed and fall after.*
 

@@ -755,24 +755,23 @@ struct Door : Object
     }
 
     // The door's sector and the one behind it shut or opened, in the room's
-    // flipped version too (retail's DoorControl 06025e94 writes all four).
-    // A closing door's sectors aren't shut while Lara is within 2 sectors of
-    // it (retail's LaraDoorCollision), but at the level's start.
+    // flipped version too (retail's DoorControl 06025e94 writes all four,
+    // whoever is near). Not while Lara stands on one of them, as TRX: retail
+    // shuts her inside the wall.
     void action(bool close, bool init)
     {
-        if (close && !init)
-        {
-            Lara* lara = getLara(pos);
-            int32 dx = abs(pos.x - lara->pos.x) >> 8;
-            int32 dy = abs(pos.y - lara->pos.y) >> 8;
-            int32 dz = abs(pos.z - lara->pos.z) >> 8;
-            if (dx * dx + dy * dy + dz * dz < X_SQR(2048 >> 8))
-                return;
-        }
-
         vec3i nextPos = getBlockOffset(angle.y, 1);
         nextPos.x = pos.x + (nextPos.x << 10);
         nextPos.z = pos.z + (nextPos.z << 10);
+
+        if (close && !init)
+        {
+            const Lara* lara = getLara(pos);
+            int32 lx = lara->pos.x >> 10, lz = lara->pos.z >> 10;
+            bool level = abs(lara->pos.y - pos.y) < 1024;   // on its floor, not a storey above or below
+            if (level && ((lx == (nextPos.x >> 10) && lz == (nextPos.z >> 10)) || (lx == (pos.x >> 10) && lz == (pos.z >> 10))))
+                return;
+        }
 
         setDoorState(close, false, room, nextPos.x, nextPos.z); // use the sector behind the door
         if (room->alternateRoom != NO_ROOM) {
