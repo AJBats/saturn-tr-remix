@@ -2338,12 +2338,16 @@ struct Lara : ItemObj
         c_STATE_TURN_RIGHT();
     }
 
+    // retail's ColDeath (0601c8e4): the default's gaps, but no slope a wall
     C_HANDLER( STATE_DEATH )
     {
         cinfo.radius = LARA_RADIUS * 4;
-        
+
         c_angle(ANGLE_0);
-        c_default();
+        cinfo.gapPos     = LARA_STEP_HEIGHT;
+        cinfo.gapNeg     = -LARA_STEP_HEIGHT;
+        cinfo.gapCeiling = 0;
+        collideRoom(LARA_HEIGHT, 0);
 
         c_applyOffset();
         pos.y += cinfo.m.floor;

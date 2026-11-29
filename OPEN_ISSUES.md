@@ -956,6 +956,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 369. Dead Lara's collision takes slopes as walls, so her body is pushed off a slope retail's lies on
+*Closed 2026-11-29: git log: "Dead Lara's collision takes no slope as a wall, as retail's". STATE_DEATH's collision sets the default's gaps without stopOnSlant.*
+
+- Retail's ColDeath (0601c8e4) sets the default's gaps (384 up and down, no ceiling) and a 400 radius, and leaves slopes_are_walls and slopes_are_pits off, as LaraAboveWater cleared them.
+- Ours called c_default, which also makes slopes walls (stopOnSlant).
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen; Lara read tick by tick after a fatal fall) · Fix: trivial*
+
+- **Found 2026-11-28** by a Sanctuary route variant played by retail (devS17v1, host tick 818,717): Lara fell to her death in room 22.
+  - The tick after, ours was shifted 38 units in x and the next tick 19 up; retail's body stayed where it landed.
+- With the fix, the same variant on the host of that day matches retail's every recorded tick after the death (to 818,781: position, animation, health, seed). The whole chain's host records are unchanged (Lara never dies in it).
+
 ### 368. The Saturn's drawing takes the draw random numbers, so with the effect limit its game parts from the host's
 *Closed 2026-11-29: git log: "The drawing takes its own random numbers, so the effects run as the host's". The gun flash and the lightning draw from rand_view; the first 60,000 ticks of the chain match the host's with the draw seed and every effect compared.*
 
