@@ -271,9 +271,10 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 - **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 946,441): three lava emitters near room 6 bring the free slots down to the guard's 16, at 30 blobs. Ours stops making them; retail's go on at three a tick. (A 310-slot host parts the same way at 84 blobs, host tick 946,574.)
   - What shows: fewer lava blobs while the pool is full, so fewer to dodge. The game's seed parts from retail's there, and the creatures after it act differently.
   - Every other level fits: the most items anywhere else is the Colosseum's 134, which leaves 122.
-- **The fix:** MAX_ITEMS 326 (Atlantis's 210, 100 effects and the guard's 16). That is 70 slots, 5,320 bytes more of high work RAM, so 5 KB less level arena (now 351,392 bytes, the Cistern's faces at its top).
-  - With 310 slots (4,104 bytes) the guard stops the lava at 84 blobs: retail's 100 only with the guard dropped, and then lava can take the slot a creature's dropped pickup needs.
-  - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=326 HOST_OUT=build/hostbig sh host/build.sh` makes a 326-slot host, which the retail check of Atlantis and the Pyramid uses until this is decided.
+- **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
+  - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
+  - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
+  - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=400 HOST_OUT=build/hostbig sh host/build.sh` makes a 400-slot host (the guard never bites), which the retail check of Atlantis and the Pyramid uses until this is decided.
 
 ### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
 *Severity: subtle · Confidence: confirmed (retail run in Mednafen) · Fix: trivial · Decision: keep or copy*
@@ -964,7 +965,7 @@ word. Of the same kind and already open: 264, 265, 266.
 | Issue | The question | TRX |
 |---|---|---|
 | 316 | Darts from +x emitters: start 412 behind (ours, PC) or at the emitter (retail Saturn)? Suggested: keep ours. | 412 behind |
-| 374 | Room for retail's 100 effects in Atlantis: 5,320 bytes more high work RAM (MAX_ITEMS 326)? | not checked |
+| 374 | Room for retail's 100 effects in Atlantis: the lava guard dropped and about 4 to 5 KB more high work RAM (MAX_ITEMS a little over 310)? | not checked |
 
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
