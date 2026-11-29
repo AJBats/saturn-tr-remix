@@ -6,7 +6,10 @@ aimedfire on
 # run from to the platform's far corner whenever it comes within two and a
 # half sectors (three and a half for the Uzis), healed above 500 (its grab,
 # which kills, comes only then); its fall played out (it bursts and the exit
-# door opens); the clips in the platform's corners
+# door opens); the clips in the platform's corners. First into the
+# platform: she starts half a sector from its west edge, where its punch
+# throws her off
+creep 36 61440 11776
 weapon shotgun
 kite 129 59600 9500 64200 14000 2560 empty
 weapon uzis

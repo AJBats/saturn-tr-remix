@@ -5185,7 +5185,10 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
                 fail("creatures left awake");
             }
         } else if (!strcmp(cmd, "expect") && n >= 2) {
-            ok = expect(a, n >= 3 ? atoi(b) : 0);
+            // BOT_LOOSE=1: a count short is printed and the route goes on (a
+            // chain for a retail check, which needs her playing, not 100%)
+            static bool loose = getenv("BOT_LOOSE") != NULL;
+            ok = expect(a, n >= 3 ? atoi(b) : 0) || loose;
         } else if (!strcmp(cmd, "until") && n >= 3) {
             // until ITEM STATE [MAXTICKS]: no key held till that item is in
             // that state (Thor's hammer falling: then off its pad)
