@@ -14,7 +14,12 @@ pickup 4
 # crystal, the jaws timed: the small medipack; along the path to the switch
 # (the gold door opens; a winged mutant flies in, shot from the switch); a
 # jump down to the ledge below: the large medipack
-reach 13 50688 34304
+# (the hops the planner finds, written out: its search here takes long)
+hop 247.5 0 1 0 37376 41472
+hop 67.5 1 4 0 45568 42496
+hop 135.0 1 4 13 50688 35328
+hop 247.5 0 0 13 48640 35328
+hop 135.0 1 4 14 50688 34304
 hop 315.0 5 2 14 48640 36352
 reach 15 49664 36352
 goto 15 52300 36352
@@ -34,6 +39,12 @@ goto 15 49664 36352
 goto 14 48640 36352
 hop 202.5 1 0 14 47616 33280
 goto 0 45568 48128
+# (the hops written out, as above)
+hop 90.0 4 0 0 48640 47616
+hop 45.0 0 4 6 55808 53760
+hop 0.0 0 0 6 55808 54784
+hop 135.0 2 0 6 55808 52736
+hop 0.0 0 0 8 55808 54784
 reach 8 54784 56832
 pickup 20
 # on up the wall's ledges: clips on the block at the top; along the wall to
@@ -53,10 +64,11 @@ keys UP 4
 keys UP+A 20
 keys A+B 10
 keys B 20
-keys UP+B 60
 wait 60
 keys B 40
 wait 40
+# (she lands on the ledge rather than catching it: the shells by the planner)
+pickup 25
 creep 11 53150 58880
 face 270
 keys UP 4
@@ -106,6 +118,8 @@ wait 120
 goto 10 38400 59904
 reach 11 36352 57856
 reach 12 35328 56832
+# (from the cell's middle: from its side no hop reaches the rocks)
+goto 12 35328 56832
 reach 12 34304 54784
 # through the gold door: the bright block pushed through the wall, up onto
 # it and the ledge (the centaur inside wakes), fought in its room (Uzis):
@@ -122,6 +136,8 @@ pickup 37
 # slid down: the mutant shot from the ramp's foot; the large medipack
 goto 58 33280 54784
 creep 12 34097 54784
+weapon uzis
+wait 30
 creep 12 34700 54700
 face 180
 keys UP 8
@@ -256,15 +272,11 @@ pickup 53
 weapon shotgun
 goto 44 24064 44544
 fight 8192
-# the centaur: out of sight down the hallway till it's far up the stairs,
-# out to the stairs' foot, and shot jumping side to side (Stella's way: its
-# rockets fly to where she was)
+# the centaur: out to the stairs' foot, and shot jumping side to side
+# (Stella's way: its rockets fly to where she was)
 goto 44 25600 44544
 weapon uzis
-untilfar 63 16000 18432 46592 9000
-ignore on
 goto 56 18432 46592
-ignore off
 dodge 63 6000
 # the Scarab in its lock opens the other gate: the large medipack and clips
 # behind it, down the ramp to Larson (he comes out as she drops in); the Scion
