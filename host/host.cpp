@@ -56,6 +56,16 @@ void hostRandLogic(void* caller)
     }
 }
 
+// NOBUBBLES=1: Lara makes no bubbles. Their count is retail's draw random
+// numbers, which its drawing takes too, so retail's effects fill to their 100
+// at other ticks than ours; with none on either side (tools/retailrun.py
+// --no-bubbles) they fill alike
+bool hostNoBubbles()
+{
+    static bool on = getenv("NOBUBBLES") != NULL;
+    return on;
+}
+
 // WATCHDOG=SECONDS: a run still going then prints where it is (addresses for
 // addr2line -e build/host/logic) and stops
 static void watchdog(int)

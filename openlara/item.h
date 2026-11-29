@@ -939,6 +939,10 @@ void ItemObj::hit(int32 damage, const vec3i &point, int32 soundId)
 
 void ItemObj::fxBubbles(Room *fxRoom, int32 fxJoint, const vec3i &fxOffset)
 {
+#ifdef TRS_HOST
+    if (hostNoBubbles())
+        return;
+#endif
     int32 count = rand_draw() % 3;
 
     if (!count)

@@ -31,6 +31,9 @@ the host's for LOST ticks (a level it didn't finish), or with no game tick for s
 --save-every N saves a state every N game ticks (build/bot/rNAME_TICK.mcs), to resume from
 (a state holds the stub as the run assembled it: one from before a change to retailpad.s
 doesn't resume).
+--no-bubbles plays both with no bubbles (NO_BUBBLES): their count is retail's draw random
+numbers, which its drawing takes too, so where the effects fill to their 100 (Natla's Mines'
+lava room) retail's and the host's would part on it alone (issue 367).
 """
 import argparse
 import os
@@ -98,6 +101,10 @@ PATCHES = [
     (0x06029806, bytes([0x60, 0x71, 0x00, 0x09, 0x00, 0x09]),
      "the same in the gorilla's stop state (ApeControl), as TRX (issue 99)"),
 ]
+# --no-bubbles: LaraBubbles returns at once (rts / nop), and the host makes none
+# (NOBUBBLES=1): their count is the draw random numbers, which retail's drawing
+# takes too, so with them the effects fill to their 100 at other ticks
+NO_BUBBLES = (0x060154C8, bytes([0x00, 0x0B, 0x00, 0x09]), 'Lara makes no bubbles (LaraBubbles), nor does the host')
 TITLE_TO_NEW_GAME = ['2400', '+start', '2700', '+start', '3600', '+a', '4100', '+start', '4400', '+a', '4600', '+a',
                      '5000', '+start']
 ITEMS = 0x06072BDC     # the items' base (a pointer)
@@ -163,6 +170,8 @@ def host_records(replay, ticks, path):
     inventory open after it."""
     rel = os.path.relpath(replay, ROOT).replace('\\', '/')
     env = dict(os.environ, REPLAY=rel, REC='1', MSYS_NO_PATHCONV='1', WSLENV='REPLAY:REC')
+    if NO_BUBBLES in PATCHES:
+        env.update(NOBUBBLES='1', WSLENV='REPLAY:REC:NOBUBBLES')
     with open(path, 'w') as f:
         out = subprocess.run(['wsl.exe', '-d', 'Ubuntu-24.04', '--cd', ROOT.replace('\\', '/'), '--', 'qemu-ppc',
                               HOST, 'build/data', '-', str(ticks)], env=env, stdout=f, stderr=subprocess.PIPE, text=True)
@@ -399,7 +408,11 @@ def main():
     ap.add_argument('--from', dest='start', help='a save state to start from while --save-at writes --state')
     ap.add_argument('--go-on', action='store_true', help='on past differences, till retail is lost')
     ap.add_argument('--save-every', type=int, default=0, help='a save state every N game ticks (build/bot/rNAME_TICK.mcs)')
+    ap.add_argument('--no-bubbles', action='store_true',
+                    help='no bubbles in retail or the host: the effects fill to their 100 alike (NO_BUBBLES)')
     args = ap.parse_args()
+    if args.no_bubbles:
+        PATCHES.append(NO_BUBBLES)
     level, keys = read_replay(args.replay)
     if args.ticks:
         keys = keys[:args.ticks]
