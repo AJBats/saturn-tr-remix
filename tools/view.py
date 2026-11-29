@@ -92,6 +92,7 @@ def main():
     else:
         send('run', '', 5)      # free running, Mednafen writes no reply to it
         send('status', 'paused=false')
+        send('show_window', 'ok show_window')   # automation starts it hidden
         print(f'{name}: running, pid {proc.pid}')
 
 
