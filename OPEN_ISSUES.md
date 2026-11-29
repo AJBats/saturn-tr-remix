@@ -262,6 +262,16 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 
 ## Level logic, traps and objects
 
+### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 400-slot host; retail's object table read from a state) · Fix: small · Decision: copy retail's stale count?*
+
+- Retail's dart smoke (object 160, its control 06030608) steps a frame every 3 ticks and is gone when its frame passes the object's sprite count.
+- Atlantis lays out no smoke sprites, and retail's object table isn't cleared between levels: in Atlantis object 160 still reads 7 sprites (from index 44, where Atlantis keeps its lava blobs). So retail's smoke lives 21 ticks and draws lava frames.
+- Ours finds no smoke sprites and removes it at its first frame step, 3 ticks on.
+- **Found 2026-11-29** in Atlantis's room 93 (host tick 1,014,446). With the effects full, retail's smoke held a slot ours had freed, so ours made one lava blob more than retail that tick and the seeds parted.
+- What shows: nothing in play (the smoke is near invisible either way). It matters only while the effects are full (issue 374).
+- Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
+
 ### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
 *Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles) · Fix: trivial · Decision: 5 KB of high work RAM*
 
@@ -966,6 +976,7 @@ word. Of the same kind and already open: 264, 265, 266.
 |---|---|---|
 | 316 | Darts from +x emitters: start 412 behind (ours, PC) or at the emitter (retail Saturn)? Suggested: keep ours. | 412 behind |
 | 374 | Room for retail's 100 effects in Atlantis: the lava guard dropped and about 4 to 5 KB more high work RAM (MAX_ITEMS a little over 310)? | not checked |
+| 378 | A dart's smoke: our 3 ticks, or retail's 21 from an earlier level's stale sprite count? Suggested: keep ours. | not checked |
 
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
