@@ -87,6 +87,8 @@ def main():
         time.sleep(0.2)
     if shot:
         send(f'run_to_frame {shot[0]}', 'done run_to_frame', 600)
+        if os.path.exists(shot[1]):     # Mednafen leaves a file that is there as it is
+            os.remove(shot[1])
         send(f'screenshot {os.path.abspath(shot[1]).replace(chr(92), "/")}', 'screenshot')
         time.sleep(0.5)
         send('frame_advance 1', 'done frame_advance')
