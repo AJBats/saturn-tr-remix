@@ -66,6 +66,8 @@ def main():
         deadline = time.time() + timeout
         while time.time() < deadline:
             reply = ack()
+            if not expect and time.time() > deadline - timeout + 1:
+                return ''
             if reply and reply != before and expect in reply:
                 return reply
             if proc.poll() is not None:
@@ -88,7 +90,8 @@ def main():
         time.sleep(0.5)
         send('quit', 'quit', 10)
     else:
-        send('run', 'run')
+        send('run', '', 5)      # free running, Mednafen writes no reply to it
+        send('status', 'paused=false')
         print(f'{name}: running, pid {proc.pid}')
 
 
