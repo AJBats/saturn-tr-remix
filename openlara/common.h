@@ -2924,6 +2924,7 @@ void gameDemoEnd();
 
 int32 rand_logic();
 int32 rand_draw();
+int32 rand_view();     // the drawing's alone (common.cpp)
 
 #define RAND_LOGIC(r) (rand_logic() * (r) >> 15)
 #define RAND_DRAW(r)  (rand_draw() * (r) >> 15)

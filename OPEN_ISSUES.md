@@ -956,6 +956,19 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 368. The Saturn's drawing takes the draw random numbers, so with the effect limit its game parts from the host's
+*Closed 2026-11-29: git log: "The drawing takes its own random numbers, so the effects run as the host's". The gun flash and the lightning draw from rand_view; the first 60,000 ticks of the chain match the host's with the draw seed and every effect compared.*
+
+- Lara's gun flash (her draw) and the lightning's jags (its draw) took rand_draw, as retail's DrawGunFlash and DrawLightning take GetRandomDraw.
+  - The host never draws, so its bubbles and splash pieces took other numbers than the Saturn's from Lara's first shot on.
+  - Harmless until issue 367's limit: now whether the 100th effect is made, and so the game's seed, depended on how often the Saturn drew.
+
+*Severity: subtle · Confidence: confirmed (the bot's whole chained run played by the Saturn build in Mednafen against the host) · Fix: trivial*
+
+- **Found 2026-11-29** by tools/replaycheck.py on the whole chain (CHAIN_f32b.rpl): every tick matched the host's to Natla's Mines' lava room, then parted at host tick 860,766, the tick our pool first fills.
+- The drawing now has its own sequence (rand_view), so the effects take the same numbers at any frame rate. Retail's order can't be followed either way (issue 367).
+- The replay record's digest now holds the draw seed and every effect, so the check catches this kind of drift at once.
+
 ### 367. Effects have no limit of their own, and the lava emitter draws a random number even when it makes nothing
 *Closed 2026-11-28: git log: "Effects are 100 at most and the lava emitter draws after it has one, as retail's". ItemObj::add gives no effect past MAX_EFFECTS (100) alive. The lava emitter makes its particle before drawing its random numbers.*
 - Retail's g_Effects is 4000 bytes at 40 each (0601adf4 CreateEffect returns none past them).

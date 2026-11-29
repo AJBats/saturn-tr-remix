@@ -102,6 +102,12 @@ const LevelInfo gLevelInfo[LVL_MAX] = {
 // (retail's Random_GetControl 060168f8, Random_GetDraw 06016940)
 int32 gRandSeedLogic = int32(0xD371F947);
 int32 gRandSeedDraw = int32(0xD371F947);
+// the drawing's own: retail's drawing takes the draw numbers too (the gun
+// flash's turn, the lightning's jags), so how often it draws moves what the
+// bubbles and splashes take, and with them whether the 100th effect is made;
+// kept apart, the effects take the same numbers at any frame rate and the
+// host stays the Saturn's
+int32 gRandSeedView = int32(0xD371F947);
 
 #define X_RAND(seed) (((seed = 0x3039 + seed * 0x41C64E6D) >> 10) & 0x7FFF);
 
@@ -116,6 +122,11 @@ int32 rand_logic()
 int32 rand_draw()
 {
     return X_RAND(gRandSeedDraw);
+}
+
+int32 rand_view()
+{
+    return X_RAND(gRandSeedView);
 }
 
 #ifdef USE_DIV_TABLE

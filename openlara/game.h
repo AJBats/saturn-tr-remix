@@ -307,19 +307,11 @@ void replayRecord(ReplayRec &r, uint32 tick)
         r.frame = lara->frameIndex;
         r.health = lara->health;
     }
-    // (the effects that only look: they take the drawing's random numbers,
-    // which the Saturn's renderer draws from too and the host never does)
-    uint32 sum = 0;
+    // (the effects too, and the draw numbers they take: the 100th effect
+    // decides whether the next is made, so they must run as the host's)
+    uint32 sum = uint32(gRandSeedDraw);
     for (const ItemObj* item = ItemObj::sFirstActive; item; item = item->nextActive)
     {
-        switch (item->type)
-        {
-            case ITEM_EXPLOSION: case ITEM_SPLASH: case ITEM_BUBBLE: case ITEM_BLOOD: case ITEM_SMOKE:
-            case ITEM_RICOCHET: case ITEM_SPARKLES: case ITEM_MUZZLE_FLASH:
-                continue;
-            default:
-                break;
-        }
         sum = sum * 31 + uint32(item->pos.x) + uint32(item->pos.y) * 7 + uint32(item->pos.z) * 13 +
               uint32(item->animIndex) * 17 + item->frameIndex + uint32(item->health) * 19;
     }

@@ -2537,7 +2537,7 @@ static vec3i viewOf(const vec3i &p)
 static void wander(int16* w)
 {
     for (int32 k = 0; k < 3; k++) {
-        w[k] += int16((rand_draw() - 0x4000) >> 9);
+        w[k] += int16((rand_view() - 0x4000) >> 9);
     }
 }
 
