@@ -956,6 +956,20 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 371. A wall push leans Larson, Pierre, the cowboy and Mr T further, where retail's straightens them
+*Closed 2026-11-29: git log: "A wall push straightens the people's lean, as retail's". Only the wolf, the lions and the raptor lean further against a wall; Larson, Pierre, the cowboy and Mr T lean half their turn rounded toward zero.*
+
+- Retail's people (Larson 06028a58, Pierre 06028ef0, the cowboy 06029fa8, Mr T 0602a558) lean by half their turn, rounded toward zero, with their own CreatureTilt call, and pass a lean of 0 to CreatureAnimation (0600b000).
+  - A wall's push there leans the creature by twice the lean passed: 0, so back toward upright.
+- Only the wolf, the lions and the raptor pass their lean on. Ours doubled every creature's lean against a wall, and halved the people's turn rounding down.
+- The lean turns the creature's spheres, so Lara's shots hit or miss by it.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; the cowboy's item read from retail's memory) · Fix: trivial*
+
+- **Found 2026-11-29** by the bot's Natla's Mines route played by retail (host tick 879,140): the cowboy, running and turning along a wall, leaned -1,638 in retail and -2,730 in ours.
+  - Lara's left pistol hit retail's and missed ours. Retail's died one hit sooner, and its death skipped a mood draw ours made (host tick 880,019).
+- With the fix, the cowboy's health and lean match retail's on every tick of the fight. The whole old chain's host records are unchanged (the case first comes up there).
+
 ### 370. A landing takes the collision's floor, so Lara dropping under a shut trapdoor over lava lands on it alive
 *Closed 2026-11-29: git log: "A landing finds the floor under her feet, as retail's LaraLandedBad". c_checkLanding takes the sector under her feet, objects from her head's height, and that floor's triggers; the Mines route pulls up from the trapdoor's hang.*
 

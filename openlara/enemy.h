@@ -789,7 +789,13 @@ struct Enemy : ItemObj
             pos.x += shiftX;
             pos.z += shiftZ;
             angle.y += tinfo.turn;  // turns twice as fast against a wall
-            tilt(tinfo.tilt << 1);
+            // and leans by twice the lean retail's control passes its
+            // CreatureAnimation (0600b000): the wolf's, the lions' and the
+            // raptor's; the people lean on their own and pass none, so a
+            // wall straightens them
+            bool passed = (type == ITEM_WOLF || type == ITEM_LION_MALE || type == ITEM_LION_FEMALE ||
+                           type == ITEM_PUMA || type == ITEM_RAPTOR);
+            tilt(passed ? (tinfo.tilt << 1) : 0);
         }
 
         if (overlapsCreature())
@@ -2949,7 +2955,7 @@ struct Larson : Gunman
             case STATE_RUN:
             {
                 extraE->maxTurn = ANGLE(6);
-                tinfo.tilt = tinfo.turn >> 1;
+                tinfo.tilt = tinfo.turn / 2;    // rounded toward zero, as retail
 
                 if (mood == MOOD_SLEEP && rand_logic() < POSE_CHANCE)
                     nextState = STATE_POSE;
@@ -3296,7 +3302,7 @@ struct Cowboy : Gunman
             case STATE_RUN:
             {
                 extraE->maxTurn = ANGLE(6);
-                tinfo.tilt = tinfo.turn >> 1;
+                tinfo.tilt = tinfo.turn / 2;    // rounded toward zero, as retail
 
                 if (mood != MOOD_ESCAPE || tinfo.front)
                 {
@@ -3407,7 +3413,7 @@ struct MrT : Gunman
             case STATE_RUN:
             {
                 extraE->maxTurn = ANGLE(6);
-                tinfo.tilt = tinfo.turn >> 1;
+                tinfo.tilt = tinfo.turn / 2;    // rounded toward zero, as retail
 
                 if (mood != MOOD_ESCAPE || tinfo.front)
                 {
