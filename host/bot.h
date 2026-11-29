@@ -3946,6 +3946,11 @@ static bool kite(ItemObj* foe, int32 x0, int32 z0, int32 x1, int32 z1, int32 nea
             }
             int16 err = int16(headingTo(tx, tz) - l->angle.y);
             uint32 k = abs(err) > ANGLE(60) ? 0 : IK_UP;
+            // walked the last sector: a run's stop would carry her past the
+            // corner, off the platform's edge
+            if (k && distTo(tx, tz) < 1024) {
+                k |= IK_L;
+            }
             if (err > ANGLE(10)) {
                 k |= IK_RIGHT;
             } else if (err < -ANGLE(10)) {
