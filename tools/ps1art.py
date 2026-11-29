@@ -7,6 +7,8 @@ their 16 colours separately. A Saturn texture's PlayStation one is found by
 picture: of the PlayStation's textures of its size, in the 8 ways one can
 lie, the nearest.
 """
+import struct
+
 import numpy as np
 
 import texart
@@ -23,6 +25,16 @@ def orientations(a):
     return out
 
 
+def rect(t):
+    """An object texture's rectangle: a triangle's (its fourth corner 0, 0) around its three."""
+    uv = t["uv"]
+    if uv[3] == (0, 0) and (0, 0) not in uv[:3]:
+        uv = uv[:3]
+    xs = [u for u, v in uv]
+    ys = [v for u, v in uv]
+    return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+
+
 class Ps1Textures:
     def __init__(self, psx):
         self.by_size = {}   # (w, h) -> [(texels, colours, rgb)]
@@ -34,8 +46,8 @@ class Ps1Textures:
             tile[:, 1::2] = b >> 4
             tiles.append(tile)
         seen = set()
-        for t in psx.object_textures:
-            x0, y0, x1, y1 = trpsx.texture_rect(t)
+        for t in psx.object_textures + psx.sprite_textures:
+            x0, y0, x1, y1 = rect(t)
             key = (t["tile"], t["clut"], x0, y0, x1, y1)
             if key in seen or t["tile"] >= len(tiles):
                 continue
@@ -76,3 +88,109 @@ class Ps1Textures:
         if transparent and ((out == 0) != (texels == 0)).mean() > 0.02:
             return None                 # not the same shape cut out
         return out, table, d
+
+    # --- objects, sprites, inventory items: the Saturn's texels in the PlayStation's colours ---
+
+    def near(self, texels, colors, variant):
+        """The PlayStation picture nearest a Saturn tile's: its 15-bit colours texel for texel and
+        which texels count (drawn on both), or None. A Saturn tile is as wide as the next 8; a
+        triangle's variant ends each line in colour 15."""
+        h, w = texels.shape
+        table = np.array(colors)
+        want = texart.to_rgb(colors)[texels]
+        solid = (table[texels] & 0x8000) != 0
+        if variant:
+            solid &= texels != 15
+        best = None
+        for cw in range(w, max(w - 8, 0), -1):
+            for cand, ccolors, rgb in self.by_size.get((cw, h), ()):
+                for o, turned in enumerate(orientations(rgb)):
+                    if turned.shape[:2] != (h, cw):
+                        continue
+                    theirs = np.array(ccolors)[orientations(cand)[o]]
+                    mask = solid[:, :cw] & (theirs != 0)
+                    if mask.sum() < 16:
+                        continue
+                    d = float(np.abs(turned - want[:, :cw])[mask].mean())
+                    if best is None or d < best[0]:
+                        best = (d, theirs, mask)
+        if best is None or best[0] > MATCH_MAX:
+            return None
+        return best[1], best[2]
+
+
+def scaled(c):
+    """A Saturn colour as the PlayStation would have it by the levels' rule of thumb: the Saturn's
+    channels are the PlayStation's times 0.9."""
+    return 0x8000 | sum(min(31, round(((c >> s) & 31) / 0.9)) << s for s in (0, 5, 10))
+
+
+def recolour(ps1, data, textures):
+    """A blob of the Saturn's 4-bit textures (objects', sprites' or inventory items') with every
+    colour table the PlayStation's colours: textures is a list of groups (one texture's tiles, a
+    triangle's variants among them), each tile (texel offset, w, h, table offset, variant). A table
+    entry takes the PlayStation colour its texels lie on most; one whose tile found no picture, or
+    that no texel uses, the colour its own group or the level gave the same Saturn colour, or
+    scaled(). Returns the new blob and (tiles matched, tiles)."""
+    out = bytearray(data)
+    level = {}      # Saturn colour -> {PlayStation colour: texels}
+    found = []
+    tiles = matched = 0
+    for group in textures:
+        own = {}
+        entries = []
+        for pix, w, h, lut, variant in group:
+            if not w or not h or pix + w * h // 2 > len(data) or lut + 32 > len(data):
+                continue
+            tiles += 1
+            colors = struct.unpack_from(">16H", data, lut)
+            texels = texart.texels_of(bytes(data[pix:pix + w * h // 2]), w, h)
+            fit = {}
+            hit = ps1.near(texels, colors, variant)
+            if hit:
+                matched += 1
+                theirs, mask = hit
+                part = texels[:, :theirs.shape[1]]
+                for i in np.unique(part[mask]):
+                    values, counts = np.unique(theirs[mask & (part == i)], return_counts=True)
+                    fit[int(i)] = int(values[counts.argmax()])
+                    for v, n in zip(values, counts):
+                        for book in (own, level):
+                            book.setdefault(colors[i], {}).setdefault(int(v), 0)
+                            book[colors[i]][int(v)] += int(n)
+            entries.append((lut, colors, fit))
+        found.append((own, entries))
+    for own, entries in found:
+        for lut, colors, fit in entries:
+            table = []
+            for i, c in enumerate(colors):
+                if not c & 0x8000:
+                    table.append(c)
+                elif i in fit:
+                    table.append(fit[i] | 0x8000)
+                else:
+                    book = own.get(c) or level.get(c)
+                    table.append((max(book, key=book.get) | 0x8000) if book else scaled(c))
+            struct.pack_into(">16H", out, lut, *table)
+    return bytes(out), (matched, tiles)
+
+
+def flat_colours(psx):
+    """The PlayStation's 256 face colours: its first 256 object textures are single texels."""
+    out = []
+    for t in psx.object_textures[:256]:
+        u, v = t["uv"][0]
+        out.append(psx.cluts[t["clut"]][trpsx.texel(psx, t["tile"], u, v)] & 0x7FFF)
+    return out
+
+
+def flat(colours, c):
+    """A Saturn face colour as the PlayStation's: of its face colours the one whose 0.9 is nearest,
+    if any is within a level a channel; else scaled()."""
+    rgb = np.array([(c >> s) & 31 for s in (0, 5, 10)])
+    best = None
+    for p in set(colours):
+        d = np.abs(np.array([(p >> s) & 31 for s in (0, 5, 10)]) * 0.9 - rgb).max()
+        if best is None or d < best[0]:
+            best = (d, p)
+    return (best[1] | (c & 0x8000)) if best and best[0] <= 1.0 else (scaled(c) & 0x7FFF) | (c & 0x8000)

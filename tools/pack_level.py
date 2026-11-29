@@ -935,6 +935,13 @@ class Packer:
                 self.inventory_meshes.update(range(m["start"], m["start"] + m["count"]))
 
     def color_index(self, color):
+        if self.ps1_art:
+            if not hasattr(self, "ps1_flat"):
+                self.ps1_flat = ps1art.flat_colours(self.ps1_art)
+                self.ps1_flat_of = {}
+            if color not in self.ps1_flat_of:
+                self.ps1_flat_of[color] = ps1art.flat(self.ps1_flat, color)
+            color = self.ps1_flat_of[color]
         if color not in self.palette:
             if len(self.palette) == 256:
                 raise ValueError("more than 256 face colours")
@@ -1629,6 +1636,23 @@ def start_trigger(lvl, items, flips, at=None, end=False):
     lvl.floors += words
 
 
+def ps1_objects(lvl, psx):
+    """The objects', sprites' and inventory items' colour tables the PlayStation's (tools/ps1art.py)."""
+    ps1 = ps1art.Ps1Textures(psx)
+    groups = []
+    for t in lvl.object_textures:
+        tiles = [t["tile"]] * (t["tile"] != 1) + [v for v in t["sub"] if v != 1]
+        groups.append([(tile * 8, t["w"], t["h"], ((t["clut"] + tile) & 0xFFFF) * 8, k > 0 or t["tile"] == 1)
+                       for k, tile in enumerate(tiles)])
+    lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
+    groups = [[(t["tile"] * 8, t["w"], t["h"], ((t["clut"] + t["tile"]) & 0xFFFF) * 8, False)] for t in lvl.item_textures]
+    lvl.item_tex_data, items = ps1art.recolour(ps1, lvl.item_tex_data, groups)
+    groups = [[(t["tile"] * 8, t["w"], t["h"], t["clut"] * 8, False)] for t in lvl.sprite_textures]
+    lvl.sprite_tex_data, sprites = ps1art.recolour(ps1, lvl.sprite_tex_data, groups)
+    print(f"{lvl.name}: colour tables the PlayStation's by picture: objects {objects[0]} of {objects[1]} tiles, "
+          f"inventory items {items[0]} of {items[1]}, sprites {sprites[0]} of {sprites[1]}; the rest by colour")
+
+
 def load_ps1(psx_dir, name):
     """The PlayStation level, if there is one with sound samples."""
     if psx_dir is None or not os.path.exists(os.path.join(psx_dir, name + ".PSX")):
@@ -1753,6 +1777,7 @@ def main():
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_ART=1 needs the PlayStation's level")
         ps1_art = trpsx.load(sys.argv[4], name)
+        ps1_objects(lvl, ps1_art)
     packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1", ps1_art)
     data = packer.pack()
     planepack.write_art(os.path.splitext(out_path)[0], lvl, packer.textures, plane_tiles)

@@ -132,7 +132,10 @@ def load(data_dir, name):
         lvl.object_textures.append(dict(clut=clut, tile=tile & 0x3FFF, attribute=attribute,
                                         uv=[(x0, y0), (x1, y1), (x2, y2), (x3, y3)]))
 
-    r.skip(r.u32(), 16)  # sprite textures
+    lvl.sprite_textures = []
+    for _ in range(r.u32()):
+        l, t, rgt, b, clut, tile, u0, v0, u1, v1 = r.unpack("4hHH4B")
+        lvl.sprite_textures.append(dict(clut=clut, tile=tile & 0x3FFF, uv=[(u0, v0), (u1, v0), (u0, v1), (u1, v1)]))
     r.skip(r.u32(), 8)  # sprite sequences
     r.skip(r.u32(), 16)  # cameras
     r.skip(r.u32(), 16)  # sound sources
