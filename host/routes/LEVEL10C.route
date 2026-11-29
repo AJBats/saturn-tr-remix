@@ -1,11 +1,14 @@
 start LEVEL10C newgame
 # fights fire only with a gun aimed (set at Atlantis's start too)
 aimedfire on
-# the great mutant, hatched as she arrives: shot from as far off as the
-# platform lets her keep, run to its far corner whenever it comes within
-# three and a half sectors, healed above 500 (its grab, which kills, comes
-# only then); its fall played out (it bursts and the exit door opens); the
-# clips in the platform's corners
+# the great mutant, hatched as she arrives: shot (the shotgun's rounds
+# first, from nearer, as Stella's: some 25 blasts against 800 Uzi rounds),
+# run from to the platform's far corner whenever it comes within two and a
+# half sectors (three and a half for the Uzis), healed above 500 (its grab,
+# which kills, comes only then); its fall played out (it bursts and the exit
+# door opens); the clips in the platform's corners
+weapon shotgun
+kite 129 59600 9500 64200 14000 2560 empty
 weapon uzis
 kite 129 59600 9500 64200 14000 3584
 expect kills 1

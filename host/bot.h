@@ -3894,15 +3894,21 @@ static bool dodge(ItemObj* foe, int32 most)
 // Shot at from as far off as a box lets her keep (the Great Pyramid's
 // mutant: slow, a grab that kills up close): nearer than `near` she runs to
 // the box's corner farthest from it, else turns to it and fires aimed.
-static bool kite(ItemObj* foe, int32 x0, int32 z0, int32 x1, int32 z1, int32 near, int32 most)
+static bool kite(ItemObj* foe, int32 x0, int32 z0, int32 x1, int32 z1, int32 near, int32 most, bool untilEmpty = false)
 {
     int32 tx = 0, tz = 0;
     bool fleeing = false;
+    const int32 gun = lara()->extraL->weapon;
     for (int32 i = 0; i < most && foe->health > 0 && lara()->health > 0; i++)
     {
-        // healed above 500 when it falls to that: the great mutant grabs
-        // and kills her near it only then (retail's AbortionControl)
-        if (lara()->health <= 500)
+        // empty: done once the gun drawn at the start has no rounds left
+        // (the route takes another and kites on)
+        if (untilEmpty && playersExtra[0].ammo[gun] <= 0 && !fleeing)
+            return true;
+        // healed above 500: the great mutant (retail's AbortionControl)
+        // chooses its grab only when she's at 500 or less, and its touch
+        // takes 5 a tick before it chooses, so she's healed at 700
+        if (lara()->health <= 700)
         {
             InvSlot slot = inventory.counts[SLOT_MEDIKIT_SMALL] ? SLOT_MEDIKIT_SMALL : SLOT_MEDIKIT_BIG;
             if (inventory.counts[slot] && ringUse(slot)) {
@@ -3913,7 +3919,10 @@ static bool kite(ItemObj* foe, int32 x0, int32 z0, int32 x1, int32 z1, int32 nea
         const Lara* l = lara();
         const ExtraInfoLara* e = l->extraL;
         int32 d = distTo(foe->pos.x, foe->pos.z);
-        if (!fleeing && d < near)
+        // once it has chosen its grab (its state 6) the grab kills at its
+        // touch whatever her health: run from it wherever it is
+        const bool grabbing = foe->type == ITEM_ADAM && foe->state == 6;
+        if (!fleeing && (d < near || grabbing))
         {
             // of the corners she isn't at, the one whose way there keeps
             // farthest from it (cornered, she runs on along an edge, not
@@ -5125,8 +5134,10 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
             // ignore on|off: creatures left alone (not fought) from here till off
             gFleeing = !strcmp(a, "on");
         } else if (!strcmp(cmd, "kite") && n >= 6) {
-            // kite ITEM X0 Z0 X1 Z1 [NEAR]: shot at, run from to the box's far corner when nearer than NEAR (3584)
-            ok = kite(items + atoi(a), atoi(b), atoi(c), atoi(d), atoi(e), n >= 7 ? atoi(a6) : 3584, 30 * 300);
+            // kite ITEM X0 Z0 X1 Z1 [NEAR] [empty]: shot at, run from to the box's far corner when nearer than NEAR
+            // (3584); empty: till the gun drawn has no rounds left
+            ok = kite(items + atoi(a), atoi(b), atoi(c), atoi(d), atoi(e), n >= 7 ? atoi(a6) : 3584, 30 * 300,
+                      n >= 8 && !strcmp(a7, "empty"));
             if (!ok) {
                 fail(lara()->health > 0 ? "it's still alive" : "Lara died");
             }
@@ -5154,8 +5165,10 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
         } else if (!strcmp(cmd, "lever") && n >= 2) {
             ok = pullLever(atoi(a));
         } else if (!strcmp(cmd, "use") && n >= 2) {
-            // use small|big [BELOW]: a medipack from the ring (if her health is under BELOW)
-            ok = (n >= 3 && lara()->health >= atoi(b)) || ringUse(!strcmp(a, "big") ? SLOT_MEDIKIT_BIG : SLOT_MEDIKIT_SMALL);
+            // use small|big [BELOW]: a medipack from the ring (if her health is under BELOW); a small
+            // one for big when she has none left
+            InvSlot slot = (!strcmp(a, "big") && inventory.counts[SLOT_MEDIKIT_BIG]) ? SLOT_MEDIKIT_BIG : SLOT_MEDIKIT_SMALL;
+            ok = (n >= 3 && lara()->health >= atoi(b)) || ringUse(slot);
         } else if (!strcmp(cmd, "weapon") && n >= 2) {
             // weapon pistols|shotgun|magnums|uzis: taken from the ring (and drawn)
             InvSlot slot = !strcmp(a, "shotgun") ? SLOT_SHOTGUN : !strcmp(a, "magnums") ? SLOT_MAGNUMS :

@@ -54,7 +54,7 @@ switch 35
 weapon uzis
 goto 11 66048 36352
 creep 11 65024 36352
-creep 9 63488 36352
+creep 9 64000 36352
 goto 9 59904 35328
 creep 9 59904 36352
 creep 6 59904 37376
@@ -276,19 +276,22 @@ pickup 81
 pickup 80
 pickup 79
 pickup 78
-# the fleshy bridge room: up the entry ledge to the bridge's east end (a
-# flier rises), fought there; the clips beside it
+# the fleshy bridge room: up the entry ledge, a flier fought from the
+# bridge's middle (at its east end a hit throws her into the lava); the
+# clips beside it
 weapon uzis
-goto 40 61952 60928
+goto 40 59904 60928
 fight 16384
 wait 150
 fight 16384
 pickup 90
 # back to the entry ledge, a jump to the ledge left of it, a jump to the
 # square ledge before the incubator (its egg hatches, the flier fought from
-# the passage's mouth), the clips along the passage
+# the passage's mouth: on the ledge a hit can throw her into the lava, and
+# the mutants across it shoot her), the clips along the passage
 reach 40 58880 55808
 reach 40 56832 56832
+creep 40 56832 55800
 fight 8192
 wait 100
 fight 8192
@@ -320,9 +323,10 @@ timed 40 50688 60416 straight
 reach 40 50688 56832
 pickup 167
 pickup 168
-# out on a ledge of the tall lava room: the flier, a jump to the next ledge
+# out on a ledge of the tall lava room: the flier, fought from the passage's
+# mouth (on the ledge a hit throws her off), a jump to the next ledge
 weapon uzis
-goto 3 56832 49664
+goto 3 56832 50400
 fight 16384
 wait 150
 fight 16384
@@ -498,7 +502,9 @@ dodge 121 3000
 expect kills 32
 # the drawbridge: the clips by the bridge's switch; the door's switch (it
 # opens for 46 s), round the walkway on the run to the bridge's switch (it
-# rises for 16 s), back round and over it, through the door
+# rises for 16 s), back round and over it, through the door (from the
+# room's floor: a dodge can leave her in a dip the planner can't leave)
+goto 53 39424 45568
 pickup 116
 switch 113
 race 54 50688 39700 50200 39424 44000 39424 43520 39900 43520 51200 44000 51712 50200 51712 50688 51000
