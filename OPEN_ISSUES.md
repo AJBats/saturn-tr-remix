@@ -286,6 +286,7 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 - **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
   - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
   - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
+  - **Measured 2026-11-29** (tools/ramaudit.py, shipping build, Mednafen): every level places all its ranked rooms' faces in high RAM; the least left over is the Colosseum's 46.4 KB (Atlantis 50.3, the Cistern 70.5), so 330 slots (+5,624 bytes) moves no faces. At the lava ledge (lavaperf.py in the session scratchpad, Mednafen), 330 slots: 80 blobs against 29, the master's render 8.72 -> 10.53 ms a frame, VDP1 18.97 -> 19.22 ms, 30 fps in both. Not measured on the Saturn.
   - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=400 HOST_OUT=build/hostbig sh host/build.sh` makes a 400-slot host (the guard never bites), which the retail check of Atlantis and the Pyramid uses until this is decided.
 
 ### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
