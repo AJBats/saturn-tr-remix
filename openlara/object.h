@@ -454,9 +454,12 @@ bool explodingDeath(ItemObj* item, uint32 meshBits, int32 damage)
         p.y += m.e13 >> (FIXED_SHIFT - MATRIX_FIXED_SHIFT);
         p.z += m.e23 >> (FIXED_SHIFT - MATRIX_FIXED_SHIFT);
 
-        ItemObj* part = ItemObj::add(ITEM_BODY_PART, item->room, p, (rand_logic() - 0x4000) * 2);
+        // its random numbers drawn once it has an effect (retail's
+        // ExplodingDeath, 06031c64: none when CreateEffect gives none)
+        ItemObj* part = ItemObj::add(ITEM_BODY_PART, item->room, p, 0);
         if (!part)
             continue;
+        part->angle.y = int16((rand_logic() - 0x4000) * 2);
         part->hSpeed = int16(rand_logic() >> shift);
         part->vSpeed = int16(-rand_logic() >> shift);
         part->timer = int16(damage);

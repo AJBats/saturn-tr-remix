@@ -970,6 +970,17 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 375. An exploding creature draws a random number for a body part the full effects can't make
+*Closed 2026-11-29: git log: "An exploding creature draws a part's numbers once it has an effect, as retail's". explodingDeath adds the part with no turn and draws its turn, speed and fall after.*
+
+- Retail's ExplodingDeath (06031c64) draws a part's turn, speed and fall only once CreateEffect gave it an effect.
+- Ours drew the turn first, for the part's add, so each part past the effects' 100 took one random number retail doesn't.
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 326-slot host) · Fix: trivial*
+
+- **Found 2026-11-29** in Atlantis's lava rooms (host tick 946,958): a mutant burst into 26 parts and the first 17 filled the effects to 100. Both made those 17; ours then drew once for each of the other 9.
+- The same shape as the lava emitter's draws (issue 367). The whole old chain's host records are unchanged; the bot's new chain changes in Atlantis (host tick 947,172), where an explosion meets the full effects too.
+
 ### 373. A winged mutant just taken off finds its way in the air, where retail's still takes the ground's
 *Closed 2026-11-29: git log: "A winged mutant out of fly mode finds its way on the ground's settings, as retail's". Mutant::update finds the waypoint before air() when flying out of fly mode, and only turns after.*
 
