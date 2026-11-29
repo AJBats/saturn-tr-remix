@@ -110,7 +110,7 @@ _meshProjectAsm:
     exts.w  r3, r3
     shll16  r1
     add     r3, r1              ! x << 16 + y, y borrowing from x when below 0,
-    add     r7, r1              ! which the centre's carry repays (y + 112 > 0)
+    add     r7, r1              ! which the centre's carry repays (y + 120 > 0)
     mov.l   r1, @r4
     dt      r5
     bf/s    .Linside
@@ -439,19 +439,19 @@ _meshShadesAsm:
     nop
 
     .align 2
-.Lcentre:       .long   0x00B00070  ! FRAME_WIDTH / 2 << 16 | FRAME_HEIGHT / 2
+.Lcentre:       .long   0x00B00078  ! FRAME_WIDTH / 2 << 16 | FRAME_HEIGHT / 2
 .LedgeX:        .long   176 << 16
-.LedgeY:        .long   112 << 16
+.LedgeY:        .long   120 << 16
 .LframeX:       .long   (353 << 16) - 1
-.LframeY:       .long   (225 << 16) - 1
+.LframeY:       .long   (241 << 16) - 1
 .Llow:          .long   -1024 << 16
 .Lhigh:         .long   (1024 << 16) - 1
 .LzRange:       .long   20480 - 1024
 .LpMax:         .long   0x007FF000  ! projected 2047 << 12
 .LhalfWidth:    .short  176         ! FRAME_WIDTH / 2
-.LhalfHeight:   .short  112         ! FRAME_HEIGHT / 2
+.LhalfHeight:   .short  120         ! FRAME_HEIGHT / 2
 .LframeWidth:   .short  352         ! FRAME_WIDTH
-.LframeHeight:  .short  224         ! FRAME_HEIGHT
+.LframeHeight:  .short  240         ! FRAME_HEIGHT
 .LcoordMax:     .short  1023        ! VDP1_COORD_MAX
 .LviewDist:     .short  20480       ! VIEW_MAX_F >> FIXED_SHIFT
 .LnearLast:     .short  1023        ! the near table's last z here
