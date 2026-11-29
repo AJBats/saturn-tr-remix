@@ -956,6 +956,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 372. Lara's double draws a random number as Atlantis starts, where retail's draws none
+*Closed 2026-11-29: git log: "Lara's double takes no random turn as Atlantis starts, as retail's". The Enemy constructor's turn skips the double as it skips the mummy.*
+
+- Retail's InitialiseCreature (06009900) turns a creature by a random amount as its level starts. Lara's double has its own InitialiseEvilLara (06020e54), which only takes Lara's meshes, as the mummy has its own (06031b68).
+- Ours drew for every creature but the mummy, so Atlantis started one random number on from retail's.
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's object table read for each creature's initialise) · Fix: trivial*
+
+- **Found 2026-11-29** by the bot's run into Atlantis played by retail (host tick 934,128). From the Mines' last tick to Atlantis's first, retail drew 53 random numbers and ours 54.
+  - Ours were 20 for the Mines' lava emitters' last particles and 34 for Atlantis's creatures; Atlantis has 33 creatures and the double.
+- Every other creature's initialise in retail's object table calls InitialiseCreature: the wolf, both mutant shooters, the skater and Mr T through their own.
+
 ### 371. A wall push leans Larson, Pierre, the cowboy and Mr T further, where retail's straightens them
 *Closed 2026-11-29: git log: "A wall push straightens the people's lean, as retail's". Only the wolf, the lions and the raptor lean further against a wall; Larson, Pierre, the cowboy and Mr T lean half their turn rounded toward zero.*
 

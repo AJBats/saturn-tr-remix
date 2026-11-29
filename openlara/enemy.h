@@ -39,8 +39,9 @@ struct Enemy : ItemObj
     Enemy(Room* room, int32 _health, int32 _radius, int32 _headOffset, int32 _aggression) : ItemObj(room)
     {
     #ifndef STATIC_ITEMS
-        // retail's InitialiseCreature; the mummy has its own, without
-        if (type != ITEM_MUMMY) {
+        // retail's InitialiseCreature; the mummy and Lara's double have their
+        // own, without (06031b68, 06020e54)
+        if (type != ITEM_MUMMY && type != ITEM_DOPPELGANGER) {
             angle.y += (rand_logic() - 0x4000) >> 1;
         }
     #endif
