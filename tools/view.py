@@ -1,0 +1,96 @@
+"""A Mednafen window on a disc for the user to play, beside any other
+running: its own automation and home folders (build/view_NAME_ipc, _home; the
+home a copy of the main checkout's settings and firmware), sound on.
+
+    python -I tools/view.py NAME CUE [--shot FRAME FILE | --mute]
+
+--mute: a window without sound (a second one beside the first). With --shot, no window to play: runs to FRAME, saves a screenshot and quits.
+The window stays until the user closes it; this script returns once the game
+runs.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAIN = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn')
+EXE = os.path.join(MAIN, 'tools', 'mednafen', 'src', 'mednafen.exe')
+SHARED_HOME = os.path.join(MAIN, 'build', 'mednafen_home')
+
+
+def main():
+    name, cue = sys.argv[1], os.path.abspath(sys.argv[2]).replace('\\', '/')
+    shot = sys.argv[4:6] if len(sys.argv) > 3 and sys.argv[3] == '--shot' else None
+    ipc = os.path.join(ROOT, 'build', f'view_{name}_ipc')
+    home = os.path.join(ROOT, 'build', f'view_{name}_home')
+    lock = os.path.join(home, 'mednafen.lck')
+    try:
+        if os.path.exists(lock):
+            os.remove(lock)
+    except PermissionError:
+        sys.exit(f'a Mednafen is already running on {home}')
+    os.makedirs(ipc, exist_ok=True)
+    os.makedirs(os.path.join(home, 'firmware'), exist_ok=True)
+    shutil.copy(os.path.join(SHARED_HOME, 'mednafen.cfg'), home)
+    for f in os.listdir(os.path.join(SHARED_HOME, 'firmware')):
+        if not os.path.exists(os.path.join(home, 'firmware', f)):
+            shutil.copy(os.path.join(SHARED_HOME, 'firmware', f), os.path.join(home, 'firmware', f))
+    action, ack_file = os.path.join(ipc, 'mednafen_action.txt'), os.path.join(ipc, 'mednafen_ack.txt')
+    for f in (action, ack_file):
+        if os.path.exists(f):
+            os.remove(f)
+    stderr_path = os.path.join(ROOT, 'build', f'view_{name}_stderr.txt')
+    with open(stderr_path, 'w') as stderr:
+        proc = subprocess.Popen([EXE, '--sound', '0' if shot or '--mute' in sys.argv else '1', '-cd.image_memcache', '1', '--automation', ipc, cue],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
+                                env=dict(os.environ, MEDNAFEN_HOME=home),
+                                creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
+
+    def ack():
+        try:
+            with open(ack_file) as f:
+                return f.read().strip()
+        except OSError:
+            return ''
+
+    seq = [0]
+
+    def send(cmd, expect, timeout=120):
+        seq[0] += 1
+        before = ack()
+        with open(action + '.tmp', 'w', newline='\n') as f:
+            f.write(f'# {seq[0]}{"." * (seq[0] % 16)}\n{cmd}\n')
+        os.replace(action + '.tmp', action)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            reply = ack()
+            if reply and reply != before and expect in reply:
+                return reply
+            if proc.poll() is not None:
+                sys.exit(f'{cmd}: Mednafen exited: {open(stderr_path, encoding="utf-8", errors="replace").read().strip()}')
+            time.sleep(0.02)
+        sys.exit(f'{cmd}: no reply with "{expect}" (last: {ack()})')
+
+    deadline = time.time() + 60
+    while 'ready' not in ack():
+        if proc.poll() is not None:
+            sys.exit(f'Mednafen exited: {open(stderr_path, encoding="utf-8", errors="replace").read().strip()}')
+        if time.time() > deadline:
+            sys.exit('Mednafen was not ready in 60 s')
+        time.sleep(0.2)
+    if shot:
+        send(f'run_to_frame {shot[0]}', 'done run_to_frame', 600)
+        send(f'screenshot {os.path.abspath(shot[1]).replace(chr(92), "/")}', 'screenshot')
+        time.sleep(0.5)
+        send('frame_advance 1', 'done frame_advance')
+        time.sleep(0.5)
+        send('quit', 'quit', 10)
+    else:
+        send('run', 'run')
+        print(f'{name}: running, pid {proc.pid}')
+
+
+if __name__ == '__main__':
+    main()

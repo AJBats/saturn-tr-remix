@@ -63,6 +63,9 @@ activates those items, as the level's own triggers do (enemies awake around
 her from the start); her sector must have no floor data of its own. An entry
 flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
+PS1_ART=1 takes the room textures' texels and colours from the PlayStation's
+level (tools/ps1art.py), a lighting study; ROOM_ART=0 leaves the room
+textures' rework (texart) out.
 OBJECT_ART=1 draws the meshes' textures (Lara, enemies, bridges, statics)
 with the room textures' grain rework too, each in place in its own colour
 table (TextureTable.object_art); they have no mip levels.
@@ -82,6 +85,7 @@ import texart  # noqa: E402
 import trpsx  # noqa: E402
 import meshstore  # noqa: E402
 import planepack  # noqa: E402
+import ps1art  # noqa: E402
 import roomrank  # noqa: E402
 import trsat  # noqa: E402
 
@@ -676,6 +680,37 @@ class TextureTable:
             self.entries.append(self.entry(self.lvl.item_tex_data, self.cache_off, t, t["tile"], attr))
         return self.index[key]
 
+    def ps1_art(self, psx):
+        """The room textures' texels and colours from the PlayStation's
+        (tools/ps1art.py), where it has the same picture. Call after the
+        rooms are packed (faces mark textures see-through) and before
+        room_art."""
+        ps1 = ps1art.Ps1Textures(psx)
+        groups = {}
+        for i, t in enumerate(self.lvl.room_textures):
+            groups.setdefault(t["sub"][0] * 8, []).append(i)
+        kept, diffs = [], []
+        for offset, members in groups.items():
+            t = self.lvl.room_textures[members[0]]
+            w, h = t["w"] * 2, t["h"] * 2
+            transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
+            texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
+            found = ps1.match(texels, self.sources[members[0]][1], transparent)
+            if found is None:
+                kept += members
+                continue
+            texels, colors, d = found
+            diffs.append(d)
+            pixels = texart.pack_texels(texels)
+            self.sub[offset:offset + len(pixels)] = pixels
+            for i in members:
+                colr = self.sources[i][2]
+                self.sources[i] = (pixels, tuple(colors), colr, False)
+                for level in range(ROOM_TABLES):
+                    struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *colors)
+        print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
+              f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
+
     def room_art(self):
         """The room textures as tools/texart.py draws them:
         each full-res texture's grain reworked in a table fitted to it
@@ -880,10 +915,11 @@ def flush_doors(lvl, meshes):
 
 
 class Packer:
-    def __init__(self, lvl, sounds, object_art=False):
+    def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
         self.sounds = sounds
         self.object_art = object_art
+        self.ps1_art = ps1_art      # the PlayStation level whose room textures to take (PS1_ART=1), or None
         self.meshes = trsat.meshes(lvl)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
@@ -1338,7 +1374,10 @@ class Packer:
             out.pack("6h", *s["cbox"])
 
         textures = out.align4()
-        self.textures.room_art()
+        if self.ps1_art:
+            self.textures.ps1_art(self.ps1_art)
+        if os.environ.get("ROOM_ART") != "0":
+            self.textures.room_art()
         if self.object_art:
             self.textures.object_art()
         self.textures.drop_unread()
@@ -1707,8 +1746,14 @@ def main():
         take_water(lvl)
     if plan and os.environ.get("PLANES") != "0":
         take_masks(lvl, plan.heights)
-    sounds = sfx.Sfx(lvl, load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name))
-    packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1")
+    ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
+    sounds = sfx.Sfx(lvl, ps1)
+    ps1_art = None
+    if os.environ.get("PS1_ART") == "1":
+        if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+            sys.exit("PS1_ART=1 needs the PlayStation's level")
+        ps1_art = trpsx.load(sys.argv[4], name)
+    packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1", ps1_art)
     data = packer.pack()
     planepack.write_art(os.path.splitext(out_path)[0], lvl, packer.textures, plane_tiles)
     report_sounds(name, sounds, len(packer.sfx))
