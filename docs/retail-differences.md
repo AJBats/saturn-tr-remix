@@ -9,10 +9,9 @@ Every issue below is in OPEN_ISSUES.md under its number, with the retail code it
 - **Tick for tick with retail:** from a new game to Atlantis, host tick 1,014,446 of some 1,092,000: the Caves through Natla's Mines, and about three quarters of Atlantis.
 - **Not compared yet:** the rest of Atlantis (some 23,000 ticks) and the Great Pyramid (some 55,000). The run stops at a dart's smoke that lives on retail's stale sprite count (issue 378). The next step patches retail's object 160 there, as the bubbles are, and plays on.
 
-Two switches let retail be followed where nothing can follow it exactly. They're used only from Natla's Mines' lava room on, and only for this check:
+One switch lets retail be followed where nothing can follow it exactly. It's used only from Natla's Mines' lava room on, and only for this check:
 
 - **No bubbles.** How many bubbles Lara breathes out is retail's draw random numbers, which its renderer also takes every frame. No other program can follow that sequence. Where the effects fill up (the Mines' lava room), whether the next lava blob is made, and so the seed, depends on it. With `--no-bubbles`, neither retail nor ours makes bubbles (issue 367).
-- **400 item slots.** Our effects share the item slots, so Atlantis (210 items and its drops) has room for fewer effects than retail's 100, and OpenLara's lava emitter keeps 16 slots spare on top. A host with 400 slots stands in for retail's room until you decide on issue 374.
 
 The Saturn build played the bot's whole run tick for tick as the host did, all 1,090,828 ticks to the ending films (build faf2ced; tools/replaycheck.py). The final build's run on the final chain was still going.
 
@@ -36,7 +35,7 @@ Deaths, kills, ammunition, pickups, puzzles, a creature acting quite differently
 | 341 | A creature taken out of the game stays Lara's target (Pierre vanishing, the exploding mutants) | St. Francis' Folly | fixed |
 | 356 | A dead water rat keeps its AI slot, where retail's frees it as its death plays out | Palace Midas | fixed |
 | 349 | Pierre's nerve counts his hits, where retail's counts ticks | St. Francis' Folly | fixed |
-| 374 | Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects | Atlantis | open: 4 to 5 KB of high RAM? (your call) |
+| 374 | Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects | Atlantis | fixed |
 
 ## Tier 2: visible, but the run goes on the same (21)
 
@@ -99,7 +98,6 @@ Only the random numbers, a frame of an animation, or a creature's inner state di
 
 ## Left for you
 
-- **374:** room for retail's 100 effects in Atlantis: the lava emitter's 16-slot guard dropped and about 4 to 5 KB more of high work RAM. Without it Atlantis's lava stops at 30 blobs while the effects are full.
 - **378:** a dart's smoke lives 3 ticks in ours; retail's lives 21 in Atlantis on a sprite count left from an earlier level. Suggested: keep ours.
 - **316:** darts from an emitter facing +x start 412 behind it in ours (PC's way), at the emitter in retail Saturn's. Suggested: keep ours.
 

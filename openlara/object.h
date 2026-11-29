@@ -649,17 +649,13 @@ struct Waterfall : Object
 
 
 // A lava fountain (retail's LavaEmitterControl, 060309b8): unseen and solid;
-// triggered, a blob of lava a tick, any way, with its sound. Its blobs keep
-// 16 slots free for what the game needs (retail's had their own pool).
+// triggered, a blob of lava a tick, any way, with its sound.
 struct LavaEmitter : Object
 {
     LavaEmitter(Room* room) : Object(room) {}
 
     virtual void update()
     {
-        if (ItemObj::sFreeCount <= 16)
-            return;
-
         // its random numbers drawn once it has an effect (retail's
         // LavaEmitterControl: none when CreateEffect gives none)
         ItemObj* fx = ItemObj::add(ITEM_LAVA_PARTICLE, room, pos, 0);

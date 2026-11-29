@@ -471,8 +471,11 @@ extern uint8* vramPtr;
 #define MAX_SPHERES         32
 #define MAX_MATRICES        8
 #define MAX_ROOMS           139 // LEVEL7A
-#ifndef MAX_ITEMS               // (a host test build may give effects retail's own 100: -DMAX_ITEMS=310)
-#define MAX_ITEMS           256
+// a level's items with what it spawns (the creatures in eggs and statues,
+// darts, drops) and retail's 100 effects, all at once: Atlantis's 210 with
+// its darts in flight and 100 effects came to 314 in the bot's whole game
+#ifndef MAX_ITEMS
+#define MAX_ITEMS           320
 #endif
 #define MAX_EFFECTS         100     // retail's FX array (4000 bytes, 40 each): those of MAX_ITEMS that are effects
 #define MAX_MODELS          ITEM_MAX

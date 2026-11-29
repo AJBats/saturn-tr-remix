@@ -273,22 +273,6 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 - Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
 - **Seen 2026-11-29:** retail's run of the bot's game shows the puff as an orange lava-blob flame over the trap for a moment (room 93, host tick 1,014,466; its effect list at 1,014,460 had object 160 at the dart's start point, 64000 -10752 56220). Started from the title straight into Atlantis, retail's object 160 reads 0 sprites (state build/retail_spots/dart378/spot.mc0), so that retail draws no puff, as ours.
 
-### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
-*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles) · Fix: trivial · Decision: 5 KB of high work RAM*
-
-- Retail keeps items (256 of 72 bytes) and effects (100 of 40) apart. Ours makes effects from the item pool (`items[MAX_ITEMS]`, 256 of 76 bytes, high work RAM at 0x0604797c), with retail's limit of 100 effects on top (issue 367).
-- Atlantis lays out 192 items and its eggs make 18 creatures more, so 210 slots are taken and effects stop at 46.
-- The lava emitter also stops while 16 or fewer slots are free (OpenLara's guard, to keep room for what the game spawns; retail's emitter has none, its effects having their own pool). In Atlantis that is at 30 blobs.
-- **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 946,441): three lava emitters near room 6 bring the free slots down to the guard's 16, at 30 blobs. Ours stops making them; retail's go on at three a tick. (A 310-slot host parts the same way at 84 blobs, host tick 946,574.)
-  - What shows: fewer lava blobs while the pool is full, so fewer to dodge. The game's seed parts from retail's there, and the creatures after it act differently.
-  - Every other level fits: the most items anywhere else is the Colosseum's 134, which leaves 122.
-  - **Seen in both games 2026-11-29**, Lara on the ledge into the lava room (corridor room 6 at 59904 10240 41700, heading 0xF000), the three emitters on: ours 28 to 30 effects even at a fresh level start (210 slots taken from the start); a 330-slot test build (`OPT="-Os -DMAX_ITEMS=330"`) 75 to 90; retail 64 to 85.
-- **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
-  - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
-  - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
-  - **Measured 2026-11-29** (tools/ramaudit.py, shipping build, Mednafen): every level places all its ranked rooms' faces in high RAM; the least left over is the Colosseum's 46.4 KB (Atlantis 50.3, the Cistern 70.5), so 330 slots (+5,624 bytes) moves no faces. At the lava ledge (lavaperf.py in the session scratchpad, Mednafen), 330 slots: 80 blobs against 29, the master's render 8.72 -> 10.53 ms a frame, VDP1 18.97 -> 19.22 ms, 30 fps in both. Not measured on the Saturn.
-  - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=400 HOST_OUT=build/hostbig sh host/build.sh` makes a 400-slot host (the guard never bites), which the retail check of Atlantis and the Pyramid uses until this is decided.
-
 ### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
 *Severity: subtle · Confidence: confirmed (retail run in Mednafen) · Fix: trivial · Decision: keep or copy*
 
@@ -979,12 +963,31 @@ word. Of the same kind and already open: 264, 265, 266.
 | Issue | The question | TRX |
 |---|---|---|
 | 316 | Darts from +x emitters: start 412 behind (ours, PC) or at the emitter (retail Saturn)? Suggested: keep ours. | 412 behind |
-| 374 | Room for retail's 100 effects in Atlantis: the lava guard dropped and about 4 to 5 KB more high work RAM (MAX_ITEMS a little over 310)? | not checked |
 | 378 | A dart's smoke: our 3 ticks, or retail's 21 from an earlier level's stale sprite count? Suggested: keep ours. | not checked |
+
+Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots, the guard gone), after seeing the lava in both builds.
 
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
+*Closed 2026-11-29: git log: "Room for retail's 100 effects in every level: 320 item slots, no lava guard". MAX_ITEMS 320 (+4,864 bytes of bss, code -16; Atlantis's most at once in the bot's whole game was 314, the tightest level arena now the Colosseum's 41.6 KB spare); the lava emitter's 16-free guard gone. Atlantis's lava at the ledge, Mednafen: 72 to 90 blobs, as retail's 64 to 85; render 8.7 -> 10.5 ms there, 30 fps. The Great Pyramid's opening walk now ignores the great mutant (the seed reaches it differently).*
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles) · Fix: trivial · Decision: 5 KB of high work RAM*
+
+- Retail keeps items (256 of 72 bytes) and effects (100 of 40) apart. Ours makes effects from the item pool (`items[MAX_ITEMS]`, 256 of 76 bytes, high work RAM at 0x0604797c), with retail's limit of 100 effects on top (issue 367).
+- Atlantis lays out 192 items and its eggs make 18 creatures more, so 210 slots are taken and effects stop at 46.
+- The lava emitter also stops while 16 or fewer slots are free (OpenLara's guard, to keep room for what the game spawns; retail's emitter has none, its effects having their own pool). In Atlantis that is at 30 blobs.
+- **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 946,441): three lava emitters near room 6 bring the free slots down to the guard's 16, at 30 blobs. Ours stops making them; retail's go on at three a tick. (A 310-slot host parts the same way at 84 blobs, host tick 946,574.)
+  - What shows: fewer lava blobs while the pool is full, so fewer to dodge. The game's seed parts from retail's there, and the creatures after it act differently.
+  - Every other level fits: the most items anywhere else is the Colosseum's 134, which leaves 122.
+  - **Seen in both games 2026-11-29**, Lara on the ledge into the lava room (corridor room 6 at 59904 10240 41700, heading 0xF000), the three emitters on: ours 28 to 30 effects even at a fresh level start (210 slots taken from the start); a 330-slot test build (`OPT="-Os -DMAX_ITEMS=330"`) 75 to 90; retail 64 to 85.
+- **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
+  - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
+  - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
+  - **Measured 2026-11-29** (tools/ramaudit.py, shipping build, Mednafen): every level places all its ranked rooms' faces in high RAM; the least left over is the Colosseum's 46.4 KB (Atlantis 50.3, the Cistern 70.5), so 330 slots (+5,624 bytes) moves no faces. At the lava ledge (lavaperf.py in the session scratchpad, Mednafen), 330 slots: 80 blobs against 29, the master's render 8.72 -> 10.53 ms a frame, VDP1 18.97 -> 19.22 ms, 30 fps in both. Not measured on the Saturn.
+  - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=400 HOST_OUT=build/hostbig sh host/build.sh` makes a 400-slot host (the guard never bites), which the retail check of Atlantis and the Pyramid uses until this is decided.
 
 ### 377. An exploding creature's parts start without its head and neck turns
 *Closed 2026-11-29: git log: "An exploding creature's parts start with its head and neck turns, as retail's". explodingDeath applies the extra angles at flagged bones, as getJoint does.*
