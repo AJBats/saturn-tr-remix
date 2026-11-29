@@ -9,7 +9,7 @@ aimedfire on
 # door opens); the clips in the platform's corners. First into the
 # platform: she starts half a sector from its west edge, where its punch
 # throws her off
-creep 36 61440 11776
+goto 36 60928 11776
 weapon shotgun
 kite 129 59600 9500 64200 14000 2560 empty
 weapon uzis
