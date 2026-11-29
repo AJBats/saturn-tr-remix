@@ -2,11 +2,12 @@ start LEVEL10C newgame
 # fights fire only with a gun aimed (set at Atlantis's start too)
 aimedfire on
 # the great mutant, hatched as she arrives: shot from as far off as the
-# platform lets her keep, run to its far corner whenever it comes near (its
-# grab kills); its fall played out (it bursts and the exit door opens); the
+# platform lets her keep, run to its far corner whenever it comes within
+# three and a half sectors, healed above 500 (its grab, which kills, comes
+# only then); its fall played out (it bursts and the exit door opens); the
 # clips in the platform's corners
 weapon uzis
-kite 129 58800 8700 65000 14800 3584
+kite 129 59600 9500 64200 14000 3584
 expect kills 1
 wait 600
 pickup 89
@@ -25,12 +26,9 @@ push 5 90 3
 push 4 270 1
 reach 9 69120 24064
 # over the break-away tile and through the chomping blades as they open
+# (the wait for the moment found by trial)
 goto 9 69120 24576 128
-face 0
-wait 18
-keys UP 60
-keys UP 30
-wait 10
+timed 13 69120 28672 90 straight
 # the grey-and-white hallway's block pushed once; round by the ramp, over
 # it, pushed twice to under the high switch; on it, the switch (the red door)
 push 9 180 1
@@ -144,14 +142,14 @@ wait 200
 timed 21 46592 29184
 goto 22 47616 33280 spikes
 goto 22 46080 35328 spikes
-hop 247.5 0 2 22 42496 33280
+reach 22 42496 33280
 hop 315.0 1 2 22 39424 35328
 goto 22 38400 35328
 # secret 2: from the ledge a jump to the hidden crevice along the wall over
 # the lava pool, along it to the far ledge: three large medipacks, clips
 goto 23 37376 34816
 creep 23 36950 34500
-face 207
+face 209
 keys UP+A+B 6
 keys A+B 10
 keys B 40
@@ -286,8 +284,11 @@ pickup 85
 pickup 84
 # Natla: winged, shot from the nearest place in reach till she falls; the
 # six clips in the tunnel while she lies (she's fought, and dies, on the way)
+# (healed first: her shots wear Lara down through the hunt)
+use small 900
 weapon uzis
 goto 34 64512 63488
+wait 120
 hunt 101
 pickup 100
 pickup 98

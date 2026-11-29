@@ -107,6 +107,8 @@ pickup 40
 # jump from the doorway to the tall block
 reach 13 68096 43520
 reach 13 68096 49664
+# (the flier from the egg dives into the pit when hit: hunted from the bridge's far side)
+hunt 198
 goto 17 66048 57856
 reach 20 61952 57856
 # a running jump onto the pyramid's first flat spot (it sets a boulder
@@ -351,6 +353,8 @@ wait 100
 fight 16384
 wait 100
 fight 16384
+# (one may wander off up the ramp instead: hunted)
+hunt 172
 expect kills 24
 # secret 3: the plain tile in the hallway opens a door at the ramp's top for
 # 26 seconds: up the ramp and through it: medipack, clips, shells
@@ -442,7 +446,7 @@ expect kills 28
 # out through the exit door, past the save crystal in the passage along its
 # edge (the incubators' machines block the rows beside), healed, down the
 # steep slope into the double's cave: its two mutants fought
-use big 900
+use small 900
 weapon uzis
 creep 73 46592 62976
 creep 73 46000 63380

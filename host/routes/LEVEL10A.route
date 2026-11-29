@@ -236,11 +236,14 @@ reach 56 75264 65024
 goto 50 81408 68096
 goto 50 80384 69120
 reach 57 70656 70144
-# the skate park: the skater woken at its mouth and fought there; his uzis
+# the skate park: the skater woken at its mouth and fought there, hunted
+# down if he skates off out of reach; his uzis
 weapon magnums
 goto 58 70656 74240
 wait 200
 fight 16384
+weapon magnums
+hunt 50
 expect kills 2
 pickupdrop 87
 # the skate park's three lots of clips; secret 3: down the water pit, through
@@ -334,6 +337,8 @@ pickupdrop 85
 goto 72 37376 92672
 reach 78 36352 92672
 reach 76 34304 89600
+# (onto the step from its south-east corner: from its middle no jump reaches the next)
+goto 76 34700 90000
 reach 76 33280 90624
 hop 225.0 2 0 76 32256 89600
 hop 225.0 2 0 76 31232 88576
