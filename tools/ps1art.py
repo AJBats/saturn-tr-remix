@@ -92,9 +92,9 @@ class Ps1Textures:
     # --- objects, sprites, inventory items: the Saturn's texels in the PlayStation's colours ---
 
     def near(self, texels, colors, variant):
-        """The PlayStation picture nearest a Saturn tile's: its 15-bit colours texel for texel and
-        which texels count (drawn on both), or None. A Saturn tile is as wide as the next 8; a
-        triangle's variant ends each line in colour 15."""
+        """The PlayStation picture that is a Saturn tile's drawing (same_layout), of those near it in
+        colour: its 15-bit colours texel for texel and which texels count (drawn on both), or None.
+        A Saturn tile is as wide as the next 8; a triangle's variant ends each line in colour 15."""
         h, w = texels.shape
         table = np.array(colors)
         want = texart.to_rgb(colors)[texels]
@@ -112,11 +112,28 @@ class Ps1Textures:
                     if mask.sum() < 16:
                         continue
                     d = float(np.abs(turned - want[:, :cw])[mask].mean())
-                    if best is None or d < best[0]:
-                        best = (d, theirs, mask)
-        if best is None or best[0] > MATCH_MAX:
+                    if d > MATCH_MAX:
+                        continue
+                    score = same_layout(texels[:, :cw][mask], theirs[mask])
+                    if best is None or (score, -d) > (best[0], -best[1]):
+                        best = (score, d, theirs, mask)
+        if best is None or best[0] < LAYOUT_MIN:
             return None
-        return best[1], best[2]
+        return best[2], best[3]
+
+
+LAYOUT_MIN = 0.9    # the share of texels that must pair off, a Saturn colour with a PlayStation one
+
+
+def same_layout(ours, theirs):
+    """How far two pictures are one drawing in two sets of colours: the share of texels whose Saturn
+    colour index lies on the PlayStation colour it mostly lies on, or the share whose PlayStation
+    colour lies under the Saturn index it mostly lies under, whichever is less. A plain picture laid
+    over a patterned one of like colours fails the second, where their mean colours agree."""
+    values, ids = np.unique(theirs, return_inverse=True)
+    joint = np.zeros((16, len(values)), np.int64)
+    np.add.at(joint, (ours, ids), 1)
+    return min(joint.max(axis=1).sum(), joint.max(axis=0).sum()) / len(ours)
 
 
 def scaled(c):
