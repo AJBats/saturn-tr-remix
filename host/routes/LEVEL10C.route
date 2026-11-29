@@ -101,13 +101,15 @@ weapon uzis
 shoot 105
 wait 60
 expect kills 2
-# a step into that doorway wakes the walkway mutants: fought from it
+# a step into that doorway wakes the walkway mutants: fought from it; one
+# that keeps off out of shot hunted
 goto 50 49664 11776
 fight 16384
 wait 100
 fight 16384
 wait 100
 fight 16384
+hunt 112
 expect kills 4
 # over the bridge, the third woken in the fleshy hallway, fought from the
 # bridge
