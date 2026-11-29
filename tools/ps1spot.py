@@ -163,6 +163,92 @@ def unlit(f, exe_lba, text, number):
     write(f, exe_lba, at(LIST_SEND), struct.pack('<2I', 0x08000000 | (TITLE >> 2 & 0x3FFFFFF), 0))
 
 
+def assemble(base, lines):
+    """MIPS words from a list of words, labels (str) and branches ('beq'/'bne'/'j', word, label)."""
+    at, labels = base, {}
+    for line in lines:
+        if isinstance(line, str):
+            labels[line] = at
+        else:
+            at += 4
+    out, at = [], base
+    for line in lines:
+        if isinstance(line, str):
+            continue
+        if isinstance(line, tuple):
+            kind, word, label = line
+            if kind == 'j':
+                word |= labels[label] >> 2 & 0x3FFFFFF
+            else:
+                word |= (labels[label] - at - 4) >> 2 & 0xFFFF
+            line = word
+        out.append(line)
+        at += 4
+    return out
+
+
+def one_light(f, exe_lba, text, light):
+    """One light everywhere: before a list goes to the GPU, every textured polygon and rectangle in
+    it gets the vertex colour light, light, light at each corner (the GPU draws texel x colour / 128).
+    The PlayStation game draws its plain coloured faces as textured ones too, of one texel. The hook
+    lies over the title's code, as unlit's."""
+    grey = light << 16 | light << 8 | light
+    hook = assemble(TITLE, [
+        0x00804021,                 # move t0,a0
+        0x3C0B00FF,                 # lui t3,0x00ff
+        0x356BFFFF,                 # ori t3,t3,0xffff     the list's end
+        0x3C0E8000,                 # lui t6,0x8000
+        0x3C0D0000 | grey >> 16,    # lui t5,grey >> 16
+        0x35AD0000 | grey & 0xFFFF, # ori t5,t5,grey
+        'loop',
+        0x8D090000,                 # lw t1,0(t0)          tag: length << 24 | next
+        0x00000000,
+        0x00095602,                 # srl t2,t1,24
+        ('beq', 0x11400000, 'next'),    # beq t2,zero,next
+        0x00000000,
+        0x910A0007,                 # lbu t2,7(t0)         the command
+        0x00000000,
+        0x314C00A4,                 # andi t4,t2,0xa4      a polygon or rectangle, textured
+        0x398C0024,                 # xori t4,t4,0x24
+        ('bne', 0x15800000, 'next'),    # bne t4,zero,next
+        0x00000000,
+        0x000A6600,                 # sll t4,t2,24
+        0x018D6025,                 # or t4,t4,t5
+        0xAD0C0004,                 # sw t4,4(t0)          the first corner's colour, the command kept
+        0x314C00F0,                 # andi t4,t2,0xf0      a polygon with a colour a corner
+        0x398C0030,                 # xori t4,t4,0x30
+        ('bne', 0x15800000, 'next'),    # bne t4,zero,next
+        0x00000000,
+        0xAD0D0010,                 # sw t5,16(t0)
+        0xAD0D001C,                 # sw t5,28(t0)
+        0x314C0008,                 # andi t4,t2,8         four corners
+        ('beq', 0x11800000, 'next'),    # beq t4,zero,next
+        0x00000000,
+        0xAD0D0028,                 # sw t5,40(t0)
+        'next',
+        0x012B4024,                 # and t0,t1,t3
+        ('beq', 0x110B0000, 'done'),    # beq t0,t3,done
+        0x00000000,
+        ('j', 0x08000000, 'loop'),
+        0x010E4025,                 # or t0,t0,t6
+        'done',                     # the two instructions the jump here replaced
+        0x3C030400,                 # lui v1,0x400
+        0x3C028007,                 # lui v0,0x8007
+        0x08000000 | ((LIST_SEND + 8) >> 2 & 0x3FFFFFF),    # j back
+        0x00000000,
+    ])
+    if len(hook) * 4 > 0x80058FF8 - TITLE:
+        raise SystemExit('the hook is longer than the title')
+
+    def at(addr):
+        return addr - text + 0x800
+    old = read(f, exe_lba, at(LIST_SEND) + 8)[at(LIST_SEND):]
+    if old != bytes.fromhex('0004033c0780023c'):
+        raise SystemExit(f'not the disc this was read from: {old.hex()} at the list send')
+    write(f, exe_lba, at(TITLE), struct.pack(f'<{len(hook)}I', *hook))
+    write(f, exe_lba, at(LIST_SEND), struct.pack('<2I', 0x08000000 | (TITLE >> 2 & 0x3FFFFFF), 0))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('cue')
@@ -172,6 +258,7 @@ def main():
     ap.add_argument('level', nargs='?', default='LEVEL7A')
     ap.add_argument('number', nargs='?', type=int, default=8)
     ap.add_argument('--unlit', action='store_true', help='every textured primitive drawn as its texels alone')
+    ap.add_argument('--light', type=int, help='every textured primitive lit alike: 128 draws its texels unchanged')
     a = ap.parse_args()
     room, x, y, z = map(int, re.fullmatch(r'(\d+)@(-?\d+):(-?\d+):(-?\d+)', a.spot).groups())
     yaw = int(a.yaw, 0)
@@ -214,6 +301,8 @@ def main():
         write(f, exe_lba, off, struct.pack('<I', 0x24020000 | a.number))     # li v0,number
         if a.unlit:
             unlit(f, exe_lba, text, a.number)
+        if a.light is not None:
+            one_light(f, exe_lba, text, a.light)
     print(f'{a.out}/tomb.cue: {a.level}, Lara room {room} at {x} {y} {z} heading {yaw:#06x}')
 
 

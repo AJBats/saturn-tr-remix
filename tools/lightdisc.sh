@@ -4,7 +4,9 @@
 # (ROOM_ART=0), no floors on VDP2 (PLANES=0); kept as build/disc_NAME.
 #
 # The level is packed once (two minutes: the picture search) and kept in
-# build/ps1art; REPACK=1 packs it again, after a change to the packer.
+# build/ps1art (build/ps1art_N with BASE_LIGHT=N, every colour as the
+# PlayStation draws it under that light); REPACK=1 packs it again, after a
+# change to the packer.
 #
 # usage: tools/lightdisc.sh NAME [make variables, e.g. UNLIT=1 FOV_SCALE_Y=14644]
 set -e
@@ -13,13 +15,13 @@ name=${1:?usage: tools/lightdisc.sh NAME [make variables]}
 shift
 
 make levels > build/lightdisc_levels.log 2>&1
-if [ "${REPACK:-0}" = 1 ] || [ ! -f build/ps1art/LEVEL1.PKD ]; then
-    mkdir -p build/ps1art
+kept=build/ps1art${BASE_LIGHT:+_$BASE_LIGHT}
+if [ "${REPACK:-0}" = 1 ] || [ ! -f $kept/LEVEL1.PKD ]; then
+    mkdir -p $kept
     PS1_ART=1 ROOM_ART=0 PLANES=0 python -I tools/pack_level.py external_resources/disc/files/DATA LEVEL1 \
-        build/ps1art/LEVEL1.PKD external_resources/ps1/files/files/PSXDATA
+        $kept/LEVEL1.PKD external_resources/ps1/files/files/PSXDATA
 fi
-cp build/ps1art/LEVEL1.PKD build/ps1art/LEVEL1.TEX build/ps1art/LEVEL1.SUB build/ps1art/LEVEL1.SFX \
-   build/ps1art/LEVEL1.ITX build/ps1art/LEVEL1.MSH build/data/
+cp $kept/LEVEL1.PKD $kept/LEVEL1.TEX $kept/LEVEL1.SUB $kept/LEVEL1.SFX $kept/LEVEL1.ITX $kept/LEVEL1.MSH build/data/
 sleep 1     # make compares seconds
 touch build/data/LEVEL1.*
 make disc START_LEVEL=LVL_TR1_1 "$@" > "build/lightdisc_$name.log" 2>&1

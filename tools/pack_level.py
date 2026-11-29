@@ -701,6 +701,7 @@ class TextureTable:
                 continue
             texels, colors, d = found
             diffs.append(d)
+            colors = [ps1art.lit(c, BASE_LIGHT) for c in colors]
             pixels = texart.pack_texels(texels)
             self.sub[offset:offset + len(pixels)] = pixels
             for i in members:
@@ -940,7 +941,7 @@ class Packer:
                 self.ps1_flat = ps1art.flat_colours(self.ps1_art)
                 self.ps1_flat_of = {}
             if color not in self.ps1_flat_of:
-                self.ps1_flat_of[color] = ps1art.flat(self.ps1_flat, color)
+                self.ps1_flat_of[color] = ps1art.lit(ps1art.flat(self.ps1_flat, color) | 0x8000, BASE_LIGHT) & 0x7FFF | (color & 0x8000)
             color = self.ps1_flat_of[color]
         if color not in self.palette:
             if len(self.palette) == 256:
@@ -1636,6 +1637,11 @@ def start_trigger(lvl, items, flips, at=None, end=False):
     lvl.floors += words
 
 
+# BASE_LIGHT=<n> with PS1_ART=1: every colour as the PlayStation draws it under a vertex colour of n
+# (128: unchanged), so the game's unshaded picture is the PlayStation's at that light
+BASE_LIGHT = int(os.environ["BASE_LIGHT"]) if os.environ.get("BASE_LIGHT") else None
+
+
 def ps1_objects(lvl, psx):
     """The objects', sprites' and inventory items' colour tables the PlayStation's (tools/ps1art.py)."""
     ps1 = ps1art.Ps1Textures(psx)
@@ -1645,10 +1651,15 @@ def ps1_objects(lvl, psx):
         groups.append([(tile * 8, t["w"], t["h"], ((t["clut"] + tile) & 0xFFFF) * 8, k > 0 or t["tile"] == 1)
                        for k, tile in enumerate(tiles)])
     lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
+    object_groups = groups
     groups = [[(t["tile"] * 8, t["w"], t["h"], ((t["clut"] + t["tile"]) & 0xFFFF) * 8, False)] for t in lvl.item_textures]
     lvl.item_tex_data, items = ps1art.recolour(ps1, lvl.item_tex_data, groups)
+    item_groups = groups
     groups = [[(t["tile"] * 8, t["w"], t["h"], t["clut"] * 8, False)] for t in lvl.sprite_textures]
     lvl.sprite_tex_data, sprites = ps1art.recolour(ps1, lvl.sprite_tex_data, groups)
+    lvl.object_tex_data = ps1art.lit_tables(lvl.object_tex_data, [tile[3] for g in object_groups for tile in g], BASE_LIGHT)
+    lvl.item_tex_data = ps1art.lit_tables(lvl.item_tex_data, [tile[3] for g in item_groups for tile in g], BASE_LIGHT)
+    lvl.sprite_tex_data = ps1art.lit_tables(lvl.sprite_tex_data, [tile[3] for g in groups for tile in g], BASE_LIGHT)
     print(f"{lvl.name}: colour tables the PlayStation's by picture: objects {objects[0]} of {objects[1]} tiles, "
           f"inventory items {items[0]} of {items[1]}, sprites {sprites[0]} of {sprites[1]}; the rest by colour")
 

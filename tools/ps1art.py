@@ -211,3 +211,21 @@ def flat(colours, c):
         if best is None or d < best[0]:
             best = (d, p)
     return (best[1] | (c & 0x8000)) if best and best[0] <= 1.0 else (scaled(c) & 0x7FFF) | (c & 0x8000)
+
+
+def lit(c, light):
+    """A 15-bit colour as the PlayStation's GPU draws it under vertex colour light (128: unchanged):
+    each channel x light / 128, to the nearest level, which is what its dither averages to. A colour
+    that isn't one (its top bit clear) stays."""
+    if not c & 0x8000 or light is None:
+        return c
+    return 0x8000 | sum(min(31, (((c >> s) & 31) * light + 64) >> 7) << s for s in (0, 5, 10))
+
+
+def lit_tables(data, tables, light):
+    """A blob with the colour tables at the offsets given lit()."""
+    out = bytearray(data)
+    for lut in sorted(set(tables)):
+        if lut + 32 <= len(out):
+            struct.pack_into(">16H", out, lut, *[lit(c, light) for c in struct.unpack_from(">16H", out, lut)])
+    return bytes(out)
