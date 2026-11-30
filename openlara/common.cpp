@@ -10,11 +10,10 @@ EWRAM_DATA TargetInfo tinfo;
 
 EWRAM_DATA int32 gGamma;
 EWRAM_DATA int32 gControlMethod;
-#ifdef START_PS1_COLOURS
-EWRAM_DATA uint8 gPs1ColoursWanted = 1;     // testing: the PlayStation's colours from the first level loaded
-#else
-EWRAM_DATA uint8 gPs1ColoursWanted;
+#ifndef START_LIGHTING
+#define START_LIGHTING 1    // Remix, where the disc has it; a test's build may start at Original (0)
 #endif
+EWRAM_DATA uint8 gPs1ColoursWanted = START_LIGHTING;    // till a saved game's is loaded
 EWRAM_DATA uint8 gPs1Colours;
 EWRAM_DATA SaveFile gSaveFile;
 

@@ -75,8 +75,8 @@ CRUNCH_LAB ?= 1
 PS1_PALETTE ?= 1
 PS1_LIGHTING ?= 1
 CFLAGS  += -DPS1_LIGHTING=$(PS1_LIGHTING)
-ifdef START_PS1_COLOURS
-CFLAGS  += -DSTART_PS1_COLOURS            # testing: the PlayStation's colours chosen from the start
+ifdef START_LIGHTING
+CFLAGS  += -DSTART_LIGHTING=$(START_LIGHTING)     # testing: the Lighting choice at the start, 0 Original, 1 Remix
 endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start

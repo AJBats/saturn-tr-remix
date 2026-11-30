@@ -166,7 +166,8 @@ make levels OBJECT_ART=$art     # every level in that art, before the start's
 PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
     external_resources/disc/files/DATA $level build/data/$level.PKD \
     external_resources/ps1/files/files/PSXDATA
-# PS1=1: the spot with the game's Lighting choice at PS1, the disc's second set of levels
+# PS1=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
+# it at Original, the first set (the game's own start is Remix)
 if [ "${PS1:-0}" = 1 ]; then
     make build/data_ps1/$level.PKD
     LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
@@ -177,10 +178,10 @@ sleep 1     # make compares seconds
 touch build/data/$level.PKD
 if [ "${PS1:-0}" = 1 ]; then
     touch build/data_ps1/$level.PKD
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_PS1_COLOURS=1
+    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
     touch -d 2000-01-01 build/data_ps1/$level.PKD
 else
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art
+    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=0
 fi
 
 # the level packed with the test's start dated older than what it is made

@@ -21,8 +21,9 @@ bss (its biggest buffers), the arena and the stack.
 
     ramaudit.py [--build build/ramaudit] [--top 12] [--ps1] [LEVEL ...]
 
---ps1 loads each level in the PlayStation's colours (the disc's second set of
-level files, gPs1ColoursWanted set before the loads).
+--ps1 loads each level with the Lighting choice at Remix (the disc's second
+set of level files); without it at Original (gPs1ColoursWanted set before
+the loads either way).
 
 The build is made first (make BUILD=... START_LEVEL=LVL_TR1_GYM disc).
 LEVEL names as in the Makefile (GYM, LEVEL1, ..., CUT1, TITLE); all of them
@@ -131,11 +132,11 @@ def main():
         med.send('deterministic', 'deterministic', 10)
         frame = 1800
         med.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
-        if args.ps1:
-            med.send(f"poke {capture.symbol(syms, '_gPs1ColoursWanted'):08X} 01", 'ok poke', 10)
+        med.send(f"poke {capture.symbol(syms, '_gPs1ColoursWanted'):08X} {int(args.ps1):02X}", 'ok poke', 10)
+        boot_set = med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0]     # the set the Gym came up in
         for name in args.levels:
             lid = LEVEL_IDS[name]
-            if args.ps1 or name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
+            if boot_set != int(args.ps1) or name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
                 med.send(f'poke {skip:08X} 01', 'ok poke', 10)
                 med.send(f'poke {next_level:08X} 00 00 00 {lid:02X}', 'ok poke', 10)
                 drawn = None
@@ -153,8 +154,8 @@ def main():
                     continue
             frame += 240
             med.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
-            if args.ps1 and med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0] != 1:
-                print(f"  {name:8s} loaded in the Saturn's colours: the disc has no second set?", flush=True)
+            if med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0] != int(args.ps1):
+                print(f"  {name:8s} loaded in the other set of levels: the disc has no second set?", flush=True)
                 continue
             high = struct.unpack('>I', med.read(high_free, 4))[0] - arena_start
             used = struct.unpack('>i', med.read(dyn_count, 4))[0]
