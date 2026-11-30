@@ -1946,6 +1946,11 @@ struct Inventory
         // the current item brighter, unless the ring is turning (the
         // original's g_LsAdder, 0x400 darker than the PC's)
         gLightAmbient = (current && state != INV_STATE_SPIN) ? 0x1400 : 0x1800;
+        if (type == ITEM_INV_DETAIL) {
+            // near black and dark red, in a model retail never shows: lit
+            // well over neutral, or the ring's light leaves it black
+            gLightAmbient -= 0x0A00;
+        }
 
         ItemObj item;
         memset(&item, 0, sizeof(item));
