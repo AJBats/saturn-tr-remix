@@ -89,8 +89,8 @@
 #
 # PLANES=0 in the environment packs the level without its floor and ceiling on VDP2.
 #
-# OBJECT_ART=1 in the environment reworks the meshes' textures too; ROOM_ART=0 leaves the room
-# textures' rework out, PS1_ROOM_ART=1 puts it on the PlayStation's colours (make's switches)
+# OBJECT_ART=1 in the environment reworks the meshes' textures too; make's switches CRUNCH_LAB,
+# PS1_PALETTE and PS1_LIGHTING are taken from it as well
 # (tools/pack_level.py), in every level.
 #
 # usage: tools/hwtest.sh [SPOT]    (ledge if none; the disc lands in
@@ -159,16 +159,17 @@ case "${1:-ledge}" in
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}
-export ROOM_ART=${ROOM_ART:-1} PS1_ROOM_ART=${PS1_ROOM_ART:-0}     # to make and to the packer alike
+lab=${CRUNCH_LAB:-1} palette=${PS1_PALETTE:-1} lighting=${PS1_LIGHTING:-1}
+export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
 
 make levels OBJECT_ART=$art     # every level in that art, before the start's
-LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
+PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
     external_resources/disc/files/DATA $level build/data/$level.PKD \
     external_resources/ps1/files/files/PSXDATA
-# PS1=1: the spot in the PlayStation's colours, the disc's second set of levels, chosen from the start
+# PS1=1: the spot with the game's Lighting choice at PS1, the disc's second set of levels
 if [ "${PS1:-0}" = 1 ]; then
     make build/data_ps1/$level.PKD
-    PS1_COLOURS=1 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+    LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
         external_resources/disc/files/DATA $level build/data_ps1/$level.PKD \
         external_resources/ps1/files/files/PSXDATA
 fi

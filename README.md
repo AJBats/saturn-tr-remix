@@ -101,7 +101,7 @@ levels' textures and meshes in the Saturn's colours are byte for byte the same e
 With the PlayStation disc every level is on the disc a second time, in the PlayStation's
 colours and its light: its pictures for the rooms, its colours for everything else, held a
 little under full brightness so that light can add as well as take away. The Gamma item
-(the sunglasses) then has a Colours line, changed with up and down; the next level loaded
+(the sunglasses) then has a Lighting line (Saturn or PS1), changed with up and down; the next level loaded
 has the choice, and it is saved with the game.
 
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in

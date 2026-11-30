@@ -449,13 +449,16 @@ static int32 gShadesFaded;      // the levels the ring's fade has them down (sha
 // each one above it a level more, and so below it down to PS1_KNEE. The lights under the knee share
 // out what is left of the gouraud's dark half, so light 0 takes 16 off, as it does on the Saturn's
 // colours: what stands in the dark goes to black.
+#ifndef PS1_LIGHTING
+#define PS1_LIGHTING 1      // the Makefile's: 0, the second set of levels has the Saturn's light
+#endif
 #define PS1_BASE    13
 #define PS1_KNEE    4
 
 static int32 shadeLevel(int32 shade)
 {
     const int32 light = 31 - shade;
-    if (!gPs1Colours)
+    if (!gPs1Colours || !PS1_LIGHTING)
         return light;
     if (light >= PS1_KNEE)
         return X_MIN(light + 16 - PS1_BASE, 31);

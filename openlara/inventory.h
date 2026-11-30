@@ -2052,7 +2052,7 @@ struct Inventory
     {
         renderBar(FRAME_WIDTH / 2 - 66, FRAME_HEIGHT / 2 - 80, 126, gGamma / 2 + 63, BAR_OPTION);
         if (osPs1Colours()) {
-            drawText(0, FRAME_HEIGHT / 2 + 72, gPs1ColoursWanted ? "Colours: PlayStation" : "Colours: Saturn", TEXT_ALIGN_CENTER);
+            drawText(0, FRAME_HEIGHT / 2 + 72, gPs1ColoursWanted ? "Lighting: PS1" : "Lighting: Saturn", TEXT_ALIGN_CENTER);
         }
     }
 

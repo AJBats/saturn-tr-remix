@@ -472,8 +472,8 @@ PS1_KNEE = 4
 
 def gouraud_add(level):
     """What VDP1's gouraud adds to each channel at a light level of 0 .. 31: by the game's light table
-    for the colours being packed (PS1_COLOURS, read now: a builder's process packs both sets)."""
-    if os.environ.get('PS1_COLOURS') != '1':
+    for the light being packed (PS1_LIGHTING, read now: a builder's process packs both sets)."""
+    if os.environ.get('PS1_LIGHTING') != '1':
         return level - GOURAUD_NEUTRAL
     if level < PS1_KNEE:
         return level * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE - GOURAUD_NEUTRAL

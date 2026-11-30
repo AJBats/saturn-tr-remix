@@ -66,6 +66,15 @@ CFLAGS  := -m2 -mb $(OPT) -Wall -D__SATURN__ -Isaturn -Iopenlara -Irenderer -I$(
 ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
 endif
+# The look, three switches that combine (tools/pack_level.py):
+#   CRUNCH_LAB=0    the room textures without the crunch lab's rework, in every level file
+#   PS1_PALETTE=0   the game's Lighting choice at PS1 keeps the Saturn's palette
+#   PS1_LIGHTING=0  ... and the Saturn's light levels
+# The Lighting choice at Saturn has neither of the last two; with both 0 the disc has no choice.
+CRUNCH_LAB ?= 1
+PS1_PALETTE ?= 1
+PS1_LIGHTING ?= 1
+CFLAGS  += -DPS1_LIGHTING=$(PS1_LIGHTING)
 ifdef START_PS1_COLOURS
 CFLAGS  += -DSTART_PS1_COLOURS            # testing: the PlayStation's colours chosen from the start
 endif
@@ -261,10 +270,12 @@ GAME_DISC := $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB SFX ITX MSH,DATA/$(l)
 # a floor and ceiling on VDP2 (tools/planepack.py), where saturn/planes.txt names the level
 PLANE_LEVELS := $(shell grep -o '^LEVEL[0-9A-Z]*' saturn/planes.txt)
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,DATA/$(l).$(e)=build/data/$(l).$(e)))
-# the levels a second time, in the PlayStation's colours (build/data_ps1, below)
+# the levels a second time, for the game's Lighting choice (build/data_ps1, below)
 ifneq ($(wildcard $(PSXDATA)/*.PSX),)
+ifneq ($(PS1_PALETTE)$(PS1_LIGHTING),00)
 GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+endif
 endif
 # the title and loading pictures (saturn/screen.h)
 PICTURES := USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224
@@ -281,13 +292,10 @@ GAME_DISC += $(if $(FMV_PS1),,$(foreach v,$(VIDEOS),FMV/$(v).CPK=$(DISC)/files/F
 # again when it changes
 OBJECT_ART ?= 0
 $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_art || echo $(OBJECT_ART) > build/data/object_art))
-# ROOM_ART=0: the room textures without the crunch lab's rework (tools/texart.py), to judge it by.
-# PS1_ROOM_ART=1: the rework on the PlayStation's colours too, the second set of levels. Each set
-# keeps its setting (room_art in its folder) and is packed again when it changes.
-ROOM_ART ?= 1
-PS1_ROOM_ART ?= 0
-$(shell (echo $(ROOM_ART) | cmp -s - build/data/room_art || echo $(ROOM_ART) > build/data/room_art))
-$(shell mkdir -p build/data_ps1 && (echo $(PS1_ROOM_ART) | cmp -s - build/data_ps1/room_art || echo $(PS1_ROOM_ART) > build/data_ps1/room_art))
+# Each set of levels keeps the switches it was packed with (the file switches in its folder) and
+# is packed again when they change.
+$(shell (echo $(CRUNCH_LAB) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) > build/data/switches))
+$(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) > build/data_ps1/switches))
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
@@ -295,18 +303,18 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 		tools/pack_level.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
 		tools/facepack.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
-		build/data/object_art build/data/room_art | check-python
-	OBJECT_ART=$(OBJECT_ART) ROOM_ART=$(ROOM_ART) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+		build/data/object_art build/data/switches | check-python
+	OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
 
-# The levels a second time in the PlayStation's colours and light (tools/pack_level.py, PS1_COLOURS),
-# where its levels are there: all but their sound, which is the same. The game's Gamma item chooses
-# between the two sets (saturn/os.cpp).
+# The levels a second time with the PlayStation's palette and light (PS1_PALETTE, PS1_LIGHTING),
+# where its levels are there: all but their sound, which is the same. The game's Lighting choice,
+# on its Gamma item, is between the two sets (saturn/os.cpp).
 build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
 		tools/facepack.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
-		build/data_ps1/room_art | check-python
-	PS1_COLOURS=1 PS1_ROOM_ART=$(PS1_ROOM_ART) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
+		build/data_ps1/switches | check-python
+	CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the

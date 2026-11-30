@@ -58,8 +58,7 @@ VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".spli
 DEMOS = "LEVEL2 LEVEL3A".split()     # the Makefile's: the attract demos' pad input
 # the test builds' switches the tools read from the environment: none of them in a player's disc
 SWITCHES = ("LARA_START", "ITEMS_AT", "START_TRIGGER", "TRIGGER_AT", "SHIMMERS", "PLANES", "PLANE_LIGHT",
-            "OBJECT_ART", "DIET", "VINE_MERGE", "PS1_COLOURS", "PS1_ART", "ROOM_ART", "PS1_ROOM_ART", "PS1_LIGHT", "BASE_LIGHT",
-            "BASE_ROUND")
+            "OBJECT_ART", "DIET", "VINE_MERGE", "CRUNCH_LAB", "PS1_PALETTE", "PS1_LIGHTING")
 SECTOR = 2048
 USER_AT = {"MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24), "MODE1/2048": (2048, 0)}
 
@@ -264,11 +263,11 @@ def check_ps1(path):
 
 def pack_level(level, data_dir, out_dir, psx_dir, ps1_colours=False):
     """One level packed by tools/pack_level.py, in a worker process: its report. With ps1_colours, in the
-    PlayStation's colours and light (the packer's PS1_COLOURS)."""
+    PlayStation's palette and light (the packer's PS1_PALETTE and PS1_LIGHTING)."""
     for k in SWITCHES:
         os.environ.pop(k, None)
     if ps1_colours:
-        os.environ["PS1_COLOURS"] = "1"
+        os.environ.update(PS1_PALETTE="1", PS1_LIGHTING="1")
     sys.argv = [os.path.join(TOOLS, "pack_level.py"), data_dir, level, os.path.join(out_dir, level + ".PKD")]
     if psx_dir:
         sys.argv.append(psx_dir)

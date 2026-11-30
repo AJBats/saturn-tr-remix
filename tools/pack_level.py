@@ -24,10 +24,8 @@ and its 2-6 texel detail lifted, in a colour table fitted to it; each mip
 level reduced in a colour table of its own instead of dithered into the
 full texture's. A room texture's three tables (full res, half, quarter) lie
 side by side in the blob, so a face drawn with a mip level takes its
-texture's table + 4 or + 8 (in VDP1's 8-byte units). ROOM_ART=0 in the
-environment packs the room textures without that rework (make's ROOM_ART, which
-keeps a record of it in build/data); for the PlayStation's colours the switch
-is PS1_ROOM_ART, 0 unless given (make's too, its record in build/data_ps1).
+texture's table + 4 or + 8 (in VDP1's 8-byte units). CRUNCH_LAB=0 in the
+environment packs the room textures without that rework (make's CRUNCH_LAB).
 
 The rooms the walk reaches are ranked for high work RAM (tools/roomrank.py):
 the game places their faces there in that order while it lasts, the rest in
@@ -66,8 +64,17 @@ activates those items, as the level's own triggers do (enemies awake around
 her from the start); her sector must have no floor data of its own. An entry
 flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
-PS1_ART=1 takes the room textures' texels and colours from the PlayStation's
-level (tools/ps1art.py); the rework (texart), where it is on, is then of those.
+
+Three switches in the environment choose the level's look, each on its own:
+  CRUNCH_LAB=0    the room textures without the crunch lab's rework (above); on unless 0
+  PS1_PALETTE=1   the PlayStation's colours: its pictures and colour tables for the rooms, its
+                  colours for objects, sprites, inventory items and coloured faces (tools/ps1art.py)
+  PS1_LIGHTING=1  the PlayStation's light: the rooms' vertex light its own, to the nearest of the
+                  Saturn's 32 levels, and every colour held as light BASE_LIGHT of 128 leaves it,
+                  for the game's light table that adds nothing at that light (saturn/render.cpp
+                  shadeLevel, PS1_BASE); the floor planes' palettes follow that table
+                  (tools/planepack.py gouraud_add)
+The game's second set of levels (saturn/os.cpp, its Lighting choice) is packed with the last two on.
 OBJECT_ART=1 draws the meshes' textures (Lara, enemies, bridges, statics)
 with the room textures' grain rework too, each in place in its own colour
 table (TextureTable.object_art); they have no mip levels.
@@ -78,16 +85,6 @@ import os
 import re
 import struct
 import sys
-
-# PS1_COLOURS=1 (with the PlayStation's levels): the level in the PlayStation's colours and light, the
-# game's second set (saturn/os.cpp, gPs1Colours). The rooms take its pictures and colour tables as
-# they are, everything else its colours; each colour is held as light 104 of 128 leaves it (the
-# game's PS1_BASE, 13 of 16), the rooms' vertex light is its own to the nearest of the Saturn's 32
-# levels, and the floor planes' palettes follow the game's light table for these colours
-# (tools/planepack.py gouraud_add). The room textures' rework is by PS1_ROOM_ART for this set.
-if os.environ.get("PS1_COLOURS") == "1":
-    os.environ.update(PS1_ART="1", ROOM_ART=os.environ.get("PS1_ROOM_ART") or "0", PS1_LIGHT="1", BASE_LIGHT="104",
-                      BASE_ROUND="nearest")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diet  # noqa: E402
@@ -694,10 +691,11 @@ class TextureTable:
 
     def ps1_art(self, psx):
         """The room textures' texels and colours from the PlayStation's
-        (tools/ps1art.py), where it has the same picture. Call after the
-        rooms are packed (faces mark textures see-through) and before
-        room_art."""
-        ps1 = ps1art.Ps1Textures(psx)
+        (tools/ps1art.py), where it has the same picture (PS1_PALETTE; psx
+        None: the Saturn's own), and their colours at the base light
+        (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
+        see-through) and before room_art."""
+        ps1 = ps1art.Ps1Textures(psx) if psx else None
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             groups.setdefault(t["sub"][0] * 8, []).append(i)
@@ -707,7 +705,7 @@ class TextureTable:
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            found = ps1.match(texels, self.sources[members[0]][1], transparent)
+            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 else None
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
@@ -727,8 +725,9 @@ class TextureTable:
                 self.sources[i] = (pixels, tuple(colors), colr, False)
                 for level in range(ROOM_TABLES):
                     struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *colors)
-        print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
-              f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
+        if ps1:
+            print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
+                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
 
     def room_art(self):
         """The room textures as tools/texart.py draws them:
@@ -938,7 +937,8 @@ class Packer:
         self.lvl = lvl
         self.sounds = sounds
         self.object_art = object_art
-        self.ps1_art = ps1_art      # the PlayStation level whose room textures to take (PS1_ART=1), or None
+        self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
+        self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
@@ -954,13 +954,13 @@ class Packer:
                 self.inventory_meshes.update(range(m["start"], m["start"] + m["count"]))
 
     def color_index(self, color):
-        if self.ps1_art:
-            if not hasattr(self, "ps1_flat"):
-                self.ps1_flat = ps1art.flat_colours(self.ps1_art)
-                self.ps1_flat_of = {}
-            if color not in self.ps1_flat_of:
-                self.ps1_flat_of[color] = ps1art.lit(ps1art.flat(self.ps1_flat, color) | 0x8000, BASE_LIGHT) & 0x7FFF | (color & 0x8000)
-            color = self.ps1_flat_of[color]
+        if self.ps1_art or BASE_LIGHT is not None:
+            if color not in self.face_colour:
+                if self.ps1_art and not hasattr(self, "ps1_flat"):
+                    self.ps1_flat = ps1art.flat_colours(self.ps1_art)
+                c = ps1art.flat(self.ps1_flat, color) if self.ps1_art else color
+                self.face_colour[color] = ps1art.lit(c | 0x8000, BASE_LIGHT) & 0x7FFF | (color & 0x8000)
+            color = self.face_colour[color]
         if color not in self.palette:
             if len(self.palette) == 256:
                 raise ValueError("more than 256 face colours")
@@ -1400,9 +1400,9 @@ class Packer:
             out.pack("6h", *s["cbox"])
 
         textures = out.align4()
-        if self.ps1_art:
+        if self.ps1_art or BASE_LIGHT is not None:
             self.textures.ps1_art(self.ps1_art)
-        if os.environ.get("ROOM_ART") != "0":
+        if os.environ.get("CRUNCH_LAB") != "0":
             self.textures.room_art()
         if self.object_art:
             self.textures.object_art()
@@ -1655,13 +1655,13 @@ def start_trigger(lvl, items, flips, at=None, end=False):
     lvl.floors += words
 
 
-# BASE_LIGHT=<n> with PS1_ART=1: every colour as the PlayStation draws it under a vertex colour of n
-# (128: unchanged), so the game's unshaded picture is the PlayStation's at that light
-BASE_LIGHT = int(os.environ["BASE_LIGHT"]) if os.environ.get("BASE_LIGHT") else None
+# With PS1_LIGHTING=1 every colour is held as the PlayStation draws it under a vertex colour of
+# BASE_LIGHT (128: unchanged): 8 x the game's PS1_BASE, the light that adds nothing there
+BASE_LIGHT = 104 if os.environ.get("PS1_LIGHTING") == "1" else None
 
 
 def ps1_light(lvl, psx):
-    """PS1_LIGHT=1: the rooms' vertex light from the PlayStation's level, which holds it in 256
+    """PS1_LIGHTING=1: the rooms' vertex light from the PlayStation's level, which holds it in 256
     levels: the Saturn's 32 are those with their low 3 bits cut off, and take the nearest instead."""
     changed = total = other = 0
     for room, theirs in zip(lvl.rooms, psx.rooms):
@@ -1681,25 +1681,30 @@ def ps1_light(lvl, psx):
 
 
 def ps1_objects(lvl, psx):
-    """The objects', sprites' and inventory items' colour tables the PlayStation's (tools/ps1art.py)."""
-    ps1 = ps1art.Ps1Textures(psx)
+    """The objects', sprites' and inventory items' colour tables the PlayStation's (tools/ps1art.py;
+    psx None: the Saturn's own), and at the base light."""
+    ps1 = ps1art.Ps1Textures(psx) if psx else None
     groups = []
     for t in lvl.object_textures:
         tiles = [t["tile"]] * (t["tile"] != 1) + [v for v in t["sub"] if v != 1]
         groups.append([(tile * 8, t["w"], t["h"], ((t["clut"] + tile) & 0xFFFF) * 8, k > 0 or t["tile"] == 1)
                        for k, tile in enumerate(tiles)])
-    lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
+    if ps1:
+        lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
     object_groups = groups
     groups = [[(t["tile"] * 8, t["w"], t["h"], ((t["clut"] + t["tile"]) & 0xFFFF) * 8, False)] for t in lvl.item_textures]
-    lvl.item_tex_data, items = ps1art.recolour(ps1, lvl.item_tex_data, groups)
+    if ps1:
+        lvl.item_tex_data, items = ps1art.recolour(ps1, lvl.item_tex_data, groups)
     item_groups = groups
     groups = [[(t["tile"] * 8, t["w"], t["h"], t["clut"] * 8, False)] for t in lvl.sprite_textures]
-    lvl.sprite_tex_data, sprites = ps1art.recolour(ps1, lvl.sprite_tex_data, groups)
+    if ps1:
+        lvl.sprite_tex_data, sprites = ps1art.recolour(ps1, lvl.sprite_tex_data, groups)
     lvl.object_tex_data = ps1art.lit_tables(lvl.object_tex_data, [tile[3] for g in object_groups for tile in g], BASE_LIGHT)
     lvl.item_tex_data = ps1art.lit_tables(lvl.item_tex_data, [tile[3] for g in item_groups for tile in g], BASE_LIGHT)
     lvl.sprite_tex_data = ps1art.lit_tables(lvl.sprite_tex_data, [tile[3] for g in groups for tile in g], BASE_LIGHT)
-    print(f"{lvl.name}: colour tables the PlayStation's by picture: objects {objects[0]} of {objects[1]} tiles, "
-          f"inventory items {items[0]} of {items[1]}, sprites {sprites[0]} of {sprites[1]}; the rest by colour")
+    if ps1:
+        print(f"{lvl.name}: colour tables the PlayStation's by picture: objects {objects[0]} of {objects[1]} tiles, "
+              f"inventory items {items[0]} of {items[1]}, sprites {sprites[0]} of {sprites[1]}; the rest by colour")
 
 
 def load_ps1(psx_dir, name):
@@ -1786,7 +1791,9 @@ def write_mesh_record(out, name, center, radius, vertices, normals, intensities,
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
-    if os.environ.get("PS1_LIGHT") == "1":
+    if os.environ.get("PS1_LIGHTING") == "1":
+        if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+            sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
         ps1_light(lvl, trpsx.load(sys.argv[4], name))
     fix_triggers(lvl)
     borrow_title_glyphs(lvl, data_dir)
@@ -1824,10 +1831,11 @@ def main():
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     sounds = sfx.Sfx(lvl, ps1)
     ps1_art = None
-    if os.environ.get("PS1_ART") == "1":
+    if os.environ.get("PS1_PALETTE") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
-            sys.exit("PS1_ART=1 needs the PlayStation's level")
+            sys.exit("PS1_PALETTE=1 needs the PlayStation's level")
         ps1_art = trpsx.load(sys.argv[4], name)
+    if ps1_art or BASE_LIGHT is not None:
         ps1_objects(lvl, ps1_art)
     packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1", ps1_art)
     data = packer.pack()

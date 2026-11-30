@@ -216,12 +216,11 @@ def flat(colours, c):
 
 def lit(c, light):
     """A 15-bit colour as the PlayStation's GPU draws it under vertex colour light (128: unchanged):
-    each channel x light / 128, rounded down: its dither averages half a level under the exact
-    value, as rounding down does. A colour that isn't one (its top bit clear) stays."""
+    each channel x light / 128, to the nearest level. A colour that isn't one (its top bit clear)
+    stays, and all do with no light given."""
     if not c & 0x8000 or light is None:
         return c
-    half = 64 if os.environ.get("BASE_ROUND") == "nearest" else 0     # BASE_ROUND=nearest: to the nearest level
-    return 0x8000 | sum(min(31, (((c >> s) & 31) * light + half) >> 7) << s for s in (0, 5, 10))
+    return 0x8000 | sum(min(31, (((c >> s) & 31) * light + 64) >> 7) << s for s in (0, 5, 10))
 
 
 def lit_tables(data, tables, light):
