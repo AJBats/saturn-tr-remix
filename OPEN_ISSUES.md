@@ -42,8 +42,9 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 140-173, 331-333 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
+| 380-382 | Audio (2026-11-29) |
 | 205-218 | Scene look: lighting and effects |
-| 219-247, 251-255, 342 | Rendering: the new renderer's open work |
+| 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
 The section at the very end lists the issues that need a decision first.
@@ -150,7 +151,7 @@ In this order, by group:
 
 By area: camera 20, 24, 25, 27, 28; Lara 36, 41, 44-48, 50; weapons 57, 60,
 63, 66, 68, 72, 73; creatures 103-111; level 123, 128, 131, 132, 134-139;
-inventory and flow 148, 149, 151, 155, 169-173; audio 177, 182, 186, 194;
+inventory and flow 148, 149, 151, 155, 169-173; audio 177, 182, 186, 194 (380, 381 retail Saturn data, awaiting the decision);
 numbers and timing 197-200, 202-204; scene 209, 211, 216-218.
 
 ### Alongside: bugs a player runs into that aren't retail differences
@@ -158,7 +159,7 @@ numbers and timing 197-200, 202-204; scene 209, 211, 216-218.
 309 faces missing after a load (reported in play); 312 a triangle across an Atlantis corridor; 287 the T-rex's music on
 the Saturn; 310 the Cistern's spout; 292 Khamoon room 14 at 15 fps; 293 and
 255 the Cistern's slow spots; 280 the flooded Cistern from above; 296
-shimmers shrink; 286 low detail for a frame after the inventory.
+shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly gorilla room looking down; 382 CUT1's last line.
 
 ---
 
@@ -282,6 +283,36 @@ MATH-4*
   isn't reproduced either.
 - **Fix:** add a second stack. It costs roughly the same, since we already rotate
   twice per node.
+
+## Audio
+
+Differences the user found in play, 2026-11-29. Issues 380 and 381 are retail
+Saturn's own data: its level files lost sound data that the PlayStation's
+files (and PC TR1, which TRX plays) still have.
+
+### 380. Every sound source in a level is a copy of its first (retail Saturn's data)
+*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
+
+- Reported in play: Lost Valley's rapids go quiet as Lara walks up the river to the gearbox.
+- In `DATA/*.SAT`'s SOUNDFX chunk every entry repeats entry 0: LEVEL3A 10, LEVEL10A 12, LEVEL10B 38, LEVEL10C 8. The PlayStation's `PSXDATA` files have distinct ones: Lost Valley's 10 run the river from z 76288 to 97792 (sound 80, the rapids) and sit at its waterfalls (sound 79). LEVEL10A has 13 there, not 12.
+- So retail Saturn hears the rapids only at the far end of the river from the gearbox and never plays the waterfall sound. Retail's SoundEffects (`06014fbc`) plays the table as loaded; this comes from the data, not a run of retail.
+- Fix: `pack_level.py` already gets the PSXDATA directory (its 4th argument, for the sounds); it can take the sound sources from there.
+
+### 381. Animation sounds missing: the boulders roll silently (retail Saturn's data)
+*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
+
+- Reported in play: Qualopec's boulder makes no noise rolling down the hall.
+- On the PlayStation the boulder's (object 38) two rolling animations play sound 147 three times a roll each. In the Saturn files those animations have no sound commands. Sound 147's sample is still in the Saturn level's sound map.
+- Sound commands the Saturn lacks, by level: boulder sound 147 in 3B, 4, 5, 7B, 8A; sound 64 about 10 times in each of 4, 5, 6, 7A, 7B; 66, 67, 68 once in 1, 5, 6, 7A, 7B; 152, 153, 82, 83 in 4; 26 twice in every level. LEVEL8B has a few the PlayStation lacks.
+- Fix: at pack time, take each animation's sound commands from the PlayStation's file where the two differ.
+
+### 382. CUT1 may end before its last line ("thank you, I will")
+*Severity: audible · Confidence: likely (one cause found, not yet heard fixed) · Fix: small*
+
+- Reported in play: the cutscene after Qualopec cuts Lara off after "thank you".
+- Retail's StartSyncedAudio (`0603c794`) waits for the drive to report PLAY however long that takes, then starts the pictures; the cutscene ends with its 1600th camera frame (53.3 s), and track 23's speech runs to about 53.0 s, so the margin is tight.
+- Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
+- Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 
 ## Scene look: lighting and effects
 
@@ -875,6 +906,12 @@ over 14.6, at most 188 · Fix: medium, parked*
 - Found 2026-11-27 by the bot's whole run played on a replay build in Mednafen: the game froze in the Colosseum, the watchdog's screen up, the master in `meshProjectAsm` with a count of 0x20000200.
 - Each mesh draw's vertices go one after another in `gMeshOut` (`vertices.cpp`, `MASTER_VERTICES + 3 * MAX_DRAWS`, 2,816). The draw list caps the draws at 256 but not their vertices: that view's 218 mesh draws wanted 2,944, ran on over `gJobOfDraw`, and a job index read from the vertices there sent the projection to an empty job.
 - The crash is fixed (git log: "A mesh draw that would overrun gMeshOut is left out of the frame"): a draw whose vertices don't fit in what's left is left out of that frame (its meshes not drawn there). Open: the Colosseum's views brought within the budget (fewer or lighter meshes there), or the budget raised, which costs high work RAM.
+
+### 379. St Francis' Folly: the frame rate drops looking down from a ledge in the gorillas' room
+*Kind: speed · Size: not measured · Fix: unknown*
+
+- Reported in play, 2026-11-29: in the room where the gorillas ambush Lara (their items 67, 68, 69 are in room 36), climbing a ledge and looking down drops the frame rate, where the user doesn't think the view should cost that much.
+- Not reproduced yet. Next: a save state at the view from the user, then the trace (`tools/trace.py capture`) to see which of VDP1, master or slave is over, and an `hwtest.sh` spot for it.
 
 ## Production code: clean-up
 
