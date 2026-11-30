@@ -558,6 +558,17 @@ static uint32 gModelDrawn[MAX_MODELS];
 static render::Vertex gVertices[MAX_VERTICES] __attribute__((aligned(16)));
 static render::FrameLevel gFrameLevel;
 
+// The shadows' material in the level's mesh store (tools/facepack.py packs it a black polygon drawn
+// every other pixel, VDP1's mesh): retail's is the polygon whole.
+void renderShadows()
+{
+    render::Material* m = (render::Material*)gFrameLevel.materials;
+    if (m) {
+        m[MAT_SHADOW].w1 = gShadowsOriginal ? m[MAT_SHADOW].w1 & ~(uint32(PMOD_MESH) << 16)
+                                            : m[MAT_SHADOW].w1 | uint32(PMOD_MESH) << 16;
+    }
+}
+
 static void* highAlloc(uint32 bytes)
 {
     void* p = osHighAlloc(bytes);
@@ -901,6 +912,7 @@ void renderLevelInit()
     render::FrameLevel &f = gFrameLevel;
     f.faceSets = storeBytes + store->faceSets;
     f.materials = (const render::Material*)(storeBytes + store->materials);
+    renderShadows();
     f.textures = (const render::Texture*)level.textures;
     f.palette = level.palette;
     f.sprites = (const render::Sprite*)level.sprites;

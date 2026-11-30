@@ -124,6 +124,7 @@ bool osSaveGame()
     if (used > SAVE_FILE_BYTES)
         return false;
     gProgress.ps1Colours = gPs1ColoursWanted;
+    gProgress.shadows = gShadowsOriginal;
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
     memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
@@ -155,6 +156,8 @@ bool osLoadGame()
         return false;
 
     gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    gShadowsOriginal = gProgress.shadows & 1;
+    renderShadows();
     gSkipVideo = true;
     return true;
 }

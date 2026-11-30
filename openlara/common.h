@@ -2793,7 +2793,7 @@ struct Progress
     uint8 position;
     uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
     uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved
-    uint8 pad;
+    uint8 shadows;      // gShadowsOriginal as the game was saved
 };
 
 // The file in backup RAM: the level played's header (cleared at each
@@ -2843,6 +2843,7 @@ extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f
 // is the choice as it was when it loaded.
 extern uint8 gPs1ColoursWanted;
 extern uint8 gPs1Colours;
+extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
@@ -3174,6 +3175,7 @@ void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop = false);   /
 void renderMeshSwap(int32 a, int32 b);          // two level meshes trade places for drawing
 void renderBolt(int32 x1, int32 y1, int32 z1, int32 x2, int32 y2, int32 z2, int32 width);  // view space
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size);
+void renderShadows();       // the shadows drawn as gShadowsOriginal has them, from the next frame
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index);
 void renderRoomsFlipped();  // after flipMap, at levelCommit
 void renderTexturesShifted();   // after animTexturesShift

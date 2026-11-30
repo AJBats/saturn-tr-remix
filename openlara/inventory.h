@@ -203,7 +203,6 @@ struct Inventory
     int32   optionsHeight;
 
     int32 gammaWait;            // ticks till held left or right steps the gamma again
-    enum { DETAIL_GAMMA, DETAIL_LIGHTING };     // the Graphics item's rows
     bool controlsShown;         // the Controls page, the title's picture dimmed under it
 
     PassportPage passportPage;
@@ -1465,11 +1464,13 @@ struct Inventory
     // A goes back. Gamma is retail's Option_Gamma (06027014): the screen's
     // colour offset stepped by 8 in -127..127, again every 10 vblanks held.
     // Lighting, where the disc has both sets of levels, is the Saturn's or
-    // the PlayStation's: the next level loaded has it.
+    // the PlayStation's: the next level loaded has it. Shadows are retail's
+    // solid black or every other pixel of it, at once.
     void onDetail(int32 frames)
     {
         gammaWait -= frames;    // the row is onOption's
-        if (optionIndex == DETAIL_GAMMA)
+        Option &opt = options[optionIndex];
+        if (opt.str == STR_OPT_DETAIL_GAMMA)
         {
             int32 step = (lara->input & IN_LEFT) ? -8 : ((lara->input & IN_RIGHT) ? 8 : 0);
             if (step && gammaWait <= 0)
@@ -1478,12 +1479,16 @@ struct Inventory
                 gammaWait = 5;
                 osSetGamma(gGamma);
             }
-            options[DETAIL_GAMMA].value = gGamma + 128;
+            opt.value = gGamma + 128;
         }
         else if (lara->isKeyHit(IN_LEFT) || lara->isKeyHit(IN_RIGHT))
         {
-            gPs1ColoursWanted ^= 1;
-            options[DETAIL_LIGHTING].value = gPs1ColoursWanted;
+            if (opt.str == STR_OPT_DETAIL_LIGHTING) {
+                opt.value = gPs1ColoursWanted ^= 1;
+            } else {
+                opt.value = gShadowsOriginal ^= 1;
+                renderShadows();
+            }
             soundPlay(SND_INV_PAGE, NULL);
         }
         // chosen: back to the ring at the title, out of the inventory in
@@ -1853,6 +1858,8 @@ struct Inventory
                     optionsHeight += 18;
                     OPTION(OPT_VALUE, STR_OPT_DETAIL_LIGHTING, gPs1ColoursWanted);
                 }
+                optionsHeight += 18;
+                OPTION(OPT_VALUE, STR_OPT_DETAIL_SHADOWS, gShadowsOriginal);
                 break;
             }
             default: ;
@@ -1914,10 +1921,11 @@ struct Inventory
                     break;
                 }
 
-                case OPT_VALUE:     // the Graphics item's Lighting
+                case OPT_VALUE:     // the Graphics item's Lighting and Shadows
                 {
                     drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
-                    drawText(44, y + 16, opt.value ? "Remix" : "Original", TEXT_ALIGN_CENTER);
+                    drawText(44, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
+                                                                           : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
                     break;
                 }
 
@@ -1948,8 +1956,9 @@ struct Inventory
         gLightAmbient = (current && state != INV_STATE_SPIN) ? 0x1400 : 0x1800;
         if (type == ITEM_INV_DETAIL) {
             // near black and dark red, in a model retail never shows: lit
-            // well over neutral, or the ring's light leaves it black
-            gLightAmbient -= 0x0A00;
+            // well over neutral, or the ring's light leaves it black (less
+            // of it under the Remix's light table, three levels up already)
+            gLightAmbient -= gPs1Colours ? 0x0300 : 0x0A00;
         }
 
         ItemObj item;
