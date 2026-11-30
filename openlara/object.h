@@ -1911,9 +1911,10 @@ void bleed(Lara* lara, int32 count, int32 speed)
     }
 }
 
+// Dead in the trap's own animation: her health as the trap leaves it (the
+// spikes' last hit; the boulder and the hammer set -1)
 void killLara(Lara* lara, int32 anim, int32 state)
 {
-    lara->health = 0;
     lara->animSet(anim, true);
     lara->state = lara->goalState = state;
     lara->flags &= ~ITEM_FLAG_GRAVITY;
@@ -2231,6 +2232,7 @@ struct TrapBoulder : Object
             }
 
             lara->angle = _vec3s(0, angle.y, 0);
+            lara->health = -1;      // retail's RollingBallCollision (0602f590)
             killLara(lara, Lara::ANIM_DEATH_BOULDER, Lara::STATE_SPECIAL);
             bleed(lara, 15, hSpeed * 2);
         }
@@ -2457,6 +2459,7 @@ struct HammerHandle : Object
                     abs(lara->pos.x - h.x) < 520 && abs(lara->pos.z - h.z) < 520)
                 {
                     lara->pos.y = pos.y;
+                    lara->health = -1;
                     killLara(lara, Lara::ANIM_DEATH_BOULDER, Lara::STATE_SPECIAL);
                 }
                 break;
@@ -2784,7 +2787,7 @@ struct Flame : Object
 // (retail takes joints up to 23 of her 15; these keep to hers).
 void lavaBurn(ItemObj* lara)
 {
-    if (lara->health <= 0)
+    if (lara->health < 0)   // at 0 too, as retail's
         return;
 
     // only on the floor at the bottom, not a bridge or block over the lava
@@ -2793,6 +2796,7 @@ void lavaBurn(ItemObj* lara)
         return;
 
     lara->hit(LARA_MAX_HEALTH, lara->pos, 0);
+    lara->health = -1;      // retail's outright, not 1000 off
     for (int32 i = 0; i < 10; i++)
     {
         ItemObj* fx = ItemObj::add(ITEM_FLAME, lara->room, lara->pos, 0);

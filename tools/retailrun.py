@@ -18,7 +18,11 @@ screen and "Save Game?"). The host runs the inventory and the statistics as tick
 game held: those ticks leave the tick table, and their presses, spaced out, make the
 script; a run of routes chained (host/bot.h) is followed from level to level, past the
 in-game films and movies between them (retail plays those in loops of their own: the
-host's film ticks leave the table too). The tick table is a window the driver keeps filled
+host's film ticks leave the table too). GAME OVER's passport keeps its first tick in the
+table: retail's ControlPhase reads the pad, then opens it, and plays no tick (the passport
+ends in a level, which starts with a ControlPhase of its own). An in-play ring that ends in
+a level (its passport's Load Game or Exit to Title) reads the pad so too; no route does
+that, so it isn't followed. The tick table is a window the driver keeps filled
 ahead, the script a part of it the driver moves on. Armed at the first ControlPhase of the
 replay's level, reached from boot by the title's menus (a new game: the Caves only, so
 far). --items N holds the game before the tick after the replay's last and prints N items.
@@ -227,6 +231,9 @@ def split_inventory(keys, host):
             t += 1
             continue
         if staying(t):
+            if host[t - 1]['health'] < 0:
+                # GAME OVER's: retail reads the pad as it opens it, and plays no tick
+                kept.append(t)
             # a stay in the inventory: its presses (a run of the same keys held is one)
             stay = []
             while t < len(keys) and staying(t):
@@ -366,12 +373,15 @@ def differs(recs, host, kept, i):
     the new level as it loads, the host's the old one's last tick (levels numbered as
     RETAIL_LEVEL maps them). Straight after a stay in the ring only the seed: a ring a
     hole opens is retail's from inside the tick, and the key it gives is used before
-    that tick ends; the host's ring takes ticks and uses it as the ring shuts."""
+    that tick ends; the host's ring takes ticks and uses it as the ring shuts. Nor the first
+    after GAME OVER's passport, whose level starts again or another loads."""
     if not 1 <= i < len(kept):
         return False
     h = host[kept[i] - 1]
     r = recs[i]
     if r['level'] != RETAIL_LEVEL.get(h['level']):
+        return False
+    if h['inv'] and h['health'] < 0 and not host[kept[i]]['inv']:
         return False
     if h['inv']:
         return r['seed'] != h['seed']
