@@ -460,16 +460,30 @@ Room** renderWalk(Room* cameraRoom)
 static uint8 gShadeLevel[32];
 static uint16 gShadeGouraud[32];
 
-// SHADE_SIZED (a lighting study): a room texture's faces step from the baseline light by its mean
+// SHADE_SIZED (a lighting study): below the baseline light a room texture's faces step by its mean
 // brightness, as multiplying moves its mean texel: class c's steps are (c + 1) / 8 of a level.
 #define SHADE_CLASSES   16
 static uint16 gShadeRows[SHADE_CLASSES][32];
 static uint8 gShadeClass[MAX_ROOM_TEXTURES];
 
+// Above the baseline every texture rises a level a step, alike, so neighbouring textures keep their
+// places as they brighten. Below it the steps are the class's; under SIZED_KNEE they fall straight to
+// level 0 at light 0, so the fog's floor takes 16 off whatever the texture.
+#define SIZED_KNEE  4
+static inline int32 shadeSizedAt(int32 light, int32 c)
+{
+    const int32 steps = (light - SHADE_BASE) * (c + 1);
+    return X_CLAMP(16 + (steps - 3) / 8, 0, 31);
+}
+
 static inline int32 shadeSized(int32 shade, int32 c)
 {
-    const int32 steps = (31 - shade - SHADE_BASE) * (c + 1);
-    return X_CLAMP(16 + (steps >= 0 ? steps + 4 : steps - 3) / 8, 0, 31);
+    const int32 light = 31 - shade;
+    if (light >= SHADE_BASE)
+        return X_MIN(16 + light - SHADE_BASE, 31);
+    if (light >= SIZED_KNEE)
+        return shadeSizedAt(light, c);
+    return X_MIN(shadeSizedAt(light, c), shadeSizedAt(SIZED_KNEE, c) * light / SIZED_KNEE);
 }
 
 // Every shade's level and gouraud colour, now levels up (the ring's fade).

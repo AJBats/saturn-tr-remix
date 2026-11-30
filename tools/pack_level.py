@@ -696,8 +696,14 @@ class TextureTable:
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
             found = ps1.match(texels, self.sources[members[0]][1], transparent)
-            if found is None:
+            if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
+                colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
+                for i in members:
+                    colr = self.sources[i][2]
+                    self.sources[i] = (self.sources[i][0], tuple(colors), colr, False)
+                    for level in range(ROOM_TABLES):
+                        struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *colors)
                 continue
             texels, colors, d = found
             diffs.append(d)
