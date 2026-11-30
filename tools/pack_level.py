@@ -1654,7 +1654,8 @@ def ps1_light(lvl, psx):
     changed = total = other = 0
     for room, theirs in zip(lvl.rooms, psx.rooms):
         if len(room.vertices) != len(theirs.vertices) or any(a[:3] != b[:3] for a, b in zip(room.vertices, theirs.vertices)):
-            raise ValueError(f"room {room.index}: not the PlayStation's vertices")
+            other += len(room.vertices)     # a room built otherwise on the Saturn: its own light stays
+            continue
         for i, (v, t) in enumerate(zip(room.vertices, theirs.vertices)):
             if v[3] & 31 != t[3] >> 3:     # lit otherwise on the Saturn: its own stays
                 other += 1

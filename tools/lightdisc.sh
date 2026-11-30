@@ -27,7 +27,7 @@ if [ "${REPACK:-0}" = 1 ] || [ ! -f $kept/LEVEL1.PKD ]; then
     PS1_LIGHT=$light BASE_LIGHT=$base PS1_ART=1 ROOM_ART=0 PLANES=0 python -I tools/pack_level.py external_resources/disc/files/DATA LEVEL1 \
         $kept/LEVEL1.PKD external_resources/ps1/files/files/PSXDATA
 fi
-cp $kept/LEVEL1.PKD $kept/LEVEL1.TEX $kept/LEVEL1.SUB $kept/LEVEL1.SFX $kept/LEVEL1.ITX $kept/LEVEL1.MSH build/data/
+cp $kept/LEVEL1.PKD $kept/LEVEL1.TEX $kept/LEVEL1.SUB $kept/LEVEL1.SFX $kept/LEVEL1.ITX $kept/LEVEL1.MSH \n   $kept/LEVEL1.PLC $kept/LEVEL1.PLN build/data/     # the last two empty: no floors on VDP2
 sleep 1     # make compares seconds
 touch build/data/LEVEL1.*
 make disc START_LEVEL=LVL_TR1_1 "$@" > "build/lightdisc_$name.log" 2>&1

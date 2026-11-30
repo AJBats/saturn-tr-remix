@@ -7,6 +7,7 @@ their 16 colours separately. A Saturn texture's PlayStation one is found by
 picture: of the PlayStation's textures of its size, in the 8 ways one can
 lie, the nearest.
 """
+import os
 import struct
 
 import numpy as np
@@ -219,7 +220,8 @@ def lit(c, light):
     value, as rounding down does. A colour that isn't one (its top bit clear) stays."""
     if not c & 0x8000 or light is None:
         return c
-    return 0x8000 | sum(min(31, ((c >> s) & 31) * light >> 7) << s for s in (0, 5, 10))
+    half = 64 if os.environ.get("BASE_ROUND") == "nearest" else 0     # BASE_ROUND=nearest: to the nearest level
+    return 0x8000 | sum(min(31, (((c >> s) & 31) * light + half) >> 7) << s for s in (0, 5, 10))
 
 
 def lit_tables(data, tables, light):
