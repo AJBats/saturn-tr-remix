@@ -15,6 +15,7 @@
 #define FOG_MIN     (1024 * 12)
 #define FOG_SHIFT   0
 #define X_SQR(x)    ((x) * (x))
+#define X_CLAMP(x, a, b) ((x) < (a) ? (a) : ((x) > (b) ? (b) : (x)))
 #define X_MIN(a, b) ((a) < (b) ? (a) : (b))
 
 struct vec3i
@@ -119,10 +120,16 @@ void calcLightingDynamic(const PoseLight* room, const vec3i &point)
                 u.y = (dir.y << FIXED_SHIFT) / len;
                 u.z = (dir.z << FIXED_SHIFT) / len;
 
-                const int16_t* r = gViewRotation;
-                gLightView[0] = (r[0] * u.x + r[1] * u.y + r[2] * u.z) >> FIXED_SHIFT;
-                gLightView[1] = (r[3] * u.x + r[4] * u.y + r[5] * u.z) >> FIXED_SHIFT;
-                gLightView[2] = (r[6] * u.x + r[7] * u.y + r[8] * u.z) >> FIXED_SHIFT;
+                // each row times u over the row's length squared (>> 14):
+                // the view's focal scale on the x and y rows, which a mesh's
+                // matrix carries too, undone (lightToView)
+                for (int32_t k = 0; k < 3; k++)
+                {
+                    const int16_t* r = gViewRotation + k * 3;
+                    int32_t num = r[0] * u.x + r[1] * u.y + r[2] * u.z;
+                    uint32_t den = uint32_t(X_SQR(r[0] >> 2) + X_SQR(r[1] >> 2) + X_SQR(r[2] >> 2)) >> 10;
+                    gLightView[k] = X_CLAMP(num / int32_t(den), -32767, 32767);
+                }
             } else {
                 gLightRange = 0;
             }

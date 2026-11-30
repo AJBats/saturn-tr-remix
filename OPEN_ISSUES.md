@@ -42,8 +42,9 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 140-173, 331-333 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
+| 380-382 | Audio (2026-11-29) |
 | 205-218 | Scene look: lighting and effects |
-| 219-247, 251-255, 342 | Rendering: the new renderer's open work |
+| 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
 The section at the very end lists the issues that need a decision first.
@@ -150,7 +151,7 @@ In this order, by group:
 
 By area: camera 20, 24, 25, 27, 28; Lara 36, 41, 44-48, 50; weapons 57, 60,
 63, 66, 68, 72, 73; creatures 103-111; level 123, 128, 131, 132, 134-139;
-inventory and flow 148, 149, 151, 155, 169-173; audio 177, 182, 186, 194;
+inventory and flow 148, 149, 151, 155, 169-173; audio 177, 182, 186, 194 (380, 381 retail Saturn data, awaiting the decision);
 numbers and timing 197-200, 202-204; scene 209, 211, 216-218.
 
 ### Alongside: bugs a player runs into that aren't retail differences
@@ -158,7 +159,7 @@ numbers and timing 197-200, 202-204; scene 209, 211, 216-218.
 309 faces missing after a load (reported in play); 312 a triangle across an Atlantis corridor; 287 the T-rex's music on
 the Saturn; 310 the Cistern's spout; 292 Khamoon room 14 at 15 fps; 293 and
 255 the Cistern's slow spots; 280 the flooded Cistern from above; 296
-shimmers shrink; 286 low detail for a frame after the inventory.
+shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly gorilla room looking down; 382 CUT1's last line.
 
 ---
 
@@ -262,38 +263,6 @@ shimmers shrink; 286 low detail for a frame after the inventory.
 
 ## Level logic, traps and objects
 
-### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
-*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 400-slot host; retail's object table read from a state) · Fix: small · Decision: copy retail's stale count?*
-
-- Retail's dart smoke (object 160, its control 06030608) steps a frame every 3 ticks and is gone when its frame passes the object's sprite count.
-- Atlantis lays out no smoke sprites, and retail's object table isn't cleared between levels: in Atlantis object 160 still reads 7 sprites (from index 44, where Atlantis keeps its lava blobs). So retail's smoke lives 21 ticks and draws lava frames.
-- Ours finds no smoke sprites and removes it at its first frame step, 3 ticks on.
-- **Found 2026-11-29** in Atlantis's room 93 (host tick 1,014,446). With the effects full, retail's smoke held a slot ours had freed, so ours made one lava blob more than retail that tick and the seeds parted.
-- What shows: nothing in play (the smoke is near invisible either way). It matters only while the effects are full (issue 374).
-- Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
-
-### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
-*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles) · Fix: trivial · Decision: 5 KB of high work RAM*
-
-- Retail keeps items (256 of 72 bytes) and effects (100 of 40) apart. Ours makes effects from the item pool (`items[MAX_ITEMS]`, 256 of 76 bytes, high work RAM at 0x0604797c), with retail's limit of 100 effects on top (issue 367).
-- Atlantis lays out 192 items and its eggs make 18 creatures more, so 210 slots are taken and effects stop at 46.
-- The lava emitter also stops while 16 or fewer slots are free (OpenLara's guard, to keep room for what the game spawns; retail's emitter has none, its effects having their own pool). In Atlantis that is at 30 blobs.
-- **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 946,441): three lava emitters near room 6 bring the free slots down to the guard's 16, at 30 blobs. Ours stops making them; retail's go on at three a tick. (A 310-slot host parts the same way at 84 blobs, host tick 946,574.)
-  - What shows: fewer lava blobs while the pool is full, so fewer to dodge. The game's seed parts from retail's there, and the creatures after it act differently.
-  - Every other level fits: the most items anywhere else is the Colosseum's 134, which leaves 122.
-- **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
-  - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
-  - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
-  - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=400 HOST_OUT=build/hostbig sh host/build.sh` makes a 400-slot host (the guard never bites), which the retail check of Atlantis and the Pyramid uses until this is decided.
-
-### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
-*Severity: subtle · Confidence: confirmed (retail run in Mednafen) · Fix: trivial · Decision: keep or copy*
-
-- **Found 2026-11-20** by the playtest bot's Caves run played by retail (tools/retailrun.py): at Lara's tick 427 retail's dart was 412 units further along than ours.
-- **Retail's DartEmitterControl (`060302e4`)** places the dart by the emitter's facing: 0xC000 x +412, 0x8000 z +412, 0 z -412, and for +x it tests 0x3FEC (`0603047c`), not 0x4000. Every +x emitter in the data faces 0x4000, so its darts start at the emitter itself, 412 nearer Lara than the other three facings' darts.
-- **Ours, PC TR1 and TRX** (`TRX/src/trx/game/objects/traps/dart_emitter.c`, `case DEG_90: x = -412`) start them 412 behind the emitter, as the other facings.
-- The retail runs patch the test to 0x4000 (PATCHES in tools/retailrun.py) so they can follow on. The user's call: keep ours (PC, TRX) or copy the Saturn's.
-
 ## Inventory, HUD, saves and game flow
 
 ### 198. Animation interpolation lerps relative matrices, not two full stacks
@@ -314,6 +283,36 @@ MATH-4*
   isn't reproduced either.
 - **Fix:** add a second stack. It costs roughly the same, since we already rotate
   twice per node.
+
+## Audio
+
+Differences the user found in play, 2026-11-29. Issues 380 and 381 are retail
+Saturn's own data: its level files lost sound data that the PlayStation's
+files (and PC TR1, which TRX plays) still have.
+
+### 380. Every sound source in a level is a copy of its first (retail Saturn's data)
+*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
+
+- Reported in play: Lost Valley's rapids go quiet as Lara walks up the river to the gearbox.
+- In `DATA/*.SAT`'s SOUNDFX chunk every entry repeats entry 0: LEVEL3A 10, LEVEL10A 12, LEVEL10B 38, LEVEL10C 8. The PlayStation's `PSXDATA` files have distinct ones: Lost Valley's 10 run the river from z 76288 to 97792 (sound 80, the rapids) and sit at its waterfalls (sound 79). LEVEL10A has 13 there, not 12.
+- So retail Saturn hears the rapids only at the far end of the river from the gearbox and never plays the waterfall sound. Retail's SoundEffects (`06014fbc`) plays the table as loaded; this comes from the data, not a run of retail.
+- Fix: `pack_level.py` already gets the PSXDATA directory (its 4th argument, for the sounds); it can take the sound sources from there.
+
+### 381. Animation sounds missing: the boulders roll silently (retail Saturn's data)
+*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
+
+- Reported in play: Qualopec's boulder makes no noise rolling down the hall.
+- On the PlayStation the boulder's (object 38) two rolling animations play sound 147 three times a roll each. In the Saturn files those animations have no sound commands. Sound 147's sample is still in the Saturn level's sound map.
+- Sound commands the Saturn lacks, by level: boulder sound 147 in 3B, 4, 5, 7B, 8A; sound 64 about 10 times in each of 4, 5, 6, 7A, 7B; 66, 67, 68 once in 1, 5, 6, 7A, 7B; 152, 153, 82, 83 in 4; 26 twice in every level. LEVEL8B has a few the PlayStation lacks.
+- Fix: at pack time, take each animation's sound commands from the PlayStation's file where the two differ.
+
+### 382. CUT1 may end before its last line ("thank you, I will")
+*Severity: audible · Confidence: likely (one cause found, not yet heard fixed) · Fix: small*
+
+- Reported in play: the cutscene after Qualopec cuts Lara off after "thank you".
+- Retail's StartSyncedAudio (`0603c794`) waits for the drive to report PLAY however long that takes, then starts the pictures; the cutscene ends with its 1600th camera frame (53.3 s), and track 23's speech runs to about 53.0 s, so the margin is tight.
+- Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
+- Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 
 ## Scene look: lighting and effects
 
@@ -908,6 +907,12 @@ over 14.6, at most 188 · Fix: medium, parked*
 - Each mesh draw's vertices go one after another in `gMeshOut` (`vertices.cpp`, `MASTER_VERTICES + 3 * MAX_DRAWS`, 2,816). The draw list caps the draws at 256 but not their vertices: that view's 218 mesh draws wanted 2,944, ran on over `gJobOfDraw`, and a job index read from the vertices there sent the projection to an empty job.
 - The crash is fixed (git log: "A mesh draw that would overrun gMeshOut is left out of the frame"): a draw whose vertices don't fit in what's left is left out of that frame (its meshes not drawn there). Open: the Colosseum's views brought within the budget (fewer or lighter meshes there), or the budget raised, which costs high work RAM.
 
+### 379. St Francis' Folly: the frame rate drops looking down from a ledge in the gorillas' room
+*Kind: speed · Size: not measured · Fix: unknown*
+
+- Reported in play, 2026-11-29: in the room where the gorillas ambush Lara (their items 67, 68, 69 are in room 36), climbing a ledge and looking down drops the frame rate, where the user doesn't think the view should cost that much.
+- Not reproduced yet. Next: a save state at the view from the user, then the trace (`tools/trace.py capture`) to see which of VDP1, master or slave is over, and an `hwtest.sh` spot for it.
+
 ## Production code: clean-up
 
 Not differences from retail, and not open work on the picture: what a shipping build still
@@ -974,13 +979,127 @@ word. Of the same kind and already open: 264, 265, 266.
 
 | Issue | The question | TRX |
 |---|---|---|
-| 316 | Darts from +x emitters: start 412 behind (ours, PC) or at the emitter (retail Saturn)? Suggested: keep ours. | 412 behind |
-| 374 | Room for retail's 100 effects in Atlantis: the lava guard dropped and about 4 to 5 KB more high work RAM (MAX_ITEMS a little over 310)? | not checked |
-| 378 | A dart's smoke: our 3 ticks, or retail's 21 from an earlier level's stale sprite count? Suggested: keep ours. | not checked |
+
+Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots, the guard gone), after seeing the lava in both builds. 316 and 378 keep ours: darts from the hole, no smoke in Atlantis.
 
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 388. Natla in flight finds her way's next spot every tick, so as she drops out of fly mode she turns off retail's line
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Natla finds her next spot with her mood calls (findWaypoint after each updateMood) and turns with updateNavigation(true).*
+
+- Retail's NatlaControl (0602500c) finds her next spot only inside CreatureMood: as fly mode ends, with the ground's settings, before it sets the air's; and not at all while she flies with fly mode off, where she turns toward the spot found last.
+- Ours found it at the turn, every tick, with whatever settings were last set: as fly mode ended that was the air's.
+- So the tick fly mode ended ours turned her 455 units off retail's heading, and kept off it. 58 ticks later ours could see Lara, and drew her landing chance (a random number), where retail's couldn't.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; Natla recorded tick by tick on both) · Fix: trivial*
+
+- **Found 2026-11-30** in the Great Pyramid's last hall (host tick 1,081,697): the seed parted with Lara standing still; Natla's heading had parted 58 ticks before.
+- With the fix the rest of the retail record (to Lara's death there, from a route made before the fix) matches. Only the Pyramid has Natla.
+
+### 387. The swinging blade hurts Lara the tick it touches her, a tick before retail's
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". The blade's collision marks the touch; its update takes the 100 and splashes the blood with retail's numbers.*
+
+- Retail's TrapCollision (0600ed5c) only marks the touch on a working trap. BladeControl (0602fb88) takes the 100 at the blade's next update, then draws her blood's four random numbers: across, along, the height, the turn, each divided toward zero.
+- Ours took the 100 in the collision itself, in the touching tick, and drew the blood's numbers in another order (the height second) with other sums (rounded down, its height 256 up plus a 64th of a number where retail's is a 44th).
+- So Lara's health dropped a tick early, and the blood splashed elsewhere.
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's code read) · Fix: trivial*
+
+- **Found 2026-11-30** in the Great Pyramid's blade passage (room 25, host tick 1,072,543): ours lost 100 a tick before retail's.
+- Now as retail's, the dart's pattern (315). The chains before the Pyramid are unchanged: the bot is never cut by a blade before it.
+
+### 386. A lightning emitter can start with a strike on from the last level's item in its slot
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". ItemObj's constructor clears aggression; the retail check puts the earthquake's stomp on a control number in both (QUAKE_LOGIC).*
+
+- Retail's InitialiseLightning clears its strike flag (onstate) and sets its count to 1.
+- Ours kept the flag in the item's aggression, which nothing cleared for an object, so it held whatever the slot's last item left there.
+- In the Great Pyramid the Scion's lightning, woken as the Scion bursts, began by ending a strike: no first bolt, then the pause of 35 to 80 ticks. Retail's strikes at once.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's random numbers listed for the tick) · Fix: trivial*
+
+- **Found 2026-11-30** a tick after 385 (host tick 1,059,598): retail drew the strike's six random numbers, ours the pause's one.
+- Every item now starts with aggression 0. The chains before the Pyramid are unchanged.
+- The earthquake there tests its stomp on a draw random number, which retail's lightning, drawn, takes too: retail's stomps (and the camera's shake after) can't come at the host's ticks. The retail check now puts that test on a control random number in both, as it does without bubbles (tools/retailrun.py --no-bubbles, QUAKE_LOGIC). The game keeps retail's draw number.
+
+### 385. The Great Pyramid's Scion, shot, bursts every tick while Lara stands on a trigger, and at the end frees its level slot
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Scion3 counts in its own static, leaves its room's list as it is shot, stops at 90 without freeing its slot, and draws its burst's numbers once it has the effect.*
+
+- Retail's Scion3Control (06026640) counts the ticks since it was shot in its own static, bursts every 10th, and at 90 only stops (RemoveActiveItem). As it is shot it also leaves its room's list (RemoveDrawnItem).
+- Ours counted in the item's timer, which a trigger sets for an item that isn't a creature. With Lara on a trigger naming it, the count went back to 0 every tick: a burst, and its own trigger again, every tick.
+- And at 90 ours freed the slot, a level item's, for the next effect: a trigger naming it could then put one slot on the active list twice (the host hung there).
+- Its three random numbers were also drawn before it had an effect; retail's come once it has one.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's random numbers listed for the tick) · Fix: trivial*
+
+- **Found 2026-11-30** where Lara shoots the Scion (room 50, host tick 1,059,598): ours drew three random numbers more each tick, the burst's.
+- Now as retail's. The chains before the Pyramid are unchanged.
+
+### 384. A lava blob, a shard, a body part, a bolt or a flame hits Lara up to 100 units below her feet
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". itemNearLara takes her height to her feet, as retail Saturn's.*
+
+- Retail Saturn's ItemNearLara (06014f30) takes a point within her height only: from her top to her feet. The PC's (and TRX's) reaches 100 units below her feet; ours had that.
+- So a blob of lava falling past a jumping Lara's feet burned her for 10 in ours and missed in retail.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's code read) · Fix: trivial*
+
+- **Found 2026-11-30** in the Great Pyramid's lava hall (room 18, host tick 1,051,288): ours took 10 health mid-jump, retail's none.
+- The same test serves the creatures' shards and rockets, a burst creature's parts, the lightning and the flames. The chains before the Pyramid are unchanged.
+
+### 383. The torso falls a quarter step a tick faster than retail's, so it lands 4 ticks early
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Adam::animate: falling, AnimateItem only, and it lands in that tick on the floor CreatureAnimation last left it (Enemy::animate is the creature's whole move).*
+
+- Retail's AbortionControl (06024b34) runs AnimateItem alone while the torso falls (state 9), not CreatureAnimation, and lands it in the same tick it passes the floor CreatureAnimation last left it.
+- Ours ran the creature's whole move in the fall too: its step down, a quarter step (64) a tick, came on top of the fall.
+- So ours landed 4 ticks early, walked 4 ticks early and chose its first swipe (a random number) 4 ticks before retail's.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; the torso recorded tick by tick on both) · Fix: trivial*
+
+- **Found 2026-11-30** at the Great Pyramid's start (host tick 1,037,388): the seed parted with Lara alike. Both torsos fell alike until the fall animation; there retail's fell 134 units a tick and ours 198.
+- With the fix its whole fight matches retail's, 14,000 ticks. The chains before the Pyramid are unchanged.
+
+### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 400-slot host; retail's object table read from a state) · Fix: small · Decision: copy retail's stale count?*
+
+- Retail's dart smoke (object 160, its control 06030608) steps a frame every 3 ticks and is gone when its frame passes the object's sprite count.
+- Atlantis lays out no smoke sprites, and retail's object table isn't cleared between levels: in Atlantis object 160 still reads 7 sprites (from index 44, where Atlantis keeps its lava blobs). So retail's smoke lives 21 ticks and draws lava frames.
+- Ours finds no smoke sprites and removes it at its first frame step, 3 ticks on.
+- **Found 2026-11-29** in Atlantis's room 93 (host tick 1,014,446). With the effects full, retail's smoke held a slot ours had freed, so ours made one lava blob more than retail that tick and the seeds parted.
+- What shows: nothing in play (the smoke is near invisible either way). It matters only while the effects are full (issue 374).
+- Suggested: keep ours (the count is stale data from whichever level last had smoke). For the retail check, retail's object 160 can be patched to no sprites from Atlantis on, as the bubbles are.
+- **Seen 2026-11-29:** retail's run of the bot's game shows the puff as an orange lava-blob flame over the trap for a moment (room 93, host tick 1,014,466; its effect list at 1,014,460 had object 160 at the dart's start point, 64000 -10752 56220). Started from the title straight into Atlantis, retail's object 160 reads 0 sprites (state build/retail_spots/dart378/spot.mc0), so that retail draws no puff, as ours.
+
+### 316. Darts from an emitter facing +x start at the emitter, not 412 behind it
+*Closed 2026-11-29: kept ours (the user's call, as PC TR1 and TRX): darts come out of the hole whichever way the trap faces. The retail runs keep patching retail's 0x3FEC test to 0x4000 (PATCHES in tools/retailrun.py).*
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen) · Fix: trivial · Decision: keep or copy*
+
+- **Found 2026-11-20** by the playtest bot's Caves run played by retail (tools/retailrun.py): at Lara's tick 427 retail's dart was 412 units further along than ours.
+- **Retail's DartEmitterControl (`060302e4`)** places the dart by the emitter's facing: 0xC000 x +412, 0x8000 z +412, 0 z -412, and for +x it tests 0x3FEC (`0603047c`), not 0x4000. Every +x emitter in the data faces 0x4000, so its darts start at the emitter itself, 412 nearer Lara than the other three facings' darts.
+- **Ours, PC TR1 and TRX** (`TRX/src/trx/game/objects/traps/dart_emitter.c`, `case DEG_90: x = -412`) start them 412 behind the emitter, as the other facings.
+- The retail runs patch the test to 0x4000 (PATCHES in tools/retailrun.py) so they can follow on. The user's call: keep ours (PC, TRX) or copy the Saturn's.
+- **What shows (2026-11-29, the Caves' dart corridor in both games from the bot's run):** an emitter sits in the middle of the floor square in front of its hole, so ours' darts and their puffs come out 100 units in front of the hole; retail's +x darts and puffs appear 512 out, in mid-air.
+
+### 374. Effects share the 256 item slots, so Atlantis's lava stops at 30 blobs where retail's goes on to 100 effects
+*Closed 2026-11-29: git log: "Room for retail's 100 effects in every level: 320 item slots, no lava guard". MAX_ITEMS 320 (+4,864 bytes of bss, code -16; Atlantis's most at once in the bot's whole game was 314, the tightest level arena now the Colosseum's 41.6 KB spare); the lava emitter's 16-free guard gone. Atlantis's lava at the ledge, Mednafen: 72 to 90 blobs, as retail's 64 to 85; render 8.7 -> 10.5 ms there, 30 fps. The Great Pyramid's opening walk now ignores the great mutant (the seed reaches it differently).*
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles) · Fix: trivial · Decision: 5 KB of high work RAM*
+
+- Retail keeps items (256 of 72 bytes) and effects (100 of 40) apart. Ours makes effects from the item pool (`items[MAX_ITEMS]`, 256 of 76 bytes, high work RAM at 0x0604797c), with retail's limit of 100 effects on top (issue 367).
+- Atlantis lays out 192 items and its eggs make 18 creatures more, so 210 slots are taken and effects stop at 46.
+- The lava emitter also stops while 16 or fewer slots are free (OpenLara's guard, to keep room for what the game spawns; retail's emitter has none, its effects having their own pool). In Atlantis that is at 30 blobs.
+- **Found 2026-11-29** by the bot's Atlantis route played by retail (host tick 946,441): three lava emitters near room 6 bring the free slots down to the guard's 16, at 30 blobs. Ours stops making them; retail's go on at three a tick. (A 310-slot host parts the same way at 84 blobs, host tick 946,574.)
+  - What shows: fewer lava blobs while the pool is full, so fewer to dodge. The game's seed parts from retail's there, and the creatures after it act differently.
+  - Every other level fits: the most items anywhere else is the Colosseum's 134, which leaves 122.
+  - **Seen in both games 2026-11-29**, Lara on the ledge into the lava room (corridor room 6 at 59904 10240 41700, heading 0xF000), the three emitters on: ours 28 to 30 effects even at a fresh level start (210 slots taken from the start); a 330-slot test build (`OPT="-Os -DMAX_ITEMS=330"`) 75 to 90; retail 64 to 85.
+- **The fix:** the guard dropped (the 100-effect limit does its work) and enough slots for Atlantis's items, what its creatures drop, and 100 effects.
+  - 326 slots isn't enough: a 326-slot host parted from retail again at host tick 1,014,444, when a drop had made Atlantis's items 211 and the guard bit at 95 effects.
+  - Sizing it: Atlantis's 210 items, plus what its creatures drop (not counted yet; 211 at that tick), plus 100 effects: a little over 310 slots, about 4 to 5 KB more of high work RAM, so that much less level arena (now 351,392 bytes, the Cistern's faces at its top). The exact number needs the most items any level reaches with every drop out.
+  - **Measured 2026-11-29** (tools/ramaudit.py, shipping build, Mednafen): every level places all its ranked rooms' faces in high RAM; the least left over is the Colosseum's 46.4 KB (Atlantis 50.3, the Cistern 70.5), so 330 slots (+5,624 bytes) moves no faces. At the lava ledge (lavaperf.py in the session scratchpad, Mednafen), 330 slots: 80 blobs against 29, the master's render 8.72 -> 10.53 ms a frame, VDP1 18.97 -> 19.22 ms, 30 fps in both. Not measured on the Saturn.
+  - `MAX_ITEMS` can now be set per build: `HOST_ITEMS=400 HOST_OUT=build/hostbig sh host/build.sh` makes a 400-slot host (the guard never bites), which the retail check of Atlantis and the Pyramid uses until this is decided.
 
 ### 377. An exploding creature's parts start without its head and neck turns
 *Closed 2026-11-29: git log: "An exploding creature's parts start with its head and neck turns, as retail's". explodingDeath applies the extra angles at flagged bones, as getJoint does.*

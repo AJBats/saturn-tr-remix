@@ -1391,25 +1391,57 @@ _poseLightAsm:
     mov.l   \r, @(4,r6)
     mov.l   @(4,r6), \r
     .endr
+    ! A mesh's matrix carries the view's focal scale on its x and y rows
+    ! (viewScaled), which its normals dotted with its columns would put on
+    ! the light twice: so each row times u over the row's length squared
+    ! (>> 14), the direction the scale undoes (lightToView)
     mov.l   @(C_STACK,gbr), r0
-    mov     r0, r6
-    mov.l   .L2p18, r7
-    .irp    k, 0, 1, 2
-    mov.l   @(\k*16,r6), r0
+    mov     r0, r8
+    mov     #3, r13
+10: mov.l   @r8, r0
     mul.l   r0, r1
-    mov.l   @(\k*16+4,r6), r0
+    shar    r0
+    shar    r0
     sts     macl, r4
+    mul.l   r0, r0
+    mov.l   @(4,r8), r0
+    sts     macl, r12
     mul.l   r0, r2
-    mov.l   @(\k*16+8,r6), r0
+    shar    r0
+    shar    r0
     sts     macl, r5
+    mul.l   r0, r0
+    add     r5, r4
+    mov.l   @(8,r8), r0
+    sts     macl, r5
+    add     r5, r12
     mul.l   r0, r3
+    shar    r0
+    shar    r0
+    sts     macl, r5
+    mul.l   r0, r0
     add     r5, r4
     sts     macl, r5
-    add     r5, r4
-    SAR     r4, r7
-    mov     r4, r0
-    mov.w   r0, @(L_VIEW+\k*2,r14)
-    .endr
+    add     r5, r12
+    shlr8   r12
+    shlr2   r12
+    DIVIDE  r4, r12
+    mov.l   .L32767, r0
+    cmp/gt  r0, r4
+    bf      3f
+    mov     r0, r4
+3:  neg     r0, r0
+    cmp/gt  r4, r0
+    bf      4f
+    mov     r0, r4
+4:  mov     r13, r0             ! L_VIEW + (3 - left) * 2
+    add     r0, r0
+    neg     r0, r0
+    add     #L_VIEW+6, r0
+    mov.w   r4, @(r0,r14)
+    dt      r13
+    bf/s    10b
+    add     #16, r8
     mov.l   @(L_AMBIENT,r14), r4
     mov.l   @(L_MAX,r14), r5
 .Lcap:
@@ -1463,6 +1495,7 @@ _poseLightAsm:
 .L2p20:     .long   1 << 20
 .L4096:     .long   4096
 .L8191:     .long   8191
+.L32767:    .long   32767
 .Lfogmin:   .long   1024 * 12   ! FOG_MIN
 
 ! --- the static meshes' and the shadows' transforms --------------------------

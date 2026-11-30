@@ -2007,16 +2007,11 @@ struct Inventory
 
         // the ring's light, as the original's (Inv_RingLight): falling along
         // (-1536, 256, 1024), so towards it (1536, -256, -1024) as a unit
-        // << 14, turned into the view (its rows unscaled); its range the
-        // divider 0x6000's
-        matrixSetView(pos, angleX + pitch, angleY);
-        const int16* r = gViewRotation;
-        gLightView.x = (r[0] * 13504 - r[1] * 2251 - r[2] * 9002) >> FIXED_SHIFT;
-        gLightView.y = (r[3] * 13504 - r[4] * 2251 - r[5] * 9002) >> FIXED_SHIFT;
-        gLightView.z = (r[6] * 13504 - r[7] * 2251 - r[8] * 9002) >> FIXED_SHIFT;
+        // << 14, turned into the view; its range the divider 0x6000's
+        cameraView(pos, angleX + pitch, angleY);
+        gLightView = lightToView(13504, -2251, -9002);
         gLightRange = 2731;
 
-        cameraView(pos, angleX + pitch, angleY);
         matrixTranslateAbs(0, 0, 0);
 
         for (int32 i = itemsCount - 1; i >= 0; i--)

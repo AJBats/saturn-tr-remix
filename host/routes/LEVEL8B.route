@@ -224,7 +224,9 @@ pickup 55
 pickup 54
 pickup 17
 # through the underwater door (the four artifacts opened it): the long
-# passage's pickups, the pool's three on its bottom
+# passage's pickups, the pool's three on its bottom (healed first: on the way
+# back up to air her breath can run out)
+use small 900
 pickup 81
 pickup 82
 pickup 80

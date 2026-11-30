@@ -3,8 +3,7 @@
 # qemu-ppc (WSL: apt install g++-powerpc-linux-gnu qemu-user). Built as the
 # Saturn build is (__SATURN__, the same structures, -Os for the game, -O2 for
 # common.cpp), with the hardware left out (host/host.cpp).
-# HOST_ITEMS=400 HOST_OUT=build/hostbig: room for retail's 100 effects in
-# every level (OPEN_ISSUES 374), for retail checks past a full pool.
+# HOST_ITEMS=N HOST_OUT=build/...: another slot count (MAX_ITEMS), for tests.
 set -e
 cd "$(dirname "$0")/.."
 OUT=${HOST_OUT:-build/host}

@@ -1438,6 +1438,23 @@ void matrixSetView(const vec3i &pos, int32 angleX, int32 angleY)
     gFocalScale = 1 << 14;
 }
 
+// A world direction (1 << 14 long) into the view for a mesh's light: a mesh's
+// matrix carries the view's focal scale on its x and y rows (viewScaled),
+// which its normals dotted with its columns would put on the light twice, so
+// each row times it over the row's length squared (pose.s's light, exactly)
+vec3i lightToView(int32 x, int32 y, int32 z)
+{
+    int32 out[3];
+    for (int32 k = 0; k < 3; k++)
+    {
+        const int16* r = gViewRotation + k * 3;
+        int32 num = r[0] * x + r[1] * y + r[2] * z;
+        uint32 den = uint32(X_SQR(r[0] >> 2) + X_SQR(r[1] >> 2) + X_SQR(r[2] >> 2)) >> 10;
+        out[k] = X_CLAMP(num / int32(den), -32767, 32767);
+    }
+    return _vec3i(out[0], out[1], out[2]);
+}
+
 void CollisionInfo::setSide(CollisionInfo::SideType st, int32 floor, int32 ceiling)
 {
     SlantType slantType;

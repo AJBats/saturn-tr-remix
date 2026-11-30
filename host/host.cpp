@@ -66,6 +66,14 @@ bool hostNoBubbles()
     return on;
 }
 
+// NOBUBBLES=1 too: the earthquake tests its stomp on a logic random number,
+// not a draw one (retail's DrawLightning and gun flashes take those), as
+// tools/retailrun.py --no-bubbles patches retail's
+bool hostQuakeLogic()
+{
+    return hostNoBubbles();
+}
+
 // WATCHDOG=SECONDS: a run still going then prints where it is (addresses for
 // addr2line -e build/host/logic) and stops
 static void watchdog(int)
