@@ -1645,18 +1645,20 @@ BASE_LIGHT = int(os.environ["BASE_LIGHT"]) if os.environ.get("BASE_LIGHT") else 
 def ps1_light(lvl, psx):
     """PS1_LIGHT=1: the rooms' vertex light from the PlayStation's level, which holds it in 256
     levels: the Saturn's 32 are those with their low 3 bits cut off, and take the nearest instead."""
-    changed = total = 0
+    changed = total = other = 0
     for room, theirs in zip(lvl.rooms, psx.rooms):
         if len(room.vertices) != len(theirs.vertices) or any(a[:3] != b[:3] for a, b in zip(room.vertices, theirs.vertices)):
             raise ValueError(f"room {room.index}: not the PlayStation's vertices")
         for i, (v, t) in enumerate(zip(room.vertices, theirs.vertices)):
-            if v[3] & 31 != t[3] >> 3:
-                raise ValueError(f"room {room.index}: vertex {i}'s light isn't the PlayStation's cut to 5 bits")
+            if v[3] & 31 != t[3] >> 3:     # lit otherwise on the Saturn: its own stays
+                other += 1
+                continue
             k = min(31, (t[3] + 4) >> 3)
             changed += k != v[3] & 31
             total += 1
             room.vertices[i] = (*v[:3], (v[3] & 0x8000) | k << 10 | k << 5 | k)
-    print(f"{lvl.name}: {changed} of {total} room vertices a level brighter by the PlayStation's light")
+    print(f"{lvl.name}: {changed} of {total} room vertices a level brighter by the PlayStation's light; "
+          f"{other} lit otherwise on the Saturn keep theirs")
 
 
 def ps1_objects(lvl, psx):

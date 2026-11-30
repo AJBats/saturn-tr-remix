@@ -15,11 +15,16 @@ cd "$(dirname "$0")/.."
 name=${1:?usage: tools/lightdisc.sh NAME [make variables]}
 shift
 
+light=${PS1_LIGHT:-0}
+unset PS1_LIGHT
+base=${BASE_LIGHT:-}
+unset BASE_LIGHT
 make levels > build/lightdisc_levels.log 2>&1
-kept=build/ps1art${BASE_LIGHT:+_$BASE_LIGHT}${PS1_LIGHT:+_light}
+kept=build/ps1art${base:+_$base}
+if [ "$light" = 1 ]; then kept=${kept}_light; fi
 if [ "${REPACK:-0}" = 1 ] || [ ! -f $kept/LEVEL1.PKD ]; then
     mkdir -p $kept
-    PS1_LIGHT=${PS1_LIGHT:-0} PS1_ART=1 ROOM_ART=0 PLANES=0 python -I tools/pack_level.py external_resources/disc/files/DATA LEVEL1 \
+    PS1_LIGHT=$light BASE_LIGHT=$base PS1_ART=1 ROOM_ART=0 PLANES=0 python -I tools/pack_level.py external_resources/disc/files/DATA LEVEL1 \
         $kept/LEVEL1.PKD external_resources/ps1/files/files/PSXDATA
 fi
 cp $kept/LEVEL1.PKD $kept/LEVEL1.TEX $kept/LEVEL1.SUB $kept/LEVEL1.SFX $kept/LEVEL1.ITX $kept/LEVEL1.MSH build/data/
