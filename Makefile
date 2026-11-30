@@ -66,6 +66,9 @@ CFLAGS  := -m2 -mb $(OPT) -Wall -D__SATURN__ -Isaturn -Iopenlara -Irenderer -I$(
 ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
 endif
+ifdef START_PS1_COLOURS
+CFLAGS  += -DSTART_PS1_COLOURS            # testing: the PlayStation's colours chosen from the start
+endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
@@ -146,10 +149,12 @@ DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
 
 # $(call DISC_RULE,dir,extra entries[,form2 file]): dir/disc/tomb.cue holding dir/0MAIN.BIN, and a last
 # track of the form2 file's bytes in Mode 2 Form 2 sectors if one is given
+# (its files' list goes by a file: with two sets of levels it is too long for a Windows command line)
 define DISC_RULE
+$(if $(strip $(2)),$$(shell mkdir -p $(1))$$(file >$(1)/disc_files.txt,$(2)))
 $(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(foreach e,$(2),$(lastword $(subst =, ,$(e)))) $(3)
 	$$(PY) tools/mkdisc.py --ip $(DISC)/IP.BIN --cue "$(ORIGCUE)" --out $(1)/disc --name tomb \
-		$(if $(3),--form2 $(3)) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(2)
+		$(if $(3),--form2 $(3)) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(if $(strip $(2)),@$(1)/disc_files.txt)
 	-@$$(PY) tools/housekeep.py --if-due
 endef
 
@@ -256,6 +261,11 @@ GAME_DISC := $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB SFX ITX MSH,DATA/$(l)
 # a floor and ceiling on VDP2 (tools/planepack.py), where saturn/planes.txt names the level
 PLANE_LEVELS := $(shell grep -o '^LEVEL[0-9A-Z]*' saturn/planes.txt)
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,DATA/$(l).$(e)=build/data/$(l).$(e)))
+# the levels a second time, in the PlayStation's colours (build/data_ps1, below)
+ifneq ($(wildcard $(PSXDATA)/*.PSX),)
+GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+endif
 # the title and loading pictures (saturn/screen.h)
 PICTURES := USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224
 GAME_DISC += $(foreach p,$(PICTURES),BINDATA/$(p).BIN=$(DISC)/files/BINDATA/$(p).BIN)
@@ -284,12 +294,10 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 # The levels a second time in the PlayStation's colours and light (tools/pack_level.py, PS1_COLOURS),
 # where its levels are there: all but their sound, which is the same. The game's Gamma item chooses
 # between the two sets (saturn/os.cpp).
-ifneq ($(wildcard $(PSXDATA)/*.PSX),)
-GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
-GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
-endif
-
-build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py 		tools/facepack.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) | check-python
+build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
+		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
+		tools/facepack.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) \
+		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) | check-python
 	@mkdir -p build/data_ps1
 	PS1_COLOURS=1 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
 

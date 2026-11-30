@@ -50,12 +50,15 @@ PAYLOAD = os.path.join(HERE, "payload")
 LEVELS = ("TITLE GYM LEVEL1 LEVEL2 LEVEL3A LEVEL3B LEVEL4 LEVEL5 LEVEL6 LEVEL7A LEVEL7B "
           "LEVEL8A LEVEL8B LEVEL8C LEVEL10A LEVEL10B LEVEL10C CUT1 CUT2 CUT3 CUT4").split()
 LEVEL_FILES = ("PKD", "TEX", "SUB", "SFX", "ITX", "MSH")
+# the Makefile's second set, the levels in the PlayStation's colours: all but the sound
+PS1_LEVEL_FILES = ("PKD", "TEX", "SUB", "ITX", "MSH")
 # the Makefile's PICTURES and VIDEOS: taken from the retail disc as they are
 PICTURES = "USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224".split()
 VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".split()
 # the test builds' switches the tools read from the environment: none of them in a player's disc
 SWITCHES = ("LARA_START", "ITEMS_AT", "START_TRIGGER", "TRIGGER_AT", "SHIMMERS", "PLANES", "PLANE_LIGHT",
-            "OBJECT_ART", "DIET", "VINE_MERGE")
+            "OBJECT_ART", "DIET", "VINE_MERGE", "PS1_COLOURS", "PS1_ART", "ROOM_ART", "PS1_LIGHT", "BASE_LIGHT",
+            "BASE_ROUND", "SHADE_LIFT", "SHADE_STEEP")
 SECTOR = 2048
 USER_AT = {"MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24), "MODE1/2048": (2048, 0)}
 
@@ -258,10 +261,13 @@ def check_ps1(path):
 
 # --- the build --------------------------------------------------------------
 
-def pack_level(level, data_dir, out_dir, psx_dir):
-    """One level packed by tools/pack_level.py, in a worker process: its report."""
+def pack_level(level, data_dir, out_dir, psx_dir, ps1_colours=False):
+    """One level packed by tools/pack_level.py, in a worker process: its report. With ps1_colours, in the
+    PlayStation's colours and light (the packer's PS1_COLOURS)."""
     for k in SWITCHES:
         os.environ.pop(k, None)
+    if ps1_colours:
+        os.environ["PS1_COLOURS"] = "1"
     sys.argv = [os.path.join(TOOLS, "pack_level.py"), data_dir, level, os.path.join(out_dir, level + ".PKD")]
     if psx_dir:
         sys.argv.append(psx_dir)
@@ -292,7 +298,7 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
     if os.path.exists(work):
         shutil.rmtree(work)
     os.makedirs(work)
-    total = 3 + len(LEVELS) + (1 if ps1 else 0)
+    total = 3 + len(LEVELS) + (1 + len(LEVELS) if ps1 else 0)
     done = 0
 
     def advance(text=None):
@@ -314,19 +320,26 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
             say("Reading the PlayStation disc")
             write_files(check_ps1(ps1), os.path.join(work, "ps1"))
             psx_dir = os.path.join(work, "ps1", "PSXDATA")
-            advance(f"PlayStation disc: {known['ps1']['name']}, its sound effects taken")
+            advance(f"PlayStation disc: {known['ps1']['name']}, its sound effects and colours taken")
 
         data_dir = os.path.join(work, "disc", "DATA")
         levels = os.path.join(work, "levels")
         os.makedirs(levels)
-        say(f"Packing the {len(LEVELS)} levels: textures, meshes, rooms and sounds")
+        ps1_levels = os.path.join(work, "levels_ps1")
+        sets = [(levels, False, "")]
+        if ps1:
+            os.makedirs(ps1_levels)
+            sets.append((ps1_levels, True, " in the PlayStation's colours"))
+        say(f"Packing the {len(LEVELS)} levels: textures, meshes, rooms and sounds"
+            + (", then again in the PlayStation's colours" if ps1 else ""))
         n = workers or max(1, min(os.cpu_count() or 1, 6))
         # spawned, as Windows always does: forking the window's process, threads and all, isn't safe on Linux
         with concurrent.futures.ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn")) as pool:
-            jobs = {pool.submit(pack_level, lv, data_dir, levels, psx_dir): lv for lv in LEVELS}
+            jobs = {pool.submit(pack_level, lv, data_dir, folder, psx_dir, colours): (lv, what)
+                    for folder, colours, what in sets for lv in LEVELS}
             for i, job in enumerate(concurrent.futures.as_completed(jobs), 1):
                 detail(job.result().strip())
-                advance(f"  {jobs[job]} packed ({i} of {len(LEVELS)})")
+                advance(f"  {jobs[job][0]} packed{jobs[job][1]} ({i} of {len(jobs)})")
 
         say("Writing the disc")
         entries = ["0MAIN.BIN=" + os.path.join(PAYLOAD, "0MAIN.BIN")]
@@ -335,6 +348,11 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
         with open(os.path.join(HERE, "saturn", "planes.txt")) as f:   # the Makefile's PLANE_LEVELS
             planes = re.findall(r"^LEVEL[0-9A-Z]*", f.read(), re.M)
         entries += [f"DATA/{lv}.{e}=" + os.path.join(levels, f"{lv}.{e}") for lv in planes for e in ("PLC", "PLN")]
+        if ps1:     # the Makefile's order: the second set after the first's planes
+            entries += [f"PS1DATA/{lv}.{e}=" + os.path.join(ps1_levels, f"{lv}.{e}")
+                        for lv in LEVELS for e in PS1_LEVEL_FILES]
+            entries += [f"PS1DATA/{lv}.{e}=" + os.path.join(ps1_levels, f"{lv}.{e}")
+                        for lv in planes for e in ("PLC", "PLN")]
         entries += [f"BINDATA/{p}.BIN=" + os.path.join(work, "disc", "BINDATA", p + ".BIN") for p in PICTURES]
         entries += [f"FMV/{v}.CPK=" + os.path.join(work, "disc", "FMV", v + ".CPK") for v in VIDEOS]
         cue = rip.cue_in(os.path.join(work, "audio"))
@@ -362,7 +380,7 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
 def main():
     ap = argparse.ArgumentParser(description="Builds the disc from the player's own Tomb Raider discs.")
     ap.add_argument("--saturn", required=True, help="the Saturn disc's rip: its .cue, or a .zip of it")
-    ap.add_argument("--ps1", help="the PlayStation disc's rip (optional): its sound effects")
+    ap.add_argument("--ps1", help="the PlayStation disc's rip (optional): its sound effects and colours")
     ap.add_argument("--out", required=True, help="the folder the disc goes to")
     ap.add_argument("--log", help="a file for the report as well")
     args = ap.parse_args(sys.argv[2:] if sys.argv[1:2] == ["--cli"] else sys.argv[1:])

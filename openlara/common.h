@@ -2838,7 +2838,7 @@ extern Sphere gSpheres[2][MAX_SPHERES];
 
 extern int32 gGamma;            // the options' Gamma, -127..127, the screen's colour offset (retail's 0x060627a0), not saved
 extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f0), not saved
-// The PlayStation's colours and light (docs/ps1-colours.md), where the disc has its levels packed so
+// The PlayStation's colours and light (tools/pack_level.py, PS1_COLOURS), where the disc has its levels packed so
 // (osPs1Colours): the Gamma item's choice, saved with the game, and what the level loaded has, which
 // is the choice as it was when it loaded.
 extern uint8 gPs1ColoursWanted;

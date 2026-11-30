@@ -90,13 +90,19 @@ regions and revisions haven't been tried.
 
 ## With or without the PlayStation disc
 
-The disc changes the sound effects and the videos: the levels' textures and meshes are
-byte for byte the same either way.
+The disc changes the sound effects and the videos, and adds a choice of colours. The
+levels' textures and meshes in the Saturn's colours are byte for byte the same either way.
 
 | | Sound effect samples | Videos |
 |---|---|---|
 | With | The PlayStation's, at 11025 Hz | The PlayStation's pictures, re-encoded for the Saturn in 24-bit colour, with the Saturn's own sound |
 | Without | The retail Saturn's: 5512.5 Hz, or 2500 Hz for 56 of the sounds | The retail Saturn's |
+
+With the PlayStation disc every level is on the disc a second time, in the PlayStation's
+colours and its light: its pictures for the rooms, its colours for everything else, held a
+little under full brightness so that light can add as well as take away. The Gamma item
+(the sunglasses) then has a Colours line, changed with up and down; the next level loaded
+has the choice, and it is saved with the game.
 
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in
 both, as the PlayStation disc has none for them. A disc built without it has so far

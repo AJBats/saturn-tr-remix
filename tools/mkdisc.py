@@ -27,7 +27,7 @@ SYSTEM_AREA = 16
 # The data track's fixed size: the Satiator caches each disc's track layout
 # (out.desc beside the cue), so a track that changed size would need that
 # cache deleted before every hardware test. Raise it if the files outgrow it.
-DATA_SECTORS = 90000
+DATA_SECTORS = 104000
 DATE = (126, 10, 24, 0, 0, 0, 0)   # 2026-10-24, fixed for reproducible images
 DATE_STR = b"2026102400000000\x00"
 
@@ -151,7 +151,9 @@ def form2_track(payload, first_lba):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    # @FILE: more entries, from a file, any number to a line (make's list is too long for a Windows command line)
+    ap = argparse.ArgumentParser(fromfile_prefix_chars="@")
+    ap.convert_arg_line_to_args = str.split
     ap.add_argument("--ip", required=True)
     ap.add_argument("--cue", required=True, help="original cue sheet (audio tracks)")
     ap.add_argument("--out", required=True)

@@ -19,7 +19,10 @@ reads what os.cpp took for it:
 Before that, the program's own high work RAM from its ELF: code and data,
 bss (its biggest buffers), the arena and the stack.
 
-    ramaudit.py [--build build/ramaudit] [--top 12] [LEVEL ...]
+    ramaudit.py [--build build/ramaudit] [--top 12] [--ps1] [LEVEL ...]
+
+--ps1 loads each level in the PlayStation's colours (the disc's second set of
+level files, gPs1ColoursWanted set before the loads).
 
 The build is made first (make BUILD=... START_LEVEL=LVL_TR1_GYM disc).
 LEVEL names as in the Makefile (GYM, LEVEL1, ..., CUT1, TITLE); all of them
@@ -95,6 +98,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--build', default='build/ramaudit')
     ap.add_argument('--top', type=int, default=12)
+    ap.add_argument('--ps1', action='store_true', help="the levels in the PlayStation's colours")
     ap.add_argument('levels', nargs='*', default=LEVELS)
     args = ap.parse_args()
     for name in args.levels:
@@ -127,9 +131,11 @@ def main():
         med.send('deterministic', 'deterministic', 10)
         frame = 1800
         med.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
+        if args.ps1:
+            med.send(f"poke {capture.symbol(syms, '_gPs1ColoursWanted'):08X} 01", 'ok poke', 10)
         for name in args.levels:
             lid = LEVEL_IDS[name]
-            if name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
+            if args.ps1 or name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
                 med.send(f'poke {skip:08X} 01', 'ok poke', 10)
                 med.send(f'poke {next_level:08X} 00 00 00 {lid:02X}', 'ok poke', 10)
                 drawn = None
@@ -147,6 +153,9 @@ def main():
                     continue
             frame += 240
             med.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
+            if args.ps1 and med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0] != 1:
+                print(f"  {name:8s} loaded in the Saturn's colours: the disc has no second set?", flush=True)
+                continue
             high = struct.unpack('>I', med.read(high_free, 4))[0] - arena_start
             used = struct.unpack('>i', med.read(dyn_count, 4))[0]
             pool = struct.unpack('>i', med.read(dyn_max, 4))[0]
