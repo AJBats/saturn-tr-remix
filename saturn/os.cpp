@@ -439,7 +439,8 @@ const void* osLoadLevel(LevelID id)
     }
     playVideos(id);
     screenShow(loadingPicture(id), id == LVL_TR1_TITLE ? 352 : 320);
-    gPs1Colours = gPs1ColoursWanted && osPs1Colours();
+    // the disc looked up here whatever is wanted, never from a menu: a lookup under CD music restarts it
+    gPs1Colours = osPs1Colours() && gPs1ColoursWanted;
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);
