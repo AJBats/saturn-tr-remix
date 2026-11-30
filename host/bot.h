@@ -3022,6 +3022,11 @@ static bool pickup(int32 index)
         printf("  pickup: item %d went with the one on its spot\n", index);
         return true;
     }
+    // taken on the way: action held beside it (a grab for a ledge) picks it up
+    if (pickedUp(item)) {
+        printf("  pickup: item %d taken already\n", index);
+        return true;
+    }
     if (!item->room || (item->flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE) {
         fail("no such item to pick up");
         return false;

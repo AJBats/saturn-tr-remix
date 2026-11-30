@@ -27,7 +27,7 @@ pickup 6
 # between the paws to the chest, round to the back of the head, up into its
 # alcove: shells and the sapphire key
 goto 6 25088 25088
-wait 30
+wait 60
 hunt 20
 shoot 20 900
 pickup 4

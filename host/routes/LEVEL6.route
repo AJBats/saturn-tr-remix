@@ -277,13 +277,12 @@ goto 12 52736 43520
 draw
 wait 150
 fight 16384
-# the ledge over the gorillas' room: a gorilla shot from it (the other may
-# roam off to the temple, shot with the temple's creatures); a jump
-# to the croc cave's ledge (it wakes the crocodile), shot from the pool's far
-# side, drawn out of the water (lured even while it keeps under, out of
-# her aim)
+# the ledge over the gorillas' room, not waiting there: the gorillas may
+# roam off to the temple, shot with the temple's creatures (one waited for
+# here never came); a jump to the croc cave's ledge (it wakes the
+# crocodile), shot from the pool's far side, drawn out of the water (lured
+# even while it keeps under, out of her aim)
 goto 3 62976 35328
-safe 9 3 62976 35328
 hop 90.0 0 0 17 66048 35328
 goto 17 68096 32256
 lures eager
