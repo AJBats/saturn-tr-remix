@@ -444,10 +444,12 @@ Room** renderWalk(Room* cameraRoom)
 #endif
 #define SHADE_BASE  (16 - SHADE_LIFT)
 #ifdef SHADE_STEEP
-// Below that light the whole of the gouraud's dark half: SHADE_BASE lights over 16 levels, light 0
-// taking 16 off, as it does without a lift.
-#define SHADE_LEVEL(shade)  (31 - int32(shade) >= SHADE_BASE ? X_MIN(31 - int32(shade) + SHADE_LIFT, 31) : \
-                             16 - ((SHADE_BASE - (31 - int32(shade))) * 16 + SHADE_BASE / 2) / SHADE_BASE)
+// The darkest lights, below SHADE_KNEE, share out what is left of the gouraud's dark half, so light 0
+// takes 16 off as it does without a lift: what stands in the dark goes to black, and the lights
+// between keep their one level a step.
+#define SHADE_KNEE  4
+#define SHADE_LEVEL(shade)  (31 - int32(shade) >= SHADE_KNEE ? X_MIN(31 - int32(shade) + SHADE_LIFT, 31) : \
+                             (31 - int32(shade)) * (SHADE_KNEE + SHADE_LIFT) / SHADE_KNEE)
 #else
 #define SHADE_LEVEL(shade)  X_MIN(31 - int32(shade) + SHADE_LIFT, 31)
 #endif

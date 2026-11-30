@@ -79,7 +79,7 @@ ifdef SHADE_LIFT
 CFLAGS  += -DSHADE_LIFT=$(SHADE_LIFT)    # a lighting study: the light that adds nothing is 16 less this
 endif
 ifdef SHADE_STEEP
-CFLAGS  += -DSHADE_STEEP    # with SHADE_LIFT: the lights below the one that adds nothing spread over all 16 dark levels
+CFLAGS  += -DSHADE_STEEP    # with SHADE_LIFT: the darkest lights steeper, down to the 16 off that light 0 takes without it
 endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
