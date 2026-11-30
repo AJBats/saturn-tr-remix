@@ -13,7 +13,7 @@ Two switches let retail be followed where nothing can follow it exactly. They're
 - **No bubbles.** How many bubbles Lara breathes out is retail's draw random numbers, which its renderer also takes every frame. No other program can follow that sequence. Where the effects fill up (the Mines' lava room), whether the next lava blob is made, and so the seed, depends on it. With `--no-bubbles`, neither retail nor ours makes bubbles (issue 367).
 - **The earthquake's stomp on the control numbers.** The Great Pyramid's earthquake tests a draw random number for its stomp, which shakes the camera (three control random numbers a tick). Retail's renderer takes draw numbers as it draws the lightning and gun flashes. With `--no-bubbles` the stomp test takes a control number in both (issue 386); the game keeps retail's draw number.
 
-The Saturn build played the bot's whole run tick for tick as the host did, all 1,085,623 ticks to the ending films (build 5b3ea67, before the Great Pyramid's fixes; tools/replaycheck.py).
+The Saturn build played the bot's whole run tick for tick as the host did, all 1,130,455 ticks to the ending films (build 8ab0df3, with every fix above; tools/replaycheck.py).
 
 ## Tier 3: a playthrough goes differently (19)
 
