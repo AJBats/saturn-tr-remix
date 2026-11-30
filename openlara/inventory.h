@@ -72,7 +72,7 @@ enum InvSlot {
     SLOT_MEDIKIT_SMALL,
 // Options
     SLOT_PASSPORT,
-    SLOT_GAMMA,
+    SLOT_DETAIL,
     SLOT_CONTROLS,
     SLOT_HOME,
     SLOT_MAX
@@ -131,7 +131,7 @@ const InvItem INV_SLOTS[SLOT_MAX] = {
     { ITEM_INV_MEDIKIT_BIG    , SND_INV_SHOW      ,   352   ,   ANGLE(20)   ,   ANGLE(44)   ,   ANGLE(22)  ,   STR_MEDI_BIG      },
     { ITEM_INV_MEDIKIT_SMALL  , SND_INV_SHOW      ,   216   ,   ANGLE(22)   ,   ANGLE(40)   ,   ANGLE(22)  ,   STR_MEDI_SMALL    },
     { ITEM_INV_PASSPORT       , SND_INV_SHOW      ,   384   ,   ANGLE(25)   ,   ANGLE(23)   ,   ANGLE(0)   ,   STR_GAME          },
-    { ITEM_INV_GAMMA          , SND_INV_SHOW      ,   440   ,   3904        ,   0           ,   ANGLE(0)   ,   STR_GAMMA         },  // retail's 0x06062240
+    { ITEM_INV_DETAIL         , SND_INV_SHOW      ,   424   ,   ANGLE(22)   ,   ANGLE(36)   ,   ANGLE(0)   ,   STR_DETAIL        },
     { ITEM_INV_CONTROLS       , SND_INV_CONTROLS  ,   352   ,   5504        ,   -1536       ,   ANGLE(0)   ,   STR_CONTROLS      },  // retail's 0x06062200
     { ITEM_INV_HOME           , SND_INV_HOME      ,   384   ,   ANGLE(25)   ,   ANGLE(23)   ,   ANGLE(0)   ,   STR_HOME          },
 };
@@ -203,6 +203,7 @@ struct Inventory
     int32   optionsHeight;
 
     int32 gammaWait;            // ticks till held left or right steps the gamma again
+    enum { DETAIL_GAMMA, DETAIL_LIGHTING };     // the Graphics item's rows
     bool controlsShown;         // the Controls page, the title's picture dimmed under it
 
     PassportPage passportPage;
@@ -269,7 +270,7 @@ struct Inventory
         numKeys = 0;
 
         add(ITEM_INV_PASSPORT);
-        add(ITEM_INV_GAMMA);
+        add(ITEM_INV_DETAIL);
         add(ITEM_INV_CONTROLS);
         add(ITEM_INV_HOME);
 
@@ -555,13 +556,15 @@ struct Inventory
         {
             // retail's Construct_Inventory (06018518), its list at
             // 0x060623e4: Game and Gamma, at the title Controls and the Gym
-            // too (its Sound and Detail Levels are never shown)
+            // too (its Sound and Detail Levels are never shown). Ours has
+            // the Detail Levels item, the sunglasses, as Graphics in Gamma's
+            // place: the gamma is a row of it (onDetail).
             case INV_PAGE_DEATH:
             case INV_PAGE_TITLE:
             case INV_PAGE_OPTIONS:
             {
                 ADD_SLOT(SLOT_PASSPORT);
-                ADD_SLOT(SLOT_GAMMA);
+                ADD_SLOT(SLOT_DETAIL);
                 if (page == INV_PAGE_TITLE)
                 {
                     ADD_SLOT(SLOT_CONTROLS);
@@ -1458,24 +1461,30 @@ struct Inventory
         optionIndex = (chosen >= 0) ? chosen : (optionsCount - 1);
     }
 
-    // Retail's Option_Gamma (06027014): left and right step the screen's
-    // colour offset by 8 in -127..127, again every 10 vblanks held; A or C
-    // goes back. Ours: up or down changes the colours, the Saturn's or the
-    // PlayStation's, where the disc has both; the next level loaded has them.
-    void onGamma(int32 frames)
+    // The Graphics item: up and down pick a row, left and right change it,
+    // A goes back. Gamma is retail's Option_Gamma (06027014): the screen's
+    // colour offset stepped by 8 in -127..127, again every 10 vblanks held.
+    // Lighting, where the disc has both sets of levels, is the Saturn's or
+    // the PlayStation's: the next level loaded has it.
+    void onDetail(int32 frames)
     {
-        if (osPs1Colours() && (lara->isKeyHit(IN_UP) || lara->isKeyHit(IN_DOWN)))
+        gammaWait -= frames;    // the row is onOption's
+        if (optionIndex == DETAIL_GAMMA)
+        {
+            int32 step = (lara->input & IN_LEFT) ? -8 : ((lara->input & IN_RIGHT) ? 8 : 0);
+            if (step && gammaWait <= 0)
+            {
+                gGamma = X_CLAMP(gGamma + step, -127, 127);
+                gammaWait = 5;
+                osSetGamma(gGamma);
+            }
+            options[DETAIL_GAMMA].value = gGamma + 128;
+        }
+        else if (lara->isKeyHit(IN_LEFT) || lara->isKeyHit(IN_RIGHT))
         {
             gPs1ColoursWanted ^= 1;
+            options[DETAIL_LIGHTING].value = gPs1ColoursWanted;
             soundPlay(SND_INV_PAGE, NULL);
-        }
-        gammaWait -= frames;
-        int32 step = (lara->input & IN_LEFT) ? -8 : ((lara->input & IN_RIGHT) ? 8 : 0);
-        if (step && gammaWait <= 0)
-        {
-            gGamma = X_CLAMP(gGamma + step, -127, 127);
-            gammaWait = 5;
-            osSetGamma(gGamma);
         }
         // chosen: back to the ring at the title, out of the inventory in
         // game (retail's Display_Inventory, 06017420, its case 8)
@@ -1583,8 +1592,8 @@ struct Inventory
             case SLOT_PASSPORT:
                 onPassport();
                 break;
-            case SLOT_GAMMA:
-                onGamma(frames);
+            case SLOT_DETAIL:
+                onDetail(frames);
                 break;
             case SLOT_CONTROLS:
                 onControls();
@@ -1837,6 +1846,15 @@ struct Inventory
                 }
                 break;
             }
+            case SLOT_DETAIL:
+            {
+                OPTION_BAR(STR_OPT_DETAIL_GAMMA, gGamma + 128);
+                if (osPs1Colours()) {
+                    optionsHeight += 18;
+                    OPTION(OPT_VALUE, STR_OPT_DETAIL_LIGHTING, gPs1ColoursWanted);
+                }
+                break;
+            }
             default: ;
         }
     }
@@ -1896,8 +1914,10 @@ struct Inventory
                     break;
                 }
 
-                case OPT_VALUE:
+                case OPT_VALUE:     // the Graphics item's Lighting
                 {
+                    drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
+                    drawText(44, y + 16, opt.value ? "PS1" : "Saturn", TEXT_ALIGN_CENTER);
                     break;
                 }
 
@@ -2036,23 +2056,9 @@ struct Inventory
 
         if (frameIndex == frameTarget) {
             drawOptions();
-            if (state == INV_STATE_SHOW && itemsList[itemIndex] == SLOT_GAMMA) {
-                drawGamma();
-            }
             if (state == INV_STATE_SHOW && itemsList[itemIndex] == SLOT_CONTROLS) {
                 drawControls();
             }
-        }
-    }
-
-    // Retail's slider over the Gamma item (its sprite list at 0x06061598): a
-    // frame 132 x 16, 66 left of the item's middle and 80 above, the bar in
-    // it 126 long at the gamma's 0..126.
-    void drawGamma()
-    {
-        renderBar(FRAME_WIDTH / 2 - 66, FRAME_HEIGHT / 2 - 80, 126, gGamma / 2 + 63, BAR_OPTION);
-        if (osPs1Colours()) {
-            drawText(0, FRAME_HEIGHT / 2 + 72, gPs1ColoursWanted ? "Lighting: PS1" : "Lighting: Saturn", TEXT_ALIGN_CENTER);
         }
     }
 
