@@ -24,7 +24,10 @@ and its 2-6 texel detail lifted, in a colour table fitted to it; each mip
 level reduced in a colour table of its own instead of dithered into the
 full texture's. A room texture's three tables (full res, half, quarter) lie
 side by side in the blob, so a face drawn with a mip level takes its
-texture's table + 4 or + 8 (in VDP1's 8-byte units).
+texture's table + 4 or + 8 (in VDP1's 8-byte units). ROOM_ART=0 in the
+environment packs the room textures without that rework (make's ROOM_ART, which
+keeps a record of it in build/data); for the PlayStation's colours the switch
+is PS1_ROOM_ART, 0 unless given (make's too, its record in build/data_ps1).
 
 The rooms the walk reaches are ranked for high work RAM (tools/roomrank.py):
 the game places their faces there in that order while it lasts, the rest in
@@ -64,8 +67,7 @@ her from the start); her sector must have no floor data of its own. An entry
 flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
 PS1_ART=1 takes the room textures' texels and colours from the PlayStation's
-level (tools/ps1art.py), a lighting study; ROOM_ART=0 leaves the room
-textures' rework (texart) out.
+level (tools/ps1art.py); the rework (texart), where it is on, is then of those.
 OBJECT_ART=1 draws the meshes' textures (Lara, enemies, bridges, statics)
 with the room textures' grain rework too, each in place in its own colour
 table (TextureTable.object_art); they have no mip levels.
@@ -82,9 +84,10 @@ import sys
 # they are, everything else its colours; each colour is held as light 104 of 128 leaves it (the
 # game's PS1_BASE, 13 of 16), the rooms' vertex light is its own to the nearest of the Saturn's 32
 # levels, and the floor planes' palettes follow the game's light table for these colours
-# (tools/planepack.py gouraud_add).
+# (tools/planepack.py gouraud_add). The room textures' rework is by PS1_ROOM_ART for this set.
 if os.environ.get("PS1_COLOURS") == "1":
-    os.environ.update(PS1_ART="1", ROOM_ART="0", PS1_LIGHT="1", BASE_LIGHT="104", BASE_ROUND="nearest")
+    os.environ.update(PS1_ART="1", ROOM_ART=os.environ.get("PS1_ROOM_ART") or "0", PS1_LIGHT="1", BASE_LIGHT="104",
+                      BASE_ROUND="nearest")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diet  # noqa: E402

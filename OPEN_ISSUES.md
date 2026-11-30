@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218 | Scene look: lighting and effects |
+| 205-218, 389 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
@@ -315,6 +315,13 @@ files (and PC TR1, which TRX plays) still have.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 
 ## Scene look: lighting and effects
+
+### 389. Many more depth errors than retail: faces drawn over what stands in front of them
+*Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
+
+- Reported 2026-11-30: the user watched CUT1 (the cutscene after Qualopec) in our build and retail Saturn side by side in Mednafen. Ours shows far more faces drawn in the wrong order than retail, and in last night's playtest many depth errors looked like part of an old 3D game, but retail draws the same scenes better.
+- What is known of retail's order (issue 263's notes): every piece keeps its own depth key, a room face its farthest corner, a mesh face its mean depth; the slave sorts them by the whole key, a two-pass radix sort (`06008fdc` high byte, `06008a7a` low byte), one depth unit wide. Ours sorts in buckets 16 units wide, plus the column and stamp hints (`saturn/depth_hints.txt`), the near splits, VDP2 planes and occlusion shapes, any of which can differ.
+- Next: capture matched frames of CUT1 (the cutscene's camera frames are the same in both: `build/cutcmp`'s method) where the user sees errors, name each wrong pair (which faces, which keys, ours and retail's), and find which difference in the ordering causes them; then the same at spots in play. Tools: `tools/depthcheck.py`, `tools/stepwise.py`.
 
 ## Rendering: the new renderer's open work
 

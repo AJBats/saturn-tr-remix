@@ -58,7 +58,7 @@ VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".spli
 DEMOS = "LEVEL2 LEVEL3A".split()     # the Makefile's: the attract demos' pad input
 # the test builds' switches the tools read from the environment: none of them in a player's disc
 SWITCHES = ("LARA_START", "ITEMS_AT", "START_TRIGGER", "TRIGGER_AT", "SHIMMERS", "PLANES", "PLANE_LIGHT",
-            "OBJECT_ART", "DIET", "VINE_MERGE", "PS1_COLOURS", "PS1_ART", "ROOM_ART", "PS1_LIGHT", "BASE_LIGHT",
+            "OBJECT_ART", "DIET", "VINE_MERGE", "PS1_COLOURS", "PS1_ART", "ROOM_ART", "PS1_ROOM_ART", "PS1_LIGHT", "BASE_LIGHT",
             "BASE_ROUND")
 SECTOR = 2048
 USER_AT = {"MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24), "MODE1/2048": (2048, 0)}

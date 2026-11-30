@@ -89,7 +89,8 @@
 #
 # PLANES=0 in the environment packs the level without its floor and ceiling on VDP2.
 #
-# OBJECT_ART=1 in the environment reworks the meshes' textures too
+# OBJECT_ART=1 in the environment reworks the meshes' textures too; ROOM_ART=0 leaves the room
+# textures' rework out, PS1_ROOM_ART=1 puts it on the PlayStation's colours (make's switches)
 # (tools/pack_level.py), in every level.
 #
 # usage: tools/hwtest.sh [SPOT]    (ledge if none; the disc lands in
@@ -158,6 +159,7 @@ case "${1:-ledge}" in
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}
+export ROOM_ART=${ROOM_ART:-1} PS1_ROOM_ART=${PS1_ROOM_ART:-0}     # to make and to the packer alike
 
 make levels OBJECT_ART=$art     # every level in that art, before the start's
 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
