@@ -31,9 +31,10 @@ WHAT YOU NEED
   checks every file on the disc's data track, and refuses a rip that differs.
 - Optional: a rip of Tomb Raider for the PlayStation, the USA release (SLUS-00152),
   in the same form. The disc then takes its sound effects, recorded at a higher rate
-  than the Saturn's, and its colours: the game's Gamma item (the sunglasses) gets a
-  second line, Lighting, which up and down change between Saturn and PS1. The next level you load has the choice, and it is saved with your
-  game. Without the PlayStation disc the disc keeps the Saturn's sound effects and
+  than the Saturn's, and its colours: the Graphics item in the game's options ring (the
+  sunglasses) gets a Lighting row, which left and right change between Original (the
+  Saturn's) and Remix (the PlayStation's). The next level you load has the choice, and
+  it is saved with your game. Without the PlayStation disc the disc keeps the Saturn's sound effects and
   has the Saturn's colours alone. It was tested with the Rev 1 disc; the builder
   checks the level files it reads, and may refuse others.
 - About 700 MB of free space for the disc.

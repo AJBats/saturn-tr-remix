@@ -1917,7 +1917,7 @@ struct Inventory
                 case OPT_VALUE:     // the Graphics item's Lighting
                 {
                     drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
-                    drawText(44, y + 16, opt.value ? "PS1" : "Saturn", TEXT_ALIGN_CENTER);
+                    drawText(44, y + 16, opt.value ? "Remix" : "Original", TEXT_ALIGN_CENTER);
                     break;
                 }
 
