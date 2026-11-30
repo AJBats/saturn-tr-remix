@@ -464,19 +464,20 @@ def colour_groups(rows, colours):
     return group_of, groups
 
 
-# The lighting study's light table (saturn/render.cpp SHADE_LEVEL), which the game is built with
-# to match: SHADE_LIFT=n moves the light that adds nothing down to 16 - n, SHADE_STEEP=1 takes the
-# lights below 4 straight down to 16 off.
-SHADE_LIFT = int(os.environ.get('SHADE_LIFT') or 0)
-SHADE_STEEP = os.environ.get('SHADE_STEEP') == '1'
-SHADE_KNEE = 4
+# The game's light table for the PlayStation's colours (saturn/render.cpp shadeLevel): light PS1_BASE
+# adds nothing, and the lights below PS1_KNEE go straight down to 16 off.
+PS1_BASE = 13
+PS1_KNEE = 4
 
 
 def gouraud_add(level):
-    """What VDP1's gouraud adds to each channel at a light level of 0 .. 31."""
-    if SHADE_STEEP and level < SHADE_KNEE:
-        return level * (SHADE_KNEE + SHADE_LIFT) / SHADE_KNEE - GOURAUD_NEUTRAL
-    return min(level + SHADE_LIFT, 31) - GOURAUD_NEUTRAL
+    """What VDP1's gouraud adds to each channel at a light level of 0 .. 31: by the game's light table
+    for the colours being packed (PS1_COLOURS, read now: a builder's process packs both sets)."""
+    if os.environ.get('PS1_COLOURS') != '1':
+        return level - GOURAUD_NEUTRAL
+    if level < PS1_KNEE:
+        return level * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE - GOURAUD_NEUTRAL
+    return min(level + 16 - PS1_BASE, 31) - GOURAUD_NEUTRAL
 
 
 def painted_palette(colours, groups, low):

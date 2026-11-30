@@ -81,10 +81,10 @@ import sys
 # game's second set (saturn/os.cpp, gPs1Colours). The rooms take its pictures and colour tables as
 # they are, everything else its colours; each colour is held as light 104 of 128 leaves it (the
 # game's PS1_BASE, 13 of 16), the rooms' vertex light is its own to the nearest of the Saturn's 32
-# levels, and the floor planes' palettes follow the game's light table for these colours.
+# levels, and the floor planes' palettes follow the game's light table for these colours
+# (tools/planepack.py gouraud_add).
 if os.environ.get("PS1_COLOURS") == "1":
-    os.environ.update(PS1_ART="1", ROOM_ART="0", PS1_LIGHT="1", BASE_LIGHT="104", BASE_ROUND="nearest",
-                      SHADE_LIFT="3", SHADE_STEEP="1")
+    os.environ.update(PS1_ART="1", ROOM_ART="0", PS1_LIGHT="1", BASE_LIGHT="104", BASE_ROUND="nearest")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diet  # noqa: E402

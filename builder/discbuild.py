@@ -52,13 +52,14 @@ LEVELS = ("TITLE GYM LEVEL1 LEVEL2 LEVEL3A LEVEL3B LEVEL4 LEVEL5 LEVEL6 LEVEL7A 
 LEVEL_FILES = ("PKD", "TEX", "SUB", "SFX", "ITX", "MSH")
 # the Makefile's second set, the levels in the PlayStation's colours: all but the sound
 PS1_LEVEL_FILES = ("PKD", "TEX", "SUB", "ITX", "MSH")
-# the Makefile's PICTURES and VIDEOS: taken from the retail disc as they are
+# the Makefile's PICTURES, VIDEOS and DEMOS: taken from the retail disc as they are
 PICTURES = "USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224".split()
 VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".split()
+DEMOS = "LEVEL2 LEVEL3A".split()     # the Makefile's: the attract demos' pad input
 # the test builds' switches the tools read from the environment: none of them in a player's disc
 SWITCHES = ("LARA_START", "ITEMS_AT", "START_TRIGGER", "TRIGGER_AT", "SHIMMERS", "PLANES", "PLANE_LIGHT",
             "OBJECT_ART", "DIET", "VINE_MERGE", "PS1_COLOURS", "PS1_ART", "ROOM_ART", "PS1_LIGHT", "BASE_LIGHT",
-            "BASE_ROUND", "SHADE_LIFT", "SHADE_STEEP")
+            "BASE_ROUND")
 SECTOR = 2048
 USER_AT = {"MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24), "MODE1/2048": (2048, 0)}
 
@@ -354,6 +355,7 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
             entries += [f"PS1DATA/{lv}.{e}=" + os.path.join(ps1_levels, f"{lv}.{e}")
                         for lv in planes for e in ("PLC", "PLN")]
         entries += [f"BINDATA/{p}.BIN=" + os.path.join(work, "disc", "BINDATA", p + ".BIN") for p in PICTURES]
+        entries += [f"DEMODATA/{d}.DEM=" + os.path.join(work, "disc", "DEMODATA", d + ".DEM") for d in DEMOS]
         entries += [f"FMV/{v}.CPK=" + os.path.join(work, "disc", "FMV", v + ".CPK") for v in VIDEOS]
         cue = rip.cue_in(os.path.join(work, "audio"))
         mkdisc = os.path.join(TOOLS, "mkdisc.py")
