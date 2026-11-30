@@ -24,6 +24,8 @@ endif
 ifndef PY
 PY := $(if $(shell command -v python 2>/dev/null),python,python3) -I
 endif
+# This machine's own settings (FFMPEG_DIR, ...), kept out of the repository
+-include local.mk
 GHIDRA  ?= C:/Users/albat/Documents/ghidra_12.0_PUBLIC_20251205/ghidra_12.0_PUBLIC
 OPT     ?= -Os
 BUILD   ?= build
@@ -118,13 +120,15 @@ ifdef SOUND_BENCH
 CFLAGS  += -DSOUND_BENCH    # testing, with HW_LOG: the sound CPU's decoding speed at boot (sound.cpp)
 endif
 # The game's video player, chosen when it's compiled, one to a build: the PlayStation's videos re-encoded
-# (saturn/fmvplay.cpp, FMV_PS1) when the PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in
-# FFMPEG_DIR) are there to build them, the retail disc's own (saturn/fmv.cpp) otherwise
+# (saturn/fmvplay.cpp, FMV_PS1) where the PlayStation disc (PS1TRACK) is there, the retail disc's own
+# (saturn/fmv.cpp) without it, or with FMV=saturn. Encoding them needs ffmpeg (on the PATH, or in
+# FFMPEG_DIR): make stops without it, and never falls back to the retail videos on its own.
+FMV     ?= ps1
 ER      := external_resources
 PS1TRACK ?= $(ER)/ps1/Tomb Raider (USA) (Rev 1) (Track 01).bin
 FFMPEG  := $(if $(FFMPEG_DIR),$(FFMPEG_DIR)/ffmpeg,ffmpeg)
 HAVE_PS1 := $(shell test -f "$(PS1TRACK)" && echo yes)
-FMV_PS1 := $(if $(HAVE_PS1),$(shell "$(FFMPEG)" -version >/dev/null 2>&1 && echo yes))
+FMV_PS1 := $(if $(filter saturn,$(FMV)),,$(HAVE_PS1))
 ifneq ($(FMV_PS1),)
 CFLAGS  += -DFMV_PS1
 endif
@@ -328,12 +332,13 @@ GAME_FMV_TRACK := $(FMVPACK)/FMV.TRK
 endif
 
 $(FMVPACK)/FMV.TRK: tools/fmvpack.py tools/cinepak.py tools/fmvplan.py tools/lossless.py tools/mdec.py | check-python
+	@"$(FFMPEG)" -version >/dev/null 2>&1 || { echo "error: the PlayStation's videos need ffmpeg, on the PATH or in FFMPEG_DIR (README.md); FMV=saturn builds with the retail videos"; exit 1; }
 	$(PY) -I tools/fmvpack.py build "$(PS1TRACK)" $(DISC)/files/FMV $(FMVPACK) $(if $(FFMPEG_DIR),--ffmpeg "$(FFMPEG_DIR)")
 $(FMVPACK)/INDEX.BIN: $(FMVPACK)/FMV.TRK
 
 disc: $(BUILD)/disc/tomb.cue
 	$(if $(wildcard $(PSXDATA)/*.PSX),,@echo "Note: this disc has the retail Saturn sound samples. For the PlayStation's: make extract-ps1 (README.md)")
-	$(if $(HAVE_PS1),$(if $(FMV_PS1),,@echo "Note: this disc has the retail videos. For the PlayStation's: ffmpeg on the PATH or in FFMPEG_DIR (README.md)"))
+	$(if $(FMV_PS1),,@echo "Note: this disc has the retail videos$(if $(HAVE_PS1), (FMV=saturn),: the PlayStation's need its disc, see README.md)")
 $(eval $(call DISC_RULE,$(BUILD),$(GAME_DISC) $(GAME_FMV),$(GAME_FMV_TRACK)))
 
 # The SCU DSP benchmark (dspbench/bench.cpp): a program of its own, on a disc

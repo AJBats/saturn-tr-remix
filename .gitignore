@@ -10,3 +10,5 @@ tools/crash_dumps/
 mcp_screenshot.png
 # Pinned SH-2 toolchain (tools/setup_toolchain.py)
 toolchain/
+# this machine's make settings (FFMPEG_DIR)
+local.mk
