@@ -181,7 +181,7 @@ struct SpriteEffect : ItemObj
 
 
 // Retail's ItemNearLara (06014f30): within dist of her across, and within
-// her height.
+// her height, to her feet (the PC's reaches 100 below them; the Saturn's not).
 bool itemNearLara(const Lara* lara, const vec3i &p, int32 dist)
 {
     int32 x = p.x - lara->pos.x;
@@ -191,7 +191,7 @@ bool itemNearLara(const Lara* lara, const vec3i &p, int32 dist)
         x * x + z * z > dist * dist)
         return false;
     const AABBs &box = lara->getBoundingBox(true);
-    return y >= box.minY && y <= box.maxY + 100;
+    return y >= box.minY && y <= box.maxY;
 }
 
 
@@ -559,7 +559,7 @@ struct ViewTarget : Object
 // Scion3Control, 06026640): a trigger wakes it, and then Lara's guns lock on
 // to its 5 hit points. Shot to pieces it vanishes, sets off the trigger
 // under it (the way out), and bursts every 10 ticks for 3 s, shaking the
-// camera. timer counts the ticks since.
+// camera; then it stops, its slot kept, as a level item's is.
 struct Scion3 : Object
 {
     Scion3(Room* room) : Object(room)
@@ -578,39 +578,41 @@ struct Scion3 : Object
 
     virtual void update()
     {
+        // the ticks since it was shot: retail's own static, not the item's
+        // timer, which a trigger sets once the item is NOT_ENEMY
+        static int32 since;
+
         if (health > 0)
         {
-            timer = 0;
+            since = 0;
             animProcess();
             return;
         }
 
-        if (timer == 0)
+        if (since == 0)
         {
             flags = (flags & ~ITEM_FLAG_STATUS) | ITEM_FLAG_STATUS_INVISIBLE;
             health = NOT_ENEMY;
             room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
             checkTrigger(gLastFloorData, NULL);
+            room->remove(this);
         }
 
-        if (timer % 10 == 0)
+        // its random numbers drawn once it has an effect
+        ItemObj* fx;
+        if (since % 10 == 0 && (fx = ItemObj::add(ITEM_EXPLOSION, room, pos, 0)) != NULL)
         {
-            vec3i p = pos;
-            p.x += (rand_logic() - 0x4000) / 32;
-            p.y += (rand_logic() - 0x4000) / 256 - 500;
-            p.z += (rand_logic() - 0x4000) / 32;
-            ItemObj* fx = ItemObj::add(ITEM_EXPLOSION, room, p, 0);
-            if (fx)
-            {
-                fx->timer = 2;
-                fx->flags |= ITEM_FLAG_ANIMATED;
-                soundPlay(SND_EXPLOSION, &fx->pos);
-                cameraBounce(-200);
-            }
+            fx->pos.x += (rand_logic() - 0x4000) / 32;
+            fx->pos.y += (rand_logic() - 0x4000) / 256 - 500;
+            fx->pos.z += (rand_logic() - 0x4000) / 32;
+            fx->timer = 2;
+            fx->flags |= ITEM_FLAG_ANIMATED;
+            soundPlay(SND_EXPLOSION, &fx->pos);
+            cameraBounce(-200);
         }
 
-        if (++timer >= 90) {
-            remove();
+        if (++since == 90) {
+            deactivate();
         }
     }
 };
@@ -1512,29 +1514,20 @@ struct TrapSwingBlade : Object
 
     TrapSwingBlade(Room* room) : Object(room) {}
 
-    // retail's TrapCollision (0600ed5c): solid while it isn't swinging
+    // retail's TrapCollision (0600ed5c): working, a touch only marks it for
+    // its next update; else solid
     virtual void collide(Lara* lara, CollisionInfo* cinfo)
     {
-        if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_ACTIVE)
-        {
-            if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE) {
-                collideDefault(lara, cinfo);
-            }
-            return;
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_ACTIVE) {
+            updateHitMask(lara, cinfo);
+        } else if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE) {
+            collideDefault(lara, cinfo);
         }
-
-        if (state != STATE_SWING)
-            return;
-
-        if (!updateHitMask(lara, cinfo))
-            return;
-
-        vec3i offsetPos = _vec3i((rand_logic() - 0x4000) >> 8, -256 - (rand_logic() >> 6), (rand_logic() - 0x4000) >> 8);
-        int32 offsetAngle = (rand_logic() - 0x4000) >> 3;
-        lara->fxBlood(lara->pos + offsetPos, lara->angle.y + offsetAngle, lara->hSpeed);
-        lara->hit(100, pos, 0); // TODO TR2 50?
     }
 
+    // retail's BladeControl (0602fb88): swinging, a touch at Lara's last
+    // collision takes 100 and splashes her blood about her (its numbers in
+    // retail's order, divided toward zero); animating clears the touch
     virtual void update()
     {
         if (isActive()) {
@@ -1546,6 +1539,19 @@ struct TrapSwingBlade : Object
                 goalState = STATE_STATIC;
             }
         }
+
+        if (state == STATE_SWING && hitMask)
+        {
+            Lara* lara = getLara(pos);
+            lara->hit(100, pos, 0);
+            vec3i p = lara->pos;
+            p.x += (rand_logic() - 0x4000) / 256;
+            p.z += (rand_logic() - 0x4000) / 256;
+            p.y -= rand_logic() / 44;
+            int16 turn = int16((rand_logic() - 0x4000) / 8);
+            lara->fxBlood(p, lara->angle.y + turn, lara->hSpeed);
+        }
+        hitMask = 0;
 
         animProcess();
     }
@@ -3046,7 +3052,12 @@ struct Earthquake : Object
         if (!isActive())
             return;
 
-        if (rand_draw() < 0x100)
+    #ifdef TRS_HOST
+        int32 stomp = hostQuakeLogic() ? rand_logic() : rand_draw();
+    #else
+        int32 stomp = rand_draw();
+    #endif
+        if (stomp < 0x100)
         {
             cameraBounce(-150);
             soundPlay(SND_STOMP, NULL);

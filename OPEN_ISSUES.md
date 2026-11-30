@@ -986,6 +986,79 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 388. Natla in flight finds her way's next spot every tick, so as she drops out of fly mode she turns off retail's line
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Natla finds her next spot with her mood calls (findWaypoint after each updateMood) and turns with updateNavigation(true).*
+
+- Retail's NatlaControl (0602500c) finds her next spot only inside CreatureMood: as fly mode ends, with the ground's settings, before it sets the air's; and not at all while she flies with fly mode off, where she turns toward the spot found last.
+- Ours found it at the turn, every tick, with whatever settings were last set: as fly mode ended that was the air's.
+- So the tick fly mode ended ours turned her 455 units off retail's heading, and kept off it. 58 ticks later ours could see Lara, and drew her landing chance (a random number), where retail's couldn't.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; Natla recorded tick by tick on both) · Fix: trivial*
+
+- **Found 2026-11-30** in the Great Pyramid's last hall (host tick 1,081,697): the seed parted with Lara standing still; Natla's heading had parted 58 ticks before.
+- With the fix the rest of the retail record (to Lara's death there, from a route made before the fix) matches. Only the Pyramid has Natla.
+
+### 387. The swinging blade hurts Lara the tick it touches her, a tick before retail's
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". The blade's collision marks the touch; its update takes the 100 and splashes the blood with retail's numbers.*
+
+- Retail's TrapCollision (0600ed5c) only marks the touch on a working trap. BladeControl (0602fb88) takes the 100 at the blade's next update, then draws her blood's four random numbers: across, along, the height, the turn, each divided toward zero.
+- Ours took the 100 in the collision itself, in the touching tick, and drew the blood's numbers in another order (the height second) with other sums (rounded down, its height 256 up plus a 64th of a number where retail's is a 44th).
+- So Lara's health dropped a tick early, and the blood splashed elsewhere.
+
+*Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's code read) · Fix: trivial*
+
+- **Found 2026-11-30** in the Great Pyramid's blade passage (room 25, host tick 1,072,543): ours lost 100 a tick before retail's.
+- Now as retail's, the dart's pattern (315). The chains before the Pyramid are unchanged: the bot is never cut by a blade before it.
+
+### 386. A lightning emitter can start with a strike on from the last level's item in its slot
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". ItemObj's constructor clears aggression; the retail check puts the earthquake's stomp on a control number in both (QUAKE_LOGIC).*
+
+- Retail's InitialiseLightning clears its strike flag (onstate) and sets its count to 1.
+- Ours kept the flag in the item's aggression, which nothing cleared for an object, so it held whatever the slot's last item left there.
+- In the Great Pyramid the Scion's lightning, woken as the Scion bursts, began by ending a strike: no first bolt, then the pause of 35 to 80 ticks. Retail's strikes at once.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's random numbers listed for the tick) · Fix: trivial*
+
+- **Found 2026-11-30** a tick after 385 (host tick 1,059,598): retail drew the strike's six random numbers, ours the pause's one.
+- Every item now starts with aggression 0. The chains before the Pyramid are unchanged.
+- The earthquake there tests its stomp on a draw random number, which retail's lightning, drawn, takes too: retail's stomps (and the camera's shake after) can't come at the host's ticks. The retail check now puts that test on a control random number in both, as it does without bubbles (tools/retailrun.py --no-bubbles, QUAKE_LOGIC). The game keeps retail's draw number.
+
+### 385. The Great Pyramid's Scion, shot, bursts every tick while Lara stands on a trigger, and at the end frees its level slot
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Scion3 counts in its own static, leaves its room's list as it is shot, stops at 90 without freeing its slot, and draws its burst's numbers once it has the effect.*
+
+- Retail's Scion3Control (06026640) counts the ticks since it was shot in its own static, bursts every 10th, and at 90 only stops (RemoveActiveItem). As it is shot it also leaves its room's list (RemoveDrawnItem).
+- Ours counted in the item's timer, which a trigger sets for an item that isn't a creature. With Lara on a trigger naming it, the count went back to 0 every tick: a burst, and its own trigger again, every tick.
+- And at 90 ours freed the slot, a level item's, for the next effect: a trigger naming it could then put one slot on the active list twice (the host hung there).
+- Its three random numbers were also drawn before it had an effect; retail's come once it has one.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's random numbers listed for the tick) · Fix: trivial*
+
+- **Found 2026-11-30** where Lara shoots the Scion (room 50, host tick 1,059,598): ours drew three random numbers more each tick, the burst's.
+- Now as retail's. The chains before the Pyramid are unchanged.
+
+### 384. A lava blob, a shard, a body part, a bolt or a flame hits Lara up to 100 units below her feet
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". itemNearLara takes her height to her feet, as retail Saturn's.*
+
+- Retail Saturn's ItemNearLara (06014f30) takes a point within her height only: from her top to her feet. The PC's (and TRX's) reaches 100 units below her feet; ours had that.
+- So a blob of lava falling past a jumping Lara's feet burned her for 10 in ours and missed in retail.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; retail's code read) · Fix: trivial*
+
+- **Found 2026-11-30** in the Great Pyramid's lava hall (room 18, host tick 1,051,288): ours took 10 health mid-jump, retail's none.
+- The same test serves the creatures' shards and rockets, a burst creature's parts, the lightning and the flames. The chains before the Pyramid are unchanged.
+
+### 383. The torso falls a quarter step a tick faster than retail's, so it lands 4 ticks early
+*Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Adam::animate: falling, AnimateItem only, and it lands in that tick on the floor CreatureAnimation last left it (Enemy::animate is the creature's whole move).*
+
+- Retail's AbortionControl (06024b34) runs AnimateItem alone while the torso falls (state 9), not CreatureAnimation, and lands it in the same tick it passes the floor CreatureAnimation last left it.
+- Ours ran the creature's whole move in the fall too: its step down, a quarter step (64) a tick, came on top of the fall.
+- So ours landed 4 ticks early, walked 4 ticks early and chose its first swipe (a random number) 4 ticks before retail's.
+
+*Severity: visible · Confidence: confirmed (retail run in Mednafen with no bubbles; the torso recorded tick by tick on both) · Fix: trivial*
+
+- **Found 2026-11-30** at the Great Pyramid's start (host tick 1,037,388): the seed parted with Lara alike. Both torsos fell alike until the fall animation; there retail's fell 134 units a tick and ours 198.
+- With the fix its whole fight matches retail's, 14,000 ticks. The chains before the Pyramid are unchanged.
+
 ### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
 *Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
 

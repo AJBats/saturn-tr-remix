@@ -33,7 +33,9 @@ the host's for LOST ticks (a level it didn't finish), or with no game tick for s
 doesn't resume).
 --no-bubbles plays both with no bubbles (NO_BUBBLES): their count is retail's draw random
 numbers, which its drawing takes too, so where the effects fill to their 100 (Natla's Mines'
-lava room) retail's and the host's would part on it alone (issue 367).
+lava room) retail's and the host's would part on it alone (issue 367). It also puts the
+earthquake's stomp on the control random numbers in both (QUAKE_LOGIC): the Great Pyramid's
+lightning, drawn, takes draw random numbers too.
 """
 import argparse
 import os
@@ -105,6 +107,12 @@ PATCHES = [
 # (NOBUBBLES=1): their count is the draw random numbers, which retail's drawing
 # takes too, so with them the effects fill to their 100 at other ticks
 NO_BUBBLES = (0x060154C8, bytes([0x00, 0x0B, 0x00, 0x09]), 'Lara makes no bubbles (LaraBubbles), nor does the host')
+# and the earthquake (06026800) tests its stomp on a control random number, as the host
+# does with NOBUBBLES=1: its draw random number is one DrawLightning and gun flashes
+# take too, so its stomps (and the camera's shake after, three control numbers a tick)
+# came at other ticks. The literal its first call jumps through, Random_GetDraw's, is
+# made Random_GetControl's
+QUAKE_LOGIC = (0x06026870, bytes([0x06, 0x01, 0x68, 0xF8]), "the earthquake's stomp on a control random number, as the host's")
 # Retail's object table keeps a level's sprite counts into the next. Atlantis
 # lays out no dart smoke, so its smoke (object 160) runs on Tihocan's 7 pictures
 # from Atlantis's own index 44, its lava blobs. Ours has none there and removes
@@ -415,10 +423,11 @@ def main():
     ap.add_argument('--go-on', action='store_true', help='on past differences, till retail is lost')
     ap.add_argument('--save-every', type=int, default=0, help='a save state every N game ticks (build/bot/rNAME_TICK.mcs)')
     ap.add_argument('--no-bubbles', action='store_true',
-                    help='no bubbles in retail or the host: the effects fill to their 100 alike (NO_BUBBLES)')
+                    help='no bubbles in retail or the host: the effects fill to their 100 alike (NO_BUBBLES); '
+                         "and the earthquake's stomp on a control random number in both (QUAKE_LOGIC)")
     args = ap.parse_args()
     if args.no_bubbles:
-        PATCHES.append(NO_BUBBLES)
+        PATCHES.extend((NO_BUBBLES, QUAKE_LOGIC))
     level, keys = read_replay(args.replay)
     if args.ticks:
         keys = keys[:args.ticks]

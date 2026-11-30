@@ -1351,6 +1351,7 @@ ItemObj::ItemObj(Room* room)
     health      = NOT_ENEMY;
     timer       = 0;    // as retail's InitialiseItem: the slot's item of the last level may have left one
     headOffset  = 0;    // a flame emitter's flame, lava's stop (retail's data, cleared there too)
+    aggression  = 0;    // a lightning's strike on, as retail's InitialiseLightning (onstate)
     hitMask     = 0;
     visibleMask = 0xFFFFFFFF;
 

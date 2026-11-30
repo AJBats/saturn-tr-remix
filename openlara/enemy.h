@@ -1011,9 +1011,7 @@ struct Enemy : ItemObj
         const vec3i before = pos;
         const int32 stateBefore = state;
 
-        animProcess();
-
-        updateLocation();
+        animate();
 
         moved(before, stateBefore);
 
@@ -1034,6 +1032,13 @@ struct Enemy : ItemObj
     virtual int32 updateState()
     {
         return goalState;
+    }
+
+    // its animation and where that leaves it (retail's CreatureAnimation)
+    virtual void animate()
+    {
+        animProcess();
+        updateLocation();
     }
 
     // its death played out (its animation's KILL), before it's let go
@@ -4054,6 +4059,10 @@ struct Natla : Gunman
 
             bool shot = hasShot();
 
+            // her way's next spot is found with her mood (retail's
+            // CreatureMood): on the ground's settings as she lands, and not
+            // at all while she flies without fly mode, where she turns
+            // toward the spot found last
             if (state == STATE_FLY && (turnSpeed & FLY_MODE))
             {
                 if (shot && rand_logic() < 0x100) {
@@ -4061,6 +4070,7 @@ struct Natla : Gunman
                 }
                 if (!(turnSpeed & FLY_MODE)) {
                     updateMood(true);
+                    findWaypoint();
                 }
                 air();
                 updateTargetInfo();
@@ -4076,11 +4086,12 @@ struct Natla : Gunman
 
             if (state != STATE_FLY || (turnSpeed & FLY_MODE)) {
                 updateMood(false);
+                findWaypoint();
             }
 
             angle.y -= facing;
             extraE->maxTurn = ANGLE(5);
-            updateNavigation();
+            updateNavigation(true);
             turn = tinfo.turn;
 
             if (state == STATE_FLY)
@@ -4213,6 +4224,29 @@ struct Adam : Enemy
         Enemy::hit(damage, point, SND_HIT_ADAM);
     }
 
+    // falling, it only animates (AbortionControl calls AnimateItem, not
+    // CreatureAnimation): no quarter step down on top of its fall, no change
+    // of room. It lands in the tick it passes the floor CreatureAnimation
+    // last left it
+    virtual void animate()
+    {
+        if (state != STATE_FALL)
+        {
+            Enemy::animate();
+            return;
+        }
+
+        animProcess();
+
+        if (pos.y > roomFloor)
+        {
+            goalState = STATE_STOP;
+            flags &= ~ITEM_FLAG_GRAVITY;
+            pos.y = roomFloor;
+            cameraBounce(500);  // retail's 06024b34
+        }
+    }
+
     // it bursts, 250 a part, and sets off the trigger under it
     // (AbortionControl)
     virtual void deathEnd()
@@ -4259,18 +4293,6 @@ struct Adam : Enemy
             case STATE_SET:
                 flags |= ITEM_FLAG_GRAVITY;
                 return STATE_FALL;
-
-            case STATE_FALL:
-            {
-                if (pos.y >= roomFloor)
-                {
-                    flags &= ~ITEM_FLAG_GRAVITY;
-                    pos.y = roomFloor;
-                    cameraBounce(500);  // retail's 06024b34
-                    return STATE_STOP;
-                }
-                break;
-            }
 
             case STATE_STOP:
             {
