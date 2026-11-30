@@ -993,6 +993,38 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 391. Deaths leave Lara's health off retail's: a fast dive's landing, long falls, lava and traps
+*Closed 2026-11-30: git log: "GAME OVER a tick later, as retail's: the tick it comes due plays out". Each death sets her health as retail's does; the death state's collision sets health and air to -1.*
+
+- **A fast dive that lands too fast:** retail's ColFastDive (0601d494) takes no health and tests no triggers. It only sets her goal to the death state, whose collision (LaraColDeath, 0601c8e4) then sets health and air to -1. Ours took 1000 health on landing, so:
+  - her death count started a tick or two before retail's;
+  - landing in lava, she was already at 0, so the lava didn't burn her: no flames, and none of their random numbers.
+- **Lava:** retail's LavaBurn (060308b0) burns her at 0 health too, and sets -1. Ours skipped 0 and took 1000.
+- **A long fall:** past 14 over the safe speed, retail's LaraLandedBad (0601e62c) sets -1. Ours took 1000, so she showed -525 for a tick.
+- **Traps:** ours set 0 for every trap death. Retail's spikes (0602f868) leave the last hit's result. Its boulder (0602f590) and Thor's hammer (06022c3c) set -1.
+
+*Severity: subtle (the fast dive and lava change a playthrough after a death; the rest show for a tick) · Confidence: confirmed (retail runs, no bubbles) · Fix: trivial*
+
+- **Found 2026-11-30** in the restarted Great Pyramid of issue 390's runs, at the bottom of its lava shaft (room 5). A long fall there showed -525 against retail's -1. A swan dive there had ours at 0 with no flames.
+- With the fixes, both deaths matched retail on every tick to their GAME OVER. The trap deaths were read from retail's code, not played.
+
+### 390. GAME OVER comes up a tick before retail's, so after a death the seed parts from retail's
+*Closed 2026-11-30: git log: "GAME OVER a tick later, as retail's: the tick it comes due plays out". Lara's update tests the ticks dead before this one, as retail's ControlPhase does when a tick starts. A demo is unchanged: retail ends one at once.*
+
+- Retail's ControlPhase (0600f66c) tests Lara's death count as a tick starts: over 300, or over 60 with a button held. The count is the ticks she has been dead before this one (LaraControl, 06020144, adds this tick's later). When the test first passes it sets a flag (06060ca4 = -1) and plays the tick. The next tick it opens GAME OVER's passport and plays nothing. TRX does the same (g_OverlayFlag 2).
+- Ours counted the tick she was in. So GAME OVER came a tick early: with no button, ours played 301 ticks of her death and retail 302; with a button held, 61 and 62.
+- That last tick draws random numbers, and the seed carries on through Restart Level or Load Game. So after any death, the rest of a playthrough parted from retail's. This was the "last tick of a retail run where Lara is dead: seed differs" seen three times on 2026-11-28.
+
+*Severity: subtle · Confidence: confirmed (retail runs in Mednafen, no bubbles; Lara and the seed every tick) · Fix: trivial*
+
+- **Found 2026-11-30** with a death made for the test (the bot never dies). The no-bubbles chain was cut in the Great Pyramid's last hall with Lara at 100 health. Natla's shot kills her (host tick 1,081,824).
+- Before the fix: retail matched to the tick ours brought up GAME OVER. Retail's next record had played one more dead tick; its seed (7284ec69) is the one the fixed host stops at.
+- After the fix, retail matched on every tick in two runs: no button (GAME OVER after the 302nd dead tick) and a button held from the 55th (after the 62nd). Both then chose Restart Level. The restarted Great Pyramid kept retail's seed and played alike: about 400 ticks to a long fall into the lava shaft, and in a third run a swan dive into it, each to its own GAME OVER (with issue 391).
+- Two things in the retail check, not in the game, came out of it:
+  - Retail reads the pad once in the ControlPhase where it opens GAME OVER, and plays no tick there. tools/retailrun.py now spends a table entry on that read.
+  - Retail's backup memory holds a saved game from the runs. Its GAME OVER passport opens on Load Game, where the host's, with no save, opens on Restart Level. The host now remembers a save once one is made; the test host started with one.
+- With 391, both bot chains' host records are unchanged (Lara never dies in them), and so are both attract demos. The code grew 16 bytes; the level arena is the same 345,424 bytes.
+
 ### 388. Natla in flight finds her way's next spot every tick, so as she drops out of fly mode she turns off retail's line
 *Closed 2026-11-30: git log: "The Great Pyramid plays as retail's: torso, Scion, lightning, blade, Natla, hits at her feet". Natla finds her next spot with her mood calls (findWaypoint after each updateMood) and turns with updateNavigation(true).*
 

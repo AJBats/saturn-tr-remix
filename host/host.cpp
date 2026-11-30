@@ -197,13 +197,16 @@ void osSetPalette(const uint16* palette) {}
 void osPlaceRooms() {}
 void osRoomFacesFlipped() {}
 
-// settings and the saved game: none in backup RAM, as a fresh Saturn
+// settings and the saved game: none in backup RAM, as a fresh Saturn, till a
+// game is saved; then the passport opens on its Load Game page, as retail's
+// (nothing loads it)
+static bool gHostSaved;
 void osSetGamma(int32) {}
 bool osPs1Colours() { return false; }
 void osDimTitle(bool) {}
 void osFadeOut() {}
-bool osCheckSave() { return false; }
-bool osSaveGame() { return true; }
+bool osCheckSave() { return gHostSaved; }
+bool osSaveGame() { gHostSaved = true; return true; }
 bool osLoadGame() { return false; }
 bool osReadSave() { return false; }
 BackupState osBackupState(int32, uint32*) { return BACKUP_READY; }

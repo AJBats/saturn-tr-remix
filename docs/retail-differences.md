@@ -7,6 +7,9 @@ Every issue below is in OPEN_ISSUES.md under its number, with the retail code it
 ## How far it goes
 
 - **Tick for tick with retail:** the whole game, from a new game to the Great Pyramid's end, some 1,092,000 host ticks, in stretches resumed from saved states. The last stretch, the Pyramid's last 25,700 ticks with Natla's fight, matched on every tick; what still differs is known: retail's trigger for the Pyramid's third secret counts the first again, ours counts the third (the packer's fix, as TRX).
+- **Deaths:** the bot never dies, so deaths were made for the test. Natla's shot in the Pyramid's last hall, GAME OVER with no button and with one held, then Restart Level; in the restarted level, a long fall and a swan dive into its lava shaft. Tick for tick after issues 390 and 391.
+- **Moves the bot never makes:** at the Caves' start, sidesteps, look, standing and running rolls, the hop back, walking forward and back, back and side jumps; in Vilcabamba's pool, swimming sidesteps, swimming back, a dive, and drowning to GAME OVER. Tick for tick, with no fix needed.
+- **What no run reaches:** the bot's run and both attract demos run 87% of the game logic's lines (the host built with gcov's counters). The rest is mostly saving and loading, the Midas, boulder, spike and creature kills, and rarer branches of creatures' attacks. The trap kills were read against retail's code (issue 391); the rest isn't checked.
 
 Two switches let retail be followed where nothing can follow it exactly. They're used only from Natla's Mines' lava room on, and only for this check:
 
@@ -15,12 +18,14 @@ Two switches let retail be followed where nothing can follow it exactly. They're
 
 The Saturn build played the bot's whole run tick for tick as the host did, all 1,130,455 ticks to the ending films (build 8ab0df3, with every fix above; tools/replaycheck.py).
 
-## Tier 3: a playthrough goes differently (19)
+## Tier 3: a playthrough goes differently (21)
 
 Deaths, kills, ammunition, pickups, puzzles, a creature acting quite differently.
 
 | # | What differed | Found in | Now |
 |---|---|---|---|
+| 391 | Deaths leave Lara's health off retail's: a fast dive's landing, long falls, lava and traps | The Great Pyramid (deaths made for the test) | fixed |
+| 390 | GAME OVER comes up a tick before retail's, so after a death the seed parts from retail's | The Great Pyramid (a death made for the test) | fixed |
 | 388 | Natla in flight finds her way's next spot every tick, so as she drops out of fly mode she turns off retail's line | The Great Pyramid | fixed |
 | 385 | The Great Pyramid's Scion, shot, bursts every tick while Lara stands on a trigger, and at the end frees its level slot | The Great Pyramid | fixed |
 | 384 | A lava blob, a shard, a body part, a bolt or a flame hits Lara up to 100 units below her feet | The Great Pyramid | fixed |

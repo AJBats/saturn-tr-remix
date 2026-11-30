@@ -1541,11 +1541,11 @@ struct Lara : ItemObj
 
     bool c_checkLanding()
     {
-        if ((state == STATE_FAST_DIVE || state == STATE_ROLL_AIR) && vSpeed > 133)
-        {
-            hit(LARA_MAX_HEALTH, pos, 0);
-            return true;
-        }
+        // a fast dive lands by its speed alone, with no damage and no
+        // triggers; too fast, she dies, and the death's collision takes her
+        // health (retail's ColFastDive 0601d494, LaraColDeath 0601c8e4)
+        if (state == STATE_FAST_DIVE || state == STATE_ROLL_AIR)
+            return vSpeed > 133;
 
         // retail's LaraLandedBad (0601e62c): the floor of the sector under
         // her feet, an object on it taken from her head's height (762 up),
@@ -1565,6 +1565,7 @@ struct Lara : ItemObj
 
         if (vSpeed > 154) {
             hit(LARA_MAX_HEALTH, pos, 0);
+            health = -1;    // retail's outright, not 1000 off
         } else {
             hit((X_SQR(vSpeed - 140) * LARA_MAX_HEALTH) / 196, pos, 0);
         }
@@ -2346,6 +2347,9 @@ struct Lara : ItemObj
     // retail's ColDeath (0601c8e4): the default's gaps, but no slope a wall
     C_HANDLER( STATE_DEATH )
     {
+        health = -1;        // as retail's LaraColDeath (a fast dive's death comes in alive)
+        oxygen = -1;
+
         cinfo.radius = LARA_RADIUS * 4;
 
         c_angle(ANGLE_0);
@@ -3991,7 +3995,10 @@ struct Lara : ItemObj
         updateInput();
 
         // dead, GAME OVER comes up after 10 s, or after 2 s at any button
-        // (retail's ControlPhase, 0600f66c: DEATH_WAIT 300, DEATH_WAIT_MIN 60)
+        // (retail's ControlPhase, 0600f66c: DEATH_WAIT 300, DEATH_WAIT_MIN 60).
+        // Retail tests the ticks dead before this one, as the tick starts, and
+        // opens the passport as the next one starts: the tick it came due
+        // plays out. A demo ends a tick sooner, before the tick it came due.
         static int32 deathCount;
         if (health > 0)
         {
@@ -4006,7 +4013,8 @@ struct Lara : ItemObj
             if (deathCount == 0) {
                 sndStopTrack();     // the music stops as she dies
             }
-            if ((++deathCount > 300 || (deathCount > 60 && (gDemo ? input : keys))) && (gBrightness == 0))
+            int32 dead = gDemo ? ++deathCount : deathCount++;
+            if ((dead > 300 || (dead > 60 && (gDemo ? input : keys))) && (gBrightness == 0))
             {
                 deathCount = 0;
                 if (gDemo) {
