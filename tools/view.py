@@ -51,7 +51,9 @@ def main():
             os.remove(f)
     stderr_path = os.path.join(ROOT, 'build', f'view_{name}_stderr.txt')
     with open(stderr_path, 'w') as stderr:
-        proc = subprocess.Popen([EXE, '--sound', '0' if shot or '--mute' in sys.argv else '1', '-cd.image_memcache', '1', '--automation', ipc, cue],
+        proc = subprocess.Popen([EXE, '--sound', '0' if shot or '--mute' in sys.argv else '1', '-cd.image_memcache', '1',
+                                 '-filesys.fname_sav', '%f.%x',     # one save memory a window, whatever the build (not one a disc image)
+                                 '--automation', ipc, cue],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
                                 env=dict(os.environ, MEDNAFEN_HOME=home),
                                 creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
