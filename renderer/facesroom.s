@@ -44,7 +44,7 @@
     .equ    RUN_END,        20
     .equ    RUN_HEADS,      24
     .equ    RUN_TAILS,      28
-    .equ    RUN_SHADE_GOURAUD, 32
+    .equ    RUN_SHADE_GOURAUD, 32   ! by room texture, its row: shade 0 .. 31 to its gouraud colour
     .equ    RUN_SHADE,      36
     .equ    RUN_SHADE_LEVEL, 40
     .equ    RUN_LIST,       44
@@ -785,8 +785,12 @@
 .LTailShade\sfx:
     cmp/pz  r13
     bf      .Lwater\sfx
+    mov.l   @r4, r6
+    shll16  r6
+    shll2   r6
+    shlr16  r6                  ! the face's texture * 4
     mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov     r0, r6
+    mov.l   @(r0, r6), r6       ! its row of shades
     SHADE   r1
     SHADE   r2
     SHADE   r3
@@ -2282,8 +2286,14 @@ _facesRoomNear:
     mov.l   @(RUN_PLAIN, gbr), r0
     cmp/pz  r0
     bf      8f
-    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
+    mov.l   @(RUN_PIECE_MATERIAL, gbr), r0
     mov     r0, r6
+    mov.l   @(RUN_MATERIALS, gbr), r0
+    sub     r0, r6
+    shlr2   r6
+    shlr2   r6                  ! the piece's texture * 4
+    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
+    mov.l   @(r0, r6), r6       ! its row of shades
     SHADE   r1
     SHADE   r2
     SHADE   r3

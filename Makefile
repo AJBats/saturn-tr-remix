@@ -81,6 +81,9 @@ endif
 ifdef SHADE_STEEP
 CFLAGS  += -DSHADE_STEEP    # with SHADE_LIFT: the darkest lights steeper, down to the 16 off that light 0 takes without it
 endif
+ifdef SHADE_SIZED
+CFLAGS  += -DSHADE_SIZED    # a lighting study: a room face's steps from the baseline sized by its texture's mean brightness
+endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif

@@ -460,6 +460,74 @@ Room** renderWalk(Room* cameraRoom)
 static uint8 gShadeLevel[32];
 static uint16 gShadeGouraud[32];
 
+// SHADE_SIZED (a lighting study): a room texture's faces step from the baseline light by its mean
+// brightness, as multiplying moves its mean texel: class c's steps are (c + 1) / 8 of a level.
+#define SHADE_CLASSES   16
+static uint16 gShadeRows[SHADE_CLASSES][32];
+static uint8 gShadeClass[MAX_ROOM_TEXTURES];
+
+static inline int32 shadeSized(int32 shade, int32 c)
+{
+    const int32 steps = (31 - shade - SHADE_BASE) * (c + 1);
+    return X_CLAMP(16 + (steps >= 0 ? steps + 4 : steps - 3) / 8, 0, 31);
+}
+
+// Every shade's level and gouraud colour, now levels up (the ring's fade).
+static void shadesBuild(int32 now)
+{
+    for (int32 g = 0; g < 32; g++)
+    {
+#ifdef UNLIT
+        const uint32 c = uint32(X_MAX(16 + now, 0));    // every shade draws its texels unchanged
+#else
+        const uint32 c = uint32(X_MAX(SHADE_LEVEL(g) + now, 0));
+#endif
+        gShadeLevel[g] = c;
+        gShadeGouraud[g] = (c << 10) | (c << 5) | c;
+        for (int32 k = 0; k < SHADE_CLASSES; k++)
+        {
+            const uint32 s = uint32(X_CLAMP(shadeSized(g, k) + now, 0, 31));
+            gShadeRows[k][g] = (s << 10) | (s << 5) | s;
+        }
+    }
+}
+
+// Each room texture's row: by its mean colour as its table holds it, the baseline's.
+static void shadeRows(uint32 count)
+{
+    for (uint32 i = 0; i < ROOM_SHADE_ROWS; i++)
+    {
+        render::gRoomShadeRows[i] = gShadeGouraud;
+        if (i < MAX_ROOM_TEXTURES) {
+            gShadeClass[i] = 7;
+        }
+    }
+#if defined(SHADE_SIZED) && !defined(UNLIT)
+    for (uint32 i = 0; i < count; i++)
+    {
+        const uint32 colour = render::gRoomMaterials[i].colour;
+        const int32 mean = int32((colour & 31) * 77 + ((colour >> 5) & 31) * 150 + ((colour >> 10) & 31) * 29) >> 8;
+        gShadeClass[i] = uint8(X_CLAMP((mean * 8 + SHADE_BASE / 2) / SHADE_BASE - 1, 0, SHADE_CLASSES - 1));
+    }
+    // an animated texture's frames change places: one class for them all, the first's
+    const uint16* ranges = level.animTexData;
+    for (int32 n = *ranges++; n > 0; n--)
+    {
+        const int32 frames = *ranges++ + 1;
+        for (int32 k = 1; k < frames; k++)
+        {
+            if (ranges[0] < count && ranges[k] < count) {
+                gShadeClass[ranges[k]] = gShadeClass[ranges[0]];
+            }
+        }
+        ranges += frames;
+    }
+    for (uint32 i = 0; i < count; i++) {
+        render::gRoomShadeRows[i] = gShadeRows[gShadeClass[i]];
+    }
+#endif
+}
+
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
 
 // A copy for the key, in the pair of slots holding index whose copy was drawn
@@ -724,7 +792,11 @@ static void roomsDarkInit(uint32 count)
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
 #ifndef UNLIT
+#ifdef SHADE_SIZED
+            for (int32 shade = 31; shade >= 0 && brightest + shadeSized(shade, gShadeClass[i]) - 16 <= DARK_LIMIT; shade--) {
+#else
             for (int32 shade = 31; shade >= 0 && brightest + SHADE_LEVEL(shade) - 16 <= DARK_LIMIT; shade--) {
+#endif
                 from = shade;
             }
 #endif
@@ -907,6 +979,7 @@ void renderLevelInit()
     f.clear = clearCommand();
     f.vertices = gVertices;
     render::frameInit(f);
+    shadeRows(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
     // the rooms' faces in what high work RAM is left, then where they are
@@ -1085,16 +1158,7 @@ static void shadesFade()
     if (now == faded)
         return;
     faded = now;
-    for (int32 g = 0; g < 32; g++)
-    {
-#ifdef UNLIT
-        const uint32 c = uint32(X_MAX(16 + now, 0));
-#else
-        const uint32 c = uint32(X_MAX(SHADE_LEVEL(g) + now, 0));
-#endif
-        gShadeLevel[g] = c;
-        gShadeGouraud[g] = (c << 10) | (c << 5) | c;
-    }
+    shadesBuild(now);
 }
 
 void flush_c()
@@ -1300,16 +1364,8 @@ void renderInit()
     }
 
     // shade g as a gouraud level, in even steps to black
-    for (int32 g = 0; g < 32; g++)
-    {
-#ifdef UNLIT
-        uint32 c = 16;      // a lighting study: every shade draws its texels unchanged
-#else
-        uint32 c = SHADE_LEVEL(g);
-#endif
-        gShadeLevel[g] = c;
-        gShadeGouraud[g] = (c << 10) | (c << 5) | c;
-    }
+    shadesBuild(0);
+    shadeRows(0);
 
     // the clear's texture
     REG32(VDP1_VRAM + VRAM_CLEAR_TEX) = 0;
