@@ -208,9 +208,12 @@ void cdStopAudio()
     cmdChecked(0, 0x11FF, 0xFFFF, 0, 0); // seek to "pause"
 }
 
+// Retail's StartSyncedAudio (0603c794) waits as long as the seek takes: CUT1's
+// track took 33 vblanks in Mednafen, about 32,000 status reads. Ours gives up
+// only after about 15 s of reads, so a drive that never plays can't hang it.
 bool cdWaitPlaying()
 {
-    for (int32_t i = 0; i < 20000; i++)
+    for (int32_t i = 0; i < 1000000; i++)
     {
         CdRegs in = { 0x0000, 0, 0, 0 };
         CdRegs res;
