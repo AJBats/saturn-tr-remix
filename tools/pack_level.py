@@ -24,7 +24,9 @@ and its 2-6 texel detail lifted, in a colour table fitted to it; each mip
 level reduced in a colour table of its own instead of dithered into the
 full texture's. A room texture's three tables (full res, half, quarter) lie
 side by side in the blob, so a face drawn with a mip level takes its
-texture's table + 4 or + 8 (in VDP1's 8-byte units).
+texture's table + 4 or + 8 (in VDP1's 8-byte units). ROOM_ART=0 in the
+environment packs the original's room textures instead (a test build, to set
+beside retail: build/data holds no record of it, so pack in a tree of its own).
 
 The rooms the walk reaches are ranked for high work RAM (tools/roomrank.py):
 the game places their faces there in that order while it lasts, the rest in
@@ -1338,7 +1340,8 @@ class Packer:
             out.pack("6h", *s["cbox"])
 
         textures = out.align4()
-        self.textures.room_art()
+        if os.environ.get("ROOM_ART") != "0":
+            self.textures.room_art()
         if self.object_art:
             self.textures.object_art()
         self.textures.drop_unread()
