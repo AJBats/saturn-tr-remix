@@ -26,6 +26,11 @@ def main():
     name, cue = sys.argv[1], os.path.abspath(sys.argv[2]).replace('\\', '/')
     shot = sys.argv[sys.argv.index('--shot') + 1:][:2] if '--shot' in sys.argv else None
     seed = sys.argv[sys.argv.index('--home') + 1] if '--home' in sys.argv else SHARED_HOME
+    # Mednafen titles its window after the cue: a copy named for this window, beside the disc's own
+    titled = os.path.join(os.path.dirname(cue), name + '.cue')
+    if os.path.basename(cue) != name + '.cue':
+        shutil.copy(cue, titled)
+        cue = titled.replace('\\', '/')
     ipc = os.path.join(ROOT, 'build', f'view_{name}_ipc')
     home = os.path.join(ROOT, 'build', f'view_{name}_home')
     lock = os.path.join(home, 'mednafen.lck')
