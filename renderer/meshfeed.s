@@ -220,7 +220,7 @@ _verticesFeedAsm:
     ABS     r11, r0
     add     r13, r0
     shll8   r0
-    mov     #116, r1            ! FRAME_HEIGHT / 2 - 4
+    mov     #108, r1            ! FRAME_HEIGHT / 2 - 4
     mul.l   r9, r1
     sts     macl, r1
     cmp/gt  r0, r1

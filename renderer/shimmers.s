@@ -135,7 +135,7 @@
     add     r1, r0
     dmuls.l r6, r0
     sts     mach, r1
-    add     #120, r1
+    add     #112, r1
     cmp/hi  r7, r1
     bt      \out
     .endm

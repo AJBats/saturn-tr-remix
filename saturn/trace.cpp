@@ -45,7 +45,7 @@ struct TracePlace
     int32_t x, y, z;
     uint16_t room, heading;
 };
-#define TRACE_PLACES    64      // more than the rings' frames in a plane level's 16 KB
+#define TRACE_PLACES    256     // more than the rings' frames
 
 // The lanes the slave writes, which the master reads past its cache.
 static bool slaveLane(int32_t lane)
@@ -102,7 +102,6 @@ struct TraceArea
 
 static TraceHeader* const gHeader = (TraceHeader*)TRACE_HEADER;
 static TraceArea* gArea;        // NULL without room
-static bool gProfileRoom;       // the profile's blocks have room there too
 
 // The writers' copies, in high work RAM: each lane is written by one CPU only
 struct Lane
@@ -226,24 +225,15 @@ void traceLevel(const void* start, const void* end)
     gAreaEnd = uintptr_t(end);
     traceStop();
     uint32_t base = gAreaStart;
+    uint32_t profileBytes = (traceProfileCount() * sizeof(uint16_t) + 3) & ~3;
+    int32_t room = int32_t(gAreaEnd - base - sizeof(TraceArea) - profileBytes) / 4;  // ring events
+    int32_t shift = 0;
     uint32_t total = 0;
     for (int32_t i = 0; i < TRACE_LANES; i++) {
         total += kRingSize[i];
     }
-    // the rings with the profile's blocks, else without them
-    uint32_t profileBytes = 0;
-    int32_t room = 0, shift = 0;
-    for (int32_t withProfile = 1; withProfile >= 0; withProfile--)
-    {
-        profileBytes = withProfile ? (traceProfileCount() * sizeof(uint16_t) + 3) & ~3 : 0;
-        room = int32_t(gAreaEnd - base - sizeof(TraceArea) - profileBytes) / 4;  // ring events
-        shift = 0;
-        while (room >= 0 && total >> shift > uint32_t(room)) {
-            shift++;
-        }
-        gProfileRoom = withProfile;
-        if (room >= 0 && (kRingSize[TRACE_DSP] >> shift) >= TRACE_RING_MIN)
-            break;
+    while (room >= 0 && total >> shift > uint32_t(room)) {
+        shift++;
     }
     if (room < 0 || (kRingSize[TRACE_DSP] >> shift) < TRACE_RING_MIN)
     {
@@ -256,7 +246,7 @@ void traceLevel(const void* start, const void* end)
     memset(gHeader, 0, sizeof(TraceHeader));
     gHeader->slaveOffset = gSlaveOffset;
     gHeader->profile = uint32_t(area + 1);
-    gHeader->profileBlocks = gProfileRoom ? traceProfileCount() : 0;
+    gHeader->profileBlocks = traceProfileCount();
     gHeader->places = uint32_t(area->places);
     gHeader->placeCount = TRACE_PLACES;
     gPlaceNext = 0;
@@ -293,7 +283,7 @@ void traceResume()
 
 uint16_t* traceProfileBlocks()
 {
-    return gArea && gProfileRoom ? (uint16_t*)(gArea + 1) : nullptr;
+    return gArea ? (uint16_t*)(gArea + 1) : nullptr;
 }
 
 char* traceText()

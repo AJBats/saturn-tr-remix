@@ -357,7 +357,7 @@
     mov     #88, r0
     shll    r0
     add     r0, r1                  ! x + FRAME_WIDTH / 2
-    mov     #120, r0
+    mov     #112, r0
     add     r0, r4                  ! y + FRAME_HEIGHT / 2
     mov     r1, r2
     sub     r7, r2                  ! rMinX
@@ -1335,7 +1335,7 @@
     shll    r0
     add     r0, r4                  ! l + FRAME_WIDTH / 2
     add     r0, r6
-    mov     #120, r0
+    mov     #112, r0
     add     r0, r5
     add     r0, r7
     ! off its room's viewport, an item's or effect's off the frame (retail's

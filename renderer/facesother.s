@@ -25,7 +25,7 @@
     .equ    PMOD_SPRITE,    0x8C        ! PMOD_ECD_OFF | PMOD_LUT16 | PMOD_GOURAUD
     .equ    PMOD_RECT,      0xC0        ! PMOD_NO_ECD_SPD
     .equ    FRAME_WIDTH,    352
-    .equ    FRAME_HEIGHT,   240
+    .equ    FRAME_HEIGHT,   224
 
 ! corner k's x into r0, y into r2: then the box (r8 r9 left top, r10 r3
 ! right bottom) takes it in

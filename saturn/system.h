@@ -4,9 +4,9 @@
 
 #include <stdint.h>
 
-// Display mode set by systemInit: 352x240 non-interlaced.
+// Display mode set by systemInit: 352x240 non-interlaced, like the original.
 #define SCREEN_WIDTH    352
-#define SCREEN_HEIGHT   240
+#define SCREEN_HEIGHT   224
 
 // Counts vblank-ins once systemInit has installed the interrupt.
 extern volatile uint32_t gVblankCount;
@@ -109,7 +109,7 @@ void vdp1OnShown(void (*fn)(uint32_t plot));
 
 // While on, each frame buffer change also erases the buffer the next list draws
 // on: VDP1 sweeps it in the vertical blank, costing the list no time, and reaches
-// 105 of the 240 lines. A change the erase can't catch (the list ended inside the
+// 185 of the 224 lines. A change the erase can't catch (the list ended inside the
 // vertical blank, or the request reached VDP1 past its start) leaves the buffer
 // as it was.
 void vdp1EraseFrames(bool on);

@@ -38,7 +38,7 @@
 #define FBCR_FCT    0x0001  // change frame buffers at the next field
 #define TVMR_VBE    0x0008  // the erase sweeps the buffer on screen in the vblank
 #define EWRR_FRAME  ((SCREEN_WIDTH / 8) << 9 | (SCREEN_HEIGHT - 1))
-#define SWEEP_LINES 105     // its reach at 352 x 240: the VDP1 manual's 37,260 pixels a vblank (Table 4.5)
+#define SWEEP_LINES 185     // its reach at 352 x 224, the Saturn's: about 65,000 pixels a vblank
 #define PLOT_FIRST_LINE 1   // the buffers change 335-540 cycles after the counter reads line 0; a line is 1,817
 
 // VDP1 frame sequencing (after libyaul's variable-interval mode): a plot is
@@ -421,7 +421,7 @@ static void displayOn()
     while (vdp2Line() >= SCREEN_HEIGHT && ++polls < DISPLAY_POLLS);
     while (vdp2Line() < SCREEN_HEIGHT && ++polls < DISPLAY_POLLS);
     (void)VDP2_EXTEN;   // latch the counters
-    VDP2_TVMD = TVMD_DISP | TVMD_VRES_240 | TVMD_HRES_352; // 240 lines, non-interlaced
+    VDP2_TVMD = TVMD_DISP | TVMD_HRES_352; // 224 lines, non-interlaced, as the original
     crashLog("TVMD", (polls >= DISPLAY_POLLS ? 0x80000000u : 0) | (uint32_t(VDP2_VCNT & 0x1FF) << 16) |
                      (VDP2_HCNT & 0x3FF));
 }
@@ -574,7 +574,7 @@ static uint32_t vblanksPerRtc()
 
 void systemInit()
 {
-    // 352 dots; the 352-dot clock also runs the CPUs 6.6% faster. The BIOS
+    // 352x240; the 352-dot clock also runs the CPUs 6.6% faster. The BIOS
     // handles the SMPC's NMI and resets the VDPs. On a Saturn booted from an
     // optical drive emulator's menu the change didn't always take (VDP2 then
     // runs 352-dot timing on the 320-dot clock: 56 Hz, and the TV can't hold
