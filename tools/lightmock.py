@@ -36,7 +36,7 @@ FX, FY = 209.75, 228.8
 NEAR = 96
 FAR = 20480
 FOG_MIN = 12288
-BASE = 13           # the light (of 16 = unchanged) the colour tables are held at
+BASE = int(os.environ.get('BASE', 13))  # the light (of 16 = unchanged) the colour tables are held at
 KNEE = 4
 LUM = np.array([0.299, 0.587, 0.114])
 DITHER = np.array([[-4, 0, -3, 1], [2, -2, 3, -1], [-3, 1, -4, 0], [3, -1, 2, -2]])
