@@ -3137,6 +3137,7 @@ X_INLINE vec3i matrixGetDir(const Matrix &m)
 
 void matrixFrame_c(const void* pos, const void* angles);
 void matrixSetView(const vec3i &pos, int32 angleX, int32 angleY);
+vec3i lightToView(int32 x, int32 y, int32 z);   // a world direction to gLightView under the view set
 
 #if defined(__GBA__) || defined(__GBA_WIN__)
 #define renderInit()
