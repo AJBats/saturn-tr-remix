@@ -10,6 +10,8 @@ EWRAM_DATA TargetInfo tinfo;
 
 EWRAM_DATA int32 gGamma;
 EWRAM_DATA int32 gControlMethod;
+EWRAM_DATA uint8 gPs1ColoursWanted;
+EWRAM_DATA uint8 gPs1Colours;
 EWRAM_DATA SaveFile gSaveFile;
 
 EWRAM_DATA int32 gCurTrack;

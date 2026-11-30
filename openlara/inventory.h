@@ -1460,9 +1460,15 @@ struct Inventory
 
     // Retail's Option_Gamma (06027014): left and right step the screen's
     // colour offset by 8 in -127..127, again every 10 vblanks held; A or C
-    // goes back.
+    // goes back. Ours: up or down changes the colours, the Saturn's or the
+    // PlayStation's, where the disc has both; the next level loaded has them.
     void onGamma(int32 frames)
     {
+        if (osPs1Colours() && (lara->isKeyHit(IN_UP) || lara->isKeyHit(IN_DOWN)))
+        {
+            gPs1ColoursWanted ^= 1;
+            soundPlay(SND_INV_PAGE, NULL);
+        }
         gammaWait -= frames;
         int32 step = (lara->input & IN_LEFT) ? -8 : ((lara->input & IN_RIGHT) ? 8 : 0);
         if (step && gammaWait <= 0)
@@ -2050,6 +2056,9 @@ struct Inventory
     void drawGamma()
     {
         renderBar(FRAME_WIDTH / 2 - 66, FRAME_HEIGHT / 2 - 80, 126, gGamma / 2 + 63, BAR_OPTION);
+        if (osPs1Colours()) {
+            drawText(0, FRAME_HEIGHT / 2 - 44, gPs1ColoursWanted ? "Colours: PlayStation" : "Colours: Saturn", TEXT_ALIGN_CENTER);
+        }
     }
 
     // Retail's Controls page (Option_Control 060274b8): the method's number,

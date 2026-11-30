@@ -2789,7 +2789,8 @@ struct Progress
     StartInfo starts[LVL_MAX];
     uint8 position;
     uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
-    uint8 pad[2];
+    uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved
+    uint8 pad;
 };
 
 // The file in backup RAM: the level played's header (cleared at each
@@ -2834,6 +2835,11 @@ extern Sphere gSpheres[2][MAX_SPHERES];
 
 extern int32 gGamma;            // the options' Gamma, -127..127, the screen's colour offset (retail's 0x060627a0), not saved
 extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f0), not saved
+// The PlayStation's colours and light (docs/ps1-colours.md), where the disc has its levels packed so
+// (osPs1Colours): the Gamma item's choice, saved with the game, and what the level loaded has, which
+// is the choice as it was when it loaded.
+extern uint8 gPs1ColoursWanted;
+extern uint8 gPs1Colours;
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
@@ -3295,6 +3301,7 @@ void osGameComplete();
 void osDrawDebug(); // the platform's debug menu and lines, and the fps counter, over the game
 #endif
 void osSetGamma(int32 gamma);   // the screen's colour offsets on gGamma
+bool osPs1Colours();            // the disc has the levels in the PlayStation's colours
 void osDimTitle(bool dim);      // the title's picture dimmed under the Controls page
 void osFadeOut();               // the frame shown to black, returning when it is
 bool osCheckSave();

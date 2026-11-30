@@ -66,24 +66,6 @@ CFLAGS  := -m2 -mb $(OPT) -Wall -D__SATURN__ -Isaturn -Iopenlara -Irenderer -I$(
 ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
 endif
-ifdef UNLIT
-CFLAGS  += -DUNLIT    # a lighting study: no light or fog, every texel as its colour table has it
-endif
-ifdef FOV_SCALE
-CFLAGS  += -DFOV_SCALE=$(FOV_SCALE)        # a resolution study: the view's focal length, 2^14 = 256 px
-endif
-ifdef FOV_SCALE_Y
-CFLAGS  += -DFOV_SCALE_Y=$(FOV_SCALE_Y)    # and the y row's own
-endif
-ifdef SHADE_LIFT
-CFLAGS  += -DSHADE_LIFT=$(SHADE_LIFT)    # a lighting study: the light that adds nothing is 16 less this
-endif
-ifdef SHADE_STEEP
-CFLAGS  += -DSHADE_STEEP    # with SHADE_LIFT: the darkest lights steeper, down to the 16 off that light 0 takes without it
-endif
-ifdef SHADE_SIZED
-CFLAGS  += -DSHADE_SIZED    # a lighting study: a room face's steps from the baseline sized by its texture's mean brightness
-endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
@@ -298,6 +280,18 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art | check-python
 	OBJECT_ART=$(OBJECT_ART) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+
+# The levels a second time in the PlayStation's colours and light (tools/pack_level.py, PS1_COLOURS),
+# where its levels are there: all but their sound, which is the same. The game's Gamma item chooses
+# between the two sets (saturn/os.cpp).
+ifneq ($(wildcard $(PSXDATA)/*.PSX),)
+GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+endif
+
+build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py 		tools/facepack.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) | check-python
+	@mkdir -p build/data_ps1
+	PS1_COLOURS=1 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the

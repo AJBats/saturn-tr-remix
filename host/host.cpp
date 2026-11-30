@@ -191,6 +191,7 @@ void osRoomFacesFlipped() {}
 
 // settings and the saved game: none in backup RAM, as a fresh Saturn
 void osSetGamma(int32) {}
+bool osPs1Colours() { return false; }
 void osDimTitle(bool) {}
 void osFadeOut() {}
 bool osCheckSave() { return false; }

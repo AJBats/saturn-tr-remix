@@ -41,12 +41,34 @@ uint32 osLowLeft()
     return LOW_LEVEL_TOP - uint32(gLowFree);
 }
 
-// The size of DATA/<name><ext>, or 0 if the disc has none.
-static uint32 fileSize(const char* name, const char* ext)
+// A level's files but its sound are on the disc twice where its builder had the PlayStation's
+// levels: in DATA as ever, and in PS1DATA in the PlayStation's colours (tools/pack_level.py,
+// PS1_COLOURS). A level loads from the one or the other whole (gPs1Colours).
+#define PS1_DIR     "PS1DATA/"
+
+bool osPs1Colours()
 {
-    char path[32] = "DATA/";
+    static int8 have = -1;
+    if (have < 0)
+    {
+        uint32_t lba, size;
+        have = cdFind(PS1_DIR "TITLE.PKD", &lba, &size) == 0;
+    }
+    return have;
+}
+
+static void levelPath(char* path, const char* name, const char* ext)
+{
+    strcpy(path, gPs1Colours ? PS1_DIR : "DATA/");
     strcat(path, name);
     strcat(path, ext);
+}
+
+// The size of the level's file <name><ext>, or 0 if the disc has none.
+static uint32 fileSize(const char* name, const char* ext)
+{
+    char path[32];
+    levelPath(path, name, ext);
     uint32_t lba, size;
     return cdFind(path, &lba, &size) == 0 ? size : 0;
 }
@@ -101,6 +123,7 @@ bool osSaveGame()
     uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
     if (used > SAVE_FILE_BYTES)
         return false;
+    gProgress.ps1Colours = gPs1ColoursWanted;
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
     memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
@@ -131,6 +154,7 @@ bool osLoadGame()
     if (!osReadSave())
         return false;
 
+    gPs1ColoursWanted = gProgress.ps1Colours & 1;
     gSkipVideo = true;
     return true;
 }
@@ -251,9 +275,8 @@ static const char* loadingPicture(LevelID id)
 
 static uint32 loadOrHalt(const char* name, const char* ext, void* dst, uint32 maxSize)
 {
-    char path[32] = "DATA/";
-    strcat(path, name);
-    strcat(path, ext);
+    char path[32];
+    levelPath(path, name, ext);
 
     int32 size = cdLoadFile(path, dst, maxSize);
     crashLog(ext + 1, size);
@@ -416,6 +439,7 @@ const void* osLoadLevel(LevelID id)
     }
     playVideos(id);
     screenShow(loadingPicture(id), id == LVL_TR1_TITLE ? 352 : 320);
+    gPs1Colours = gPs1ColoursWanted && osPs1Colours();
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);
@@ -470,7 +494,7 @@ const void* osLoadLevel(LevelID id)
     sndStop();
     cdLoadFile(path, (void*)(SOUND_RAM + SOUND_SAMPLES_ADDR), SOUND_RAM_SIZE - SOUND_SAMPLES_ADDR);
 
-    strcpy(path + strlen(path) - 3, "ITX");
+    levelPath(path, name, ".ITX");
     detailItemInit(items, X_MAX(0, cdLoadFile(path, items, itemSize)));
     if (planeLevel()) {
         traceLevel((const void*)VDP2_BITMAP_TAIL, (const void*)VDP2_BANK_B);
