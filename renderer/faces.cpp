@@ -13,7 +13,7 @@
 namespace render {
 
 #define FRAME_WIDTH     352
-#define FRAME_HEIGHT    224
+#define FRAME_HEIGHT    240
 #define VDP1_COORD_MIN  -1024
 #define VDP1_COORD_MAX  1023
 #define CLIP_FRAME      0x01
@@ -202,7 +202,7 @@ static inline uint32_t waterColour(const CommandList &list, const Vertex* v)
 enum Shading { SHADE_NEAR, SHADE_FAR, SHADE_WATER };
 
 static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shading,
-                  const Vertex* va, const Vertex* vb, const Vertex* vc, const Vertex* vd, const uint16_t* row = nullptr)
+                  const Vertex* va, const Vertex* vb, const Vertex* vc, const Vertex* vd)
 {
     uint32_t a, b, c, d;
     if (shading == SHADE_WATER)
@@ -214,7 +214,7 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
     }
     else
     {
-        const uint16_t* colour = row ? row : list.shadeGouraud;
+        const uint16_t* colour = list.shadeGouraud;
         a = colour[va->g];
         b = colour[vb->g];
         c = colour[vc->g];
@@ -436,8 +436,6 @@ void facesFar(int32_t far)
 
 // The command words a room face's flags make (render.cpp faceMaterial); a
 // texture with see-through texels that the cache missed is left out (a skip).
-const uint16_t* gRoomShadeRows[ROOM_SHADE_ROWS];
-
 static void roomMaterial(const RoomTextures &t, uint32_t flags, uint32_t* w)
 {
     uint32_t index = flags & FACE_TEXTURE;
@@ -513,8 +511,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[6] = d->xy;
     const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
     Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
-    shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading, a, b, c, d,
-          gRoomShadeRows[(flags & FACE_TEXTURE) & (ROOM_SHADE_ROWS - 1)]);
+    shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading, a, b, c, d);
     linked(list, w[0], depth);
 }
 
@@ -2056,7 +2053,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.end = list.end;
     run.heads = list.heads;
     run.tails = list.tails;
-    run.shadeGouraud = (const uint16_t*)gRoomShadeRows;
+    run.shadeGouraud = list.shadeGouraud;
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;
     run.list = &list;

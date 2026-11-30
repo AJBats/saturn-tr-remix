@@ -207,11 +207,6 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth);
 // The shadows' faces: an octagon's three quads.
 const FaceSet* facesShadow();
 
-// A room face's shades by its texture (a lighting study): each a row of 32, shade 0 .. 31 to its
-// gouraud colour, a grey. The game fills it; a face's texture index is below ROOM_SHADE_ROWS.
-#define ROOM_SHADE_ROWS 512
-extern const uint16_t* gRoomShadeRows[ROOM_SHADE_ROWS];
-
 // A room texture as facesroom.s draws it (facesRoomMaterials): from the
 // cache, or without it. Room textures have no character but in the cache
 // (pack_level.py), so without it a face is a polygon in the texture's mean

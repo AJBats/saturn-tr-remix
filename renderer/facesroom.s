@@ -44,7 +44,7 @@
     .equ    RUN_END,        20
     .equ    RUN_HEADS,      24
     .equ    RUN_TAILS,      28
-    .equ    RUN_SHADE_GOURAUD, 32   ! by room texture, its row: shade 0 .. 31 to its gouraud colour
+    .equ    RUN_SHADE_GOURAUD, 32
     .equ    RUN_SHADE,      36
     .equ    RUN_SHADE_LEVEL, 40
     .equ    RUN_LIST,       44
@@ -369,7 +369,7 @@
     bt      3f
     bra     4f
     \inv    r6, r14
-3:  mov     #56, r0
+3:  mov     #60, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/gt  r0, r6
     bf      4f
@@ -785,12 +785,8 @@
 .LTailShade\sfx:
     cmp/pz  r13
     bf      .Lwater\sfx
-    mov.l   @r4, r6
-    shll16  r6
-    shll2   r6
-    shlr16  r6                  ! the face's texture * 4
     mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov.l   @(r0, r6), r6       ! its row of shades
+    mov     r0, r6
     SHADE   r1
     SHADE   r2
     SHADE   r3
@@ -1310,7 +1306,7 @@ _facesRoomAsm:
     cmp/gt  r0, r8
     bf      3f
     mov     r0, r8
-3:  mov     #56, r0
+3:  mov     #60, r0
     shll2   r0
     add     #-1, r0             ! FRAME_HEIGHT - 1
     cmp/gt  r0, r14
@@ -1930,7 +1926,7 @@ _facesRoomNear:
     shll2   r0                  ! FRAME_WIDTH
     cmp/hi  r0, r6
     bt      1f
-    mov     #56, r0
+    mov     #60, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/hi  r0, r8
     bf      2f
@@ -2286,14 +2282,8 @@ _facesRoomNear:
     mov.l   @(RUN_PLAIN, gbr), r0
     cmp/pz  r0
     bf      8f
-    mov.l   @(RUN_PIECE_MATERIAL, gbr), r0
-    mov     r0, r6
-    mov.l   @(RUN_MATERIALS, gbr), r0
-    sub     r0, r6
-    shlr2   r6
-    shlr2   r6                  ! the piece's texture * 4
     mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov.l   @(r0, r6), r6       ! its row of shades
+    mov     r0, r6
     SHADE   r1
     SHADE   r2
     SHADE   r3

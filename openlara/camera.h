@@ -206,12 +206,7 @@ void Camera::lookAt(int32 offset)
 #define COMBAT_DISTANCE     2560
 #define GROUND_SHIFT        256
 #define MIN_SQUARE          (256 * 256)
-#ifndef FOV_SCALE
 #define FOV_SCALE           13424   // 209.75 / 256, 2^14: the view's x and y rows make the 256 px focal length retail's
-#endif
-#ifndef FOV_SCALE_Y
-#define FOV_SCALE_Y         FOV_SCALE   // a resolution study: the y row's own, for lines of another height than the pixels' width
-#endif
 
 static int32 targetSquare;  // the chase's distance on the ground, squared
 
@@ -223,16 +218,12 @@ static void viewScaled(const vec3i &pos, int32 angleX, int32 angleY, int32 scale
     m.e00 = m.e00 * scale >> 14;
     m.e01 = m.e01 * scale >> 14;
     m.e02 = m.e02 * scale >> 14;
-    const int32 scaleY = scale * FOV_SCALE_Y / FOV_SCALE;
-    m.e10 = m.e10 * scaleY >> 14;
-    m.e11 = m.e11 * scaleY >> 14;
-    m.e12 = m.e12 * scaleY >> 14;
+    m.e10 = m.e10 * scale >> 14;
+    m.e11 = m.e11 * scale >> 14;
+    m.e12 = m.e12 * scale >> 14;
     gFocalScale = scale;
-    for (int32 i = 0; i < 3; i++) {
+    for (int32 i = 0; i < 6; i++) {
         gViewRotation[i] = int16(gViewRotation[i] * scale >> 14);
-    }
-    for (int32 i = 3; i < 6; i++) {
-        gViewRotation[i] = int16(gViewRotation[i] * scaleY >> 14);
     }
 }
 
