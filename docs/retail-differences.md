@@ -8,6 +8,8 @@ Every issue below is in OPEN_ISSUES.md under its number, with the retail code it
 
 - **Tick for tick with retail:** the whole game, from a new game to the Great Pyramid's end, some 1,092,000 host ticks, in stretches resumed from saved states. The last stretch, the Pyramid's last 25,700 ticks with Natla's fight, matched on every tick; what still differs is known: retail's trigger for the Pyramid's third secret counts the first again, ours counts the third (the packer's fix, as TRX).
 - **Deaths:** the bot never dies, so deaths were made for the test. Natla's shot in the Pyramid's last hall, GAME OVER with no button and with one held, then Restart Level; in the restarted level, a long fall and a swan dive into its lava shaft. Tick for tick after issues 390 and 391.
+- **Moves the bot never makes:** at the Caves' start, sidesteps, look, standing and running rolls, the hop back, walking forward and back, back and side jumps; in Vilcabamba's pool, swimming sidesteps, swimming back, a dive, and drowning to GAME OVER. Tick for tick, with no fix needed.
+- **What no run reaches:** the bot's run and both attract demos run 87% of the game logic's lines (the host built with gcov's counters). The rest is mostly saving and loading, the Midas, boulder, spike and creature kills, and rarer branches of creatures' attacks. The trap kills were read against retail's code (issue 391); the rest isn't checked.
 
 Two switches let retail be followed where nothing can follow it exactly. They're used only from Natla's Mines' lava room on, and only for this check:
 
