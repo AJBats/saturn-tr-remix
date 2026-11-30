@@ -13,7 +13,7 @@
 namespace render {
 
 #define FRAME_WIDTH     352
-#define FRAME_HEIGHT    240
+#define FRAME_HEIGHT    224
 #define VDP1_COORD_MIN  -1024
 #define VDP1_COORD_MAX  1023
 #define CLIP_FRAME      0x01
