@@ -464,10 +464,25 @@ def colour_groups(rows, colours):
     return group_of, groups
 
 
+# The lighting study's light table (saturn/render.cpp SHADE_LEVEL), which the game is built with
+# to match: SHADE_LIFT=n moves the light that adds nothing down to 16 - n, SHADE_STEEP=1 takes the
+# lights below 4 straight down to 16 off.
+SHADE_LIFT = int(os.environ.get('SHADE_LIFT') or 0)
+SHADE_STEEP = os.environ.get('SHADE_STEEP') == '1'
+SHADE_KNEE = 4
+
+
+def gouraud_add(level):
+    """What VDP1's gouraud adds to each channel at a light level of 0 .. 31."""
+    if SHADE_STEEP and level < SHADE_KNEE:
+        return level * (SHADE_KNEE + SHADE_LIFT) / SHADE_KNEE - GOURAUD_NEUTRAL
+    return min(level + SHADE_LIFT, 31) - GOURAUD_NEUTRAL
+
+
 def painted_palette(colours, groups, low):
     """A painted tile's 16 colours: colour 0 at its middle rung, then each rung's groups."""
     def lit(c, level):
-        return [max(0, min(31, round(v + level - GOURAUD_NEUTRAL))) for v in c]
+        return [max(0, min(31, round(v + gouraud_add(level)))) for v in c]
     out = [lit(rgb(colours[0]), low + PAINT_LADDER[1])]
     for rung in PAINT_LADDER:
         out += [lit(g, low + rung) for g in groups]
@@ -632,7 +647,7 @@ def write_art(base, lvl, textures, tiled):
 
     cram = [0] * (PALETTES * 16)
     for (tex, kq), p in palette_of.items():
-        k = kq * step - GOURAUD_NEUTRAL
+        k = round(gouraud_add(kq * step))
         for i, c in enumerate(textures.sources[tex][1]):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
             r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
