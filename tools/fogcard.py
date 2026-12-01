@@ -160,6 +160,23 @@ def explicit_strip(colors, counts, entry_curve, own, multiply):
     return [[pack5(v) for v in t] for t in tables], deltas, seams
 
 
+def rebases(tables, counts):
+    """The quads whose table no darkening of the table last switched to reaches within
+    gouraud's 16 steps (every used colour the same steps down): where a face must switch."""
+    marks, base = 0, 0
+    for q in range(1, len(tables)):
+        reached = False
+        for s in range(GOURAUD_STEPS + 1):
+            if all(counts[i] == 0 or [max(v - s, 0) for v in rgb5(tables[base][i])] == rgb5(tables[q][i])
+                   for i in range(16)):
+                reached = True
+                break
+        if not reached:
+            marks |= 1 << q
+            base = q
+    return marks
+
+
 def main():
     data_dir, out_path = sys.argv[1], sys.argv[2]
     lines = ["// tools/fogcard.py: room textures for the fog test card", "",
@@ -168,6 +185,7 @@ def main():
     card = os.environ.get("FOGCARD", "")
     snow = card in ("snow", "ps1", "seams", "groups")
     explicit = []
+    ticks = []
     if snow:
         lines.insert(1, '#define TOP_LINE "top: own curve  bottom: one curve"' if card == "snow" else
                      '#define TOP_LINE "top: PS1 multiply  bottom: own curve"' if card == "ps1" else
@@ -226,6 +244,8 @@ def main():
             mix = explicit_strip(colors, counts, entry_curve, own, False)
             mul = explicit_strip(colors, counts, entry_curve, own, True)
             explicit.append((mix, mul))
+            ticks.append(rebases(mix[0], counts) if not (card == "groups" and row >= len(rows) // 2) else 0)
+            print(f"{label} rebases at quads {[q for q in range(QUADS) if ticks[-1] >> q & 1]}")
             print(f"{label} palette mix seams (mean, max steps) {mix[2]}")
             print(f"{label} multiply    seams (mean, max steps) {mul[2]}")
             if card == "groups" and row >= len(rows) // 2:
@@ -248,6 +268,7 @@ def main():
         else:
             lines.append("    {},")
     lines.append("};")
+    lines.append(f"static const uint16_t gTicks[{count}] = {{{', '.join(str(t) for t in ticks) or '0'}}};")
     lines.append(f"static const uint8_t gDelta[{count}][2][{QUADS}] = {{")
     for k in range(count):
         if k < len(explicit):

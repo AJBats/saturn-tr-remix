@@ -281,6 +281,26 @@ static void page(int32_t first)
                         st.corners[q + 1] - depth);
             }
         }
+        // the rebase points: a tick over the quad edge where a face must change tables
+        for (int32_t q = 0; q < QUADS; q++)
+        {
+            if (!(gTicks[t] >> q & 1))
+                continue;
+            volatile vdp1_cmd_t& c = gList[gCommand++];
+            const int32_t x = STRIP_X + q * QUAD_W;
+            c.ctrl = CMD_POLYGON;
+            c.link = 0;
+            c.pmod = PMOD_NO_ECD_SPD;
+            c.colr = RGB(31, 31, 0);
+            c.xa = x;
+            c.ya = y - 2;
+            c.xb = x + 1;
+            c.yb = y - 2;
+            c.xc = x + 1;
+            c.yc = y + 4;
+            c.xd = x;
+            c.yd = y + 4;
+        }
         label(8, y + 6, tex.name);
         if (strips == 2)
         {
