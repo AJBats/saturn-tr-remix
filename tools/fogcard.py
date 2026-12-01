@@ -173,6 +173,7 @@ def main():
                      '#define TOP_LINE "top: PS1 multiply  bottom: own curve"' if card == "ps1" else
                      '#define TOP_LINE "top: palette mix  bottom: multiply"' if card == "seams" else
                      '#define TOP_LINE "light 16 -> 0, a level a quad"\n'
+                     '#define GROUP_ROWS 4\n'
                      '#define GROUP_A "PALETTE MIX (gouraud between tables)"\n'
                      '#define GROUP_B "PS1 MULTIPLY (flat, a level a quad)"')
     mats = {}
@@ -187,7 +188,7 @@ def main():
                 mats[tex] = (cols, own_curve(cols, texels_of(pix, 64, 64)))
     rows = SNOW if snow else TEXTURES
     if card == "groups":
-        group = [("LEVEL1", 14, "SNOW "), ("LEVEL1", 4, "MIX  "), ("LEVEL1", 18, "ROCK ")]
+        group = [("LEVEL1", 14, "SNOW "), ("LEVEL1", 4, "S+R 4"), ("LEVEL1", 21, "S+R21"), ("LEVEL1", 18, "ROCK ")]
         rows = group + group
     for row, (level, tex, label) in enumerate(rows):
         if level not in levels:
@@ -227,7 +228,7 @@ def main():
             explicit.append((mix, mul))
             print(f"{label} palette mix seams (mean, max steps) {mix[2]}")
             print(f"{label} multiply    seams (mean, max steps) {mul[2]}")
-            if card == "groups" and row >= 3:
+            if card == "groups" and row >= len(rows) // 2:
                 lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, True)}, {strip(None, True)}}},')
             else:
                 lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, explicit=True)}, {strip(None, explicit=True)}}},')

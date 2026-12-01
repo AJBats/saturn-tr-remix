@@ -59,7 +59,8 @@ struct FogTexture
 #endif
 #define TEXTURE_COUNT   int32_t(sizeof(gTextures) / sizeof(gTextures[0]))
 #ifdef GROUP_A
-#define PER_PAGE        6       // two groups of three rows, one strip a row (tools/fogcard.py FOGCARD=groups)
+#define PER_PAGE        (2 * GROUP_ROWS)    // two groups of rows, one strip a row (tools/fogcard.py FOGCARD=groups)
+#define ROW_STEP        22
 #else
 #define PER_PAGE        4
 #endif
@@ -246,10 +247,10 @@ static void page(int32_t first)
         const FogTexture& tex = gTextures[t];
 #ifdef GROUP_A
         // a group's heading, then its rows: each the texture's first strip alone
-        const int32_t group = i / 3, groupY = FIRST_Y + group * 92;
-        const int32_t y = groupY + 10 + (i % 3) * 26;
+        const int32_t group = i / GROUP_ROWS, groupY = FIRST_Y + group * (10 + GROUP_ROWS * ROW_STEP);
+        const int32_t y = groupY + 10 + (i % GROUP_ROWS) * ROW_STEP;
         const int32_t strips = 1;
-        if (i % 3 == 0) {
+        if (i % GROUP_ROWS == 0) {
             label(8, groupY, group ? GROUP_B : GROUP_A);
         }
 #else
