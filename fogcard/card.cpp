@@ -3,16 +3,18 @@
 // two ways, to judge on the Saturn's own gouraud. A program of its own, on a
 // disc of its own; the pages turn every 8 seconds.
 //
-// Each texture gets two strips of four quads side by side, each quad a 64 x 20
-// band of the texture at one texel a pixel, gouraud running across it:
+// Each texture gets two strips of 16 quads side by side, each quad a 16 x 20
+// band of the texture at one texel a pixel (four quads a tile), gouraud running
+// across it:
 //  top     fog as today: gouraud alone, 0 to -16 steps (of 31) over the strip,
 //          then the cut (black past it). Channels over 16 never reach black.
-//  bottom  fog to black by a table change: 0 to -32 steps over the strip. Its
-//          left two quads use the texture's own colour table (0 to -16), its
-//          right two a copy darkened 16 steps (each channel clamp(c - 16)) and
-//          gouraud from there (0 to -16 again). VDP1 clamps at 0 after the add,
-//          so the copy at gouraud 0 is the own table at -16: the strip runs on
-//          across the change.
+//  bottom  the even fade (tools/fogcard.py): the texture's mean brightness falls
+//          in a straight line to black at the cut. Each quad draws on a copy of
+//          the texture's colour table darkened k steps (each channel
+//          clamp(c - k)), k changing where gouraud's 16 steps from the last table
+//          run out, which differs from texture to texture; gouraud does the rest.
+//          VDP1 clamps at 0 after the add, so a table at k and gouraud -m draw
+//          what gouraud -(k + m) would: the strip runs on across the change.
 //
 // Gouraud on VDP1: a 5-bit value a channel at each corner, 16 adding nothing,
 // 0 taking 16 off; the texel's channel plus (value - 16), clamped to 0 .. 31.
@@ -21,10 +23,17 @@
 #include "hw.h"
 #include "font.h"
 
+#define QUADS           16      // tools/fogcard.py's
+#define TABLES          4
+
 struct FogTexture
 {
     const char* name;
     uint16_t height;
+    uint16_t brightest;             // its texels' brightest channel
+    uint8_t corners[QUADS + 1];     // the even fade's darkness at each quad's edge
+    uint8_t table[QUADS];           // ... each quad's table (into depths)
+    uint8_t depths[TABLES];         // the tables' darkening
     uint16_t colors[16];
     uint8_t texels[64 * 64 / 2];
 };
@@ -36,9 +45,8 @@ struct FogTexture
 #define PAGE_SECONDS    8
 
 #define STRIP_X         56      // the strips' left edge
-#define QUAD_W          64      // a quad: a band of the texture, a texel a pixel
+#define QUAD_W          16      // a quad: a band of a quarter of the texture, a texel a pixel
 #define QUAD_H          20
-#define QUADS           4
 #define FIRST_Y         24      // the first texture's top strip
 #define BLOCK_H         48      // from one texture's top strip to the next's
 #define STRIP_GAP       22      // from a top strip to its bottom one
@@ -46,7 +54,7 @@ struct FogTexture
 #define TEXT_PITCH      512     // VDP2's text bitmap: pixels a line
 
 // VDP1 VRAM: the list, then each quad's gouraud table, the colour tables (each
-// texture's own and its darkened copy), the textures.
+// texture's TABLES), the textures (each as four columns 16 texels wide).
 #define VRAM_LIST       0x00000
 #define VRAM_GOURAUD    0x04000
 #define VRAM_TABLES     0x08000
@@ -81,13 +89,21 @@ static void uploadTextures()
     for (int32_t t = 0; t < TEXTURE_COUNT; t++)
     {
         const FogTexture& tex = gTextures[t];
-        volatile uint16_t* own = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES + t * 2 * TABLE_BYTES);
-        darkenedTable(own, tex.colors, 0);
-        darkenedTable(own + 16, tex.colors, 16);
+        volatile uint16_t* tables = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES + t * TABLES * TABLE_BYTES);
+        for (int32_t k = 0; k < TABLES; k++) {
+            darkenedTable(tables + 16 * k, tex.colors, tex.depths[k]);
+        }
+        // column c: 8 bytes of each row, the columns one after another
         volatile uint16_t* texels = (volatile uint16_t*)(VDP1_VRAM + VRAM_TEXELS + t * TEXTURE_BYTES);
-        int32_t bytes = tex.height * 32;
-        for (int32_t i = 0; i < bytes / 2; i++) {
-            texels[i] = tex.texels[2 * i] << 8 | tex.texels[2 * i + 1];
+        for (int32_t c = 0; c < 4; c++)
+        {
+            for (int32_t y = 0; y < tex.height; y++)
+            {
+                const uint8_t* row = tex.texels + y * 32 + c * 8;
+                for (int32_t i = 0; i < 4; i++) {
+                    *texels++ = row[2 * i] << 8 | row[2 * i + 1];
+                }
+            }
         }
     }
 }
@@ -132,17 +148,19 @@ static char* putInt(char* p, int32_t v)
 
 static int32_t gCommand;
 
-static void command(int32_t x, int32_t y, int32_t texture, int32_t table, int32_t band,
+// A quad of column 'column', its corners left and right darkened that many steps.
+static void command(int32_t x, int32_t y, int32_t texture, int32_t table, int32_t column, int32_t band,
                     int32_t left, int32_t right)
 {
+    const FogTexture& tex = gTextures[texture];
     volatile vdp1_cmd_t& c = gList[gCommand];
     uint32_t grd = VRAM_GOURAUD + gCommand * 8;
     c.ctrl = CMD_DISTORTED_SPRITE;
     c.link = 0;
     c.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_NO_ECD_SPD;
-    c.colr = (VRAM_TABLES + (texture * 2 + table) * TABLE_BYTES) >> 3;
-    c.srca = (VRAM_TEXELS + texture * TEXTURE_BYTES + band * 32) >> 3;
-    c.size = (64 / 8) << 8 | QUAD_H;
+    c.colr = (VRAM_TABLES + (texture * TABLES + table) * TABLE_BYTES) >> 3;
+    c.srca = (VRAM_TEXELS + texture * TEXTURE_BYTES + column * tex.height * 8 + band * 8) >> 3;
+    c.size = (16 / 8) << 8 | QUAD_H;
     c.xa = x;
     c.ya = y;
     c.xb = x + QUAD_W - 1;
@@ -164,7 +182,7 @@ static void page(int32_t first)
 {
     labelsClear();
     label(8, 8, "FOG START -> FAR CUT  (ISSUE 398)");
-    label(8, 16, "top: today, -16 max   bottom: to black");
+    label(8, 16, "top: today, -16 max  bottom: even fade");
     gCommand = 0;
     gList[0].ctrl = CMD_SYSTEM_CLIP;
     gList[0].xc = 351;
@@ -182,28 +200,24 @@ static void page(int32_t first)
         for (int32_t q = 0; q < QUADS; q++)
         {
             int32_t x = STRIP_X + q * QUAD_W;
-            // today: 0 .. 16 steps over the strip
-            command(x, y, t, 0, band, q * 16 / QUADS, (q + 1) * 16 / QUADS);
-            // to black: 0 .. 32 steps, the darkened table from 16 on
-            int32_t from = q * 32 / QUADS, to = (q + 1) * 32 / QUADS;
-            int32_t k = from >= 16 ? 16 : 0;
-            command(x, y + STRIP_GAP, t, k ? 1 : 0, band, from - k, to - k);
+            // today: 0 .. 16 steps over the strip (table 0 is the texture's own)
+            command(x, y, t, 0, q & 3, band, q * 16 / QUADS, (q + 1) * 16 / QUADS);
+            // the even fade
+            int32_t k = tex.table[q];
+            int32_t depth = tex.depths[k];
+            command(x, y + STRIP_GAP, t, k, q & 3, band, tex.corners[q] - depth, tex.corners[q + 1] - depth);
         }
         label(8, y + 4, tex.name);
-        // the brightest channel: what today's fog leaves of it at the cut
-        int32_t brightest = 0;
-        for (int32_t c = 0; c < 16; c++)
-        {
-            int32_t v = tex.colors[c];
-            for (int32_t s = 0; s < 15; s += 5)
-            {
-                int32_t ch = (v >> s) & 31;
-                brightest = ch > brightest ? ch : brightest;
-            }
-        }
+        // the brightest texel's channel, and where the darkened table takes over
         char text[8] = "max ";
-        putInt(text + 4, brightest);
+        putInt(text + 4, tex.brightest);
         label(8, y + STRIP_GAP + 6, text);
+        if (tex.depths[1] != tex.depths[0])
+        {
+            char at[8] = "k";
+            putInt(at + 1, tex.depths[1]);
+            label(STRIP_X + QUADS * QUAD_W + 4, y + STRIP_GAP + 6, at);
+        }
     }
     gList[gCommand].ctrl = CMD_END;
 }
