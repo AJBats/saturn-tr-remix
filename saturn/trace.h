@@ -48,6 +48,7 @@ enum TraceId
     TR_JOIN,            // the far half of the buckets joined
     TR_UPDATE_WAIT,     // waiting for the slave's update of this frame
     TR_SHIMMERS,        // the water's shimmers, its share of them
+    TR_CRYSTAL,         // the save crystal's faces filled (render.cpp crystalShine)
     // the slave
     TR_JOBS = 32,       // the rooms' jobs laid out, the DSP started on them
     TR_PLAN_WAIT,       // waiting for the master's plan
@@ -82,7 +83,7 @@ enum TraceId
 // No two alike in the font by fewer than 6 of their 64 pixels.
 //                      0         1         2         3         4         5         6
 //                      01234567890123456789012345678901234567890123456789012345678901234567
-#define TRACE_LETTERS  ".TUGRVQLOSMIYFWABXDHNjJKZ.......bxfmkhuydqn.....z...............p..s"
+#define TRACE_LETTERS  ".TUGRVQLOSMIYFWABXDHNjJKZc......bxfmkhuydqn.....z...............p..s"
 
 enum TraceLane { TRACE_MASTER, TRACE_IRQ, TRACE_SLAVE, TRACE_DSP, TRACE_LANES };
 
