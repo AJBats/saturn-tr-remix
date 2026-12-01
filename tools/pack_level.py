@@ -932,6 +932,11 @@ TRIANGLE_ARRANGEMENT = {0: 0, 4: 0, 10: 2, 14: 2, 2: 1, 6: 1, 8: 3, 12: 3}
 TRIANGLE_PLAIN = 0x80   # a textured triangle drawn without the parallelogram
 CRYSTAL_FACE = 16       # the crystal's face textures' texels a side (renderer/types.h CrystalArt)
 CRYSTAL_FACES_MAX = 8   # ... and the most faces it may have (saturn/render.cpp CRYSTAL_FACES_MAX)
+# Levels whose crystals' rings go in the mesh store (high work RAM), not after the level's file:
+# their low work RAM is the pool of changeable sectors, and the bot's 100% run of Tihocan
+# changes 1217 rooms' sectors where its 5 rings would leave the pool 844.
+CRYSTAL_RINGS_HIGH = {"LEVEL7B"}
+CRYSTAL_RINGS_IN_STORE = 0x80000000     # renderer/types.h CrystalArt.rings
 
 # Mesh.hasNormals: what follows a mesh's vertices
 MESH_LIGHT_NORMALS = 1  # an 8-bit normal (and a pad byte) per vertex
@@ -1210,12 +1215,11 @@ class Packer:
         if not mesh.normals or len(tris) != len(mesh.faces) or len(tris) > CRYSTAL_FACES_MAX:
             raise ValueError(f"the crystal's mesh: {len(mesh.faces)} faces, {len(tris)} triangles, "
                              f"{'with' if mesh.normals else 'no'} normals")
-        art = crystalart.bake(lvl, self.textures.sources)
+        art = crystalart.bake(lvl, self.textures.sources, os.environ.get("CRYSTAL_PNG"))
         if art is None:
             return None
-        texels, colours = art
-        textures = self.textures.dynamic(colours, CRYSTAL_FACE, CRYSTAL_FACE, len(tris), TEX_ATTR_UNLIT)
-        return {"mesh": model["start"], "textures": textures, "triangles": tris, "texels": texels,
+        textures = self.textures.dynamic(art[0][2], CRYSTAL_FACE, CRYSTAL_FACE, len(tris), TEX_ATTR_UNLIT)
+        return {"mesh": model["start"], "textures": textures, "triangles": tris, "rings": art,
                 "normals": [[max(-127, min(127, c >> 7)) for c in n] for n in mesh.normals]}
 
     def crystal_record(self, mesh):
@@ -1227,6 +1231,23 @@ class Packer:
         out = Out()
         write_mesh_record(out, "the crystal", mesh.center, mesh.radius, mesh.vertices, mesh.normals, None, [], tris)
         return bytes(out.b)
+
+    def crystal_rings(self, data):
+        """The packed level with each crystal's ring after it, two texels a
+        byte (the game keeps them in low work RAM with the level, and unpacks
+        the nearest crystal's: saturn/render.cpp crystalNearest); in
+        CRYSTAL_RINGS_HIGH's levels they go after the crystal's section
+        instead."""
+        c = self.crystal
+        if not c:
+            return data
+        c["packed"] = b"".join(bytes((texels[k] << 4) | texels[k + 1] for k in range(0, len(texels), 2))
+                               for _, texels, _ in c["rings"])
+        if self.lvl.name in CRYSTAL_RINGS_HIGH:
+            return data
+        data += bytes(-len(data) % 16)
+        c["rings_at"] = len(data)
+        return data + c["packed"]
 
     def crystal_section(self, index, data):
         """What the game reads of the crystal (renderer/types.h CrystalArt),
@@ -1241,11 +1262,16 @@ class Packer:
         face = CRYSTAL_FACE * CRYSTAL_FACE // 2
         if max(c["textures"]) >= counts[8] or any(a != srca[0] + k * face for k, a in enumerate(srca)):
             raise ValueError("the crystal's textures aren't side by side")
-        out = struct.pack(">H2BH2BI", index[c["mesh"]], len(c["triangles"]), len(c["normals"]), CRYSTAL_FACE,
-                          crystalart.WIDTH, crystalart.HEIGHT, srca[0])
-        out += b"".join(struct.pack(">4B", *t, 0) for t in c["triangles"])
+        out = b"".join(struct.pack(">4B", *t, 0) for t in c["triangles"])
         out += b"".join(struct.pack(">4b", *n, 0) for n in c["normals"])
-        return out + c["texels"]
+        for item, _, colours in c["rings"]:
+            out += struct.pack(">3i16H", item["x"], item["y"], item["z"], *colours)
+        rings = c.get("rings_at")
+        if rings is None:       # in the store, from the section's start
+            rings = CRYSTAL_RINGS_IN_STORE | (16 + len(out))
+            out += c["packed"]
+        return struct.pack(">H6BII", index[c["mesh"]], len(c["triangles"]), len(c["normals"]), CRYSTAL_FACE,
+                           len(c["rings"]), crystalart.WIDTH, crystalart.HEIGHT, srca[0], rings) + out
 
     # --- the diet (tools/diet.py) -----------------------------------------
 
@@ -1918,7 +1944,7 @@ def main():
     if ps1_art or BASE_LIGHT is not None:
         ps1_objects(lvl, ps1_art)
     packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1", ps1_art)
-    data = packer.pack()
+    data = packer.crystal_rings(packer.pack())
     planepack.write_art(os.path.splitext(out_path)[0], lvl, packer.textures, plane_tiles)
     report_sounds(name, sounds, len(packer.sfx))
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)

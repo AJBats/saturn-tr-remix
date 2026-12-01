@@ -4,16 +4,16 @@ crystalShine).
 PS1 TR draws the crystal with each vertex's normal, turned to the camera,
 picking a texel of the screen it is drawing (SLUS_001.52 800530b8): u = 128 +
 x * 127, v = 128 + y * 127, tinted by 0xff4040 (texel * colour / 128). The
-Saturn's VDP1 reads no framebuffer, so a level has one picture in its place: a
-ring of the rooms all round one of its crystals, seen from where it floats
+Saturn's VDP1 reads no framebuffer, so each crystal has a picture in its place:
+a ring of the rooms all round it, seen from where it floats
 (four square views, a quarter turn each, side by side: 128 x 32 texels, column
-c looking along x = sin, z = cos of c / 128 of a turn), tinted, in 16 colours.
-The game takes each face's texture from it every frame as the PS1 takes it
+c looking along x = sin, z = cos of c / 128 of a turn), tinted, in 15 colours of its own.
+The game takes each face's texture from the nearest crystal's every frame as the PS1 takes it
 from the screen, its columns turned with the camera, so the faces show what
 lies beyond the crystal from wherever it is seen (tools/crystal_view.py shows
 the PS1's beside the first way, a still view).
 
-    bake(lvl, sources) -> (texels, colours) or None
+    bake(lvl, sources) -> [(item, texels, colours)] or None
 
 sources: each room texture's (4-bit texels, 16 colours, ...) as
 pack_level.TextureTable.sources holds them. texels: 128 x 32, a byte each
@@ -150,26 +150,39 @@ def _triangle(colour, depth, xs, ys, img, tri):
     colour[y0:y1, x0:x1][take] = texel[take]
 
 
-def bake(lvl, sources, png=None):
-    items = [it for it in lvl.items if it["type"] == CRYSTAL]
-    if not items or not any(m["type"] == CRYSTAL for m in lvl.models):
-        return None
-    best, ring = -1, None
-    for item in items:       # the crystal whose ring has the most contrast (the most shapes), holes counting against it
-        rooms, eye = _near_rooms(lvl, item["room"]), _centre(lvl, item)
-        views = [_render(lvl, sources, rooms, eye, _basis(turn)) for turn in range(4)]
-        covered = sum(c for _, c in views) / 4
-        strip = np.concatenate([v.reshape(HEIGHT, 2, VIEW // 2, 2, 3).mean((1, 3)) for v, _ in views], 1)
-        strip = np.roll(strip, -WIDTH // 8, 1)  # column c looks along c / 128 of a turn: each view's middle at 32 k
-        score = strip.mean(2).std() * covered ** 4
-        if score > best:
-            best, ring = score, strip
+def _ring(lvl, sources, item):
+    """A crystal's ring, RGB, and how much of it the rooms cover."""
+    rooms, eye = _near_rooms(lvl, item["room"]), _centre(lvl, item)
+    views = [_render(lvl, sources, rooms, eye, _basis(turn)) for turn in range(4)]
+    strip = np.concatenate([v.reshape(HEIGHT, 2, VIEW // 2, 2, 3).mean((1, 3)) for v, _ in views], 1)
+    # column c looks along c / 128 of a turn: each view's middle at 32 k
+    return np.roll(strip, -WIDTH // 8, 1), sum(c for _, c in views) / 4
+
+
+def _colours(ring):
     tinted = np.clip(ring * np.array(TINT) / 128, 0, 255).astype(np.uint8)
     pic = Image.fromarray(tinted, "RGB").quantize(15, Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    if png:
-        pic.convert("RGB").resize((WIDTH * 4, HEIGHT * 4), Image.NEAREST).save(png)
     pal = pic.getpalette()[:48]
     pal += [0] * (48 - len(pal))
     colours = [0x8000 | (round(pal[3 * k + 2] * 31 / 255) << 10) | (round(pal[3 * k + 1] * 31 / 255) << 5) |
                round(pal[3 * k] * 31 / 255) for k in range(16)]
-    return bytes(np.asarray(pic, np.uint8).flatten()), colours
+    return bytes(np.asarray(pic, np.uint8).flatten()), colours, pic.convert("RGB")
+
+
+def bake(lvl, sources, png=None):
+    """Each crystal's ring, in the level's item order: [(item, texels,
+    colours)], or None. png: a sheet of them all, to look at."""
+    items = [it for it in lvl.items if it["type"] == CRYSTAL]
+    if not items or not any(m["type"] == CRYSTAL for m in lvl.models):
+        return None
+    out, pics = [], []
+    for item in items:
+        texels, colours, pic = _colours(_ring(lvl, sources, item)[0])
+        out.append((item, texels, colours))
+        pics.append(pic)
+    if png:
+        sheet = Image.new("RGB", (WIDTH * 4, HEIGHT * 4 * len(pics) + 4 * (len(pics) - 1)))
+        for k, pic in enumerate(pics):
+            sheet.paste(pic.resize((WIDTH * 4, HEIGHT * 4), Image.NEAREST), (0, k * (HEIGHT * 4 + 4)))
+        sheet.save(png)
+    return out

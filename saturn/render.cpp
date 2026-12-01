@@ -972,11 +972,14 @@ static int32_t gBias;           // the frame plan's, from the frames before (fra
 // picking a texel of the screen it is drawing (u = 128 + x, v = 128 + y, the
 // normal 127 long), tinted blue. VDP1 reads no framebuffer and takes no texel
 // per vertex: each face has a texture of its own here, filled every frame
-// from the level's ring of its rooms seen from a crystal (tools/crystalart.py)
+// from a ring of the rooms seen from the crystal (tools/crystalart.py)
 // through its vertices' normals as the PS1 takes the screen through them, the
 // ring turned to the way the camera looks, and drawn unlit: from each side the
-// faces show what lies beyond the crystal from there. The first crystal drawn
-// sets the faces (all the crystals share them).
+// faces show what lies beyond the crystal from there. Each crystal has its
+// ring, kept two texels a byte with the level in low work RAM (or in the
+// mesh store where the level needs that for changeable sectors); the nearest
+// crystal drawn sets the faces (all the crystals share them), from its ring
+// unpacked to high work RAM as it becomes the nearest.
 #define CRYSTAL_FACES_MAX   8       // tools/pack_level.py's
 #define CRYSTAL_VERTICES_MAX 16
 #define CRYSTAL_SIDE        16      // a face texture's texels a side
@@ -986,6 +989,11 @@ static int32_t gBias;           // the frame plan's, from the frames before (fra
 #define CRYSTAL_CLIP_PLANE  0x20    // a vertex behind the near plane (faces.cpp CLIP_PLANE)
 
 static const render::CrystalArt* gCrystal;
+static const render::CrystalPlace* gCrystalPlaces;
+static const uint8* gCrystalRings;      // in the level's file
+static uint8 gCrystalRing[CRYSTAL_RING_W * CRYSTAL_RING_H];  // the nearest's, a byte a texel
+static int32 gCrystalNearest;           // its, -1: none yet
+static bool gCrystalColours;            // its colours to VDP1 with the faces
 static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
 static bool gCrystalStaged;
 
@@ -999,7 +1007,15 @@ static void crystalLevel(const uint8* store, uint32 offset)
 {
     const render::CrystalArt* c = offset ? (const render::CrystalArt*)(store + offset) : nullptr;
     gCrystal = c && c->faces <= CRYSTAL_FACES_MAX && c->vertices <= CRYSTAL_VERTICES_MAX && c->side == CRYSTAL_SIDE &&
-               c->width == CRYSTAL_RING_W && c->height == CRYSTAL_RING_H ? c : nullptr;
+               c->crystals > 0 && c->width == CRYSTAL_RING_W && c->height == CRYSTAL_RING_H ? c : nullptr;
+    if (gCrystal)
+    {
+        gCrystalPlaces = (const render::CrystalPlace*)((const uint8*)(c + 1) + 4 * c->faces + 4 * c->vertices);
+        gCrystalRings = c->rings & CRYSTAL_RINGS_IN_STORE ? (const uint8*)c + (c->rings & ~CRYSTAL_RINGS_IN_STORE)
+                                                          : osLevelFile() + c->rings;
+    }
+    gCrystalNearest = -1;
+    gCrystalColours = false;
     gCrystalStaged = false;
     uint8* t = (uint8*)gCrystalFaces;
     for (int32 f = 0; f < CRYSTAL_FACES_MAX; f++) {
@@ -1075,7 +1091,41 @@ static void crystalFace(uint8* out, const uint8* ring, const int32 (&a)[2], cons
     }
 }
 
-// The frame's crystal faces, from the first crystal drawn: those it shows, from a sample
+// The crystal at a draw's place (m: its transform, the view's rows r, d, f): the one nearest in
+// the world, its ring unpacked if it wasn't the last.
+static void crystalNearest(const int32_t* m, const int32_t* view)
+{
+    const int32 tx = m[3] >> FIXED_SHIFT, ty = m[7] >> FIXED_SHIFT, tz = m[11] >> FIXED_SHIFT;
+    const int32 x = gSceneCamera[0] + ((view[0] * tx + view[4] * ty + view[8] * tz) >> FIXED_SHIFT);
+    const int32 y = gSceneCamera[1] + ((view[1] * tx + view[5] * ty + view[9] * tz) >> FIXED_SHIFT);
+    const int32 z = gSceneCamera[2] + ((view[2] * tx + view[6] * ty + view[10] * tz) >> FIXED_SHIFT);
+    int32 nearest = 0;
+    uint32 best = ~0u;
+    for (int32 k = 0; k < gCrystal->crystals; k++)
+    {
+        const render::CrystalPlace &p = gCrystalPlaces[k];
+        const int32 dx = (p.x - x) >> 6, dy = (p.y - y) >> 6, dz = (p.z - z) >> 6;     // a level's span squared fits
+        const uint32 d = uint32(dx * dx + dy * dy + dz * dz);
+        if (d < best) {
+            best = d;
+            nearest = k;
+        }
+    }
+    if (nearest == gCrystalNearest)
+        return;
+    gCrystalNearest = nearest;
+    gCrystalColours = true;
+    const uint8* in = gCrystalRings + nearest * (CRYSTAL_RING_W * CRYSTAL_RING_H / 2);
+    uint8* out = gCrystalRing;
+    for (int32 k = 0; k < CRYSTAL_RING_W * CRYSTAL_RING_H / 2; k++, out += 2)
+    {
+        const uint32 b = in[k];
+        out[0] = uint8(b >> 4);
+        out[1] = uint8(b & 15);
+    }
+}
+
+// The frame's crystal faces, from the nearest crystal drawn: those it shows, from a sample
 // every texel, 2 or 4 as they cover more or fewer pixels; staged for the list's upload.
 static void crystalShine()
 {
@@ -1083,14 +1133,26 @@ static void crystalShine()
     if (!gCrystal || gInventoryFrame)
         return;
     const render::DrawList &list = render::drawsList();
-    uint32 i = 0;
-    while (i < list.drawCount && (list.draws[i].type != render::DRAW_MESH || list.draws[i].mesh != gCrystal->record)) {
-        i++;
+    const render::DrawXform* xforms = render::poseXforms();
+    const render::Vertex* drawn = nullptr;
+    const int32_t* m = nullptr;
+    int32 near = 0x7FFFFFFF;
+    for (uint32 i = 0; i < list.drawCount; i++)
+    {
+        if (list.draws[i].type != render::DRAW_MESH || list.draws[i].mesh != gCrystal->record)
+            continue;
+        const render::Vertex* v = render::verticesOfDraw(i);
+        const int32_t* t = uncached(&xforms[i])->m;
+        const int32 d = abs(t[3] >> FIXED_SHIFT) + abs(t[7] >> FIXED_SHIFT) + abs(t[11] >> FIXED_SHIFT);
+        if (v && d < near) {
+            near = d;
+            drawn = v;
+            m = t;
+        }
     }
-    const render::Vertex* drawn = i < list.drawCount ? render::verticesOfDraw(i) : nullptr;
     if (!drawn)
         return;
-    const int32_t* m = uncached(&render::poseXforms()[i])->m;
+    crystalNearest(m, gSceneView);
 
     // the ring's column straight ahead of the camera, which way its columns run across the view, and its
     // row: the view's rows are the camera's right, down and forward in the world
@@ -1103,7 +1165,7 @@ static void crystalShine()
     const render::CrystalArt &c = *gCrystal;
     const uint8* faces = (const uint8*)(&c + 1);
     const int8* normals = (const int8*)(faces + 4 * c.faces);
-    const uint8* picture = (const uint8*)(normals + 4 * c.vertices);
+    const uint8* picture = gCrystalRing;
     int32 at[CRYSTAL_VERTICES_MAX][2];       // each vertex's place in the ring, texels << 16
     for (int32 k = 0; k < c.vertices; k++)
     {
@@ -1138,6 +1200,11 @@ static void crystalShine()
 
 static void crystalUpload()
 {
+    if (gCrystalColours)
+    {
+        dmaToVdp1(gCrystalPlaces[gCrystalNearest].colours, gCrystal->vram - 32, 32);
+        gCrystalColours = false;
+    }
     if (gCrystalStaged) {
         dmaToVdp1(gCrystalFaces, gCrystal->vram, gCrystal->faces * CRYSTAL_SIDE * CRYSTAL_SIDE / 2);
     }
