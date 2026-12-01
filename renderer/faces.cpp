@@ -2196,25 +2196,39 @@ const FaceSet* facesShadow()
 }
 
 // facesother.s's layouts
+// The places within a bucket as the join shares a bucket's commands out: each place's first to
+// draw (0 none) and last, and the places in use.
+struct JoinPlaces
+{
+    uint16_t head[1 << OT_SHIFT], tail[1 << OT_SHIFT];
+    int32_t lo, hi;
+};
+
 // A bucket's chain (its last made h, its first t) shared out by the commands' places within the
 // bucket (their last words), walked from the last made, each put before those of its place: so
 // each place's run from its first made.
-static inline uint32_t joinShare(uint8_t* linkBase, uint32_t h, uint32_t t, uint16_t* head, uint16_t* tail, uint32_t used)
+static inline void joinShare(uint8_t* linkBase, uint32_t h, uint32_t t, JoinPlaces &places)
 {
     for (;;)
     {
         uint16_t* field = (uint16_t*)(linkBase + h * 8);
         const uint32_t next = field[0];
-        const uint32_t k = field[14] & ((1 << OT_SHIFT) - 1);
-        if (used & (1 << k)) {
-            field[0] = head[k];
+        const int32_t k = field[14] & ((1 << OT_SHIFT) - 1);
+        const uint32_t first = places.head[k];
+        if (first) {
+            field[0] = first;
         } else {
-            tail[k] = h;
-            used |= 1 << k;
+            places.tail[k] = h;
+            if (k < places.lo) {
+                places.lo = k;
+            }
+            if (k > places.hi) {
+                places.hi = k;
+            }
         }
-        head[k] = h;
+        places.head[k] = h;
         if (h == t)
-            return used;
+            return;
         h = next;
     }
 }
@@ -2225,6 +2239,10 @@ uint16_t* facesJoinKeyed(CommandList* rooms, CommandList* meshes, uint8_t* linkB
     uint16_t* const rt = rooms->tails;
     uint16_t* const mh = meshes->heads;
     uint16_t* const mt = meshes->tails;
+    JoinPlaces places;
+    for (int32_t k = 0; k < 1 << OT_SHIFT; k++) {
+        places.head[k] = 0;
+    }
     const int32_t nearest = pairs >> 16;
     for (int32_t p = pairs & 0xFFFF; p >= nearest; p--)
     {
@@ -2245,21 +2263,22 @@ uint16_t* facesJoinKeyed(CommandList* rooms, CommandList* meshes, uint8_t* linkB
                 continue;
             }
             // the farthest place first; in a place the rooms' before the meshes', each as made
-            uint16_t head[1 << OT_SHIFT], tail[1 << OT_SHIFT];
-            uint32_t used = 0;
+            places.lo = 1 << OT_SHIFT;
+            places.hi = -1;
             if (m) {
-                used = joinShare(linkBase, m, mt[b], head, tail, used);
+                joinShare(linkBase, m, mt[b], places);
             }
             if (r) {
-                used = joinShare(linkBase, r, rt[b], head, tail, used);
+                joinShare(linkBase, r, rt[b], places);
             }
-            for (int32_t k = (1 << OT_SHIFT) - 1; used; k--)
+            for (int32_t k = places.hi; k >= places.lo; k--)
             {
-                if (used & (1 << k))
+                const uint32_t first = places.head[k];
+                if (first)
                 {
-                    used ^= 1 << k;
-                    *field = head[k];
-                    field = (uint16_t*)(linkBase + tail[k] * 8);
+                    places.head[k] = 0;
+                    *field = first;
+                    field = (uint16_t*)(linkBase + places.tail[k] * 8);
                 }
             }
         }
