@@ -24,7 +24,7 @@ VERTEX_BYTES = 8
 FACE_TYPE_SHIFT = 14
 FACE_TEXTURE = 0x3FFF
 FACE_TYPE_F, FACE_TYPE_AVG = 1, 10
-TEX_ATTR_AKILL, TEX_ATTR_DIR = 0x0001, 0x0030
+TEX_ATTR_AKILL, TEX_ATTR_DIR, TEX_ATTR_UNLIT = 0x0001, 0x0030, 0x0100
 CMD_DISTORTED_SPRITE, CMD_POLYGON, CMD_SKIP, CMD_JUMP = 0x0002, 0x0004, 0x4000, 0x1000
 PMOD_GOURAUD, PMOD_LUT16, PMOD_SPD_OFF, PMOD_ECD_OFF, PMOD_MESH = 0x0004, 0x0008, 0x0040, 0x0080, 0x0100
 PMOD_NO_ECD_SPD = PMOD_SPD_OFF | PMOD_ECD_OFF
@@ -79,6 +79,8 @@ class Materials:
             pmod |= PMOD_ECD_OFF        # end codes trim parallelograms to their triangle
         if not attr & TEX_ATTR_AKILL:
             pmod |= PMOD_SPD_OFF        # colour 0 is opaque
+        if attr & TEX_ATTR_UNLIT:
+            pmod &= ~PMOD_GOURAUD       # its texels as they are (the crystal's)
         shadeable = MAT_SHADEABLE if pmod & 0x3F == PMOD_LUT16 | PMOD_GOURAUD else 0
         return self.add(('texture', index, parallelogram), (CMD_DISTORTED_SPRITE | (attr & TEX_ATTR_DIR)) << 16,
                         pmod << 16 | colr, srca << 16 | size, shadeable)

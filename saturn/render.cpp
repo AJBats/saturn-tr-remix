@@ -769,6 +769,8 @@ static render::Command clearCommand()
     return c;
 }
 
+static void crystalLevel(const uint8* store, uint32 offset);
+
 void renderLevelInit()
 {
     // Lost Valley stands open to the sky, where no face covers the frame and the
@@ -829,6 +831,7 @@ void renderLevelInit()
         while (1);  // TODO error screen
     }
     const uint8* storeBytes = (const uint8*)store;
+    crystalLevel(storeBytes, store->crystal);
 
     render::DrawsLevel d;
     d.anims = (const render::GameAnim*)level.anims;
@@ -963,6 +966,147 @@ static bool gListResume;        // and the item textures leave the cache with it
 static int32_t gBias;           // the frame plan's, from the frames before (frame.h frameRun)
 #define BIAS_MAX    500000      // cycles: past what the plan can move, it would only take long to come back
 
+// --- the save crystal's shine ------------------------------------------------
+
+// PS1 TR draws the crystal with each vertex's normal, turned to the camera,
+// picking a texel of the screen it is drawing (u = 128 + x, v = 128 + y, the
+// normal 127 long), tinted blue. VDP1 reads no framebuffer and takes no texel
+// per vertex: each face has a texture of its own here, filled every frame
+// from the level's picture of its rooms (tools/crystalart.py) through its
+// vertices' normals as the PS1 takes the screen through them, and drawn
+// unlit. The first crystal drawn sets the faces (all the crystals share them).
+#define CRYSTAL_FACES_MAX   8       // tools/pack_level.py's
+#define CRYSTAL_VERTICES_MAX 16
+#define CRYSTAL_SIDE        16      // a face texture's texels a side
+#define CRYSTAL_PICTURE     64      // the picture's
+#define CRYSTAL_CLIP_PLANE  0x20    // a vertex behind the near plane (faces.cpp CLIP_PLANE)
+
+static const render::CrystalArt* gCrystal;
+static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
+static bool gCrystalStaged;
+
+static void crystalLevel(const uint8* store, uint32 offset)
+{
+    const render::CrystalArt* c = offset ? (const render::CrystalArt*)(store + offset) : nullptr;
+    gCrystal = c && c->faces <= CRYSTAL_FACES_MAX && c->vertices <= CRYSTAL_VERTICES_MAX && c->side == CRYSTAL_SIDE &&
+               c->picture == CRYSTAL_PICTURE ? c : nullptr;
+    gCrystalStaged = false;
+}
+
+// The picture's texel at u, v (texels << 16).
+static inline uint32 crystalTexel(const uint8* picture, uint32 u, uint32 v)
+{
+    return picture[((v >> 10) & ((CRYSTAL_PICTURE - 1) * CRYSTAL_PICTURE)) + (u >> 16)];
+}
+
+// A face's texture: its texel (s, t) at A (1 - s)(1 - t) + B s (1 - t) + C t in
+// the picture, as VDP1 lays it on the quad A B C C, from a sample every
+// 1 << shift texels each way. Corners: picture texels << 16.
+template <int32 shift>
+static void crystalFace(uint32* out, const uint8* picture, const int32 (&a)[2], const int32 (&b)[2],
+                        const int32 (&c)[2])
+{
+    const int32 n = CRYSTAL_SIDE >> shift;      // samples a side
+    const int32 bu = b[0] - a[0], bv = b[1] - a[1], cu = c[0] - a[0], cv = c[1] - a[1];
+    // row j's step along (B - A)(1 - t) / n and its first sample A + (C - A) t + step / 2, at t = (2j + 1) / 2n
+    int32 du = (bu * (2 * n - 1)) >> (9 - 2 * shift);
+    int32 dv = (bv * (2 * n - 1)) >> (9 - 2 * shift);
+    const int32 ddu = bu >> (8 - 2 * shift), ddv = bv >> (8 - 2 * shift);
+    int32 u0 = a[0] + (cu >> (5 - shift)), v0 = a[1] + (cv >> (5 - shift));
+    const int32 tu = cu >> (4 - shift), tv = cv >> (4 - shift);
+    for (int32 j = 0; j < n; j++, du -= ddu, dv -= ddv, u0 += tu, v0 += tv)
+    {
+        uint32 u = u0 + (du >> 1), v = v0 + (dv >> 1);
+        uint8* row = (uint8*)out;
+        if (shift == 0)
+        {
+            for (int32 i = 0; i < CRYSTAL_SIDE / 2; i++)
+            {
+                const uint32 hi = crystalTexel(picture, u, v);
+                u += du;
+                v += dv;
+                *row++ = uint8(hi << 4 | crystalTexel(picture, u, v));
+                u += du;
+                v += dv;
+            }
+            out += CRYSTAL_SIDE / 8;
+            continue;
+        }
+        for (int32 i = 0; i < n; i++, u += du, v += dv)
+        {
+            const uint8 pair = uint8(crystalTexel(picture, u, v) * 0x11);
+            for (int32 k = 0; k < (1 << shift) / 2; k++) {
+                *row++ = pair;
+            }
+        }
+        for (int32 k = 1; k < (1 << shift); k++)
+        {
+            out[2 * k] = out[0];
+            out[2 * k + 1] = out[1];
+        }
+        out += (CRYSTAL_SIDE / 8) << shift;
+    }
+}
+
+// The frame's crystal faces, from the first crystal drawn: those it shows, from a sample
+// every texel, 2 or 4 as they cover more or fewer pixels; staged for the list's upload.
+static void crystalShine()
+{
+    gCrystalStaged = false;
+    if (!gCrystal || gInventoryFrame)
+        return;
+    const render::DrawList &list = render::drawsList();
+    uint32 i = 0;
+    while (i < list.drawCount && (list.draws[i].type != render::DRAW_MESH || list.draws[i].mesh != gCrystal->record)) {
+        i++;
+    }
+    const render::Vertex* drawn = i < list.drawCount ? render::verticesOfDraw(i) : nullptr;
+    if (!drawn)
+        return;
+    const int32_t* m = uncached(&render::poseXforms()[i])->m;
+
+    const render::CrystalArt &c = *gCrystal;
+    const uint8* faces = (const uint8*)(&c + 1);
+    const int8* normals = (const int8*)(faces + 4 * c.faces);
+    const uint8* picture = (const uint8*)(normals + 4 * c.vertices);
+    int32 at[CRYSTAL_VERTICES_MAX][2];       // each vertex's place in the picture, texels << 16
+    for (int32 k = 0; k < c.vertices; k++)
+    {
+        const int32 x = normals[4 * k], y = normals[4 * k + 1], w = normals[4 * k + 2];
+        const int32 nx = X_CLAMP((m[0] * x + m[1] * y + m[2] * w) >> FIXED_SHIFT, -127, 127);
+        const int32 ny = X_CLAMP((m[4] * x + m[5] * y + m[6] * w) >> FIXED_SHIFT, -127, 127);
+        at[k][0] = (128 + nx) << 14;            // u / 4: the picture is a quarter of the screen's 256
+        at[k][1] = (128 + ny) << 14;
+    }
+    uint32* out = gCrystalFaces;
+    for (int32 f = 0; f < c.faces; f++, out += CRYSTAL_SIDE * CRYSTAL_SIDE / 8)
+    {
+        const uint8* v = faces + 4 * f;
+        const render::Vertex &p = drawn[v[0]], &q = drawn[v[1]], &r = drawn[v[2]];
+        // as the faces' stage leaves it out (faces.cpp backface, culled): its texture kept
+        if ((p.clip | q.clip | r.clip) & CRYSTAL_CLIP_PLANE ||
+            (q.x - p.x) * (r.y - p.y) <= (r.x - p.x) * (q.y - p.y))
+            continue;
+        const int32 across = X_MAX(X_MAX(X_MAX(p.x, q.x), r.x) - X_MIN(X_MIN(p.x, q.x), r.x),
+                                   X_MAX(X_MAX(p.y, q.y), r.y) - X_MIN(X_MIN(p.y, q.y), r.y));
+        if (across > CRYSTAL_SIDE * 3 / 4) {
+            crystalFace<0>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+        } else if (across > CRYSTAL_SIDE * 3 / 8) {
+            crystalFace<1>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+        } else {
+            crystalFace<2>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+        }
+    }
+    gCrystalStaged = true;
+}
+
+static void crystalUpload()
+{
+    if (gCrystalStaged) {
+        dmaToVdp1(gCrystalFaces, gCrystal->vram, gCrystal->faces * CRYSTAL_SIDE * CRYSTAL_SIDE / 2);
+    }
+}
+
 // The list in gFrameCmds to VDP1 with the textures its faces queued, then
 // its plot. VDP1 must have drawn the last list.
 static void listUpload()
@@ -970,6 +1114,7 @@ static void listUpload()
     uint32 start = timerTicks();
     traceBeginAt(TRACE_MASTER, start, TR_UPLOAD);
     detailItemUpload();
+    crystalUpload();
     render::frameUpload();
     if (gListResume)
     {
@@ -1167,6 +1312,7 @@ void flush_c()
     shadesFade();
     render::FrameTimes s = render::frameRun(calls, gBias);
     gBias = X_MAX(X_MIN(gBias + s.late / 2, BIAS_MAX), -BIAS_MAX);
+    crystalShine();
     gStats.detailUploads = render::gFrameTextures.count;
 #ifdef HW_LOG
     // the DSP's two runs on the trace, on the slave's clock (it started the
