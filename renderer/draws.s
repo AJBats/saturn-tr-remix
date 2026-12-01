@@ -530,7 +530,7 @@
     tst     r0, r0
     bf      .Lshown                 ! under a matrix given (drawNodesLerp's): no sphere
 
-    ! the sphere about frame A's box, turned by the item's quarter
+    ! the sphere about frame A's box, turned as the item is about its upright
     mov.l   @(D_FRAME_A,gbr), r0
     mov     r0, r3
     mov.w   @r3, r1                 ! minX
@@ -566,31 +566,32 @@
     shar    r7
     add     r0, r7                  ! (sr >> 1) + (sr >> 2)
     mov.w   @(IT_ANGLE+2,r10), r0
-    mov     #32, r1
-    shll8   r1                      ! ANGLE_45
-    add     r1, r0
     extu.w  r0, r0
-    shlr8   r0
     shlr2   r0
     shlr2   r0
-    shlr2   r0                      ! the quadrant
-    cmp/eq  #1, r0
-    bf      3f
-    mov     r4, r1
-    mov     r6, r4
-    bra     6f
-    neg     r1, r6
-3:  cmp/eq  #2, r0
-    bf      4f
-    neg     r4, r4
-    bra     6f
-    neg     r6, r6
-4:  cmp/eq  #3, r0
-    bf      6f
-    mov     r4, r1
-    neg     r6, r4
-    mov     r1, r6
-6:  mov.l   @(IT_POS,r10), r0
+    shll2   r0
+    mov.l   .LsinCos, r1
+    mov.l   @(r0,r1), r1            ! the turn's sine << 16 | cosine, 2^14 one
+    exts.w  r1, r2                  ! cos
+    swap.w  r1, r1
+    exts.w  r1, r1                  ! sin
+    muls.w  r4, r2
+    sts     macl, r0
+    muls.w  r6, r1
+    sts     macl, r3
+    add     r3, r0                  ! sx cos + sz sin
+    muls.w  r6, r2
+    sts     macl, r3
+    muls.w  r4, r1
+    sts     macl, r1
+    sub     r1, r3                  ! sz cos - sx sin
+    shll2   r0
+    swap.w  r0, r0
+    exts.w  r0, r4
+    shll2   r3
+    swap.w  r3, r3
+    exts.w  r3, r6
+    mov.l   @(IT_POS,r10), r0
     add     r0, r4
     mov.l   @(D_CAMERA,gbr), r0
     sub     r0, r4
@@ -664,6 +665,7 @@
 .LshadowReach: .word 768
     .align  2
 .LitemSeen: .long   _roomsItemSeen
+.LsinCos:   .long   _gSinCosTable
 
 .Lshown:
     mov.w   @(C_INDEX,r14), r0
