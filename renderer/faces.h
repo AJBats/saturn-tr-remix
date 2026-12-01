@@ -35,6 +35,37 @@ struct Material
 #define MAT_SHADEABLE   1   // a shaded copy of its colour table may stand in for gouraud
 #define MAT_SHADOW      0   // the shadows' material
 
+// Room faces' shades by texture (OPEN_ISSUES 398, render.cpp rebaseInit): each texture's
+// shade 0 .. 31 as its own gouraud entry, made so that below the light that leaves its colour
+// table as it is, its texels' mean brightness falls in a straight line to black at light 0
+// (the PlayStation's multiply, on average). An entry is a gouraud colour (a grey), or
+// SHADE_DEEP | the steps to take off when that is more than gouraud's 16: such a face draws
+// on a copy of its colour table darkened k steps, gouraud doing the rest (rebaseDeep). A
+// face's texture goes by its colour table: slot (table / 8 - base8) / 4, a texture's three
+// tables (full res and two mip levels) side by side. slots 0 turns it off: every face then
+// takes global, the level's shades as they were.
+#define SHADE_DEEP          0x8000
+#define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
+#define REBASE_CLASSES      192
+
+struct ShadeRebase
+{
+    uint32_t base8;             // +0  the first room colour table / 8
+    uint32_t slots;             // +4  slots in classOf; 0 off
+    const uint16_t* classes;    // +8  the shades' tables, 32 entries each
+    const uint8_t* classOf;     // +12 each slot's table
+    uint16_t global[32];        // +16 the level's shades (CommandList.shadeGouraud)
+};
+
+extern ShadeRebase gShadeRebase;
+extern uint16_t gRebaseClasses[REBASE_CLASSES][32];
+extern uint8_t gRebaseClassOf[REBASE_SLOTS];
+
+// A room face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
+// its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
+// the rest (facesroom.s .LdeepStub).
+extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache);
+
 // A mesh's faces: its quads, then its triangles, as the game adds them. The
 // last 'cards' of its quads are cards (tools/diet.py): a quad down the line on
 // the screen from one end to the other, half wide either side of it at each

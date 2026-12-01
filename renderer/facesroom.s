@@ -345,6 +345,43 @@
     mov.w   @(r0, r6), \v
     .endm
 
+! r6 the shades of the command's texture (faces.h ShadeRebase: RUN_SHADE_GOURAUD points at
+! it), by its colour table (w1, written); the level's if it has none. r0, r8
+    .macro  TEXTURE_SHADES
+    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
+    mov     r0, r6
+    mov.l   @(4, r9), r0
+    extu.w  r0, r8              ! its colour table / 8
+    mov.l   @r6, r0
+    sub     r0, r8
+    shlr2   r8                  ! its slot (one below the first wraps high)
+    mov.l   @(4, r6), r0
+    cmp/hs  r0, r8
+    bf      2f
+    bra     1f
+    add     #16, r6             ! the level's
+2:  mov.l   @(12, r6), r0
+    mov.b   @(r0, r8), r0
+    extu.b  r0, r0              ! its texture's table
+    shll2   r0
+    shll2   r0
+    shll2   r0
+    mov.l   @(8, r6), r6
+    add     r0, r6
+1:
+    .endm
+
+! T clear when a corner of r1, r2, r3, r7 takes more than gouraud's 16 steps
+! (SHADE_DEEP); r0
+    .macro  DEEP_TEST
+    mov     r1, r0
+    or      r2, r0
+    or      r3, r0
+    or      r7, r0
+    shlr8   r0
+    tst     #0x80, r0
+    .endm
+
 ! the gouraud table of colours r1, r2, r3, r7
     .macro  TABLE
     shll16  r1
@@ -806,13 +843,24 @@
 .LTailShade\sfx:
     cmp/pz  r13
     bf      .Lwater\sfx
+    TEXTURE_SHADES
+    mov     r13, r0
+    cmp/eq  #SHADING_PLAIN, r0
+    bf      3f
     mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov     r0, r6
-    SHADE   r1
+    add     #16, r0
+    mov     r0, r6              ! a plain face: the level's
+3:  SHADE   r1
     SHADE   r2
     SHADE   r3
     SHADE   r7
-    tst     r13, r13
+    DEEP_TEST
+    bt      4f
+    bsr     .LdeepStub
+    nop
+    bra     .Lshaded\sfx
+    nop
+4:  tst     r13, r13
     bf      .LfarOrPlain\sfx
 .LTailOne\sfx:
     cmp/eq  r1, r2              ! near: one shade, perhaps a shaded colour table
@@ -1276,6 +1324,37 @@ _facesRoomAsm:
 .LtwoLevels:    .short  2 * 1057
 .LgreyStep:     .short  1057        ! (1 << 10) | (1 << 5) | 1
     .align 2
+
+    ! corners r1, r2, r3, r7 whose shades take more than gouraud's 16 steps:
+    ! faces.cpp rebaseDeep(command, gouraud table, the four, the cache) writes
+    ! the command's colour table and its gouraud table. r0, r6 (r1 .. r5, r7 kept)
+.LdeepStub:
+    sts.l   pr, @-r15
+    mov.l   r7, @-r15
+    mov.l   r3, @-r15
+    mov.l   r2, @-r15
+    mov.l   r1, @-r15
+    mov     r15, r6             ! A B C D
+    mov.l   r4, @-r15
+    mov.l   r5, @-r15
+    mov.l   @(RUN_SHADE, gbr), r0
+    mov     r0, r7
+    mov     r9, r4
+    mov.l   .LrebaseDeep, r0
+    jsr     @r0
+    mov     r10, r5
+    mov.l   @r15+, r5
+    mov.l   @r15+, r4
+    mov.l   @r15+, r1
+    mov.l   @r15+, r2
+    mov.l   @r15+, r3
+    mov.l   @r15+, r7
+    lds.l   @r15+, pr
+    rts
+    nop
+
+    .align 2
+.LrebaseDeep:   .long   _rebaseDeep
 
     ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r6, r8,
     ! r14
@@ -2304,13 +2383,19 @@ _facesRoomNear:
     mov.l   @(RUN_PLAIN, gbr), r0
     cmp/pz  r0
     bf      8f
-    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov     r0, r6
+    TEXTURE_SHADES
     SHADE   r1
     SHADE   r2
     SHADE   r3
     SHADE   r7
-    cmp/eq  r1, r2
+    DEEP_TEST
+    bt      3f
+    mov.l   .LnearDeep, r0
+    jsr     @r0
+    nop
+    bra     7f
+    nop
+3:  cmp/eq  r1, r2
     bf      6f
     cmp/eq  r1, r3
     bf      6f
@@ -2335,5 +2420,6 @@ _facesRoomNear:
     .align 2
 .LnearMirror:   .long   .Lmirror
 .LnearShaded:   .long   .LshadedCopy
+.LnearDeep:     .long   .LdeepStub
 .LnearWater:    .long   .LwaterShade
 

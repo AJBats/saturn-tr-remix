@@ -496,7 +496,10 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     int32 dr = int32(g & 31) - 16;
     int32 dg = int32((g >> 5) & 31) - 16;
     int32 db = int32((g >> 10) & 31) - 16;
-    const volatile uint16* src = (const volatile uint16*)(VDP1_VRAM + (key >> 15) * 8);
+    if (key & 0x80000000) {
+        dr = dg = db = -int32(key & 31);    // faces.cpp darkenedCopy: past gouraud's 16 steps
+    }
+    const volatile uint16* src = (const volatile uint16*)(VDP1_VRAM + ((key >> 15) & 0xFFFF) * 8);
     uint32 table = cache->vram + index * SHADE_TABLE_SIZE;
     volatile uint16* dst = (volatile uint16*)(VDP1_VRAM + table);
     for (int32 i = 0; i < 16; i++)
@@ -722,6 +725,140 @@ void renderHolesShown(bool shown)
 // From the colour tables as VDP1's memory has them, every mip level's: the shade from
 // which each room texture's faces are that dark. A half-transparent one darkens what's
 // behind it however dark it is, so it stays.
+// Each room texture's shades (faces.h ShadeRebase, OPEN_ISSUES 398). The light that leaves a
+// colour table as it is, base (16; the PlayStation's colours hold theirs at PS1_BASE), and above
+// it a level brighter a light as ever; below it, the steps d to take off every channel so that
+// the texels' mean brightness (luma, 77 150 29) is light / base of the table's own, reaching
+// black at light 0: the PlayStation's multiply, on average. Textures with the same shades
+// share a table.
+static int32 rebaseClasses;
+
+static uint32 rebaseLuma(const uint16* colours, const uint32* counts, int32 d)
+{
+    uint32 sum = 0;
+    for (int32 c = 0; c < 16; c++)
+    {
+        if (!counts[c])
+            continue;
+        const uint32 col = colours[c];
+        const int32 r = X_MAX(int32(col & 31) - d, 0);
+        const int32 g = X_MAX(int32((col >> 5) & 31) - d, 0);
+        const int32 b = X_MAX(int32((col >> 10) & 31) - d, 0);
+        sum += counts[c] * uint32(77 * r + 150 * g + 29 * b);
+    }
+    return sum;
+}
+
+static void rebaseInit(uint32 count)
+{
+    render::ShadeRebase &r = render::gShadeRebase;
+    const int32 base = gPs1Colours && PS1_LIGHTING ? PS1_BASE : 16;
+    const render::Texture* textures = (const render::Texture*)level.textures;
+    uint32 lo = 0xFFFF, hi = 0;
+    for (uint32 i = 0; i < count; i++)
+    {
+        const render::RoomMaterial &m = render::gRoomMaterials[i];
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
+            continue;
+        lo = X_MIN(lo, m.w1 & 0xFFFF);
+        hi = X_MAX(hi, m.w1 & 0xFFFF);
+    }
+    r.slots = 0;
+    r.classes = &render::gRebaseClasses[0][0];
+    r.classOf = render::gRebaseClassOf;
+    rebaseClasses = 0;
+    if (lo > hi)
+        return;
+    r.base8 = lo;
+    const uint32 slots = X_MIN((hi - lo) / 4 + 3, uint32(REBASE_SLOTS));
+    memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
+    // class 0: the level's shades, for a slot no texture has
+    for (int32 s = 0; s < 32; s++) {
+        render::gRebaseClasses[0][s] = gShadeGouraud[s];
+    }
+    rebaseClasses = 1;
+    for (uint32 i = 0; i < count; i++)
+    {
+        const render::RoomMaterial &m = render::gRoomMaterials[i];
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || !textures[i].reserved)
+            continue;
+        uint16 colours[16];
+        const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
+        for (int32 c = 0; c < 16; c++) {
+            colours[c] = table[c];
+        }
+        // the full-res texture's 4-bit texels: four quadrants of w x h
+        const uint32 w = (textures[i].size >> 8) * 8, h = textures[i].size & 0xFF;
+        const uint8* texels = detailTexels(textures[i].reserved - 1);
+        uint32 counts[16] = {};
+        for (uint32 b = 0; b < 2 * w * h; b++)
+        {
+            counts[texels[b] >> 4]++;
+            counts[texels[b] & 15]++;
+        }
+        const uint32 start = rebaseLuma(colours, counts, 0);
+        uint16 shades[32];
+        for (int32 s = 0; s < 32; s++)
+        {
+            const int32 light = 31 - s;
+            if (light >= base)
+            {
+                const uint32 c = X_MIN(16 + light - base, 31);
+                shades[s] = uint16(c * 1057);
+                continue;
+            }
+            // the darkness whose mean is nearest start * light / base
+            const uint32 want = uint32((uint64_t(start) * light) / base);
+            int32 d = 0;
+            uint32 at = start;
+            while (d < 31)
+            {
+                const uint32 next = rebaseLuma(colours, counts, d + 1);
+                if (next < want)
+                {
+                    if (want - next < at - want) {
+                        d++;
+                    }
+                    break;
+                }
+                d++;
+                at = next;
+                if (!next)
+                    break;
+            }
+            shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
+        }
+        int32 cls = 0;
+        while (cls < rebaseClasses && memcmp(render::gRebaseClasses[cls], shades, sizeof(shades))) {
+            cls++;
+        }
+        if (cls == rebaseClasses)
+        {
+            if (rebaseClasses == REBASE_CLASSES)
+                continue;       // out of tables: the level's shades
+            memcpy(render::gRebaseClasses[cls], shades, sizeof(shades));
+            rebaseClasses++;
+        }
+        const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
+        for (int32 level = 0; level <= m.mips && slot + level < slots; level++) {
+            render::gRebaseClassOf[slot + level] = uint8(cls);
+        }
+    }
+    crashLog("REBASE", (rebaseClasses << 16) | slots);
+    r.slots = slots;
+}
+
+// The steps texture i's shade takes off, as the face stage will draw it.
+static int32 shadeDarkness(uint32 i, int32 shade)
+{
+    const render::ShadeRebase &r = render::gShadeRebase;
+    const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - r.base8) / 4;
+    if (slot >= r.slots)
+        return 16 - shadeLevel(shade);
+    const uint32 e = r.classes[32 * r.classOf[slot] + shade];
+    return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
+}
+
 static void roomsDarkInit(uint32 count)
 {
     for (uint32 i = 0; i < count; i++)
@@ -747,7 +884,7 @@ static void roomsDarkInit(uint32 count)
             }
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
-            for (int32 shade = 31; shade >= 0 && brightest + shadeLevel(shade) - 16 <= DARK_LIMIT; shade--) {
+            for (int32 shade = 31; shade >= 0 && brightest - shadeDarkness(i, shade) <= DARK_LIMIT; shade--) {
                 from = shade;
             }
         }
@@ -936,6 +1073,7 @@ void renderLevelInit()
     f.vertices = gVertices;
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
+    rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
     // the rooms' faces in what high work RAM is left, then where they are
