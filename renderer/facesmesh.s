@@ -184,7 +184,7 @@
 ! place within the bucket, doubled (the join's order inside one); r0
     .macro  DEPTH
     .ifdef DEPTH_STUDY
-    mov     #68, r0
+    mov     #72, r0
     mov.l   @(r0, r13), r0      ! CommandList.study: a command at a has its corners' depths at this + (a >> 1)
     mov     r9, r14
     shlr    r14

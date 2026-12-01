@@ -1,10 +1,11 @@
 ! Stage 3 the new way (faces.h): the two CPUs' lists' buckets joined far to
 ! near: a range of the buckets, so that each CPU can take a part. Inside a
 ! bucket the rooms' chain goes first, as it stands: its faces in the order
-! made (facesroom.s LINK). The meshes' commands follow by their places within
-! the bucket, the low bits of their last words (the depth below a bucket's 16
-! units, doubled: facesmesh.s DEPTH), the farthest first; of one place as
-! made, the last on top.
+! made (facesroom.s LINK). The meshes' chain follows as it stands, the last
+! made first; or, where the meshes' list says so (CommandList.byDepth), its
+! commands by their places within the bucket, the low bits of their last
+! words (the depth below a bucket's 16 units, doubled: facesmesh.s DEPTH),
+! the farthest first; of one place as made, the last on top.
 !
 ! uint16* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8* linkBase,
 !                        uint16* field, uint32 pairs)
@@ -19,7 +20,7 @@
 ! command's.
 !
 ! CommandList: +20 heads (uint16, 0 for none: a chain's first to draw), +24
-! tails (uint16: its last).
+! tails (uint16: its last), +68 byDepth.
 
     .equ    PLACES,     16      ! a bucket's
     .equ    LASTS,      32      ! on the stack: each place's last command to draw; their firsts at 0 (0: none)
@@ -45,7 +46,6 @@ _facesJoinPairs:
     mov.l   r13, @-r15
     mov.l   r14, @-r15
     sts.l   pr, @-r15
-    mov.l   @(32, r15), r0      ! the pairs
     add     #-FRAME, r15
     mov.l   @(20, r4), r8       ! the rooms' heads
     mov.l   @(24, r4), r9       ! ... tails
@@ -53,6 +53,10 @@ _facesJoinPairs:
     mov.l   @(24, r5), r11      ! ... tails
     mov     r6, r12
     mov     r7, r13             ! the link field the first chain goes into
+    mov     #68, r0
+    mov.l   @(r0, r5), r7       ! the meshes by depth
+    mov     #FRAME + 32, r0
+    mov.l   @(r0, r15), r0      ! the pairs
     extu.w  r0, r1
     shlr16  r0
     sub     r0, r1              ! pairs past the nearest
@@ -135,13 +139,15 @@ _facesJoinPairs:
     bra     .Lnext
     mov.l   r1, @(r0, r10)
 
-    ! the meshes' bucket at offset r5 of their heads and tails (not empty) on to the chain; r0 .. r5, r7
+    ! the meshes' bucket at offset r5 of their heads and tails (not empty) on to the chain; r0 .. r5
 .Lmeshes:
     mov     r5, r0
     mov.w   @(r0, r10), r1      ! the last made
     mov.w   @(r0, r11), r2      ! the first
     cmp/eq  r1, r2
-    bt      .Lone
+    bt      .Lchain
+    tst     r7, r7
+    bt      .Lchain
     FIELD   r1, r4
     mov.w   @r4, r0
     cmp/eq  r0, r2
@@ -164,9 +170,10 @@ _facesJoinPairs:
     rts
     mov     r3, r13
 
-.Lone:
+    ! as it stands: from r1 to r2
+.Lchain:
     mov.w   r1, @r13
-    mov     r1, r13
+    mov     r2, r13
     shll2   r13
     shll    r13
     rts
@@ -179,12 +186,12 @@ _facesJoinPairs:
     mov.w   @(28, r3), r0
     mov.w   @r3, r4             ! the one made before it
     and     #(PLACES - 1) * 2, r0
-    mov.w   @(r0, r15), r7
-    tst     r7, r7
+    mov.w   @(r0, r15), r5
+    tst     r5, r5
     bt/s    1f
     mov.w   r1, @(r0, r15)      ! the place's first to draw
     bra     2f
-    mov.w   r7, @r3             ! on to the one that was
+    mov.w   r5, @r3             ! on to the one that was
 1:  mov.w   r1, @(r0, r6)       ! the place's last
 2:  cmp/eq  r1, r2
     mov     r4, r1
@@ -206,17 +213,17 @@ _facesJoinPairs:
     extu.w  r2, r2              ! the nearer's
     mov     #0, r0
     mov.l   r0, @r3             ! both empty again
-    mov     r3, r7
-    add     #LASTS, r7
+    mov     r3, r5
+    add     #LASTS, r5
     tst     r1, r1
     bt      6f
     mov.w   r1, @r13
-    mov.w   @(2, r7), r0
+    mov.w   @(2, r5), r0
     FIELD   r0, r13
 6:  tst     r2, r2
     bt      4b
     mov.w   r2, @r13
-    mov.w   @r7, r0
+    mov.w   @r5, r0
     FIELD   r0, r13
     bra     4b
     nop

@@ -113,8 +113,9 @@ struct CommandList
     const Sprite* sprites;  // +44 the level's, for a sprite's face
     int32_t voidX0, voidY0, voidX1, voidY1; // +48 the box round this frame's fills so far, x0 > x1 none
     int32_t voidArea;       // +64 ... and their areas added up
+    uint32_t byDepth;       // +68 the meshes' list: the join orders a bucket's commands by their places in it
 #ifdef DEPTH_STUDY
-    uintptr_t study;        // +68 a command at address a has its corners' depths at study + (a >> 1)
+    uintptr_t study;        // +72 a command at address a has its corners' depths at study + (a >> 1)
 #endif
 };
 

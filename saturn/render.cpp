@@ -931,6 +931,8 @@ void renderLevelInit()
     f.roomTextures = roomTextures;
     f.clear = clearCommand();
     f.vertices = gVertices;
+    extern bool isCutsceneLevel();      // level.h
+    f.meshesByDepth = isCutsceneLevel();
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));

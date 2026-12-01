@@ -28,8 +28,8 @@ A pixel written by anything else with no depth (a sprite, a shimmer, a face with
 or clamped) isn't judged; the report says how many.
 
 Each frame is scored as drawn, and again in other orders made here from the same faces:
-    today    16-unit buckets; in one the rooms' faces as made, then the meshes' by their depth to a unit, ties as
-             made (checked against the frame as drawn)
+    today    16-unit buckets; in one the rooms' faces as made, then the meshes' the last made first, or in a
+             cutscene's level by their depth to a unit, ties as made (checked against the frame as drawn)
     retail   one unit of depth for both, ties as made (rooms before meshes)
     old      16-unit buckets, rooms before meshes in one, each the last made first
 """
@@ -337,7 +337,7 @@ def faces_of(cap, v):
     return out
 
 
-def orders(faces):
+def orders(faces, by_depth):
     """The judged faces' places in each order: the frame's own, and those made here."""
     judged = [i for i, f in enumerate(faces) if f['z'] is not None]
 
@@ -351,7 +351,10 @@ def orders(faces):
     def place(i):       # a mesh face's, within its bucket
         return key(faces[i]) & ((1 << OT_SHIFT) - 1) if faces[i]['list'] else 0
 
-    today = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -place(i), faces[i]['slot']))
+    if by_depth:
+        today = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -place(i), faces[i]['slot']))
+    else:
+        today = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -faces[i]['slot'] if faces[i]['list'] else faces[i]['slot']))
     retail = sorted(judged, key=lambda i: (-key(faces[i]), faces[i]['list'], faces[i]['slot']))
     old = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -faces[i]['slot']))
     return {'drawn': judged, 'today': today, 'retail': retail, 'old': old}
@@ -393,7 +396,7 @@ def score_frame(path, v, rel, absolute, png):
             skip[f['px']] = True
     result = {'frame': os.path.basename(path)[:-4], 'level': str(cap['level']), 'commands': len(faces),
               'judged': int(((near_face >= 0) & ~skip).sum()), 'unjudged': int(skip.sum()), 'orders': {}}
-    made = orders(faces)
+    made = orders(faces, '_CUT_' in str(cap['level']))
     result['today_is_drawn'] = made['today'] == made['drawn']
     for name, order in made.items():
         counts, wrong = score(faces, order, nearest, near_face, skip, rel, absolute)
