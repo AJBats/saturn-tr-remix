@@ -39,7 +39,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 52-73 | Weapons and combat |
 | 74-112 | Creatures and AI |
 | 113-139 | Level logic, traps and objects |
-| 140-173, 331-333, 393-394, 396 | Inventory, HUD, saves and game flow |
+| 140-173, 331-333, 393-394, 396-397 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
@@ -264,6 +264,14 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 ## Level logic, traps and objects
 
 ## Inventory, HUD, saves and game flow
+
+### 397. Standing on the fallen hammer head throws the camera about, the floor rising every tick
+*Severity: gameplay · Confidence: confirmed (Mednafen) · Fix: small*
+
+- Reported 2026-12-01 (playtest video): standing on Thor's hammer, the picture jumps between a view from far above the room and one from under Lara, over and over.
+- **Retail:** the handle (object 44) has no floor function (its object table: initialise 06022bb0, control 06022c3c, floor and ceiling 0). The raised head square is the sector floor AlterFloorHeight leaves.
+- **Ours:** `getItemFloorCeiling` also gave the handle a floor two blocks up on the head's square. The hammer's own trigger is a pad on that square, so Lara standing there re-triggered the handle every tick (retail's TestTriggers re-activates a finished item too), and each run of its done state raised the sector floor two more blocks; the item floor kept her "on the floor" so it never stopped, and the int8 floor wrapped round. Mednafen, the head poked away so she can stand there: the square's floor 67, -127, 51, 43 ... -125, 123, a step every tick.
+- **Fix:** the handle's item floor removed, as retail.
 
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with
 *Severity: usability · Confidence: confirmed · Fix: small, the user's call on the rule*
