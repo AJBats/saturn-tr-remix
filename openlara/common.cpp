@@ -16,6 +16,7 @@ EWRAM_DATA int32 gControlMethod;
 EWRAM_DATA uint8 gPs1ColoursWanted = START_LIGHTING;    // till a saved game's is loaded
 EWRAM_DATA uint8 gPs1Colours;
 EWRAM_DATA uint8 gShadowsOriginal;
+EWRAM_DATA uint8 gGraphicsChanged;
 EWRAM_DATA SaveFile gSaveFile;
 
 EWRAM_DATA int32 gCurTrack;

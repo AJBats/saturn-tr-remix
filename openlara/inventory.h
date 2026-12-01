@@ -1485,8 +1485,10 @@ struct Inventory
         {
             if (opt.str == STR_OPT_DETAIL_LIGHTING) {
                 opt.value = gPs1ColoursWanted ^= 1;
+                gGraphicsChanged |= GRAPHICS_LIGHTING;
             } else {
                 opt.value = gShadowsOriginal ^= 1;
+                gGraphicsChanged |= GRAPHICS_SHADOWS;
                 renderShadows();
             }
             soundPlay(SND_INV_PAGE, NULL);

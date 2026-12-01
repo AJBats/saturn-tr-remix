@@ -2848,6 +2848,10 @@ extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f
 extern uint8 gPs1ColoursWanted;
 extern uint8 gPs1Colours;
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
+// the Graphics items changed since power-on (GRAPHICS_LIGHTING, GRAPHICS_SHADOWS): a load keeps
+// the player's choice for those and takes the saved game's for the rest
+extern uint8 gGraphicsChanged;
+enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2 };
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
