@@ -989,66 +989,89 @@ static const render::CrystalArt* gCrystal;
 static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
 static bool gCrystalStaged;
 
+// A face's texture is drawn as the parallelogram v0, v1, v1 + v2 - v0, v2 (the mesh triangles' way,
+// faces.h TRI_PARALLELOGRAM): its texel (s, t) at v0 + s (v1 - v0) + t (v2 - v0), and row j's texels
+// from 16 - j on past the far edge, colour 15, VDP1's end code: they stop the row. They are set once
+// here; each frame fills the texels before them alone.
+#define CRYSTAL_END         15
+
 static void crystalLevel(const uint8* store, uint32 offset)
 {
     const render::CrystalArt* c = offset ? (const render::CrystalArt*)(store + offset) : nullptr;
     gCrystal = c && c->faces <= CRYSTAL_FACES_MAX && c->vertices <= CRYSTAL_VERTICES_MAX && c->side == CRYSTAL_SIDE &&
                c->width == CRYSTAL_RING_W && c->height == CRYSTAL_RING_H ? c : nullptr;
     gCrystalStaged = false;
+    uint8* t = (uint8*)gCrystalFaces;
+    for (int32 f = 0; f < CRYSTAL_FACES_MAX; f++) {
+        for (int32 j = 0; j < CRYSTAL_SIDE; j++) {
+            for (int32 i = 0; i < CRYSTAL_SIDE; i += 2) {
+                *t++ = uint8((i < CRYSTAL_SIDE - j ? 0 : CRYSTAL_END << 4) | (i + 1 < CRYSTAL_SIDE - j ? 0 : CRYSTAL_END));
+            }
+        }
+    }
 }
 
-// The ring's texel at u, v (texels << 16; u wraps round, v within it).
-static inline uint32 crystalTexel(const uint8* picture, uint32 u, uint32 v)
+// A row's texels, two a byte (crystal.s); uv and duv: v 9.7 high, u 7.9 low.
+extern "C" void crystalRowAsm(uint8* out, const uint8* ring, uint32 uv, int32 duv, int32 count);
+
+// The ring's texel at uv (crystalRowAsm's packing).
+static inline uint32 crystalTexel(const uint8* ring, uint32 uv)
 {
-    return picture[(v >> 16) * CRYSTAL_RING_W + ((u >> 16) & (CRYSTAL_RING_W - 1))];
+    return ring[((uv >> 16) & 0xFF80) | ((uv >> 9) & (CRYSTAL_RING_W - 1))];
 }
 
-// A face's texture: its texel (s, t) at A (1 - s)(1 - t) + B s (1 - t) + C t in
-// the picture, as VDP1 lays it on the quad A B C C, from a sample every
-// 1 << shift texels each way. Corners: picture texels << 16.
+// A ring place (texels << 16) packed as crystalRowAsm takes it, and a step.
+static inline uint32 crystalUv(int32 u, int32 v)
+{
+    return uint32(v >> 9) << 16 | (uint32(u >> 7) & 0xFFFF);
+}
+
+static inline int32 crystalStep(int32 du, int32 dv)
+{
+    return (dv >> 9) * 0x10000 + (du >> 7);
+}
+
+// A face's texture: the ring through its corners A B C (ring texels << 16), from a sample every
+// 1 << shift texels each way; each row's texels up to the far edge.
 template <int32 shift>
-static void crystalFace(uint32* out, const uint8* picture, const int32 (&a)[2], const int32 (&b)[2],
+static void crystalFace(uint8* out, const uint8* ring, const int32 (&a)[2], const int32 (&b)[2],
                         const int32 (&c)[2])
 {
     const int32 n = CRYSTAL_SIDE >> shift;      // samples a side
-    const int32 bu = b[0] - a[0], bv = b[1] - a[1], cu = c[0] - a[0], cv = c[1] - a[1];
-    // row j's step along (B - A)(1 - t) / n and its first sample A + (C - A) t + step / 2, at t = (2j + 1) / 2n
-    int32 du = (bu * (2 * n - 1)) >> (9 - 2 * shift);
-    int32 dv = (bv * (2 * n - 1)) >> (9 - 2 * shift);
-    const int32 ddu = bu >> (8 - 2 * shift), ddv = bv >> (8 - 2 * shift);
-    int32 u0 = a[0] + (cu >> (5 - shift)), v0 = a[1] + (cv >> (5 - shift));
-    const int32 tu = cu >> (4 - shift), tv = cv >> (4 - shift);
-    for (int32 j = 0; j < n; j++, du -= ddu, dv -= ddv, u0 += tu, v0 += tv)
+    const int32 duv = crystalStep((b[0] - a[0]) >> (4 - shift), (b[1] - a[1]) >> (4 - shift));
+    const int32 tu = (c[0] - a[0]) >> (4 - shift), tv = (c[1] - a[1]) >> (4 - shift);
+    // the first sample's middle: half a step along each way
+    int32 u = a[0] + ((b[0] - a[0] + c[0] - a[0]) >> (5 - shift));
+    int32 v = a[1] + ((b[1] - a[1] + c[1] - a[1]) >> (5 - shift));
+    for (int32 j = 0; j < n; j++, u += tu, v += tv)
     {
-        uint32 u = u0 + (du >> 1), v = v0 + (dv >> 1);
-        uint8* row = (uint8*)out;
+        uint32 uv = crystalUv(u, v);
         if (shift == 0)
         {
-            for (int32 i = 0; i < CRYSTAL_SIDE / 2; i++)
-            {
-                const uint32 hi = crystalTexel(picture, u, v);
-                u += du;
-                v += dv;
-                *row++ = uint8(hi << 4 | crystalTexel(picture, u, v));
-                u += du;
-                v += dv;
+            const int32 texels = CRYSTAL_SIDE - j;  // before the end codes
+            if (texels > 1) {     // (crystal.s takes at least one byte)
+                crystalRowAsm(out, ring, uv, duv, texels >> 1);
             }
-            out += CRYSTAL_SIDE / 8;
+            if (texels & 1) {
+                out[texels >> 1] = uint8(crystalTexel(ring, uv + duv * (texels - 1)) << 4 | CRYSTAL_END);
+            }
+            out += CRYSTAL_SIDE / 2;
             continue;
         }
-        for (int32 i = 0; i < n; i++, u += du, v += dv)
+        uint8 sample[CRYSTAL_SIDE >> 1];
+        for (int32 i = 0; i < n - j; i++, uv += duv) {
+            sample[i] = uint8(crystalTexel(ring, uv));
+        }
+        for (int32 r = j << shift; r < (j + 1) << shift; r++, out += CRYSTAL_SIDE / 2)
         {
-            const uint8 pair = uint8(crystalTexel(picture, u, v) * 0x11);
-            for (int32 k = 0; k < (1 << shift) / 2; k++) {
-                *row++ = pair;
+            const int32 texels = CRYSTAL_SIDE - r;
+            for (int32 i = 0; i + 1 < texels; i += 2) {
+                out[i >> 1] = uint8(sample[i >> shift] << 4 | sample[(i + 1) >> shift]);
+            }
+            if (texels & 1) {
+                out[texels >> 1] = uint8(sample[(texels - 1) >> shift] << 4 | CRYSTAL_END);
             }
         }
-        for (int32 k = 1; k < (1 << shift); k++)
-        {
-            out[2 * k] = out[0];
-            out[2 * k + 1] = out[1];
-        }
-        out += (CRYSTAL_SIDE / 8) << shift;
     }
 }
 
@@ -1088,7 +1111,8 @@ static void crystalShine()
         const int32 nx = X_CLAMP((m[0] * x + m[1] * y + m[2] * w) >> FIXED_SHIFT, -127, 127);
         const int32 ny = X_CLAMP((m[4] * x + m[5] * y + m[6] * w) >> FIXED_SHIFT, -127, 127);
         at[k][0] = ahead + nx * spread;
-        at[k][1] = X_CLAMP(level + ny * CRYSTAL_SPREAD, 0, (CRYSTAL_RING_H << 16) - 1);
+        // half a row within the ring: crystal.s's wraps of u carry into v a little
+        at[k][1] = X_CLAMP(level + ny * CRYSTAL_SPREAD, 1 << 15, (CRYSTAL_RING_H << 16) - (1 << 15));
     }
     uint32* out = gCrystalFaces;
     for (int32 f = 0; f < c.faces; f++, out += CRYSTAL_SIDE * CRYSTAL_SIDE / 8)
@@ -1102,11 +1126,11 @@ static void crystalShine()
         const int32 across = X_MAX(X_MAX(X_MAX(p.x, q.x), r.x) - X_MIN(X_MIN(p.x, q.x), r.x),
                                    X_MAX(X_MAX(p.y, q.y), r.y) - X_MIN(X_MIN(p.y, q.y), r.y));
         if (across > CRYSTAL_SIDE * 3 / 4) {
-            crystalFace<0>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+            crystalFace<0>((uint8*)out, picture, at[v[0]], at[v[1]], at[v[2]]);
         } else if (across > CRYSTAL_SIDE * 3 / 8) {
-            crystalFace<1>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+            crystalFace<1>((uint8*)out, picture, at[v[0]], at[v[1]], at[v[2]]);
         } else {
-            crystalFace<2>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+            crystalFace<2>((uint8*)out, picture, at[v[0]], at[v[1]], at[v[2]]);
         }
     }
     gCrystalStaged = true;
@@ -1324,7 +1348,9 @@ void flush_c()
     shadesFade();
     render::FrameTimes s = render::frameRun(calls, gBias);
     gBias = X_MAX(X_MIN(gBias + s.late / 2, BIAS_MAX), -BIAS_MAX);
+    traceBegin(TRACE_MASTER, TR_CRYSTAL);
     crystalShine();
+    traceEnd(TRACE_MASTER, TR_CRYSTAL);
     gStats.detailUploads = render::gFrameTextures.count;
 #ifdef HW_LOG
     // the DSP's two runs on the trace, on the slave's clock (it started the

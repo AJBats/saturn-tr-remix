@@ -17,7 +17,8 @@ the PS1's beside the first way, a still view).
 
 sources: each room texture's (4-bit texels, 16 colours, ...) as
 pack_level.TextureTable.sources holds them. texels: 128 x 32, a byte each
-(colour 0 .. 15: the CPU reads it faster than half a byte), rows from the top;
+(colour 0 .. 14: 15 is VDP1's end code, which stops a face's rows; a byte, as the CPU reads it faster than half
+of one), rows from the top;
 colours: 16 RGB555 words.
 """
 import numpy as np
@@ -164,7 +165,7 @@ def bake(lvl, sources, png=None):
         if score > best:
             best, ring = score, strip
     tinted = np.clip(ring * np.array(TINT) / 128, 0, 255).astype(np.uint8)
-    pic = Image.fromarray(tinted, "RGB").quantize(16, Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    pic = Image.fromarray(tinted, "RGB").quantize(15, Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     if png:
         pic.convert("RGB").resize((WIDTH * 4, HEIGHT * 4), Image.NEAREST).save(png)
     pal = pic.getpalette()[:48]
