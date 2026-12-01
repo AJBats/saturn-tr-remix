@@ -2812,6 +2812,10 @@ struct SaveFile
 
 extern const LevelInfo gLevelInfo[LVL_MAX];
 extern LevelID gLevelID;
+// retail's level_item_count (06062804): the level's items and those their
+// initialisers add after them (Thor's hammer head, the creatures in pods and
+// statues). A save holds them all, and a load frees only the slots past them.
+extern int32 gLevelItemsCount;
 
 enum BarType {
     BAR_HEALTH,

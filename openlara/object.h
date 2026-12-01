@@ -2385,6 +2385,16 @@ struct TrapLava : Object
 };
 
 
+// An item an initialiser adds as the level loads counts as one of the level's,
+// as retail's InitialiseThorsHandle, InitialisePod and InitialiseStatue count
+// it: saved and loaded with them. It takes the slot after them.
+void levelItemAdded(ItemObj* item)
+{
+    ASSERT(item == items + gLevelItemsCount);
+    gLevelItemsCount++;
+}
+
+
 // Thor's hammer: teases, then swings down in front of it, crushing Lara
 // there, and stays as a block two sectors high. The head is a second item,
 // animated with the handle; headOffset holds its index.
@@ -2418,6 +2428,7 @@ struct HammerHandle : Object
         headOffset = head ? uint16(head - items) + 1 : 0;
         if (head) {
             head->intensity = intensity;    // the handle's shade, as retail's InitialiseThorsHandle (06022bb0)
+            levelItemAdded(head);
         }
     }
 
@@ -2847,6 +2858,7 @@ ItemObj* spawnHidden(ItemObj* holder, ItemType type)
     item->intensity = 0;
     item->flags &= ~ITEM_FLAG_STATUS;
     item->flags |= ITEM_FLAG_STATUS_INVISIBLE;
+    levelItemAdded(item);
     return item;
 }
 

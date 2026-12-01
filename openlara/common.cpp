@@ -51,6 +51,7 @@ EWRAM_DATA ExtraInfoLara playersExtra[MAX_PLAYERS];
 #endif
 
 EWRAM_DATA LevelID gLevelID = LVL_TR1_TITLE;
+int32 gLevelItemsCount;
 
 const LevelInfo gLevelInfo[LVL_MAX] = {
 // TR1

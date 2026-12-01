@@ -39,11 +39,11 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 52-73 | Weapons and combat |
 | 74-112 | Creatures and AI |
 | 113-139 | Level logic, traps and objects |
-| 140-173, 331-333 | Inventory, HUD, saves and game flow |
+| 140-173, 331-333, 393-394, 396 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
@@ -265,6 +265,27 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 
 ## Inventory, HUD, saves and game flow
 
+### 393. After a load, Thor's hammer head is gone, and the creatures in pods and statues can be lost
+*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): the fallen hammer head was invisible, but Lara bumped into it.
+- **Retail:** InitialiseThorsHandle (`06022bb0`), InitialisePod (`060321e8`) and InitialiseStatue (`06032454`) each add their item after the level's and count it in level_item_count (`06062804 += 1`), so a save holds it and a load restores it (TR1X: the head saves its flags and animation).
+- **Ours:** the head and the hidden creatures took slots past `level.itemsCount`. A save skipped them, and a load put their slots back on the free list. The next effect (a gunshot, a splash) took the head's slot, and the head was never posed fallen again (the handle, done, no longer runs). What was left was the handle's raised floor: a block with nothing drawn on it. A pod or statue could wake an effect in its creature's place.
+- **Fix:** `gLevelItemsCount`, retail's count: these spawns add to it, and save and load use it.
+
+### 396. A load puts back the Lighting and Shadows choices the game was saved with
+*Severity: usability · Confidence: confirmed · Fix: small, the user's call on the rule*
+
+- Reported 2026-11-30 (playtest): change Lighting, load a save, and the save's choice comes back, so a reload can never change it.
+- **Ours:** there is no settings file: `osSaveGame` writes `gPs1ColoursWanted` and `gShadowsOriginal` into the saved progress and `osLoadGame` puts them back (586a122, 9bc4eaa).
+
+### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
+*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): after loading a save, the lion at the bottom of the tall room stood still with no AI.
+- **Ours:** a load restores each item's flags, ITEM_FLAG_ACTIVE among them, then calls `activate()` for the active ones. Since 9615207 (2026-11-17) `activate()` returns at once when that flag is set (so an item can't go on the list twice), so nothing went back on the active list. A creature got its AI slot but never ran.
+- **Fix:** clear the flag before `activate()` in `gameLoad`.
+
 ### 198. Animation interpolation lerps relative matrices, not two full stacks
 *Severity: subtle (drawing only) · Confidence: confirmed · Fix: medium · Audit:
 MATH-4*
@@ -315,6 +336,17 @@ files (and PC TR1, which TRX plays) still have.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 
 ## Scene look: lighting and effects
+
+### 395. The Colosseum doesn't fade to black at its farthest (to check against retail)
+*Severity: visible · Confidence: suspected · Fix: unknown*
+
+- Reported 2026-11-30 (playtest): at the Colosseum's extreme distances the picture doesn't fade properly to black.
+- Known retail behaviour to compare with: retail Saturn fogs by VDP1's additive gouraud from 12288 to the cut at 20480, so a texel ends as texel - 16 and bright texels stay visible to the cut (memory of 2026-11-02, PS1 vs Saturn draw distance). Check the same view in retail before changing anything.
+
+### 392. A light by the Damocles room's key makes Lara very bright (to check)
+*Severity: visible · Confidence: suspected · Fix: unknown*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): picking up the key in the Damocles swords' room, a spot light makes Lara very bright. Check it against retail at the same spot (a room light's falloff, as issue 205's overflow, or retail's own look) before calling it a bug.
 
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
@@ -752,6 +784,8 @@ over 14.6, at most 188 · Fix: medium, parked*
   20.32, 30. F is about 2.3-3.1 at the Cistern, 0.7 at the ledge, 0 at Vilcabamba and the pool.
 - Open places on a first scan (`tools/levelgaps.py`): LEVEL5 346 sectors, LEVEL8C 289, LEVEL6 76, LEVEL7B 67.
   The Colosseum and the Sanctuary may need it for their holes, as Lost Valley did.
+- Reported 2026-11-30 (playtest): the Colosseum has no sky, a hall of mirrors where it's open. That is this: LEVEL5
+  has no vblank erase.
 - In a closed room one box round the fills (no erase) has more room at the line unless the box costs 3.06 ms or
   more, near the whole frame: Cistern room 103 with near-black faces skipped, 32.57 ms against a limit of 33.36 with the box, 30.87 against
   30.89 with the erase. So the erase is for open scenes, for their holes.
