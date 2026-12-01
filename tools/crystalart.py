@@ -1,36 +1,35 @@
-"""The save crystal's picture: what its faces show (saturn/crystal.cpp).
+"""The save crystal's picture: what its faces show (saturn/render.cpp
+crystalShine).
 
 PS1 TR draws the crystal with each vertex's normal, turned to the camera,
 picking a texel of the screen it is drawing (SLUS_001.52 800530b8): u = 128 +
 x * 127, v = 128 + y * 127, tinted by 0xff4040 (texel * colour / 128). The
-Saturn's VDP1 reads no framebuffer, so a level has one picture in its place:
-the screen's u 0..255, v 0..255 as the PS1 would draw it with Lara a step
-from one of the level's crystals, its rooms alone, tinted, 64 x 64 in 16
-colours: of each crystal seen from four sides (from within its rooms, seeing
-nothing past them), the view with the most contrast (the most shapes).
-The game makes each face's texture from it every frame, as the PS1 does from
-the screen (tools/crystal_view.py shows both).
+Saturn's VDP1 reads no framebuffer, so a level has one picture in its place: a
+ring of the rooms all round one of its crystals, seen from where it floats
+(four square views, a quarter turn each, side by side: 128 x 32 texels, column
+c looking along x = sin, z = cos of c / 128 of a turn), tinted, in 16 colours.
+The game takes each face's texture from it every frame as the PS1 takes it
+from the screen, its columns turned with the camera, so the faces show what
+lies beyond the crystal from wherever it is seen (tools/crystal_view.py shows
+the PS1's beside the first way, a still view).
 
     bake(lvl, sources) -> (texels, colours) or None
 
 sources: each room texture's (4-bit texels, 16 colours, ...) as
-pack_level.TextureTable.sources holds them. texels: 64 x 64, a byte each
-(colour 0 .. 15: the CPU reads it faster than half a byte); colours: 16
-RGB555 words.
+pack_level.TextureTable.sources holds them. texels: 128 x 32, a byte each
+(colour 0 .. 15: the CPU reads it faster than half a byte), rows from the top;
+colours: 16 RGB555 words.
 """
 import numpy as np
 from PIL import Image
 
 import diet
 
-SIDE = 64               # the picture's texels a side
+WIDTH, HEIGHT = 128, 32     # the ring's texels: a turn round, and a quarter turn up and down
 TINT = (0x40, 0x40, 0xFF)   # the PS1's colour: red, green, blue, 128 = as it is
-SCREEN_W, SCREEN_H = 192, 120   # the PS1's frame (384 x 240) at half size: the picture is a quarter's
-FOCAL = 112.5           # the game's 210 of 224 lines, on the PS1's 240, halved
-WINDOW = 128            # the screen's u, v 0..255, halved
+VIEW = 64               # each quarter turn's view, square, its texels a side (2 x 2 to a ring texel)
 NEAR = 32
-ROOM_DEPTH = 2          # rooms through this many portals from the crystal's
-CAMERA_BACK, CAMERA_UP = 1500, 525  # the view: about the game's with Lara a step from the crystal
+ROOM_DEPTH = 3          # rooms through this many portals from the crystal's
 CRYSTAL = 83            # common.h ITEM_CRYSTAL
 
 
@@ -51,19 +50,18 @@ def _near_rooms(lvl, start):
     return seen
 
 
-def _camera(lvl, item, turn, back_by):
+def _centre(lvl, item):
     model = next(m for m in lvl.models if m["type"] == CRYSTAL)
     lift = diet.keyframes(lvl, model, model["anim"])[0]["p"]
-    yaw = ((item["rotation"] & 0xFFFF) / 65536 + turn / 4) * 2 * np.pi
-    centre = np.array([item["x"], item["y"] + lift[1] - 100, item["z"]], float)
-    back = np.array([np.sin(yaw), 0, np.cos(yaw)])
-    eye = centre + back * back_by + np.array([0, -CAMERA_UP * back_by / CAMERA_BACK, 0])
-    fwd = centre - eye
-    fwd /= np.linalg.norm(fwd)
-    right = np.cross([0, 1, 0], fwd)       # TR's y points down
-    right /= np.linalg.norm(right)
-    down = np.cross(fwd, right)
-    return eye, np.stack([right, down, fwd])
+    return np.array([item["x"], item["y"] + lift[1] - 100, item["z"]], float)
+
+
+def _basis(turn):
+    """A quarter turn's view: right, down, forward (TR's y points down)."""
+    a = turn * np.pi / 2
+    fwd = np.array([np.sin(a), 0, np.cos(a)])
+    right = np.array([fwd[2], 0, -fwd[0]])
+    return np.stack([right, np.cross(fwd, right), fwd])
 
 
 def _clip_near(poly):
@@ -81,9 +79,9 @@ def _clip_near(poly):
 
 
 def _render(lvl, sources, rooms, eye, basis):
-    colour = np.zeros((SCREEN_H, SCREEN_W, 3))
-    depth = np.full((SCREEN_H, SCREEN_W), np.inf)
-    ys, xs = np.mgrid[0:SCREEN_H, 0:SCREEN_W] + 0.5
+    colour = np.zeros((VIEW, VIEW, 3))
+    depth = np.full((VIEW, VIEW), np.inf)
+    ys, xs = np.mgrid[0:VIEW, 0:VIEW] + 0.5
     textures = {}
     for ri in rooms:
         room = lvl.rooms[ri]
@@ -114,20 +112,11 @@ def _render(lvl, sources, rooms, eye, basis):
     return colour, np.isfinite(depth).mean()
 
 
-def _inside(lvl, rooms, p):
-    """Point p within one of the rooms' boxes."""
-    for ri in rooms:
-        r = lvl.rooms[ri]
-        if (r.x < p[0] < r.x + 1024 * r.x_sectors and r.z < p[2] < r.z + 1024 * r.z_sectors and
-                r.y_top < p[1] < r.y_bottom):
-            return True
-    return False
-
-
 def _triangle(colour, depth, xs, ys, img, tri):
-    p = [(SCREEN_W / 2 + FOCAL * v[0] / v[2], SCREEN_H / 2 + FOCAL * v[1] / v[2], v[2]) for v, _, _ in tri]
-    x0, x1 = int(max(0, min(q[0] for q in p))), int(min(SCREEN_W, max(q[0] for q in p) + 1))
-    y0, y1 = int(max(0, min(q[1] for q in p))), int(min(SCREEN_H, max(q[1] for q in p) + 1))
+    h = VIEW / 2     # a quarter turn across: the focal length is half the view
+    p = [(h + h * v[0] / v[2], h + h * v[1] / v[2], v[2]) for v, _, _ in tri]
+    x0, x1 = int(max(0, min(q[0] for q in p))), int(min(VIEW, max(q[0] for q in p) + 1))
+    y0, y1 = int(max(0, min(q[1] for q in p))), int(min(VIEW, max(q[1] for q in p) + 1))
     if x0 >= x1 or y0 >= y1:
         return
     (ax, ay, _), (bx, by, _), (cx, cy, _) = p
@@ -164,32 +153,22 @@ def bake(lvl, sources, png=None):
     items = [it for it in lvl.items if it["type"] == CRYSTAL]
     if not items or not any(m["type"] == CRYSTAL for m in lvl.models):
         return None
-    best, small = -1, None
-    for item in items:
-        rooms = _near_rooms(lvl, item["room"])
-        for turn in range(4):
-            back_by = next((d for d in (CAMERA_BACK, 1000, 600)
-                            if _inside(lvl, rooms, _camera(lvl, item, turn, d)[0])), None)
-            if back_by is None:
-                continue
-            screen, covered = _render(lvl, sources, rooms, *_camera(lvl, item, turn, back_by))
-            if covered < 0.98:     # it sees past the rooms near: holes
-                continue
-            window = np.concatenate([screen, np.repeat(screen[-1:], WINDOW - SCREEN_H, 0)])[:WINDOW, :WINDOW]
-            view = window.reshape(SIDE, WINDOW // SIDE, SIDE, WINDOW // SIDE, 3).mean((1, 3))
-            score = view.mean(2).std()
-            if score > best:
-                best, small = score, view
-    if small is None:
-        return None
-    tinted = np.clip(small * np.array(TINT) / 128, 0, 255).astype(np.uint8)
+    best, ring = -1, None
+    for item in items:       # the crystal whose ring has the most contrast (the most shapes), holes counting against it
+        rooms, eye = _near_rooms(lvl, item["room"]), _centre(lvl, item)
+        views = [_render(lvl, sources, rooms, eye, _basis(turn)) for turn in range(4)]
+        covered = sum(c for _, c in views) / 4
+        strip = np.concatenate([v.reshape(HEIGHT, 2, VIEW // 2, 2, 3).mean((1, 3)) for v, _ in views], 1)
+        strip = np.roll(strip, -WIDTH // 8, 1)  # column c looks along c / 128 of a turn: each view's middle at 32 k
+        score = strip.mean(2).std() * covered ** 4
+        if score > best:
+            best, ring = score, strip
+    tinted = np.clip(ring * np.array(TINT) / 128, 0, 255).astype(np.uint8)
     pic = Image.fromarray(tinted, "RGB").quantize(16, Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     if png:
-        pic.convert("RGB").resize((256, 256), Image.NEAREST).save(png)
+        pic.convert("RGB").resize((WIDTH * 4, HEIGHT * 4), Image.NEAREST).save(png)
     pal = pic.getpalette()[:48]
     pal += [0] * (48 - len(pal))
     colours = [0x8000 | (round(pal[3 * k + 2] * 31 / 255) << 10) | (round(pal[3 * k + 1] * 31 / 255) << 5) |
                round(pal[3 * k] * 31 / 255) for k in range(16)]
-    idx = np.asarray(pic, np.uint8)
-    texels = bytes(idx.flatten())
-    return texels, colours
+    return bytes(np.asarray(pic, np.uint8).flatten()), colours

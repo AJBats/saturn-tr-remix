@@ -1240,8 +1240,8 @@ class Packer:
         face = CRYSTAL_FACE * CRYSTAL_FACE // 2
         if max(c["textures"]) >= counts[8] or any(a != srca[0] + k * face for k, a in enumerate(srca)):
             raise ValueError("the crystal's textures aren't side by side")
-        out = struct.pack(">H2B2HI", index[c["mesh"]], len(c["triangles"]), len(c["normals"]), CRYSTAL_FACE,
-                          crystalart.SIDE, srca[0])
+        out = struct.pack(">H2BH2BI", index[c["mesh"]], len(c["triangles"]), len(c["normals"]), CRYSTAL_FACE,
+                          crystalart.WIDTH, crystalart.HEIGHT, srca[0])
         out += b"".join(struct.pack(">4B", *t, 0) for t in c["triangles"])
         out += b"".join(struct.pack(">4b", *n, 0) for n in c["normals"])
         return out + c["texels"]

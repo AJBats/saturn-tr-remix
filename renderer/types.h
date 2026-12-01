@@ -523,16 +523,18 @@ struct MeshStore
 };
 
 // The save crystal's shine (tools/crystalart.py): its record, faces and
-// vertices, its face textures' side and its picture's, its face textures'
-// VDP1 VRAM offset (each side * side 4-bit texels, one after another, drawn
-// as quads v0 v1 v2 v2, no light); then each face's vertices (v0 v1 v2,
-// pad), each vertex's normal (int8 x y z, pad; 127 long), and the picture's
-// texels, a byte each (colour 0 .. 15).
+// vertices, its face textures' side, its picture's width and height (a ring
+// of the rooms round it), its face textures' VDP1 VRAM offset (each side *
+// side 4-bit texels, one after another, drawn as quads v0 v1 v2 v2, no
+// light); then each face's vertices (v0 v1 v2, pad), each vertex's normal
+// (int8 x y z, pad; 127 long), and the picture's texels, a byte each (colour
+// 0 .. 15), rows from the top.
 struct CrystalArt
 {
     uint16_t record;
     uint8_t faces, vertices;
-    uint16_t side, picture;
+    uint16_t side;
+    uint8_t width, height;
     uint32_t vram;
 };
 

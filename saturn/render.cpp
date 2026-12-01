@@ -972,13 +972,17 @@ static int32_t gBias;           // the frame plan's, from the frames before (fra
 // picking a texel of the screen it is drawing (u = 128 + x, v = 128 + y, the
 // normal 127 long), tinted blue. VDP1 reads no framebuffer and takes no texel
 // per vertex: each face has a texture of its own here, filled every frame
-// from the level's picture of its rooms (tools/crystalart.py) through its
-// vertices' normals as the PS1 takes the screen through them, and drawn
-// unlit. The first crystal drawn sets the faces (all the crystals share them).
+// from the level's ring of its rooms seen from a crystal (tools/crystalart.py)
+// through its vertices' normals as the PS1 takes the screen through them, the
+// ring turned to the way the camera looks, and drawn unlit: from each side the
+// faces show what lies beyond the crystal from there. The first crystal drawn
+// sets the faces (all the crystals share them).
 #define CRYSTAL_FACES_MAX   8       // tools/pack_level.py's
 #define CRYSTAL_VERTICES_MAX 16
 #define CRYSTAL_SIDE        16      // a face texture's texels a side
-#define CRYSTAL_PICTURE     64      // the picture's
+#define CRYSTAL_RING_W      128     // the ring's texels: a turn round (a power of 2: it wraps)
+#define CRYSTAL_RING_H      32      // ... and a quarter turn up and down
+#define CRYSTAL_SPREAD      ((CRYSTAL_RING_H / 2 << 16) / 127)  // a normal's x or y of 127: an eighth of a turn
 #define CRYSTAL_CLIP_PLANE  0x20    // a vertex behind the near plane (faces.cpp CLIP_PLANE)
 
 static const render::CrystalArt* gCrystal;
@@ -989,14 +993,14 @@ static void crystalLevel(const uint8* store, uint32 offset)
 {
     const render::CrystalArt* c = offset ? (const render::CrystalArt*)(store + offset) : nullptr;
     gCrystal = c && c->faces <= CRYSTAL_FACES_MAX && c->vertices <= CRYSTAL_VERTICES_MAX && c->side == CRYSTAL_SIDE &&
-               c->picture == CRYSTAL_PICTURE ? c : nullptr;
+               c->width == CRYSTAL_RING_W && c->height == CRYSTAL_RING_H ? c : nullptr;
     gCrystalStaged = false;
 }
 
-// The picture's texel at u, v (texels << 16).
+// The ring's texel at u, v (texels << 16; u wraps round, v within it).
 static inline uint32 crystalTexel(const uint8* picture, uint32 u, uint32 v)
 {
-    return picture[((v >> 10) & ((CRYSTAL_PICTURE - 1) * CRYSTAL_PICTURE)) + (u >> 16)];
+    return picture[(v >> 16) * CRYSTAL_RING_W + ((u >> 16) & (CRYSTAL_RING_W - 1))];
 }
 
 // A face's texture: its texel (s, t) at A (1 - s)(1 - t) + B s (1 - t) + C t in
@@ -1065,18 +1069,26 @@ static void crystalShine()
         return;
     const int32_t* m = uncached(&render::poseXforms()[i])->m;
 
+    // the ring's column straight ahead of the camera, which way its columns run across the view, and its
+    // row: the view's rows are the camera's right, down and forward in the world
+    const int32_t* r = gSceneView;
+    const int32_t* f = gSceneView + 8;
+    const int32 ahead = (CRYSTAL_RING_W << 16) + (int32(uint16(phd_atan(f[2], f[0]))) << 7);
+    const int32 spread = (r[0] * f[2] - r[2] * f[0]) > 0 ? CRYSTAL_SPREAD : -CRYSTAL_SPREAD;
+    const int32 level = (CRYSTAL_RING_H / 2 << 16) + f[1] * ((CRYSTAL_RING_H / 2 << 16) / 11585);  // f[1] / sin 45
+
     const render::CrystalArt &c = *gCrystal;
     const uint8* faces = (const uint8*)(&c + 1);
     const int8* normals = (const int8*)(faces + 4 * c.faces);
     const uint8* picture = (const uint8*)(normals + 4 * c.vertices);
-    int32 at[CRYSTAL_VERTICES_MAX][2];       // each vertex's place in the picture, texels << 16
+    int32 at[CRYSTAL_VERTICES_MAX][2];       // each vertex's place in the ring, texels << 16
     for (int32 k = 0; k < c.vertices; k++)
     {
         const int32 x = normals[4 * k], y = normals[4 * k + 1], w = normals[4 * k + 2];
         const int32 nx = X_CLAMP((m[0] * x + m[1] * y + m[2] * w) >> FIXED_SHIFT, -127, 127);
         const int32 ny = X_CLAMP((m[4] * x + m[5] * y + m[6] * w) >> FIXED_SHIFT, -127, 127);
-        at[k][0] = (128 + nx) << 14;            // u / 4: the picture is a quarter of the screen's 256
-        at[k][1] = (128 + ny) << 14;
+        at[k][0] = ahead + nx * spread;
+        at[k][1] = X_CLAMP(level + ny * CRYSTAL_SPREAD, 0, (CRYSTAL_RING_H << 16) - 1);
     }
     uint32* out = gCrystalFaces;
     for (int32 f = 0; f < c.faces; f++, out += CRYSTAL_SIDE * CRYSTAL_SIDE / 8)
