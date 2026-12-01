@@ -58,7 +58,11 @@ struct FogTexture
 #define TOP_LINE "top: today, -16 max  bottom: even fade"
 #endif
 #define TEXTURE_COUNT   int32_t(sizeof(gTextures) / sizeof(gTextures[0]))
+#ifdef GROUP_A
+#define PER_PAGE        6       // two groups of three rows, one strip a row (tools/fogcard.py FOGCARD=groups)
+#else
 #define PER_PAGE        4
+#endif
 #define PAGE_SECONDS    8
 
 #define STRIP_X         56      // the strips' left edge
@@ -240,12 +244,23 @@ static void page(int32_t first)
     {
         int32_t t = first + i;
         const FogTexture& tex = gTextures[t];
-        int32_t y = FIRST_Y + i * BLOCK_H;
+#ifdef GROUP_A
+        // a group's heading, then its rows: each the texture's first strip alone
+        const int32_t group = i / 3, groupY = FIRST_Y + group * 92;
+        const int32_t y = groupY + 10 + (i % 3) * 26;
+        const int32_t strips = 1;
+        if (i % 3 == 0) {
+            label(8, groupY, group ? GROUP_B : GROUP_A);
+        }
+#else
+        const int32_t y = FIRST_Y + i * BLOCK_H;
+        const int32_t strips = 2;
+#endif
         int32_t band = (tex.height - QUAD_H) / 2;
         for (int32_t q = 0; q < QUADS; q++)
         {
             int32_t x = STRIP_X + q * QUAD_W;
-            for (int32_t n = 0; n < 2; n++)
+            for (int32_t n = 0; n < strips; n++)
             {
                 const Strip& st = tex.strips[n];
                 if (st.mode == STRIP_EXPLICIT)
@@ -265,11 +280,14 @@ static void page(int32_t first)
                         st.corners[q + 1] - depth);
             }
         }
-        label(8, y + 4, tex.name);
-        // the brightest texel's channel, and where the darkened table takes over
-        char text[8] = "max ";
-        putInt(text + 4, tex.brightest);
-        label(8, y + STRIP_GAP + 6, text);
+        label(8, y + 6, tex.name);
+        if (strips == 2)
+        {
+            // the brightest texel's channel
+            char text[8] = "max ";
+            putInt(text + 4, tex.brightest);
+            label(8, y + STRIP_GAP + 6, text);
+        }
     }
     gList[gCommand].ctrl = CMD_END;
 }

@@ -166,14 +166,17 @@ def main():
              "static const FogTexture gTextures[] = {"]
     levels = {}
     card = os.environ.get("FOGCARD", "")
-    snow = card in ("snow", "ps1", "seams")
+    snow = card in ("snow", "ps1", "seams", "groups")
     explicit = []
     if snow:
         lines.insert(1, '#define TOP_LINE "top: own curve  bottom: one curve"' if card == "snow" else
                      '#define TOP_LINE "top: PS1 multiply  bottom: own curve"' if card == "ps1" else
-                     '#define TOP_LINE "top: palette mix  bottom: multiply"')
+                     '#define TOP_LINE "top: palette mix  bottom: multiply"' if card == "seams" else
+                     '#define TOP_LINE "light 16 -> 0, a level a quad"\n'
+                     '#define GROUP_A "PALETTE MIX (gouraud between tables)"\n'
+                     '#define GROUP_B "PS1 MULTIPLY (flat, a level a quad)"')
     mats = {}
-    if card == "seams":
+    if card in ("seams", "groups"):
         # each material's own curve: the snow's and the rock's, for the colours nearest them
         for level, tex, label in SNOW:
             if tex in (14, 18):
@@ -182,7 +185,11 @@ def main():
                     levels[level] = (lv, TextureTable(lv))
                 pix, cols = levels[level][1].sources[tex][:2]
                 mats[tex] = (cols, own_curve(cols, texels_of(pix, 64, 64)))
-    for level, tex, label in SNOW if snow else TEXTURES:
+    rows = SNOW if snow else TEXTURES
+    if card == "groups":
+        group = [("LEVEL1", 14, "SNOW "), ("LEVEL1", 4, "MIX  "), ("LEVEL1", 18, "ROCK ")]
+        rows = group + group
+    for row, (level, tex, label) in enumerate(rows):
         if level not in levels:
             lvl = trsat.load(data_dir, level)
             levels[level] = (lvl, TextureTable(lvl))
@@ -201,7 +208,7 @@ def main():
             upper = [i * 16 // QUADS for i in range(QUADS + 1)]     # today: gouraud alone
             lower = corners
         print(f"{label}: brightest {top:2}, top {upper}, bottom {lower}")
-        if card == "seams":
+        if card in ("seams", "groups"):
             texels = texels_of(pixels, w, h)
             counts = [int((texels == i).sum()) for i in range(16)]
             own = own_curve(colors, texels)
@@ -220,7 +227,10 @@ def main():
             explicit.append((mix, mul))
             print(f"{label} palette mix seams (mean, max steps) {mix[2]}")
             print(f"{label} multiply    seams (mean, max steps) {mul[2]}")
-            lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, explicit=True)}, {strip(None, explicit=True)}}},')
+            if card == "groups" and row >= 3:
+                lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, True)}, {strip(None, True)}}},')
+            else:
+                lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, explicit=True)}, {strip(None, explicit=True)}}},')
         elif card == "ps1":
             lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, True)}, {strip(upper)}}},')
         else:
@@ -228,7 +238,7 @@ def main():
         lines.append(f'        {{{", ".join(f"0x{c | 0x8000:04X}" for c in colors)}}},')
         lines.append(f'        {{{", ".join(f"0x{b:02X}" for b in pixels)}}}}},')
     lines += ["};", ""]
-    count = len(SNOW if snow else TEXTURES)
+    count = len(rows)
     lines.append(f"static const uint16_t gExplicit[{count}][2][{QUADS}][16] = {{")
     for k in range(count):
         if k < len(explicit):
@@ -247,7 +257,7 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
-    print(f"{out_path}: {len(SNOW if snow else TEXTURES)} textures")
+    print(f"{out_path}: {len(rows)} rows")
 
 
 if __name__ == "__main__":
