@@ -38,6 +38,13 @@ game loads into sound RAM; the PKD holds the sound map, the sound infos and
 each sample's offset in that file with its format, rate and length
 (saturn/sound.h).
 
+The retail Saturn files lost sound data the PlayStation's keep, and the
+level takes it from the PlayStation's (ps1_sounds): the sound sources
+(every one a copy of the first in Lost Valley, Natla's Mines, Atlantis and
+the Great Pyramid), animation sounds (the boulders' rumble, the doors',
+the falling floors' and others), and the sounds those need that the Saturn
+level leaves out of its sound map.
+
 Inventory item textures go to another file, which the game puts in the VRAM
 after the blob (where full-res room textures are cached during play) while
 the inventory is open.
@@ -1707,6 +1714,80 @@ def ps1_objects(lvl, psx):
               f"inventory items {items[0]} of {items[1]}, sprites {sprites[0]} of {sprites[1]}; the rest by colour")
 
 
+ANIM_ARGS = {1: 3, 2: 2, 5: 2, 6: 2}     # an animation command's arguments by its op
+ANIM_SOUND = 5
+
+
+def anim_commands(commands, anim):
+    """An animation's commands, each (op, args...)."""
+    out, k = [], anim["commands_start"]
+    for _ in range(anim["commands_count"]):
+        op = commands[k]
+        n = ANIM_ARGS.get(op, 0)
+        out.append((op,) + tuple(commands[k + 1:k + 1 + n]))
+        k += 1 + n
+    return out
+
+
+def model_anims(lvl):
+    """{object type: its animations' indices}"""
+    starts = sorted({m["anim"] for m in lvl.models if m["anim"] != 0xFFFF}) + [len(lvl.anims)]
+    return {m["type"]: range(m["anim"], min(x for x in starts if x > m["anim"]))
+            for m in lvl.models if m["anim"] != 0xFFFF}
+
+
+def ps1_sounds(lvl, ps1):
+    """The sound data the retail Saturn level lost, the PlayStation level's:
+    its sound sources where they differ; each animation's sounds the
+    Saturn's lacks (by object and the animation's place among its own,
+    the frame counted from the animation's first, a sound the Saturn's
+    animation plays already left as it has it); and the sounds the
+    PlayStation's sound map has and the Saturn's doesn't, with their infos,
+    their samples the PlayStation's (tools/sfx.py takes them by sound and
+    variant). Prints what it took."""
+    took = []
+    if [tuple(s) for s in lvl.sound_sources] != [tuple(s) for s in ps1.sound_sources]:
+        took.append(f"{len(ps1.sound_sources)} sound sources ({len(set(lvl.sound_sources))} distinct before)")
+        lvl.sound_sources = [tuple(s) for s in ps1.sound_sources]
+
+    added = {}
+    ours, theirs = model_anims(lvl), model_anims(ps1)
+    for t in sorted(set(ours) & set(theirs)):
+        for i, j in zip(ours[t], theirs[t]):
+            a, b = lvl.anims[i], ps1.anims[j]
+            have = {c[2] & 0x3FFF for c in anim_commands(lvl.commands, a) if c[0] == ANIM_SOUND}
+            new = [(ANIM_SOUND, c[1] - b["frame_begin"] + a["frame_begin"], c[2])
+                   for c in anim_commands(ps1.commands, b) if c[0] == ANIM_SOUND and c[2] & 0x3FFF not in have]
+            new = [c for c in new if c[1] <= a["frame_end"]]
+            if new:
+                added[i] = new
+                for c in new:
+                    took.append(f"object {t} animation {i - ours[t][0]} sound {c[2] & 0x3FFF}")
+    if added:
+        commands = []
+        for i, a in enumerate(lvl.anims):
+            cmds = anim_commands(lvl.commands, a) + added.get(i, [])
+            a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+            for c in cmds:
+                commands += c
+        lvl.commands = commands
+
+    for sid, m in enumerate(ps1.sound_map):
+        if m < 0 or (sid < len(lvl.sound_map) and lvl.sound_map[sid] >= 0):
+            continue
+        first, volume, chance, flags = ps1.sound_infos[m]
+        if any(first + k >= len(ps1.samples) or len(ps1.samples[first + k]) < sfx.ADPCM_BLOCK
+               for k in range((flags >> 2) & 15)):
+            continue    # the PlayStation's has no sample for it either
+        lvl.sound_map[sid] = len(lvl.sound_infos)
+        lvl.sound_infos.append((len(lvl.samples), volume, chance, flags))
+        for _ in range((flags >> 2) & 15):
+            lvl.samples[len(lvl.samples)] = b""
+        took.append(f"sound {sid}")
+    if took:
+        print(f"{lvl.name}: the PlayStation's " + ", ".join(took))
+
+
 def load_ps1(psx_dir, name):
     """The PlayStation level, if there is one with sound samples."""
     if psx_dir is None or not os.path.exists(os.path.join(psx_dir, name + ".PSX")):
@@ -1829,6 +1910,8 @@ def main():
     if plan and os.environ.get("PLANES") != "0":
         take_masks(lvl, plan.heights)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
+    if ps1:
+        ps1_sounds(lvl, ps1)
     sounds = sfx.Sfx(lvl, ps1)
     ps1_art = None
     if os.environ.get("PS1_PALETTE") == "1":

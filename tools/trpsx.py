@@ -1,6 +1,7 @@
 """Read the PlayStation Tomb Raider's level files (PSXDATA/*.PSX) far enough
 to compare them with the Saturn's: textures, rooms and their faces, meshes,
-object textures, sound samples and the sound map and infos. The layout
+animations and their commands, models, object textures, cameras, sound
+sources, items, sound samples and the sound map and infos. The layout
 follows OpenLara's loadTR1_PSX (external_resources/OpenLara/src/format.h).
 
 Usage: python tools/trpsx.py <PSXDATA dir> <LEVEL>   (prints a summary)
@@ -114,16 +115,28 @@ def load(data_dir, name):
 
     r.u32()
     lvl.rooms = [read_room(r, i) for i in range(r.u16())]
-    r.skip(r.u32(), 2)  # floor data
+    n = r.u32()
+    lvl.floor = list(r.unpack(f"{n}H"))
     lvl.mesh_data = r.raw(r.u32() * 2)
     lvl.mesh_offsets = list(r.unpack(f"{r.u32()}I"))
-    r.skip(r.u32(), 32)  # animations
-    r.skip(r.u32(), 6)  # state changes
-    r.skip(r.u32(), 8)  # anim ranges
-    r.skip(r.u32(), 2)  # anim commands
+    lvl.anims = []
+    for _ in range(r.u32()):
+        v = r.unpack("IBBHiiHHHHHHHH")
+        lvl.anims.append(dict(frame_offset=v[0], frame_rate=v[1], frame_size=v[2], state=v[3], speed=v[4],
+                              accel=v[5], frame_begin=v[6], frame_end=v[7], next_anim=v[8], next_frame=v[9],
+                              states_count=v[10], states_start=v[11], commands_count=v[12],
+                              commands_start=v[13]))
+    lvl.states = [r.unpack("3H") for _ in range(r.u32())]
+    lvl.ranges = [r.unpack("4h") for _ in range(r.u32())]
+    n = r.u32()
+    lvl.commands = list(r.unpack(f"{n}h"))
     r.skip(r.u32(), 4)  # mesh tree
     r.skip(r.u32(), 2)  # frames
-    r.skip(r.u32(), 20)  # models
+    lvl.models = []
+    for _ in range(r.u32()):
+        t, count, start, node, frame, anim = r.unpack("IHHIIH")
+        r.u16()
+        lvl.models.append(dict(type=t, count=count, start=start, node=node, frame=frame, anim=anim))
     r.skip(r.u32(), 32)  # static meshes
 
     lvl.object_textures = []
@@ -137,14 +150,17 @@ def load(data_dir, name):
         l, t, rgt, b, clut, tile, u0, v0, u1, v1 = r.unpack("4hHH4B")
         lvl.sprite_textures.append(dict(clut=clut, tile=tile & 0x3FFF, uv=[(u0, v0), (u1, v0), (u0, v1), (u1, v1)]))
     r.skip(r.u32(), 8)  # sprite sequences
-    r.skip(r.u32(), 16)  # cameras
-    r.skip(r.u32(), 16)  # sound sources
+    lvl.cameras = [r.unpack("iiihH") for _ in range(r.u32())]
+    lvl.sound_sources = [r.unpack("iiiHH") for _ in range(r.u32())]
     boxes = r.u32()
     r.skip(boxes, 20)
     r.skip(r.u32(), 2)  # overlaps
     r.skip(6 * boxes, 2)  # zones
     r.skip(r.u32(), 2)  # animated textures
-    r.skip(r.u32(), 22)  # items
+    lvl.items = []
+    for _ in range(r.u32()):
+        t, room, x, y, z, rot, inten, flags = r.unpack("HHiiihhH")
+        lvl.items.append(dict(type=t, room=room, x=x, y=y, z=z, rotation=rot, intensity=inten, flags=flags))
     lvl.sound_map = list(r.unpack("256h"))
     lvl.sound_infos = [r.unpack("4H") for _ in range(r.u32())]
     return lvl

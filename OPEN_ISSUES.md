@@ -296,22 +296,6 @@ Differences the user found in play, 2026-11-29. Issues 380 and 381 are retail
 Saturn's own data: its level files lost sound data that the PlayStation's
 files (and PC TR1, which TRX plays) still have.
 
-### 380. Every sound source in a level is a copy of its first (retail Saturn's data)
-*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
-
-- Reported in play: Lost Valley's rapids go quiet as Lara walks up the river to the gearbox.
-- In `DATA/*.SAT`'s SOUNDFX chunk every entry repeats entry 0: LEVEL3A 10, LEVEL10A 12, LEVEL10B 38, LEVEL10C 8. The PlayStation's `PSXDATA` files have distinct ones: Lost Valley's 10 run the river from z 76288 to 97792 (sound 80, the rapids) and sit at its waterfalls (sound 79). LEVEL10A has 13 there, not 12.
-- So retail Saturn hears the rapids only at the far end of the river from the gearbox and never plays the waterfall sound. Retail's SoundEffects (`06014fbc`) plays the table as loaded; this comes from the data, not a run of retail.
-- Fix: `pack_level.py` already gets the PSXDATA directory (its 4th argument, for the sounds); it can take the sound sources from there.
-
-### 381. Animation sounds missing: the boulders roll silently (retail Saturn's data)
-*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
-
-- Reported in play: Qualopec's boulder makes no noise rolling down the hall.
-- On the PlayStation the boulder's (object 38) two rolling animations play sound 147 three times a roll each. In the Saturn files those animations have no sound commands. Sound 147's sample is still in the Saturn level's sound map.
-- Sound commands the Saturn lacks, by level: boulder sound 147 in 3B, 4, 5, 7B, 8A; sound 64 about 10 times in each of 4, 5, 6, 7A, 7B; 66, 67, 68 once in 1, 5, 6, 7A, 7B; 152, 153, 82, 83 in 4; 26 twice in every level. LEVEL8B has a few the PlayStation lacks.
-- Fix: at pack time, take each animation's sound commands from the PlayStation's file where the two differ.
-
 ### 382. CUT1 may end before its last line ("thank you, I will")
 *Severity: audible · Confidence: likely (one cause found, not yet heard fixed) · Fix: small*
 
@@ -1011,6 +995,28 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 381. Animation sounds missing: the boulders roll silently (retail Saturn's data)
+*Closed 2026-12-01: the packer adds the animation sounds the Saturn's files lost and the sounds their maps left out, from the PlayStation's level (ps1_sounds); the Folly's four-key boulder rumbles in Mednafen (sound 147 in a slot as it rolls), branch psx-sounds.*
+
+*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
+
+- Reported in play: Qualopec's boulder makes no noise rolling down the hall.
+- On the PlayStation the boulder's (object 38) two rolling animations play sound 147 three times a roll each. In the Saturn files those animations have no sound commands. Sound 147's sample is still in the Saturn level's sound map.
+- Sound commands the Saturn lacks, by level: boulder sound 147 in 3B, 4, 5, 7B, 8A; sound 64 about 10 times in each of 4, 5, 6, 7A, 7B; 66, 67, 68 once in 1, 5, 6, 7A, 7B; 152, 153, 82, 83 in 4; 26 twice in every level. LEVEL8B has a few the PlayStation lacks.
+- Fix: at pack time, take each animation's sound commands from the PlayStation's file where the two differ.
+- Whole game surveyed 2026-12-01 (every level both discs have: game logic tables and sound): besides the sources (380) and these, the Saturn's sound maps leave out sounds the PlayStation's have samples for: the falling floors' 66-68 in St Francis' Folly, the Colosseum's 58-59, 145 in six levels (3B, 6, 7A, 7B, 10B, 10C), 81 in the Folly, 124 in the Tomb of Tihocan, 92, 93 and 102 in the Obelisk of Khamoon, 150 in Natla's Mines, 151 in Atlantis and the Great Pyramid (the packer prints each as it takes it); the PlayStation's sound map also names 173, 199, 200 and 204 in Natla's Mines with no sample behind them, left out. Lara's handstand climb (animation 159) loses its sound 26 in every level. The doors' sound 64 is missing in 4, 5, 6, 7A and 7B, and the Folly's doors' 82, 83, 152, 153.
+- Left as the Saturn has them: sound infos that differ in level, chance or loop mode (Lara's landing 4 at full level against the PlayStation's 40%, 43 and 98's loop mode, 76 played a tenth as often, the lava's 149 and the flame's 150), which read as the Saturn's own mix rather than lost data; and the item, floor data and camera differences (most in the Obelisk of Khamoon and the Sanctuary of the Scion), the Saturn's own level changes that retail's logic (and ours) runs on.
+
+### 380. Every sound source in a level is a copy of its first (retail Saturn's data)
+*Closed 2026-12-01: the packer takes the PlayStation's sound sources (ps1_sounds in tools/pack_level.py); Lost Valley's rapids play at the gearbox end in Mednafen (loop 80 running at z 98816), branch psx-sounds.*
+
+*Severity: audible · Confidence: confirmed (both discs' files compared) · Fix: small · Decision: take the PlayStation's?*
+
+- Reported in play: Lost Valley's rapids go quiet as Lara walks up the river to the gearbox.
+- In `DATA/*.SAT`'s SOUNDFX chunk every entry repeats entry 0: LEVEL3A 10, LEVEL10A 12, LEVEL10B 38, LEVEL10C 8. The PlayStation's `PSXDATA` files have distinct ones: Lost Valley's 10 run the river from z 76288 to 97792 (sound 80, the rapids) and sit at its waterfalls (sound 79). LEVEL10A has 13 there, not 12.
+- So retail Saturn hears the rapids only at the far end of the river from the gearbox and never plays the waterfall sound. Retail's SoundEffects (`06014fbc`) plays the table as loaded; this comes from the data, not a run of retail.
+- Fix: `pack_level.py` already gets the PSXDATA directory (its 4th argument, for the sounds); it can take the sound sources from there.
 
 ### 395. The Colosseum doesn't fade to black at its farthest (to check against retail)
 *Closed 2026-12-01: matches retail. The user compared ours, retail Saturn and retail PS1 on the arena floor (room 63, looking along the long side) in Mednafen: retail Saturn shows the same far end, a limit of fogging by VDP1's additive gouraud (bright texels keep their colour to the cut). Tabled.*
