@@ -79,6 +79,7 @@ struct DrawsContext
     const uint16_t* divNear;    // +248 sprites' d nearer than VIEW_EXACT (vertices.h gDivNear)
     const int16_t* divScaled;   // +252 ... and from there (gDivScaled)
     uint32_t bare;              // +256 draws.s's own: the model out of sight, posed for its shadow alone
+    uint32_t actors;            // +260 a cutscene's level (DrawsLevel.actors)
 };
 
 extern "C" void drawsAsm(DrawsContext* ctx);
@@ -88,7 +89,9 @@ extern "C" void drawsAsm(DrawsContext* ctx);
 // index in the mesh store and each model's nodes' offset in nodes and
 // joints drawn (drawsJointsDrawn), the static meshes, each room's ambient
 // and lights, the rooms as the walk reads them, the mesh store, the sprites,
-// the muzzle flash's mesh in the store (NO_MESH: none).
+// the muzzle flash's mesh in the store (NO_MESH: none); actors: a cutscene's
+// level, whose models stand far from their items' place, so each one's sphere
+// is turned as its item is, not by its quarter.
 struct DrawsLevel
 {
     const GameAnim* anims;
@@ -105,6 +108,7 @@ struct DrawsLevel
     const uint8_t* meshGeometry;
     const Sprite* sprites;
     uint16_t flashMesh;
+    uint16_t actors;
 };
 void drawsInit(const DrawsLevel &level);
 
