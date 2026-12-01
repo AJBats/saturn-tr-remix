@@ -35,12 +35,15 @@ def off():
 
 
 def playback_up(path):
-    """The playback page's blue border on both sides of the picture."""
+    """The playback page's blue border on both sides of the picture, wherever the capture puts the picture."""
     im = Image.open(path).convert('RGB').resize((192, 108))
     px = im.load()
-    hits = sum(1 for y in range(20, 90) for x in (28, 29, 30, 162, 163)
-               if px[x, y][2] > 180 and px[x, y][0] < 90 and px[x, y][1] > 80)
-    return hits / (70 * 5) > 0.5
+    rows = 0
+    for y in range(20, 90):
+        blue = [x for x in range(192) if px[x, y][2] > 180 and px[x, y][0] < 90 and px[x, y][1] > 80]
+        if blue and blue[-1] - blue[0] > 100 and (blue[0] + blue[-1]) // 2 not in blue:
+            rows += 1
+    return rows / 70 > 0.5
 
 
 t0 = time.time()
