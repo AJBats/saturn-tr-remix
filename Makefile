@@ -197,7 +197,7 @@ M68K_HEADERS := $(patsubst saturn/%.68k,$(BUILD)/gen/%_m68k.h,$(wildcard saturn/
 HEADERS := $(wildcard saturn/*.h openlara/*.h openlara/*/*.h renderer/*.h) $(DSP_HEADERS) $(M68K_HEADERS) \
 	$(BUILD)/gen/depth_hints.h $(BUILD)/gen/occluders.h $(FLAGS_FILE)
 
-.PHONY: all disc levels dspbench vdp1bench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
+.PHONY: all disc levels dspbench vdp1bench fogcard fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
 
 # keep intermediate files (0MAIN.BIN) produced through pattern rules
 .SECONDARY:
@@ -403,6 +403,32 @@ $(V1BENCH)/0MAIN.elf: $(patsubst %,$(V1BENCH)/obj/%.o,$(V1BENCH_SRC)) saturn/sat
 
 vdp1bench: $(V1BENCH)/disc/tomb.cue
 $(eval $(call DISC_RULE,$(V1BENCH),))
+
+# The fog test card (fogcard/card.cpp, OPEN_ISSUES 398): room textures under today's fog and fog to
+# black by a darkened colour table, on VDP1. A program of its own, on a disc of its own, on the DSP
+# benchmark's start-up: make fogcard. tools/fogcard.py packs the textures (not for the repository).
+FOGCARD := build/fogcard
+FOGCARD_SRC := fogcard/card.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp
+FOGCARD_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(FOGCARD)/gen -ffunction-sections
+
+$(FOGCARD)/gen/fogtex.h: tools/fogcard.py tools/pack_level.py tools/trsat.py
+	$(PY) tools/fogcard.py $(DISC)/files/DATA $@
+
+$(FOGCARD)/obj/fogcard/card.cpp.o: $(FOGCARD)/gen/fogtex.h
+
+$(FOGCARD)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(FOGCARD_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(FOGCARD)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(FOGCARD_FLAGS) -c $< -o $@
+
+$(FOGCARD)/0MAIN.elf: $(patsubst %,$(FOGCARD)/obj/%.o,$(FOGCARD_SRC)) saturn/saturn.ld
+	$(CXX) $(FOGCARD_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+fogcard: $(FOGCARD)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(FOGCARD),))
 
 # What the Saturn can do for the PlayStation's videos (fmvbench/bench.cpp, docs/ps1-fmv.md step 3): a
 # program of its own, on a disc of its own, on the DSP benchmark's start-up: make fmvbench. With the
