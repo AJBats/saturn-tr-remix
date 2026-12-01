@@ -50,6 +50,7 @@ void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t
     list.shade = shade;
     list.sprites = sprites;
     memset(heads, 0, (OT_SIZE + 1) * sizeof(heads[0]));
+    memset(tails, 0, (OT_SIZE + 1) * sizeof(tails[0]));
 }
 
 #ifdef DEPTH_STUDY
@@ -175,25 +176,25 @@ static inline int32_t min(int32_t a, int32_t b)
     return a < b ? a : b;
 }
 
-// A depth's bucket, with its place within the bucket above it (linked).
-static inline int32_t depthKey(int32_t z)
+// The list's command at link (its VDP1 place / 8): its words.
+static inline uint32_t* commandAt(const CommandList &list, uint32_t link)
 {
-    return (z >> OT_SHIFT) | ((z & ((1 << OT_SHIFT) - 1)) << 16);
+    return list.cmd - (list.link - link) * 2;
 }
 
-// The command at list.cmd into bucket depth (w0 its control word, jumping to
-// CMDLINK: the bucket's last), and the list on to the next. depth: a bucket,
-// or a depthKey, whose place within the bucket goes into the command's last
-// word for the join.
+// The command at list.cmd on to the end of bucket depth's chain (w0 its
+// control word, jumping to CMDLINK: nothing yet), so that a bucket's faces are
+// drawn in the order made; and the list on to the next.
 static inline void linked(CommandList &list, uint32_t w0, int32_t depth)
 {
-    list.cmd[7] = list.grdLink | (depth >> 16);
-    depth &= 0xFFFF;
-    uint32_t head = list.heads[depth];
-    list.cmd[0] = w0 | head;
-    list.heads[depth] = list.link;
-    if (!head) {
-        list.tails[depth] = list.link;
+    uint32_t last = list.tails[depth];
+    list.cmd[0] = w0;
+    list.cmd[7] = list.grdLink;
+    list.tails[depth] = list.link;
+    if (last) {
+        commandAt(list, last)[0] |= list.link;
+    } else {
+        list.heads[depth] = list.link;
     }
     list.cmd += 8;
     list.grd += 2;
@@ -305,14 +306,8 @@ static inline bool mirrored(const Vertex* &a, const Vertex* &b, const Vertex* &c
     return true;
 }
 
-// The list's command at link (its VDP1 place / 8): its words.
-static inline uint32_t* commandAt(const CommandList &list, uint32_t link)
-{
-    return list.cmd - (list.link - link) * 2;
-}
-
-// A command into bucket depth, its first word w0 (unlinked): jumping to the
-// bucket's last.
+// A command in at the start of bucket depth's chain, its first word w0
+// (unlinked): drawn before what the bucket holds.
 static void linkCommand(CommandList &list, uint32_t* cmd, uint32_t w0, uint32_t link, int32_t depth)
 {
     uint32_t head = list.heads[depth];
@@ -332,6 +327,9 @@ static void unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
     if (list.heads[depth] == link)
     {
         list.heads[depth] = older;
+        if (!older) {
+            list.tails[depth] = 0;
+        }
         return;
     }
     for (uint32_t p = list.heads[depth]; p;)
@@ -595,7 +593,12 @@ static void faceVoid(CommandList &list, const Vertex* a, const Vertex* b, const 
     w[4] = pair(x1, y0);
     w[5] = pair(x1, y1);
     w[6] = pair(x0, y1);
-    linked(list, (CMD_POLYGON | CMD_JUMP | (x0 > x1 || y0 > y1 ? CMD_SKIP : 0)) << 16, FAR_BUCKET);
+    // under whatever the far bucket holds
+    w[7] = list.grdLink;
+    linkCommand(list, w, (CMD_POLYGON | CMD_JUMP | (x0 > x1 || y0 > y1 ? CMD_SKIP : 0)) << 16, list.link, FAR_BUCKET);
+    list.cmd += 8;
+    list.grd += 2;
+    list.link += sizeof(Command) >> 3;
 }
 
 static inline int32_t zMax(const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
@@ -783,7 +786,7 @@ static void roomQuarter(CommandList &list, const RoomTextures &t, uint32_t flags
         }
         return;
     }
-    roomCommand(list, t, flags, a, b, c, d, depthKey(zMax(a, b, c, d)));
+    roomCommand(list, t, flags, a, b, c, d, zMax(a, b, c, d) >> OT_SHIFT);
 }
 
 // A quad crossing the near plane split 2x2 (rooms.cpp faceAddRoomQuadDetail),
@@ -896,7 +899,7 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
     if ((tex.attr & TEX_ATTR_SPARSE) && min(along, across) >= SPARSE_LINES)
         return;
     uint32_t variant = across < along;
-    roomCommand(list, t, wholeTexture(t, flags, variant), a, b, c, d, depthKey(zMax(a, b, c, d)));
+    roomCommand(list, t, wholeTexture(t, flags, variant), a, b, c, d, zMax(a, b, c, d) >> OT_SHIFT);
 }
 
 #else
@@ -1091,7 +1094,7 @@ NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
-    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, depthKey(zMax(&a.v, &b.v, &c.v, &d.v)));
+    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, zMax(&a.v, &b.v, &c.v, &d.v) >> OT_SHIFT);
 }
 
 // Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
@@ -1219,7 +1222,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }
     uint32_t* w = list.cmd;
-    roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, depthKey(farthest));
+    roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, farthest >> OT_SHIFT);
     if (farthest <= NO_FAST_NEAR && w != list.cmd) {
         w[1] &= ~(uint32_t(PMOD_HSS) << 16);    // as facesroom.s .Ltailed
     }

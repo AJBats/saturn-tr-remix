@@ -28,8 +28,10 @@ A pixel written by anything else with no depth (a sprite, a shimmer, a face with
 or clamped) isn't judged; the report says how many.
 
 Each frame is scored as drawn, and again in other orders made here from the same faces:
-    today    16-unit buckets, rooms before meshes in one, the last made first (checked against the frame as drawn)
-    retail   one unit of depth, ties as made: branch fine-keys' order
+    today    16-unit buckets; in one the rooms' faces as made, then the meshes' by their depth to a unit, ties as
+             made (checked against the frame as drawn)
+    retail   one unit of depth for both, ties as made (rooms before meshes)
+    old      16-unit buckets, rooms before meshes in one, each the last made first
 """
 import argparse
 import bisect
@@ -343,9 +345,16 @@ def orders(faces):
         zs = f['zs']
         return max(zs) if f['list'] == 0 else (sum(zs) & 0xFFFFFFFF) >> 2
 
-    today = sorted(judged, key=lambda i: (-min(max(key(faces[i]) >> OT_SHIFT, 0), OT_LAST), faces[i]['list'], -faces[i]['slot']))
+    def bucket(i):
+        return min(max(key(faces[i]) >> OT_SHIFT, 0), OT_LAST)
+
+    def place(i):       # a mesh face's, within its bucket
+        return key(faces[i]) & ((1 << OT_SHIFT) - 1) if faces[i]['list'] else 0
+
+    today = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -place(i), faces[i]['slot']))
     retail = sorted(judged, key=lambda i: (-key(faces[i]), faces[i]['list'], faces[i]['slot']))
-    return {'drawn': judged, 'today': today, 'retail': retail}
+    old = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -faces[i]['slot']))
+    return {'drawn': judged, 'today': today, 'retail': retail, 'old': old}
 
 
 def score(faces, order, nearest, near_face, skip, rel, absolute):

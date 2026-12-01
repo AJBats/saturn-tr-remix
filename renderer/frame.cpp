@@ -31,7 +31,7 @@ RoomSplit gSplit;
 RoomRun gRoomRun;
 
 static uint16_t gHeads[2][OT_SIZE + 1] __attribute__((aligned(4)));
-static uint16_t gTails[2][OT_SIZE];
+static uint16_t gTails[2][OT_SIZE + 1] __attribute__((aligned(4)));
 static FrameLevel gLevel;
 static Command gClear;          // the list's first command, jumping to the first bucket's
 
