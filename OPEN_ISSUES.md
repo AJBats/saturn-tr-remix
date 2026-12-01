@@ -265,26 +265,11 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 
 ## Inventory, HUD, saves and game flow
 
-### 393. After a load, Thor's hammer head is gone, and the creatures in pods and statues can be lost
-*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
-
-- Reported 2026-11-30 (playtest, St. Francis' Folly): the fallen hammer head was invisible, but Lara bumped into it.
-- **Retail:** InitialiseThorsHandle (`06022bb0`), InitialisePod (`060321e8`) and InitialiseStatue (`06032454`) each add their item after the level's and count it in level_item_count (`06062804 += 1`), so a save holds it and a load restores it (TR1X: the head saves its flags and animation).
-- **Ours:** the head and the hidden creatures took slots past `level.itemsCount`. A save skipped them, and a load put their slots back on the free list. The next effect (a gunshot, a splash) took the head's slot, and the head was never posed fallen again (the handle, done, no longer runs). What was left was the handle's raised floor: a block with nothing drawn on it. A pod or statue could wake an effect in its creature's place.
-- **Fix:** `gLevelItemsCount`, retail's count: these spawns add to it, and save and load use it.
-
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with
 *Severity: usability · Confidence: confirmed · Fix: small, the user's call on the rule*
 
 - Reported 2026-11-30 (playtest): change Lighting, load a save, and the save's choice comes back, so a reload can never change it.
 - **Ours:** there is no settings file: `osSaveGame` writes `gPs1ColoursWanted` and `gShadowsOriginal` into the saved progress and `osLoadGame` puts them back (586a122, 9bc4eaa).
-
-### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
-*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
-
-- Reported 2026-11-30 (playtest, St. Francis' Folly): after loading a save, the lion at the bottom of the tall room stood still with no AI.
-- **Ours:** a load restores each item's flags, ITEM_FLAG_ACTIVE among them, then calls `activate()` for the active ones. Since 9615207 (2026-11-17) `activate()` returns at once when that flag is set (so an item can't go on the list twice), so nothing went back on the active list. A creature got its AI slot but never ran.
-- **Fix:** clear the flag before `activate()` in `gameLoad`.
 
 ### 198. Animation interpolation lerps relative matrices, not two full stacks
 *Severity: subtle (drawing only) · Confidence: confirmed · Fix: medium · Audit:
@@ -1032,6 +1017,25 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
+*Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
+
+*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): after loading a save, the lion at the bottom of the tall room stood still with no AI.
+- **Ours:** a load restores each item's flags, ITEM_FLAG_ACTIVE among them, then calls `activate()` for the active ones. Since 9615207 (2026-11-17) `activate()` returns at once when that flag is set (so an item can't go on the list twice), so nothing went back on the active list. A creature got its AI slot but never ran.
+- **Fix:** clear the flag before `activate()` in `gameLoad`.
+
+### 393. After a load, Thor's hammer head is gone, and the creatures in pods and statues can be lost
+*Closed 2026-11-30: 2ac568a, gLevelItemsCount (retail's level_item_count) holds the hammer head and the pod and statue creatures; save and load use it.*
+
+*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): the fallen hammer head was invisible, but Lara bumped into it.
+- **Retail:** InitialiseThorsHandle (`06022bb0`), InitialisePod (`060321e8`) and InitialiseStatue (`06032454`) each add their item after the level's and count it in level_item_count (`06062804 += 1`), so a save holds it and a load restores it (TR1X: the head saves its flags and animation).
+- **Ours:** the head and the hidden creatures took slots past `level.itemsCount`. A save skipped them, and a load put their slots back on the free list. The next effect (a gunshot, a splash) took the head's slot, and the head was never posed fallen again (the handle, done, no longer runs). What was left was the handle's raised floor: a block with nothing drawn on it. A pod or statue could wake an effect in its creature's place.
+- **Fix:** `gLevelItemsCount`, retail's count: these spawns add to it, and save and load use it.
 
 ### 391. Deaths leave Lara's health off retail's: a fast dive's landing, long falls, lava and traps
 *Closed 2026-11-30: git log: "GAME OVER a tick later, as retail's: the tick it comes due plays out". Each death sets her health as retail's does; the death state's collision sets health and air to -1.*
