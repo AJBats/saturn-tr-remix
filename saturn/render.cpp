@@ -767,6 +767,9 @@ static void rebaseInit(uint32 count)
     r.classes = &render::gRebaseClasses[0][0];
     r.classOf = render::gRebaseClassOf;
     rebaseClasses = 0;
+#ifdef NO_REBASE
+    lo = 1, hi = 0;
+#endif
     if (lo > hi)
         return;
     r.base8 = lo;
