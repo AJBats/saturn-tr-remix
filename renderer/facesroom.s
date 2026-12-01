@@ -265,7 +265,9 @@
     .endm
 
 ! r6 the bucket of the corners' largest z, doubled (a triangle's C twice,
-! wherever turning and mirroring put it); r0
+! wherever turning and mirroring put it), and the command's last word: its
+! gouraud table, and that z's place within the bucket (the join's order
+! inside one); r0
     .macro  BUCKET
     mov.w   @(4, r1), r0
     mov     r0, r6
@@ -281,13 +283,17 @@
     cmp/gt  r6, r0
     bf      3f
     mov     r0, r6
-3:  shlr2   r6
+3:  mov     r6, r0
+    and     #15, r0
+    or      r12, r0
+    mov.l   r0, @(28, r9)       ! w7
+    shlr2   r6
     shlr2   r6
     add     r6, r6
     .endm
 
 ! the command's first word r8 linked to the last in bucket r6 (doubled), and
-! the bucket's last made this; its last word; r0, r14
+! the bucket's last made this; r0, r14
     .macro  LINK
     mov.l   @(RUN_HEADS, gbr), r0
     add     r6, r0              ! the bucket's head
@@ -301,7 +307,7 @@
     mov.l   @(RUN_TAILS, gbr), r0
     add     r6, r0
     mov.w   r11, @r0            ! and its first
-1:  mov.l   r12, @(28, r9)      ! w7: the gouraud table
+1:
     .endm
 
 ! the corners A B C D to the command; r0
@@ -1382,6 +1388,7 @@ _facesRoomAsm:
     mov     #5, r6
     shll8   r6
     add     r6, r6              ! the far plane's bucket, doubled
+    mov.l   r12, @(28, r9)      ! w7
     LINK
     NEXT
     rts

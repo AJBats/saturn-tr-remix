@@ -143,13 +143,22 @@ static inline int32_t min(int32_t a, int32_t b)
     return a < b ? a : b;
 }
 
+// A depth's bucket, with its place within the bucket above it (linked).
+static inline int32_t depthKey(int32_t z)
+{
+    return (z >> OT_SHIFT) | ((z & ((1 << OT_SHIFT) - 1)) << 16);
+}
+
 // The command at list.cmd into bucket depth (w0 its control word, jumping to
-// CMDLINK: the bucket's last), and the list on to the next.
+// CMDLINK: the bucket's last), and the list on to the next. depth: a bucket,
+// or a depthKey, whose place within the bucket goes into the command's last
+// word for the join.
 static inline void linked(CommandList &list, uint32_t w0, int32_t depth)
 {
+    list.cmd[7] = list.grdLink | (depth >> 16);
+    depth &= 0xFFFF;
     uint32_t head = list.heads[depth];
     list.cmd[0] = w0 | head;
-    list.cmd[7] = list.grdLink;
     list.heads[depth] = list.link;
     if (!head) {
         list.tails[depth] = list.link;
@@ -739,7 +748,7 @@ static void roomQuarter(CommandList &list, const RoomTextures &t, uint32_t flags
         }
         return;
     }
-    roomCommand(list, t, flags, a, b, c, d, zMax(a, b, c, d) >> OT_SHIFT);
+    roomCommand(list, t, flags, a, b, c, d, depthKey(zMax(a, b, c, d)));
 }
 
 // A quad crossing the near plane split 2x2 (rooms.cpp faceAddRoomQuadDetail),
@@ -852,7 +861,7 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
     if ((tex.attr & TEX_ATTR_SPARSE) && min(along, across) >= SPARSE_LINES)
         return;
     uint32_t variant = across < along;
-    roomCommand(list, t, wholeTexture(t, flags, variant), a, b, c, d, zMax(a, b, c, d) >> OT_SHIFT);
+    roomCommand(list, t, wholeTexture(t, flags, variant), a, b, c, d, depthKey(zMax(a, b, c, d)));
 }
 
 #else
@@ -1047,7 +1056,7 @@ NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
-    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, zMax(&a.v, &b.v, &c.v, &d.v) >> OT_SHIFT);
+    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, depthKey(zMax(&a.v, &b.v, &c.v, &d.v)));
 }
 
 // Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
@@ -1175,7 +1184,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }
     uint32_t* w = list.cmd;
-    roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, farthest >> OT_SHIFT);
+    roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, depthKey(farthest));
     if (farthest <= NO_FAST_NEAR && w != list.cmd) {
         w[1] &= ~(uint32_t(PMOD_HSS) << 16);    // as facesroom.s .Ltailed
     }
@@ -2187,6 +2196,77 @@ const FaceSet* facesShadow()
 }
 
 // facesother.s's layouts
+// A bucket's chain (its last made h, its first t) shared out by the commands' places within the
+// bucket (their last words), walked from the last made, each put before those of its place: so
+// each place's run from its first made.
+static inline uint32_t joinShare(uint8_t* linkBase, uint32_t h, uint32_t t, uint16_t* head, uint16_t* tail, uint32_t used)
+{
+    for (;;)
+    {
+        uint16_t* field = (uint16_t*)(linkBase + h * 8);
+        const uint32_t next = field[0];
+        const uint32_t k = field[14] & ((1 << OT_SHIFT) - 1);
+        if (used & (1 << k)) {
+            field[0] = head[k];
+        } else {
+            tail[k] = h;
+            used |= 1 << k;
+        }
+        head[k] = h;
+        if (h == t)
+            return used;
+        h = next;
+    }
+}
+
+uint16_t* facesJoinKeyed(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field, uint32_t pairs)
+{
+    uint16_t* const rh = rooms->heads;
+    uint16_t* const rt = rooms->tails;
+    uint16_t* const mh = meshes->heads;
+    uint16_t* const mt = meshes->tails;
+    const int32_t nearest = pairs >> 16;
+    for (int32_t p = pairs & 0xFFFF; p >= nearest; p--)
+    {
+        if (!(*(const uint32_t*)&rh[p * 2] | *(const uint32_t*)&mh[p * 2]))
+            continue;
+        for (int32_t b = p * 2 + 1; b >= p * 2; b--)
+        {
+            const uint32_t r = rh[b], m = mh[b];
+            if (!(r | m))
+                continue;
+            rh[b] = 0;
+            mh[b] = 0;
+            const uint32_t one = !m && rt[b] == r ? r : !r && mt[b] == m ? m : 0;
+            if (one)
+            {
+                *field = one;
+                field = (uint16_t*)(linkBase + one * 8);
+                continue;
+            }
+            // the farthest place first; in a place the rooms' before the meshes', each as made
+            uint16_t head[1 << OT_SHIFT], tail[1 << OT_SHIFT];
+            uint32_t used = 0;
+            if (m) {
+                used = joinShare(linkBase, m, mt[b], head, tail, used);
+            }
+            if (r) {
+                used = joinShare(linkBase, r, rt[b], head, tail, used);
+            }
+            for (int32_t k = (1 << OT_SHIFT) - 1; used; k--)
+            {
+                if (used & (1 << k))
+                {
+                    used ^= 1 << k;
+                    *field = head[k];
+                    field = (uint16_t*)(linkBase + tail[k] * 8);
+                }
+            }
+        }
+    }
+    return field;
+}
+
 static_assert(offsetof(CommandList, sprites) == 44 && offsetof(Face, indices) == 8 && sizeof(Sprite) == 16 &&
               offsetof(Sprite, attr) == 6, "facesother.s's layouts");
 

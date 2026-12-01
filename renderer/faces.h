@@ -449,6 +449,11 @@ extern "C" void facesOtherAsm(const Face* face, const Vertex* half, int32_t dept
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
 
+// The same, each bucket's commands in the order of their places within it (the low bits of their
+// last words: faces.cpp depthKey), the farthest first; of one place, the rooms' before the
+// meshes', each list's as made: the first made first, the last on top.
+uint16_t* facesJoinKeyed(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field, uint32_t pairs);
+
 inline uint8_t* facesLinkBase(Command* cmds)
 {
     return (uint8_t*)(uintptr_t(cmds) - (VRAM_FRAME_CMDS >> 3) * 8 + 2);

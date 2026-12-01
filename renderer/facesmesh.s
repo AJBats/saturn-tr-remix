@@ -180,7 +180,8 @@
     .endm
 
 ! r6 = the bucket of A, B, C and D (r7): their z summed >> (2 + OT_SHIFT),
-! doubled; r0
+! doubled, and the command's last word: its gouraud table, and their mean z's
+! place within the bucket (the join's order inside one); r0
     .macro  DEPTH
     mov.w   @(4, r1), r0
     mov     r0, r6
@@ -191,15 +192,18 @@
     mov.w   @(4, r7), r0
     add     r0, r6
     shlr2   r6
+    mov     r6, r0
+    and     #15, r0
+    or      r12, r0
+    mov.l   r0, @(28, r9)       ! w7
     shlr2   r6
-    shlr    r6
-    shlr    r6
+    shlr2   r6
     add     r6, r6
     .endm
 
 ! the command's first word, the material's control word xored with r5,
 ! linked to the last in bucket r6 (doubled), and the bucket's last made this;
-! r14 the material, its index at r4 + 8; then w1, w2 and the last word; r0,
+! r14 the material, its index at r4 + 8; then w1 and w2; r0,
 ! r5, r6
     .macro  LINK
     mov.w   @(8, r4), r0
@@ -228,7 +232,6 @@
     mov.l   r0, @(4, r9)        ! w1
     mov.l   @(8, r14), r0
     mov.l   r0, @(8, r9)        ! w2
-    mov.l   r12, @(28, r9)      ! w7: the gouraud table
     .endm
 
 ! the corners A B C D to the command; r0
