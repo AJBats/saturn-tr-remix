@@ -328,11 +328,6 @@ files (and PC TR1, which TRX plays) still have.
 - Reported 2026-11-30 (playtest): at the Colosseum's extreme distances the picture doesn't fade properly to black.
 - Known retail behaviour to compare with: retail Saturn fogs by VDP1's additive gouraud from 12288 to the cut at 20480, so a texel ends as texel - 16 and bright texels stay visible to the cut (memory of 2026-11-02, PS1 vs Saturn draw distance). Check the same view in retail before changing anything.
 
-### 392. A light by the Damocles room's key makes Lara very bright (to check)
-*Severity: visible · Confidence: suspected · Fix: unknown*
-
-- Reported 2026-11-30 (playtest, St. Francis' Folly): picking up the key in the Damocles swords' room, a spot light makes Lara very bright. Check it against retail at the same spot (a room light's falloff, as issue 205's overflow, or retail's own look) before calling it a bug.
-
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
 
@@ -1021,6 +1016,13 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 392. A light by the Damocles room's key makes Lara very bright (to check)
+*Closed 2026-12-01: not a bug. The key's pedestal has its own full-strength light (8191, radius 2872), and retail Saturn, retail PS1 and ours all light Lara as brightly at the key (the user compared all three in Mednafen).*
+
+*Severity: visible · Confidence: suspected · Fix: unknown*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): picking up the key in the Damocles swords' room, a spot light makes Lara very bright. Check it against retail at the same spot (a room light's falloff, as issue 205's overflow, or retail's own look) before calling it a bug.
 
 ### 397. Standing on the fallen hammer head throws the camera about, the floor rising every tick
 *Closed 2026-12-01: 76c25e1, the handle's item floor removed. Mednafen: Lara put on the head square is pushed off by the head, as retail's head collision does; the floor stays 67, no re-trigger.*
