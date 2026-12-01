@@ -122,19 +122,25 @@ def capture(disc, name, first, last, every, replay):
     pairs = len(window.pairs) if window else 0
     try:
         m.send('deterministic', 'deterministic', 10)
-        frame, due = 0, first
+        frame, due, before = 0, first, None
         while due <= last:
             frame = min(due, frame + 240)
             m.send(f'run_to_frame {frame}', 'done run_to_frame', 1800)
             if window:
                 at = m.word(cursor)
-                if at >= pairs:
+                if pairs <= at < pairs + replay_file.WINDOW:
                     print(f'{name}: the replay ended by vertical blank {frame}', flush=True)
                     break
-                window.fill(m, at)
+                if at < pairs:      # (before the program has cleared its memory it reads anything)
+                    window.fill(m, at)
+            flowing = m.read(syms['render::gStepHead'], 8)
+            drawing, before = flowing != before, flowing
             if frame < due:
                 continue
             due += every
+            if not drawing:         # a video, a loading screen: no list to wait for
+                print(f'{name} {frame}: no frame drawn', flush=True)
+                continue
             try:
                 m.send(f'breakpoint {syms["render::frameUpload()"]:08X}', 'ok breakpoint', 10)
                 m.send('run', 'break pc=', 20)
