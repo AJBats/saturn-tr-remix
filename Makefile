@@ -107,6 +107,10 @@ endif
 ifdef STEPWISE
 CFLAGS  += -DSTEPWISE   # tools/stepwise.py's builds: who made which commands
 endif
+ifdef DEPTH_STUDY
+# tools/depthstudy.py's builds: each face's corners' depths kept beside its command, and who made which commands
+CFLAGS  += -DDEPTH_STUDY -DSTEPWISE -Wa,--defsym,DEPTH_STUDY=1
+endif
 ifdef VOID_VIEW
 CFLAGS  += -DVOID_VIEW  # testing: what nothing draws in the scene shows magenta
 endif

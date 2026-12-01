@@ -113,7 +113,17 @@ struct CommandList
     const Sprite* sprites;  // +44 the level's, for a sprite's face
     int32_t voidX0, voidY0, voidX1, voidY1; // +48 the box round this frame's fills so far, x0 > x1 none
     int32_t voidArea;       // +64 ... and their areas added up
+#ifdef DEPTH_STUDY
+    uintptr_t study;        // +68 a command at address a has its corners' depths at study + (a >> 1)
+#endif
 };
+
+#ifdef DEPTH_STUDY
+// For tools/depthstudy.py: beside each room or mesh face's command, its corners A B C D as the command has
+// them, each the vertex's z, shade and clip flags (its second longword); 0 for a command that isn't such a
+// face. Cleared once a list is sent, so as frameUpload begins it holds that list's alone.
+extern uint32_t gDepthStudy[MAX_CMDS][4];
+#endif
 
 // A command's place, as VDP1 links to it.
 inline uint32_t facesLink(int32_t slot)
@@ -420,6 +430,9 @@ struct RoomRun
     const RoomBox* boxes;       // +348 ... roomBoxes
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
+#ifdef DEPTH_STUDY
+    uintptr_t study;            // +360 the list's
+#endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;
     RoomBox roomBoxes[BOXES_SEEN];

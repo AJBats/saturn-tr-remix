@@ -182,6 +182,21 @@
 ! r6 = the bucket of A, B, C and D (r7): their z summed >> (2 + OT_SHIFT),
 ! doubled; r0
     .macro  DEPTH
+    .ifdef DEPTH_STUDY
+    mov     #68, r0
+    mov.l   @(r0, r13), r0      ! CommandList.study: a command at a has its corners' depths at this + (a >> 1)
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(4, r1), r0
+    mov.l   r0, @r14
+    mov.l   @(4, r2), r0
+    mov.l   r0, @(4, r14)
+    mov.l   @(4, r3), r0
+    mov.l   r0, @(8, r14)
+    mov.l   @(4, r7), r0
+    mov.l   r0, @(12, r14)
+    .endif
     mov.w   @(4, r1), r0
     mov     r0, r6
     mov.w   @(4, r2), r0

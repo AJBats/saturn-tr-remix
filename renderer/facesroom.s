@@ -61,6 +61,7 @@
     .equ    RUN_BOXES,      348
     .equ    RUN_POINTS,     352
     .equ    RUN_FULL_OUT,   356
+    .equ    RUN_STUDY,      360     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
     .equ    VOIDS_NONE,     2
     .equ    CLIP_LEFT,      2
@@ -267,6 +268,20 @@
 ! r6 the bucket of the corners' largest z, doubled (a triangle's C twice,
 ! wherever turning and mirroring put it); r0
     .macro  BUCKET
+    .ifdef DEPTH_STUDY
+    mov.l   @(RUN_STUDY, gbr), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(4, r1), r0
+    mov.l   r0, @r14
+    mov.l   @(4, r2), r0
+    mov.l   r0, @(4, r14)
+    mov.l   @(4, r3), r0
+    mov.l   r0, @(8, r14)
+    mov.l   @(4, r7), r0
+    mov.l   r0, @(12, r14)
+    .endif
     mov.w   @(4, r1), r0
     mov     r0, r6
     mov.w   @(4, r2), r0
