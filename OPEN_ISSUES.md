@@ -1019,7 +1019,9 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 ## Closed
 
 ### 397. Standing on the fallen hammer head throws the camera about, the floor rising every tick
-*Closed 2026-12-01: 76c25e1, the handle's item floor removed. Mednafen: Lara put on the head square stays put, the floor 67, no re-trigger.*
+*Closed 2026-12-01: 76c25e1, the handle's item floor removed. Mednafen: Lara put on the head square is pushed off by the head, as retail's head collision does; the floor stays 67, no re-trigger.*
+
+- Left over: with the head poked away (the state the old load bug, 393, left), the second run of the done state turns the square into a wall (retail's AlterFloorHeight does the same), and ours then lifts Lara 32,512 units a tick to the wall's height. Retail is expected to clamp her back (its collision refuses a floor of NO_HEIGHT); not reachable now the head stays, not checked against retail.
 
 *Severity: gameplay · Confidence: confirmed (Mednafen) · Fix: small*
 
