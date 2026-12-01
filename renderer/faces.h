@@ -5,8 +5,8 @@
 // chained into its depth bucket: its command's link (VDP1's jump) is the
 // command added to that bucket before it, the order the game's ordering table
 // gives. No face record is kept, and nothing is read again. Once both CPUs are
-// done, facesJoin links the buckets far to near (in each, the rooms' chain
-// before the meshes'), and the list is ready for VDP1 as it stands.
+// done, facesJoin links the buckets far to near (inside each by the faces'
+// own depths, to a unit), and the list is ready for VDP1 as it stands.
 //
 // What a face's command takes from the level is made ready by the packer
 // (tools/facepack.py): its corners as byte offsets into its mesh's vertices,
@@ -441,18 +441,15 @@ extern "C" void facesRoomNear();    // facesroom.s's, as it calls it
 // bucket depth (facesother.s).
 extern "C" void facesOtherAsm(const Face* face, const Vertex* half, int32_t depth, CommandList* list);
 
-// The same for the rooms' list and the meshes' (facesjoin.s), a range of
+// The rooms' list's buckets and the meshes' joined far to near (facesjoin.s), a range of
 // their buckets' pairs (nearest << 16 | farthest) from the link field field
-// on: the link field the next chain goes into. linkBase: where the link
+// on: the link field the next chain goes into. Inside a bucket the commands go by their places
+// within it (the low bits of their last words: faces.cpp depthKey), the farthest first; of one
+// place, the rooms' before the meshes', each list's as made, the last made on top. linkBase: where the link
 // field of the command VDP1 would link to as 0 lies.
 #define JOIN_PAIRS  ((OT_SIZE + 1) / 2)
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
-
-// The same, each bucket's commands in the order of their places within it (the low bits of their
-// last words: faces.cpp depthKey), the farthest first; of one place, the rooms' before the
-// meshes', each list's as made: the first made first, the last on top.
-uint16_t* facesJoinKeyed(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field, uint32_t pairs);
 
 inline uint8_t* facesLinkBase(Command* cmds)
 {
