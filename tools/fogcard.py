@@ -13,7 +13,7 @@ texture's brightest channel at the cut. A quad draws on the colour table already
 darkened k steps (k: its lightest corner when the table it would follow can't
 reach its other corner within gouraud's 16 steps), gouraud doing the rest.
 
-usage: python tools/fogcard.py <DATA dir> <out.h>
+usage: python tools/fogcard.py <DATA dir> <out.h>     (FOGCARD=snow: the snow page)
 """
 import os
 import sys
@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trsat  # noqa: E402
 from pack_level import TextureTable  # noqa: E402
 from texart import texels_of, to_rgb, LUM  # noqa: E402
+import planepack  # noqa: E402
 
 QUADS = 16          # fogcard/card.cpp's: quads along a strip
 TABLES = 4          # ... and darkened colour tables a texture at most
@@ -56,8 +57,7 @@ def mean_after(rgb, d):
 
 
 def even_fade(texels, colors):
-    """Each quad corner's darkness, as whole gouraud steps, and each quad's
-    table depth k."""
+    """Its brightest channel, and each quad corner's darkness as whole gouraud steps."""
     rgb = to_rgb(colors)[texels.ravel()]
     top = int(rgb.max())
     start = mean_after(rgb, 0)
@@ -73,6 +73,12 @@ def even_fade(texels, colors):
                 hi = mid
         corners.append(round(hi))
     corners[-1] = top
+    return top, corners
+
+
+def tables_for(corners):
+    """Each quad's table depth k: the table it follows while gouraud's 16 steps reach its far
+    corner, else its lightest corner's."""
     ks, k = [], 0
     for q in range(QUADS):
         left, right = corners[q], corners[q + 1]
@@ -81,7 +87,34 @@ def even_fade(texels, colors):
         if right - k > GOURAUD_STEPS:
             raise ValueError(f"a quad spans {right - left} steps: more than gouraud's {GOURAUD_STEPS}")
         ks.append(k)
-    return top, corners, ks
+    return ks
+
+
+# FOGCARD=snow: the Caves snow, snow meeting rock, and rock, each corner a light level 16 .. 0
+# (QUADS + 1 of them), on top as the build shades each texture (its own curve,
+# planepack.rebase_adds), below by one curve for every texture (one_curve)
+SNOW = [
+    ("LEVEL1", 14, "SNOW "),    # plain snow
+    ("LEVEL1", 4, "S+R 4"),     # rock with a jagged snow edge
+    ("LEVEL1", 21, "S+R21"),    # snow over rock on a diagonal
+    ("LEVEL1", 18, "ROCK "),    # rock
+]
+
+
+def one_curve(light):
+    """Today's step a level down to light 8, then the 23 steps left spread over lights 8 .. 0."""
+    if light >= 8:
+        return 16 - light
+    return round(8 + (8 - light) * 23 / 8)
+
+
+def strip(corners):
+    ks = tables_for(corners)
+    depths = sorted(set(ks))
+    assert len(depths) <= TABLES, depths
+    table = [depths.index(k) for k in ks]
+    depths += [depths[-1]] * (TABLES - len(depths))
+    return f'{{{{{", ".join(map(str, corners))}}}, {{{", ".join(map(str, table))}}}, {{{", ".join(map(str, depths))}}}}}'
 
 
 def main():
@@ -89,7 +122,10 @@ def main():
     lines = ["// tools/fogcard.py: room textures for the fog test card", "",
              "static const FogTexture gTextures[] = {"]
     levels = {}
-    for level, tex, label in TEXTURES:
+    snow = os.environ.get("FOGCARD") == "snow"
+    if snow:
+        lines.insert(1, '#define TOP_LINE "top: own curve  bottom: one curve"')
+    for level, tex, label in SNOW if snow else TEXTURES:
         if level not in levels:
             lvl = trsat.load(data_dir, level)
             levels[level] = (lvl, TextureTable(lvl))
@@ -98,20 +134,24 @@ def main():
         t = lvl.room_textures[tex]
         w, h = t["w"] * 2, t["h"] * 2      # full res: the table's size is a quadrant's
         assert w == 64 and len(pixels) == w * h // 2, (level, tex, w, h, len(pixels))
-        top, corners, ks = even_fade(texels_of(pixels, w, h), colors)
-        depths = sorted(set(ks))
-        assert len(depths) <= TABLES, (label, depths)
-        print(f"{label}: brightest {top:2}, corners {corners}, tables {depths}")
-        depths += [depths[-1]] * (TABLES - len(depths))
-        lines.append(f'    {{"{label}", {h}, {top}, {{{", ".join(map(str, corners))}}}, '
-                     f'{{{", ".join(str(depths.index(k)) for k in ks)}}}, {{{", ".join(map(str, depths))}}},')
+        texels = texels_of(pixels, w, h)
+        top, corners = even_fade(texels, colors)
+        if snow:
+            adds = planepack.rebase_adds(colors, texels.tolist())
+            upper = [-adds[16 - i] for i in range(QUADS + 1)]
+            lower = [one_curve(16 - i) for i in range(QUADS + 1)]
+        else:
+            upper = [i * 16 // QUADS for i in range(QUADS + 1)]     # today: gouraud alone
+            lower = corners
+        print(f"{label}: brightest {top:2}, top {upper}, bottom {lower}")
+        lines.append(f'    {{"{label}", {h}, {top}, {{{strip(upper)}, {strip(lower)}}},')
         lines.append(f'        {{{", ".join(f"0x{c | 0x8000:04X}" for c in colors)}}},')
         lines.append(f'        {{{", ".join(f"0x{b:02X}" for b in pixels)}}}}},')
     lines += ["};", ""]
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
-    print(f"{out_path}: {len(TEXTURES)} textures")
+    print(f"{out_path}: {len(SNOW if snow else TEXTURES)} textures")
 
 
 if __name__ == "__main__":

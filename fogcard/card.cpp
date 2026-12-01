@@ -26,20 +26,29 @@
 #define QUADS           16      // tools/fogcard.py's
 #define TABLES          4
 
+// A strip: the darkness at each quad's edge, each quad's table (into depths), the tables' darkening.
+struct Strip
+{
+    uint8_t corners[QUADS + 1];
+    uint8_t table[QUADS];
+    uint8_t depths[TABLES];
+};
+
 struct FogTexture
 {
     const char* name;
     uint16_t height;
     uint16_t brightest;             // its texels' brightest channel
-    uint8_t corners[QUADS + 1];     // the even fade's darkness at each quad's edge
-    uint8_t table[QUADS];           // ... each quad's table (into depths)
-    uint8_t depths[TABLES];         // the tables' darkening
+    Strip strips[2];                // top, bottom
     uint16_t colors[16];
     uint8_t texels[64 * 64 / 2];
 };
 
 #include "fogtex.h"
 
+#ifndef TOP_LINE
+#define TOP_LINE "top: today, -16 max  bottom: even fade"
+#endif
 #define TEXTURE_COUNT   int32_t(sizeof(gTextures) / sizeof(gTextures[0]))
 #define PER_PAGE        4
 #define PAGE_SECONDS    8
@@ -89,9 +98,9 @@ static void uploadTextures()
     for (int32_t t = 0; t < TEXTURE_COUNT; t++)
     {
         const FogTexture& tex = gTextures[t];
-        volatile uint16_t* tables = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES + t * TABLES * TABLE_BYTES);
-        for (int32_t k = 0; k < TABLES; k++) {
-            darkenedTable(tables + 16 * k, tex.colors, tex.depths[k]);
+        volatile uint16_t* tables = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES + t * 2 * TABLES * TABLE_BYTES);
+        for (int32_t k = 0; k < 2 * TABLES; k++) {
+            darkenedTable(tables + 16 * k, tex.colors, tex.strips[k / TABLES].depths[k % TABLES]);
         }
         // column c: 8 bytes of each row, the columns one after another
         volatile uint16_t* texels = (volatile uint16_t*)(VDP1_VRAM + VRAM_TEXELS + t * TEXTURE_BYTES);
@@ -158,7 +167,7 @@ static void command(int32_t x, int32_t y, int32_t texture, int32_t table, int32_
     c.ctrl = CMD_DISTORTED_SPRITE;
     c.link = 0;
     c.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_NO_ECD_SPD;
-    c.colr = (VRAM_TABLES + (texture * TABLES + table) * TABLE_BYTES) >> 3;
+    c.colr = (VRAM_TABLES + (texture * 2 * TABLES + table) * TABLE_BYTES) >> 3;
     c.srca = (VRAM_TEXELS + texture * TEXTURE_BYTES + column * tex.height * 8 + band * 8) >> 3;
     c.size = (16 / 8) << 8 | QUAD_H;
     c.xa = x;
@@ -182,7 +191,7 @@ static void page(int32_t first)
 {
     labelsClear();
     label(8, 8, "FOG START -> FAR CUT  (ISSUE 398)");
-    label(8, 16, "top: today, -16 max  bottom: even fade");
+    label(8, 16, TOP_LINE);
     gCommand = 0;
     gList[0].ctrl = CMD_SYSTEM_CLIP;
     gList[0].xc = 351;
@@ -200,24 +209,20 @@ static void page(int32_t first)
         for (int32_t q = 0; q < QUADS; q++)
         {
             int32_t x = STRIP_X + q * QUAD_W;
-            // today: 0 .. 16 steps over the strip (table 0 is the texture's own)
-            command(x, y, t, 0, q & 3, band, q * 16 / QUADS, (q + 1) * 16 / QUADS);
-            // the even fade
-            int32_t k = tex.table[q];
-            int32_t depth = tex.depths[k];
-            command(x, y + STRIP_GAP, t, k, q & 3, band, tex.corners[q] - depth, tex.corners[q + 1] - depth);
+            for (int32_t n = 0; n < 2; n++)
+            {
+                const Strip& st = tex.strips[n];
+                int32_t k = st.table[q];
+                int32_t depth = st.depths[k];
+                command(x, y + n * STRIP_GAP, t, n * TABLES + k, q & 3, band, st.corners[q] - depth,
+                        st.corners[q + 1] - depth);
+            }
         }
         label(8, y + 4, tex.name);
         // the brightest texel's channel, and where the darkened table takes over
         char text[8] = "max ";
         putInt(text + 4, tex.brightest);
         label(8, y + STRIP_GAP + 6, text);
-        if (tex.depths[1] != tex.depths[0])
-        {
-            char at[8] = "k";
-            putInt(at + 1, tex.depths[1]);
-            label(STRIP_X + QUADS * QUAD_W + 4, y + STRIP_GAP + 6, at);
-        }
     }
     gList[gCommand].ctrl = CMD_END;
 }

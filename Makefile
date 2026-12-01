@@ -101,7 +101,7 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
-ifdef NO_REBASE
+ifeq ($(NO_REBASE),1)
 CFLAGS  += -DNO_REBASE  # testing (issue 398): room faces shaded the old way, for a side by side
 endif
 ifdef SYNC_TEST

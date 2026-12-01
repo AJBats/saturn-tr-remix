@@ -480,10 +480,62 @@ def gouraud_add(level):
     return min(level + 16 - PS1_BASE, 31) - GOURAUD_NEUTRAL
 
 
-def painted_palette(colours, groups, low):
+def rebase_luma(colours, counts, d):
+    """saturn/render.cpp rebaseLuma: the texels' summed luma with d steps off every channel."""
+    total = 0
+    for c, n in zip(colours, counts):
+        if n:
+            r, g, b = (max(((c >> s) & 31) - d, 0) for s in (0, 5, 10))
+            total += n * (77 * r + 150 * g + 29 * b)
+    return total
+
+
+def rebase_adds(colours, rows):
+    """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
+    colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398): above the light that
+    leaves its table as it is a level brighter a light; below it the steps that put its texels'
+    mean brightness at light / base of its own, black at light 0. NO_REBASE=1: gouraud_add's."""
+    if os.environ.get('NO_REBASE') == '1':
+        return [gouraud_add(level) for level in range(LEVELS)]
+    base = PS1_BASE if os.environ.get('PS1_LIGHTING') == '1' else GOURAUD_NEUTRAL
+    counts = [0] * 16
+    for row in rows:
+        for i in row:
+            counts[i] += 1
+    start = rebase_luma(colours, counts, 0)
+    adds = []
+    for level in range(LEVELS):
+        if level >= base:
+            adds.append(min(16 + level - base, 31) - GOURAUD_NEUTRAL)
+            continue
+        want = start * level // base
+        d, at = 0, start
+        while d < 31:
+            nxt = rebase_luma(colours, counts, d + 1)
+            if nxt < want:
+                if want - nxt < at - want:
+                    d += 1
+                break
+            d += 1
+            at = nxt
+            if not nxt:
+                break
+        adds.append(-d)
+    return adds
+
+
+def add_at(adds, level):
+    """adds at a level between two of them, in a straight line."""
+    level = max(0.0, min(float(LEVELS - 1), level))
+    lo = int(level)
+    hi = min(lo + 1, LEVELS - 1)
+    return adds[lo] + (adds[hi] - adds[lo]) * (level - lo)
+
+
+def painted_palette(colours, groups, low, adds):
     """A painted tile's 16 colours: colour 0 at its middle rung, then each rung's groups."""
     def lit(c, level):
-        return [max(0, min(31, round(v + gouraud_add(level)))) for v in c]
+        return [max(0, min(31, round(v + add_at(adds, level)))) for v in c]
     out = [lit(rgb(colours[0]), low + PAINT_LADDER[1])]
     for rung in PAINT_LADDER:
         out += [lit(g, low + rung) for g in groups]
@@ -647,15 +699,21 @@ def write_art(base, lvl, textures, tiled):
     rung_of = {key: len(palette_of) + i for i, key in enumerate(sorted(rungs))}
 
     cram = [0] * (PALETTES * 16)
+    adds_of = {}
+
+    def adds(tex):
+        if tex not in adds_of:
+            adds_of[tex] = rebase_adds(textures.sources[tex][1], picture(tex))
+        return adds_of[tex]
     for (tex, kq), p in palette_of.items():
-        k = round(gouraud_add(kq * step))
+        k = round(add_at(adds(tex), kq * step))
         for i, c in enumerate(textures.sources[tex][1]):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
             r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
             cram[p * 16 + i] = (bl << 10) | (g << 5) | r
     groups_of = {tex: colour_groups(picture(tex), textures.sources[tex][1]) for tex in {k[0] for k in painting}}
     for (tex, low), p in rung_of.items():
-        cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low)
+        cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
 
     # the cells: a blank tile first
     cells = bytearray(TILE_BYTES)
