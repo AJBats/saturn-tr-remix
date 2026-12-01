@@ -355,6 +355,15 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 398. Fog can't take bright texels to black: fade them on a pre-darkened colour table
+*Kind: look · Size: not measured; a 32-byte colour table a step per texture, a table pick per fogged face · Fix: medium*
+
+- The limit (issue 395, closed as retail's own): VDP1's gouraud adds -16 .. +15 to each 5-bit channel, so fog at its floor takes a texel down 16 of 31 steps. A channel over 16 never reaches black, and bright textures stay plain to see up to the far cut at 20480, then vanish. Retail Saturn does the same; the user saw it at the Colosseum's arena (room 63).
+- The user's idea, 2026-12-01: a face whose fog goes past what gouraud can do draws with a copy of its texture's 16-colour table already darkened k steps (each channel clamp(c - k)), and its corners take gouraud for the rest, wanted darkness - k. The tables let fog go on to black: one table at k = 16 covers the whole range in principle, a few between give big faces room.
+- Why the joins don't show: VDP1 clamps at 0 after the add, so clamp(clamp(c - k) - m) = clamp(c - k - m). A face on table k with gouraud -m draws the pixels one gouraud of -(k + m) would, had gouraud that range; faces either side of a table change agree along their shared edge, and gouraud still runs straight across each face. The one rule: never brighten on a darkened table (a texel clamped at 0 there would come back wrong), so a face takes k from its lightest corner and its other corners go 0 .. -16 below it. A face whose corners differ by more than 16 steps can't be covered whole: split it, or let its far end clamp.
+- What it can ride on: room textures are already 4-bit with 16-colour tables, and the shaded-copies cache (e320c97) already makes darkened table copies for far faces.
+- Step 1, under way on branch `fog-rebase`: a test card on the Saturn's own VDP1 with Colosseum grandstand, cave and cave ruin textures and others, fog to the far cut as today beside fog to black by a table change, to judge the look before building it into the game.
+
 ### 219. Pose: each rotation waits on the multiplier
 *Kind: speed · Size: about 4% of the new pose, ~0.05 ms (estimated) · Fix:
 small*
