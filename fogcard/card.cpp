@@ -32,6 +32,7 @@
 #define STRIP_CURVE     0
 #define STRIP_MULTIPLY  1
 #define STRIP_EXPLICIT  2
+#define STRIP_PALETTE   3       // the texture's 16 colours, then them darkened depths[0] steps
 
 // A strip: the darkness at each quad's edge, each quad's table (into depths), the tables' darkening.
 struct Strip
@@ -257,6 +258,45 @@ static void page(int32_t first)
         const int32_t y = FIRST_Y + i * BLOCK_H;
         const int32_t strips = 2;
 #endif
+        if (tex.strips[0].mode == STRIP_PALETTE)
+        {
+            const int32_t k = tex.strips[0].depths[0];
+            for (int32_t n = 0; n < (k ? 2 : 1); n++)
+            {
+                for (int32_t i = 0; i < 16; i++)
+                {
+                    int32_t c = tex.colors[i];
+                    if (n)
+                    {
+                        int32_t r = (c & 31) - k, g = ((c >> 5) & 31) - k, b = ((c >> 10) & 31) - k;
+                        c = RGB(r < 0 ? 0 : r, g < 0 ? 0 : g, b < 0 ? 0 : b);
+                    }
+                    volatile vdp1_cmd_t& p = gList[gCommand++];
+                    const int32_t x = STRIP_X + n * 120 + i * 7;
+                    p.ctrl = CMD_POLYGON;
+                    p.link = 0;
+                    p.pmod = PMOD_NO_ECD_SPD;
+                    p.colr = 0x8000 | c;
+                    p.xa = x;
+                    p.ya = y;
+                    p.xb = x + 5;
+                    p.yb = y;
+                    p.xc = x + 5;
+                    p.yc = y + QUAD_H - 1;
+                    p.xd = x;
+                    p.yd = y + QUAD_H - 1;
+                }
+            }
+            label(8, y + 6, tex.name);
+            char text[8] = "k ";
+            if (k) {
+                putInt(text + 2, k);
+            } else {
+                text[1] = '-';
+            }
+            label(STRIP_X + 2 * 120, y + 6, text);
+            continue;
+        }
         int32_t band = (tex.height - QUAD_H) / 2;
         for (int32_t q = 0; q < QUADS; q++)
         {

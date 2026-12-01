@@ -183,13 +183,18 @@ def main():
              "static const FogTexture gTextures[] = {"]
     levels = {}
     card = os.environ.get("FOGCARD", "")
-    snow = card in ("snow", "ps1", "seams", "groups")
+    snow = card in ("snow", "ps1", "seams", "groups", "palettes")
     explicit = []
     ticks = []
+    kept_k = {}
     if snow:
         lines.insert(1, '#define TOP_LINE "top: own curve  bottom: one curve"' if card == "snow" else
                      '#define TOP_LINE "top: PS1 multiply  bottom: own curve"' if card == "ps1" else
                      '#define TOP_LINE "top: palette mix  bottom: multiply"' if card == "seams" else
+                     '#define TOP_LINE "light 16 -> 0, a level a quad"\n'
+                     '#define GROUP_ROWS 4\n'
+                     '#define GROUP_A "AS BUILT: OWN CURVE, ONE REBASE"\n'
+                     '#define GROUP_B "PALETTES:  OWN         REBASED"' if card == "palettes" else
                      '#define TOP_LINE "light 16 -> 0, a level a quad"\n'
                      '#define GROUP_ROWS 4\n'
                      '#define GROUP_A "PALETTE MIX (gouraud between tables)"\n'
@@ -205,7 +210,7 @@ def main():
                 pix, cols = levels[level][1].sources[tex][:2]
                 mats[tex] = (cols, own_curve(cols, texels_of(pix, 64, 64)))
     rows = SNOW if snow else TEXTURES
-    if card == "groups":
+    if card in ("groups", "palettes"):
         group = [("LEVEL1", 14, "SNOW "), ("LEVEL1", 4, "S+R 4"), ("LEVEL1", 21, "S+R21"), ("LEVEL1", 18, "ROCK ")]
         rows = group + group
     for row, (level, tex, label) in enumerate(rows):
@@ -252,6 +257,20 @@ def main():
                 lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, True)}, {strip(None, True)}}},')
             else:
                 lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, explicit=True)}, {strip(None, explicit=True)}}},')
+        elif card == "palettes":
+            if row < len(rows) // 2:
+                ks = tables_for(upper)
+                first = next((q for q in range(QUADS) if ks[q]), None)
+                ticks.append(0 if first is None else 1 << first)
+                rebase_k = ks[-1]
+                print(f"{label} own curve {upper}: rebase at light {None if first is None else 16 - first}, table k {rebase_k}")
+                kept_k[tex] = rebase_k
+                lines.append(f'    {{"{label}", {h}, {top}, {{{strip(upper)}, {strip(upper)}}},')
+            else:
+                ticks.append(0)
+                k = kept_k[tex]
+                pal = '{3, {0}, {0}, {' + str(k) + ', 0, 0, 0}}'
+                lines.append(f'    {{"{label}", {h}, {top}, ' + '{' + pal + ', {3, {0}, {0}, {0}}},')
         elif card == "ps1":
             lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, True)}, {strip(upper)}}},')
         else:
