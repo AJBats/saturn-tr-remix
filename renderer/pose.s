@@ -1373,7 +1373,13 @@ _poseLightAsm:
     shlr2   r6
     tst     r6, r6
     bf      6b
-    mov.l   @(L_AMBIENT,r14), r4
+    ! rounded up (r0 the remainder), so u is never longer than one: near the
+    ! light the direction is a few units, and rounded down it was up to 1.7
+    ! long, past the shade's range (a flash on the side away from the light)
+    tst     r0, r0
+    bt      1f
+    add     #1, r7
+1:  mov.l   @(L_AMBIENT,r14), r4
     tst     r7, r7
     bf/s    9f
     mov.l   @(L_MAX,r14), r5
