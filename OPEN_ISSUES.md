@@ -265,14 +265,6 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 
 ## Inventory, HUD, saves and game flow
 
-### 397. Standing on the fallen hammer head throws the camera about, the floor rising every tick
-*Severity: gameplay · Confidence: confirmed (Mednafen) · Fix: small*
-
-- Reported 2026-12-01 (playtest video): standing on Thor's hammer, the picture jumps between a view from far above the room and one from under Lara, over and over.
-- **Retail:** the handle (object 44) has no floor function (its object table: initialise 06022bb0, control 06022c3c, floor and ceiling 0). The raised head square is the sector floor AlterFloorHeight leaves.
-- **Ours:** `getItemFloorCeiling` also gave the handle a floor two blocks up on the head's square. The hammer's own trigger is a pad on that square, so Lara standing there re-triggered the handle every tick (retail's TestTriggers re-activates a finished item too), and each run of its done state raised the sector floor two more blocks; the item floor kept her "on the floor" so it never stopped, and the int8 floor wrapped round. Mednafen, the head poked away so she can stand there: the square's floor 67, -127, 51, 43 ... -125, 123, a step every tick.
-- **Fix:** the handle's item floor removed, as retail.
-
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with
 *Severity: usability · Confidence: confirmed · Fix: small, the user's call on the rule*
 
@@ -1025,6 +1017,16 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 397. Standing on the fallen hammer head throws the camera about, the floor rising every tick
+*Closed 2026-12-01: 76c25e1, the handle's item floor removed. Mednafen: Lara put on the head square stays put, the floor 67, no re-trigger.*
+
+*Severity: gameplay · Confidence: confirmed (Mednafen) · Fix: small*
+
+- Reported 2026-12-01 (playtest video): standing on Thor's hammer, the picture jumps between a view from far above the room and one from under Lara, over and over.
+- **Retail:** the handle (object 44) has no floor function (its object table: initialise 06022bb0, control 06022c3c, floor and ceiling 0). The raised head square is the sector floor AlterFloorHeight leaves.
+- **Ours:** `getItemFloorCeiling` also gave the handle a floor two blocks up on the head's square. The hammer's own trigger is a pad on that square, so Lara standing there re-triggered the handle every tick (retail's TestTriggers re-activates a finished item too), and each run of its done state raised the sector floor two more blocks; the item floor kept her "on the floor" so it never stopped, and the int8 floor wrapped round. Mednafen, the head poked away so she can stand there: the square's floor 67, -127, 51, 43 ... -125, 123, a step every tick.
+- **Fix:** the handle's item floor removed, as retail.
 
 ### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
 *Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
