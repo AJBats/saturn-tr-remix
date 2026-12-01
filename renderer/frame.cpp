@@ -1112,6 +1112,9 @@ uint32_t frameUpload()
                   (meshes - 1) * sizeof(gFrameGrd[0]));
     }
     dmaWait();
+#ifdef DEPTH_STUDY
+    memset(gDepthStudy, 0, sizeof(gDepthStudy));    // the next list's faces alone, when it comes here
+#endif
     return (rooms + meshes) * sizeof(Command) + (rooms + meshes - 1) * sizeof(gFrameGrd[0]);
 }
 

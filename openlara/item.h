@@ -1143,22 +1143,6 @@ void ItemObj::getItemFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int32
             h = getBridgeFloor(x, z);
             break;
         }
-        case ITEM_HAMMER_HANDLE:
-        {
-            // the fallen head, two sectors high, three sectors ahead
-            if (state != 3 || y > pos.y)
-                return;
-
-            int32 s, c;
-            sincos(angle.y, s, c);
-            int32 hx = pos.x + (3072 * s >> FIXED_SHIFT);
-            int32 hz = pos.z + (3072 * c >> FIXED_SHIFT);
-            if ((hx >> 10) != (x >> 10) || (hz >> 10) != (z >> 10))
-                return;
-
-            h = pos.y - 2048;
-            break;
-        }
         case ITEM_TRAP_DOOR_1:
         case ITEM_TRAP_DOOR_2:
         {

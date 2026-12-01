@@ -224,7 +224,7 @@ bool gameSave()
 
     uint8* ptr = gSaveData;
     ItemObj* item = items;
-    for (int32 i = 0; i < level.itemsCount; i++, item++)
+    for (int32 i = 0; i < gLevelItemsCount; i++, item++)
     {
         ptr = item->save(ptr);
     }
@@ -254,17 +254,20 @@ bool gameLoad()
     inventory.replaceGuns();
 
     ItemObj::sFirstActive = NULL;
-    ItemObj::sFirstFree = items + level.itemsCount;
-    ItemObj::sFreeCount = MAX_ITEMS - level.itemsCount;
+    ItemObj::sFirstFree = items + gLevelItemsCount;
+    ItemObj::sFreeCount = MAX_ITEMS - gLevelItemsCount;
     gEffectsCount = 0;
 
     uint8* ptr = gSaveData;
     ItemObj* item = items;
-    for (int32 i = 0; i < level.itemsCount; i++, item++)
+    for (int32 i = 0; i < gLevelItemsCount; i++, item++)
     {
         ptr = item->load(ptr);
 
+        // the saved flags say it was on the active list; the list is empty
+        // now, and activate() skips an item whose flag says it's on it
         if (item->flags & ITEM_FLAG_ACTIVE) {
+            item->flags &= ~ITEM_FLAG_ACTIVE;
             item->activate();
         }
     }
@@ -417,6 +420,7 @@ void gameLoadLevel(const void* data)
         ItemObj::sFirstFree = items + level.itemsCount;
     ItemObj::sFreeCount = MAX_ITEMS - level.itemsCount;
     gEffectsCount = 0;
+    gLevelItemsCount = level.itemsCount;
 
     for (int32 i = 0; i < MAX_PLAYERS; i++)
     {

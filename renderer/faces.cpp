@@ -52,8 +52,40 @@ void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t
     memset(heads, 0, (OT_SIZE + 1) * sizeof(heads[0]));
 }
 
+#ifdef DEPTH_STUDY
+uint32_t gDepthStudy[MAX_CMDS][4];
+
+static inline uint32_t* depthStudyAt(const CommandList &list, const uint32_t* cmd)
+{
+    return (uint32_t*)(list.study + (uintptr_t(cmd) >> 1));
+}
+
+// The face's corners' depths beside the command it is about to make at list.cmd.
+static inline void depthStudy(const CommandList &list, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
+{
+    uint32_t* at = depthStudyAt(list, list.cmd);
+    at[0] = (&a->xy)[1];
+    at[1] = (&b->xy)[1];
+    at[2] = (&c->xy)[1];
+    at[3] = (&d->xy)[1];
+}
+
+// A face's command moved from one place in the list to another: its depths with it.
+static inline void depthStudyMove(const CommandList &list, const uint32_t* from, const uint32_t* to)
+{
+    const uint32_t* a = depthStudyAt(list, from);
+    uint32_t* b = depthStudyAt(list, to);
+    for (int32_t i = 0; i < 4; i++) {
+        b[i] = a[i];
+    }
+}
+#endif
+
 void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t first, int32_t end)
 {
+#ifdef DEPTH_STUDY
+    list.study = uintptr_t(gDepthStudy) - (uintptr_t(cmds) >> 1);
+#endif
     list.cmd = cmds[first].w;
     list.end = cmds[end].w;
     list.grd = grd[first];
@@ -521,6 +553,9 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
     Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading, a, b, c, d);
+#ifdef DEPTH_STUDY
+    depthStudy(list, a, b, c, d);
+#endif
     linked(list, w[0], depth);
 }
 
@@ -1286,6 +1321,9 @@ static void masksDraw(CommandList &list, Command* cmds)
             for (int32_t k = 3; k < 8; k++) {
                 face[k] = w[k];
             }
+#ifdef DEPTH_STUDY
+            depthStudyMove(list, w, face);
+#endif
             w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
             w[3] = pair(bx0, by0);
             w[5] = pair(bx1, by1);
@@ -1476,6 +1514,9 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
         for (int32_t i = 0; i < 8; i++) {
             face[i] = w[i];
         }
+#ifdef DEPTH_STUDY
+        depthStudyMove(list, w, face);
+#endif
         face[1] |= PMOD_USER_CLIP << 16;
         w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
         w[3] = pair(fx0, max(top, 0));
@@ -2061,6 +2102,9 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.fullOut = ~t.frame;
     run.end = list.end;
     run.heads = list.heads;
+#ifdef DEPTH_STUDY
+    run.study = list.study;
+#endif
     run.tails = list.tails;
     run.shadeGouraud = list.shadeGouraud;
     run.shade = list.shade;

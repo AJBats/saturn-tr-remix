@@ -39,11 +39,11 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 52-73 | Weapons and combat |
 | 74-112 | Creatures and AI |
 | 113-139 | Level logic, traps and objects |
-| 140-173, 331-333 | Inventory, HUD, saves and game flow |
+| 140-173, 331-333, 393-394, 396-397 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
@@ -265,6 +265,12 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 
 ## Inventory, HUD, saves and game flow
 
+### 396. A load puts back the Lighting and Shadows choices the game was saved with
+*Severity: usability · Confidence: confirmed · Fix: small, the user's call on the rule*
+
+- Reported 2026-11-30 (playtest): change Lighting, load a save, and the save's choice comes back, so a reload can never change it.
+- **Ours:** there is no settings file: `osSaveGame` writes `gPs1ColoursWanted` and `gShadowsOriginal` into the saved progress and `osLoadGame` puts them back (586a122, 9bc4eaa).
+
 ### 198. Animation interpolation lerps relative matrices, not two full stacks
 *Severity: subtle (drawing only) · Confidence: confirmed · Fix: medium · Audit:
 MATH-4*
@@ -316,6 +322,17 @@ files (and PC TR1, which TRX plays) still have.
 
 ## Scene look: lighting and effects
 
+### 395. The Colosseum doesn't fade to black at its farthest (to check against retail)
+*Severity: visible · Confidence: suspected · Fix: unknown*
+
+- Reported 2026-11-30 (playtest): at the Colosseum's extreme distances the picture doesn't fade properly to black.
+- Known retail behaviour to compare with: retail Saturn fogs by VDP1's additive gouraud from 12288 to the cut at 20480, so a texel ends as texel - 16 and bright texels stay visible to the cut (memory of 2026-11-02, PS1 vs Saturn draw distance). Check the same view in retail before changing anything.
+
+### 392. A light by the Damocles room's key makes Lara very bright (to check)
+*Severity: visible · Confidence: suspected · Fix: unknown*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): picking up the key in the Damocles swords' room, a spot light makes Lara very bright. Check it against retail at the same spot (a room light's falloff, as issue 205's overflow, or retail's own look) before calling it a bug.
+
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
 
@@ -325,6 +342,8 @@ files (and PC TR1, which TRX plays) still have.
 - Tried in retail, 2026-11-30: its flush's second pass masked to 16 units (one instruction, `06008a7e` 600c to c9f0, poked from a save state, the same frame drawn both ways). 8 frames of CUT1: 126 to 470 pixels change a frame, all on Lara and Larson (limbs against bodies); masked to 64 units, 650 to 1,686. Ours at the same camera frames shows the same kind: Lara's upper arm behind her chest at frame 600, Larson's forearm at 1001. Pictures and scripts in `build/depthstudy`; our CUT1 disc is `build/depth_cut1`. Not yet shown: that the key's width and the order inside a bucket are the whole difference (the diet's merged faces could add).
 - Built on branch `fine-keys`, 2026-11-30: room and mesh faces keep the low 4 bits of their depth in the command's last word, and the join (`facesjoin.s`) orders each bucket by them, ties as made. CUT1: 660 to 1,170 pixels change a frame; Lara's shoulder (frame 261) and upper arm (600) come out as retail's. Join, Mednafen `frameprof`, both CPUs: ledge 0.92 to 2.73 ms, Cistern diagonal 0.84 to 2.64 ms (a first trial in C: 4.16 and 4.00; that trial on the Saturn at the Cistern diagonal: 1.01 to 4.77 ms, 29.9 fps both). Sprites, shimmers and hinted faces carry no bits yet. Not on main: how many errors it removes isn't counted yet.
 - Larson gone at CUT1's end was not the order: the cull sphere was turned by the item's quarter turn, 38 degrees from his body. Fixed for cutscene levels (06a7e25); in play the true angle let 25 more meshes through at the Cistern diagonal for the same picture, issue 218's trade.
+- Measured, 2026-11-30, `tools/depthstudy.py` (a `DEPTH_STUDY` build keeps each face's corners' depths; the tool draws the captured list with the fork's VDP1 code and counts pixels where the face painted last lies behind the nearest one written there, a pixel of slack either way, 1% + 4 units allowed; its own 'today' order is the order drawn in every frame checked). CUT1, 161 frames, one every 20 vertical blanks: 84.3 wrong pixels a frame as drawn, 60.2 in retail's order (one unit of depth); frames with 200 or more wrong, 9 and 1. Nearly all of it either way is an item's faces against its own (81.8 and 57.7): Lara's and Larson's limbs against their bodies. So the finer order takes away 29% there and the rest is the mean-depth rule itself, retail's too.
+- A soak over the whole 100% run (`build/bot/CHAIN_ab8a.rpl` on a `DEPTH_STUDY` replay disc, `capture --replay`, a frame every 600 vertical blanks, into `build/depthstudy/soak`) runs at about 50 vertical blanks a second in Mednafen: about 12 hours for the run.
 - Next: capture matched frames of CUT1 (the cutscene's camera frames are the same in both: `build/cutcmp`'s method) where the user sees errors, name each wrong pair (which faces, which keys, ours and retail's), and find which difference in the ordering causes them; then the same at spots in play. Tools: `tools/depthcheck.py`, `tools/stepwise.py`.
 
 ## Rendering: the new renderer's open work
@@ -750,6 +769,8 @@ over 14.6, at most 188 · Fix: medium, parked*
   20.32, 30. F is about 2.3-3.1 at the Cistern, 0.7 at the ledge, 0 at Vilcabamba and the pool.
 - Open places on a first scan (`tools/levelgaps.py`): LEVEL5 346 sectors, LEVEL8C 289, LEVEL6 76, LEVEL7B 67.
   The Colosseum and the Sanctuary may need it for their holes, as Lost Valley did.
+- Reported 2026-11-30 (playtest): the Colosseum has no sky, a hall of mirrors where it's open. That is this: LEVEL5
+  has no vblank erase.
 - In a closed room one box round the fills (no erase) has more room at the line unless the box costs 3.06 ms or
   more, near the whole frame: Cistern room 103 with near-black faces skipped, 32.57 ms against a limit of 33.36 with the box, 30.87 against
   30.89 with the erase. So the erase is for open scenes, for their holes.
@@ -996,6 +1017,37 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 397. Standing on the fallen hammer head throws the camera about, the floor rising every tick
+*Closed 2026-12-01: 76c25e1, the handle's item floor removed. Mednafen: Lara put on the head square is pushed off by the head, as retail's head collision does; the floor stays 67, no re-trigger.*
+
+- Left over: with the head poked away (the state the old load bug, 393, left), the second run of the done state turns the square into a wall (retail's AlterFloorHeight does the same), and ours then lifts Lara 32,512 units a tick to the wall's height. Retail is expected to clamp her back (its collision refuses a floor of NO_HEIGHT); not reachable now the head stays, not checked against retail.
+
+*Severity: gameplay · Confidence: confirmed (Mednafen) · Fix: small*
+
+- Reported 2026-12-01 (playtest video): standing on Thor's hammer, the picture jumps between a view from far above the room and one from under Lara, over and over.
+- **Retail:** the handle (object 44) has no floor function (its object table: initialise 06022bb0, control 06022c3c, floor and ceiling 0). The raised head square is the sector floor AlterFloorHeight leaves.
+- **Ours:** `getItemFloorCeiling` also gave the handle a floor two blocks up on the head's square. The hammer's own trigger is a pad on that square, so Lara standing there re-triggered the handle every tick (retail's TestTriggers re-activates a finished item too), and each run of its done state raised the sector floor two more blocks; the item floor kept her "on the floor" so it never stopped, and the int8 floor wrapped round. Mednafen, the head poked away so she can stand there: the square's floor 67, -127, 51, 43 ... -125, 123, a step every tick.
+- **Fix:** the handle's item floor removed, as retail.
+
+### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
+*Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
+
+*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): after loading a save, the lion at the bottom of the tall room stood still with no AI.
+- **Ours:** a load restores each item's flags, ITEM_FLAG_ACTIVE among them, then calls `activate()` for the active ones. Since 9615207 (2026-11-17) `activate()` returns at once when that flag is set (so an item can't go on the list twice), so nothing went back on the active list. A creature got its AI slot but never ran.
+- **Fix:** clear the flag before `activate()` in `gameLoad`.
+
+### 393. After a load, Thor's hammer head is gone, and the creatures in pods and statues can be lost
+*Closed 2026-11-30: 2ac568a, gLevelItemsCount (retail's level_item_count) holds the hammer head and the pod and statue creatures; save and load use it.*
+
+*Severity: gameplay · Confidence: confirmed (code) · Fix: small*
+
+- Reported 2026-11-30 (playtest, St. Francis' Folly): the fallen hammer head was invisible, but Lara bumped into it.
+- **Retail:** InitialiseThorsHandle (`06022bb0`), InitialisePod (`060321e8`) and InitialiseStatue (`06032454`) each add their item after the level's and count it in level_item_count (`06062804 += 1`), so a save holds it and a load restores it (TR1X: the head saves its flags and animation).
+- **Ours:** the head and the hidden creatures took slots past `level.itemsCount`. A save skipped them, and a load put their slots back on the free list. The next effect (a gunshot, a splash) took the head's slot, and the head was never posed fallen again (the handle, done, no longer runs). What was left was the handle's raised floor: a block with nothing drawn on it. A pod or statue could wake an effect in its creature's place.
+- **Fix:** `gLevelItemsCount`, retail's count: these spawns add to it, and save and load use it.
 
 ### 391. Deaths leave Lara's health off retail's: a fast dive's landing, long falls, lava and traps
 *Closed 2026-11-30: git log: "GAME OVER a tick later, as retail's: the tick it comes due plays out". Each death sets her health as retail's does; the death state's collision sets health and air to -1.*
