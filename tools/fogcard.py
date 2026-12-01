@@ -13,7 +13,8 @@ texture's brightest channel at the cut. A quad draws on the colour table already
 darkened k steps (k: its lightest corner when the table it would follow can't
 reach its other corner within gouraud's 16 steps), gouraud doing the rest.
 
-usage: python tools/fogcard.py <DATA dir> <out.h>     (FOGCARD=snow: the snow page)
+usage: python tools/fogcard.py <DATA dir> <out.h>     (FOGCARD=snow: the snow page; FOGCARD=ps1: the same
+textures under the PlayStation's multiply, a light level a quad, above their own curves)
 """
 import os
 import sys
@@ -108,13 +109,55 @@ def one_curve(light):
     return round(8 + (8 - light) * 23 / 8)
 
 
-def strip(corners):
+def strip(corners, multiply=False, explicit=False):
+    if multiply or explicit:
+        return f'{{{2 if explicit else 1}, {{0}}, {{0}}, {{0}}}}'
     ks = tables_for(corners)
     depths = sorted(set(ks))
     assert len(depths) <= TABLES, depths
     table = [depths.index(k) for k in ks]
     depths += [depths[-1]] * (TABLES - len(depths))
-    return f'{{{{{", ".join(map(str, corners))}}}, {{{", ".join(map(str, table))}}}, {{{", ".join(map(str, depths))}}}}}'
+    return f'{{0, {{{", ".join(map(str, corners))}}}, {{{", ".join(map(str, table))}}}, {{{", ".join(map(str, depths))}}}}}'
+
+
+def rgb5(c):
+    return [(c >> s) & 31 for s in (0, 5, 10)]
+
+
+def pack5(v):
+    return 0x8000 | (v[2] << 10) | (v[1] << 5) | v[0]
+
+
+def own_curve(colors, texels):
+    """The build's per-texture darkness at light 0 .. 16 (planepack.rebase_adds)."""
+    adds = planepack.rebase_adds(colors, texels.tolist())
+    return [-adds[light] for light in range(17)]
+
+
+def explicit_strip(colors, counts, entry_curve, own, multiply):
+    """Each quad q on a table made for its left edge's light 16 - q, gouraud taking its right edge
+    on by the texture's own curve, as a face would draw; the colours' seams at each quad's right
+    edge against the next quad's left, in steps (the worst channel), texel-weighted: mean, max."""
+    tables, deltas = [], []
+    for q in range(QUADS):
+        light = 16 - q
+        if multiply:
+            tables.append([[round(v * light / 16) for v in rgb5(c)] for c in colors])
+        else:
+            tables.append([[max(v - entry_curve[i][light], 0) for v in rgb5(c)] for i, c in enumerate(colors)])
+        deltas.append(own[light - 1] - own[light])
+    seams = []
+    for q in range(QUADS - 1):
+        total = worst = 0
+        for i in range(16):
+            if not counts[i]:
+                continue
+            left = [max(v - deltas[q], 0) for v in tables[q][i]]
+            step = max(abs(a - b) for a, b in zip(left, tables[q + 1][i]))
+            total += step * counts[i]
+            worst = max(worst, step)
+        seams.append((round(total / sum(counts), 2), worst))
+    return [[pack5(v) for v in t] for t in tables], deltas, seams
 
 
 def main():
@@ -122,9 +165,23 @@ def main():
     lines = ["// tools/fogcard.py: room textures for the fog test card", "",
              "static const FogTexture gTextures[] = {"]
     levels = {}
-    snow = os.environ.get("FOGCARD") == "snow"
+    card = os.environ.get("FOGCARD", "")
+    snow = card in ("snow", "ps1", "seams")
+    explicit = []
     if snow:
-        lines.insert(1, '#define TOP_LINE "top: own curve  bottom: one curve"')
+        lines.insert(1, '#define TOP_LINE "top: own curve  bottom: one curve"' if card == "snow" else
+                     '#define TOP_LINE "top: PS1 multiply  bottom: own curve"' if card == "ps1" else
+                     '#define TOP_LINE "top: palette mix  bottom: multiply"')
+    mats = {}
+    if card == "seams":
+        # each material's own curve: the snow's and the rock's, for the colours nearest them
+        for level, tex, label in SNOW:
+            if tex in (14, 18):
+                if level not in levels:
+                    lv = trsat.load(data_dir, level)
+                    levels[level] = (lv, TextureTable(lv))
+                pix, cols = levels[level][1].sources[tex][:2]
+                mats[tex] = (cols, own_curve(cols, texels_of(pix, 64, 64)))
     for level, tex, label in SNOW if snow else TEXTURES:
         if level not in levels:
             lvl = trsat.load(data_dir, level)
@@ -144,9 +201,48 @@ def main():
             upper = [i * 16 // QUADS for i in range(QUADS + 1)]     # today: gouraud alone
             lower = corners
         print(f"{label}: brightest {top:2}, top {upper}, bottom {lower}")
-        lines.append(f'    {{"{label}", {h}, {top}, {{{strip(upper)}, {strip(lower)}}},')
+        if card == "seams":
+            texels = texels_of(pixels, w, h)
+            counts = [int((texels == i).sum()) for i in range(16)]
+            own = own_curve(colors, texels)
+
+            def nearest(c):
+                best = None
+                for cols, curve in mats.values():
+                    for m in cols:
+                        dist = sum((a - b) ** 2 for a, b in zip(rgb5(c), rgb5(m)))
+                        if best is None or dist < best[0]:
+                            best = (dist, curve)
+                return best[1]
+            entry_curve = [nearest(c) for c in colors]
+            mix = explicit_strip(colors, counts, entry_curve, own, False)
+            mul = explicit_strip(colors, counts, entry_curve, own, True)
+            explicit.append((mix, mul))
+            print(f"{label} palette mix seams (mean, max steps) {mix[2]}")
+            print(f"{label} multiply    seams (mean, max steps) {mul[2]}")
+            lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, explicit=True)}, {strip(None, explicit=True)}}},')
+        elif card == "ps1":
+            lines.append(f'    {{"{label}", {h}, {top}, {{{strip(None, True)}, {strip(upper)}}},')
+        else:
+            lines.append(f'    {{"{label}", {h}, {top}, {{{strip(upper)}, {strip(lower)}}},')
         lines.append(f'        {{{", ".join(f"0x{c | 0x8000:04X}" for c in colors)}}},')
         lines.append(f'        {{{", ".join(f"0x{b:02X}" for b in pixels)}}}}},')
+    lines += ["};", ""]
+    count = len(SNOW if snow else TEXTURES)
+    lines.append(f"static const uint16_t gExplicit[{count}][2][{QUADS}][16] = {{")
+    for k in range(count):
+        if k < len(explicit):
+            lines.append("    {" + ", ".join("{" + ", ".join("{" + ", ".join(f"0x{c:04X}" for c in t) + "}"
+                                                             for t in st[0]) + "}" for st in explicit[k]) + "},")
+        else:
+            lines.append("    {},")
+    lines.append("};")
+    lines.append(f"static const uint8_t gDelta[{count}][2][{QUADS}] = {{")
+    for k in range(count):
+        if k < len(explicit):
+            lines.append("    {" + ", ".join("{" + ", ".join(map(str, st[1])) + "}" for st in explicit[k]) + "},")
+        else:
+            lines.append("    {},")
     lines += ["};", ""]
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:

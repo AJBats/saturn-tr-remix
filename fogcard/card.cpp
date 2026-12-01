@@ -26,9 +26,17 @@
 #define QUADS           16      // tools/fogcard.py's
 #define TABLES          4
 
+// How a strip is drawn: by corners and darkened tables; the PlayStation's multiply, quad q flat,
+// each colour x (15 - q) / 15; or each quad on its own table (gExplicit), gouraud taking its right
+// edge gDelta steps further.
+#define STRIP_CURVE     0
+#define STRIP_MULTIPLY  1
+#define STRIP_EXPLICIT  2
+
 // A strip: the darkness at each quad's edge, each quad's table (into depths), the tables' darkening.
 struct Strip
 {
+    uint8_t mode;                   // STRIP_*
     uint8_t corners[QUADS + 1];
     uint8_t table[QUADS];
     uint8_t depths[TABLES];
@@ -69,6 +77,7 @@ struct FogTexture
 #define VRAM_TABLES     0x08000
 #define VRAM_TEXELS     0x10000
 #define TABLE_BYTES     32
+#define TEXTURE_TABLES  (2 * TABLES + 3 * QUADS)    // each strip's, the multiplied ones, each strip's own
 #define TEXTURE_BYTES   (64 * 64 / 2)
 
 static volatile vdp1_cmd_t* const gList = (volatile vdp1_cmd_t*)(VDP1_VRAM + VRAM_LIST);
@@ -93,14 +102,41 @@ static void darkenedTable(volatile uint16_t* out, const uint16_t* colors, int32_
     }
 }
 
+// The texture's 16 colours times num / den, rounded, as the PlayStation's multiply leaves them
+// (before its dither).
+static void multipliedTable(volatile uint16_t* out, const uint16_t* colors, int32_t num, int32_t den)
+{
+    for (int32_t i = 0; i < 16; i++)
+    {
+        int32_t c = colors[i];
+        int32_t r = ((c & 31) * num * 2 + den) / (2 * den);
+        int32_t g = (((c >> 5) & 31) * num * 2 + den) / (2 * den);
+        int32_t b = (((c >> 10) & 31) * num * 2 + den) / (2 * den);
+        out[i] = 0x8000 | (b << 10) | (g << 5) | r;
+    }
+}
+
 static void uploadTextures()
 {
     for (int32_t t = 0; t < TEXTURE_COUNT; t++)
     {
         const FogTexture& tex = gTextures[t];
-        volatile uint16_t* tables = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES + t * 2 * TABLES * TABLE_BYTES);
+        volatile uint16_t* tables = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES + t * TEXTURE_TABLES * TABLE_BYTES);
         for (int32_t k = 0; k < 2 * TABLES; k++) {
             darkenedTable(tables + 16 * k, tex.colors, tex.strips[k / TABLES].depths[k % TABLES]);
+        }
+        for (int32_t q = 0; q < QUADS; q++) {
+            multipliedTable(tables + 16 * (2 * TABLES + q), tex.colors, QUADS - 1 - q, QUADS - 1);
+        }
+        for (int32_t n = 0; n < 2; n++)
+        {
+            for (int32_t q = 0; q < QUADS; q++)
+            {
+                volatile uint16_t* out = tables + 16 * (2 * TABLES + QUADS + n * QUADS + q);
+                for (int32_t i = 0; i < 16; i++) {
+                    out[i] = gExplicit[t][n][q][i];
+                }
+            }
         }
         // column c: 8 bytes of each row, the columns one after another
         volatile uint16_t* texels = (volatile uint16_t*)(VDP1_VRAM + VRAM_TEXELS + t * TEXTURE_BYTES);
@@ -167,7 +203,7 @@ static void command(int32_t x, int32_t y, int32_t texture, int32_t table, int32_
     c.ctrl = CMD_DISTORTED_SPRITE;
     c.link = 0;
     c.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_NO_ECD_SPD;
-    c.colr = (VRAM_TABLES + (texture * 2 * TABLES + table) * TABLE_BYTES) >> 3;
+    c.colr = (VRAM_TABLES + (texture * TEXTURE_TABLES + table) * TABLE_BYTES) >> 3;
     c.srca = (VRAM_TEXELS + texture * TEXTURE_BYTES + column * tex.height * 8 + band * 8) >> 3;
     c.size = (16 / 8) << 8 | QUAD_H;
     c.xa = x;
@@ -212,6 +248,17 @@ static void page(int32_t first)
             for (int32_t n = 0; n < 2; n++)
             {
                 const Strip& st = tex.strips[n];
+                if (st.mode == STRIP_EXPLICIT)
+                {
+                    command(x, y + n * STRIP_GAP, t, 2 * TABLES + QUADS + n * QUADS + q, q & 3, band, 0,
+                            gDelta[t][n][q]);
+                    continue;
+                }
+                if (st.mode == STRIP_MULTIPLY)
+                {
+                    command(x, y + n * STRIP_GAP, t, 2 * TABLES + q, q & 3, band, 0, 0);
+                    continue;
+                }
                 int32_t k = st.table[q];
                 int32_t depth = st.depths[k];
                 command(x, y + n * STRIP_GAP, t, n * TABLES + k, q & 3, band, st.corners[q] - depth,
