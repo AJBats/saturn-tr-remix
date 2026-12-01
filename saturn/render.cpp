@@ -847,6 +847,8 @@ void renderLevelInit()
     d.sprites = (const render::Sprite*)level.sprites;
     const Model &flash = level.models[ITEM_MUZZLE_FLASH];
     d.flashMesh = flash.count > 0 ? d.meshIndex[flash.start] : NO_MESH;
+    extern bool isCutsceneLevel();      // level.h
+    d.actors = isCutsceneLevel();
     render::drawsInit(d);
 
     render::PoseLevel p;

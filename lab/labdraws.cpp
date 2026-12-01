@@ -46,6 +46,7 @@ void drawsLabInit()
     level.meshGeometry = (const uint8_t*)store;
     level.sprites = sceneArray<const Sprite>("SPRS");
     level.flashMesh = NO_MESH;      // the scenes have none: the made-up checks give one
+    level.actors = 0;
     drawsInit(level);
     gCtx.meshFar = GAME_MESH_FAR_OFF;
     gameDrawsFlashMesh(NO_MESH);

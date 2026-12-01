@@ -80,6 +80,7 @@
     .equ    D_DIV_NEAR,     248     ! 0x100000 / z by z, up to VIEW_EXACT
     .equ    D_DIV_SCALED,   252     ! 0x1000000 / z by z >> 4
     .equ    D_BARE,         256     ! the model out of sight, posed for its shadow alone
+    .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
 
     .equ    CALL_BYTES,     32      ! CallRecord
     .equ    C_ROOM,         1       ! a room's sprite
@@ -530,7 +531,10 @@
     tst     r0, r0
     bf      .Lshown                 ! under a matrix given (drawNodesLerp's): no sphere
 
-    ! the sphere about frame A's box, turned as the item is about its upright
+    ! the sphere about frame A's box, turned by the item's quarter; in a
+    ! cutscene as the item is about its upright: its actors stand thousands of
+    ! units from their items' place, where a quarter puts the sphere far from
+    ! the body
     mov.l   @(D_FRAME_A,gbr), r0
     mov     r0, r3
     mov.w   @r3, r1                 ! minX
@@ -565,7 +569,36 @@
     shar    r7
     shar    r7
     add     r0, r7                  ! (sr >> 1) + (sr >> 2)
+    mov.l   @(D_ACTORS,gbr), r0
+    tst     r0, r0
+    bf      7f
     mov.w   @(IT_ANGLE+2,r10), r0
+    mov     #32, r1
+    shll8   r1                      ! ANGLE_45
+    add     r1, r0
+    extu.w  r0, r0
+    shlr8   r0
+    shlr2   r0
+    shlr2   r0
+    shlr2   r0                      ! the quadrant
+    cmp/eq  #1, r0
+    bf      3f
+    mov     r4, r1
+    mov     r6, r4
+    bra     6f
+    neg     r1, r6
+3:  cmp/eq  #2, r0
+    bf      4f
+    neg     r4, r4
+    bra     6f
+    neg     r6, r6
+4:  cmp/eq  #3, r0
+    bf      6f
+    mov     r4, r1
+    neg     r6, r4
+    bra     6f
+    mov     r1, r6
+7:  mov.w   @(IT_ANGLE+2,r10), r0
     extu.w  r0, r0
     shlr2   r0
     shlr2   r0
@@ -591,7 +624,7 @@
     shll2   r3
     swap.w  r3, r3
     exts.w  r3, r6
-    mov.l   @(IT_POS,r10), r0
+6:  mov.l   @(IT_POS,r10), r0
     add     r0, r4
     mov.l   @(D_CAMERA,gbr), r0
     sub     r0, r4
