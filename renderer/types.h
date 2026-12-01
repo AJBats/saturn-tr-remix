@@ -505,8 +505,8 @@ struct FaceRoom
 // bound), its groups for meshrot.dsp (4 vertices each: lit by normals, the 4
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
-// faces.
-#define MESH_STORE_MAGIC    0x4D534831  // 'MSH1'
+// faces; then the save crystal's (CrystalArt).
+#define MESH_STORE_MAGIC    0x4D534832  // 'MSH2'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -519,6 +519,21 @@ struct MeshStore
     uint32_t records;           // the uint32 offsets of the records
     uint32_t faceSets;          // the uint32 offsets of the records' faces from here
     uint32_t materials;
+    uint32_t crystal;           // the CrystalArt's offset; 0: none
+};
+
+// The save crystal's shine (tools/crystalart.py): its record, faces and
+// vertices, its face textures' side and its picture's, its face textures'
+// VDP1 VRAM offset (each side * side 4-bit texels, one after another, drawn
+// as quads v0 v1 v2 v2, no light); then each face's vertices (v0 v1 v2,
+// pad), each vertex's normal (int8 x y z, pad; 127 long), and the picture's
+// texels, a byte each (colour 0 .. 15).
+struct CrystalArt
+{
+    uint16_t record;
+    uint8_t faces, vertices;
+    uint16_t side, picture;
+    uint32_t vram;
 };
 
 // The frame's draw list: the draws in order (meshes', shadows', and sprites'

@@ -213,6 +213,9 @@ int32_t verticesSlaveIdle();
 int32_t verticesJobOfDraw(uint32_t draw);
 int32_t verticesJobs();
 
+// A draw's vertices as projected this frame (once frameRun is done), or none.
+const Vertex* verticesOfDraw(uint32_t draw);
+
 }
 
 #endif

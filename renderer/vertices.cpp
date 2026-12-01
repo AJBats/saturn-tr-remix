@@ -688,6 +688,11 @@ int32_t verticesJobOfDraw(uint32_t draw)
     return gJobOfDraw[draw];
 }
 
+const Vertex* verticesOfDraw(uint32_t draw)
+{
+    return gJobOfDraw[draw] < 0 ? nullptr : gJobs[gJobOfDraw[draw]].out;
+}
+
 int32_t verticesJobs()
 {
     return gJobCount;
