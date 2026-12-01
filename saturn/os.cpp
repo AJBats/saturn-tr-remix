@@ -155,8 +155,10 @@ bool osLoadGame()
     if (!osReadSave())
         return false;
 
-    gPs1ColoursWanted = gProgress.ps1Colours & 1;
-    gShadowsOriginal = gProgress.shadows & 1;
+    if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
+        gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
+        gShadowsOriginal = gProgress.shadows & 1;
     renderShadows();
     gSkipVideo = true;
     return true;
