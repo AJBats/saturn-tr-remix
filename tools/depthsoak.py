@@ -1,0 +1,305 @@
+"""A whole replay's frames for tools/depthstudy.py, the levels captured side by side.
+
+    make disc BUILD=build/ds_NAME DEPTH_STUDY=1 REPLAY=build/bot/CHAIN.rpl      (no FMV_SKIP_AT: the replay parts)
+    python -I tools/depthsoak.py run build/ds_NAME build/bot/CHAIN.rpl NAME [--every 240] [--workers 8]
+
+One Mednafen (the leader) plays the replay as fast as it goes and captures nothing; each time the game's level
+changes it keeps a save state, build/depthstudy/NAME/states/VBLANK_LEVEL.mcs. For each state another Mednafen (a
+worker) starts from it and captures a frame every --every vertical blanks until the level changes again, into
+build/depthstudy/NAME_VBLANK_LEVEL/VBLANK.npz as depthstudy's capture does, with Lara's place beside each
+(the replay ring's newest record: tick, room, x, y, z, yaw). The states stay: a frame found by the scores can be
+gone back to (`at`).
+
+    python -I tools/depthsoak.py at build/ds_NAME build/bot/CHAIN.rpl NAME VBLANK OUT   OUT.mcs and OUT.png there
+    python -I tools/depthsoak.py score NAME [--jobs 8]      each frame's scores beside it (may run while workers do)
+    python -I tools/depthsoak.py rank NAME                  the worst pairs (what was painted over what), by level
+"""
+import argparse
+import glob
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import depthstudy as ds  # noqa: E402
+
+REC = struct.Struct('>IHHiiiHHHhII')    # tools/replaycheck.py's: tick, level, room, x, y, z, yaw, ...
+RING = 64
+STEP = 240
+IDLE = 30000        # a worker with no frame drawn for this long ends (the longest video runs under 9000)
+
+
+def tools(disc, replay):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('capture', ROOT + '/tools/capture.py')    # not tools/crunch's
+    cap = importlib.util.module_from_spec(spec)
+    sys.modules['capture'] = cap
+    spec.loader.exec_module(cap)
+    import replay as replay_file
+    import replaycheck
+    elf = f'{disc}/0MAIN.elf'
+    raw = cap.symbols(elf)
+    window = replaycheck.Window(replay, raw['_kReplay'][0][0])
+    return cap, ds.symbols(elf), cap.symbol(raw, '_gReplayMaster'), cap.symbol(raw, '_gReplayRing'), window, replay_file
+
+
+def path(p):
+    return os.path.abspath(p).replace(os.sep, '/')
+
+
+def leader(a):
+    cap, syms, cursor, _, window, replay_file = tools(a.disc, a.replay)
+    ids = ds.level_ids()
+    states = f'{ds.OUT}/{a.name}/states'
+    os.makedirs(states, exist_ok=True)
+    pairs = len(window.pairs)
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'dk{a.name}L', fast=True)
+    t0 = time.time()
+    try:
+        m.send('deterministic', 'deterministic', 10)
+        frame, level = 0, None
+        while True:
+            frame += STEP
+            m.send(f'run_to_frame {frame}', 'done run_to_frame', 1800)
+            at = m.word(cursor)
+            if pairs <= at < pairs + replay_file.WINDOW:
+                print(f'the replay ended by vertical blank {frame}', flush=True)
+                break
+            if at >= pairs:         # before the program has cleared its memory it reads anything
+                continue
+            window.fill(m, at)
+            now = m.word(syms['gLevelID'])
+            if now != level and now < len(ids):
+                level = now
+                state = f'{states}/{frame:07d}_{ids[level]}.mcs'
+                m.send(f'save_state {path(state)}.tmp', 'ok save_state', 120)
+                os.replace(state + '.tmp', state)
+                print(f'{frame}: {ids[level]}, pair {at} of {pairs}, {time.time() - t0:.0f} s', flush=True)
+    finally:
+        m.quit()
+    open(f'{states}/done', 'w').close()
+
+
+def take(m, syms, ring, ids):
+    """The frame the game is making: the list as frameUpload is about to send it, VDP1's memory as the plot
+    starts. None where no list comes (a video, a loading screen)."""
+    try:
+        m.send(f'breakpoint {syms["render::frameUpload()"]:08X}', 'ok breakpoint', 10)
+        m.send('run', 'break pc=', 20)
+        depth = m.read(syms['render::gDepthStudy'], ds.MAX_CMDS * 16)
+        marks = m.read(syms['render::gStepMarks'], ds.STEP_MARKS * 8 * 2)
+        heads = m.read(syms['render::gStepHead'], 8)
+        level = m.word(syms['gLevelID'])
+        store_at = m.word(syms['gMeshStore'])
+        header = struct.unpack('>8I', m.read(store_at, 32))
+        index = m.read(store_at + header[4], header[1] * 2)
+        recs = [REC.unpack_from(m.read(ring, REC.size * RING), i * REC.size) for i in range(RING)]
+        m.send('breakpoint_clear', 'breakpoint', 10)
+        m.send(f'breakpoint {ds.symbol(syms, "plotStart"):08X}', 'ok breakpoint', 10)
+        m.send('run', 'break pc=', 20)
+        vram = m.read(0x25c00000, 0x80000)
+    except SystemExit:
+        m.send('breakpoint_clear', 'breakpoint', 10)
+        m.send('frame_advance 1', 'done frame_advance', 600)     # a wait that ran out leaves it running: held again
+        return None
+    m.send('breakpoint_clear', 'breakpoint', 10)
+    lara = max((r for r in recs if r[1] == level), default=recs[0])
+    return dict(vram=np.frombuffer(vram, np.uint8), depth=np.frombuffer(depth, '>u4'),
+                marks=np.frombuffer(marks, '>u4'), heads=np.frombuffer(heads, '>u4'),
+                index=np.frombuffer(index, '>u2'), level=ids[level] if level < len(ids) else '',
+                cmds_at=syms['render::gFrameCmds'], lara=np.array(lara[:7], np.int64))
+
+
+def from_state(cap, a, window, cursor, state, tag):
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'dk{a.name}{tag}', fast=True)
+    m.send('deterministic', 'deterministic', 10)
+    m.send(f'load_state {path(state)}', 'ok load_state', 120)
+    at = m.word(cursor)
+    window.written = at
+    window.fill(m, at)
+    return m
+
+
+def worker(a):
+    cap, syms, cursor, ring, window, replay_file = tools(a.disc, a.replay)
+    ids = ds.level_ids()
+    base = os.path.basename(a.state)[:-4]
+    frame = int(base.split('_')[0])
+    out = f'{ds.OUT}/{a.name}_{base}'
+    os.makedirs(out, exist_ok=True)
+    pairs = len(window.pairs)
+    m = from_state(cap, a, window, cursor, a.state, 'W' + base.split('_')[0])
+    try:
+        mine = m.word(syms['gLevelID'])
+        due, before, idle = frame + a.every, None, 0
+        while idle < IDLE:
+            step = min(STEP, due - frame)
+            m.send(f'frame_advance {step}', 'done frame_advance', 1800)
+            frame += step
+            at = m.word(cursor)
+            if at >= pairs or m.word(syms['gLevelID']) != mine:
+                break
+            window.fill(m, at)
+            flowing = m.read(syms['render::gStepHead'], 8)
+            drawing, before = flowing != before, flowing
+            if frame < due:
+                continue
+            due += a.every
+            got = take(m, syms, ring, ids) if drawing else None
+            if got is None:
+                idle += a.every
+                print(f'{frame}: no frame drawn', flush=True)
+                continue
+            idle = 0
+            np.savez_compressed(f'{out}/{frame:07d}.npz', **got)
+            print(f'{frame}: {got["level"]} tick {got["lara"][0]} room {got["lara"][2]}', flush=True)
+    finally:
+        m.quit()
+    open(f'{out}/done', 'w').close()
+    print('done', flush=True)
+
+
+def at(a):
+    """The state before a vertical blank, run on to it: a save state and a picture there."""
+    cap, syms, cursor, _, window, _ = tools(a.disc, a.replay)
+    states = sorted(glob.glob(f'{ds.OUT}/{a.name}/states/*.mcs'))
+    state = [s for s in states if int(os.path.basename(s).split('_')[0]) <= a.vblank][-1]
+    frame = int(os.path.basename(state).split('_')[0])
+    m = from_state(cap, a, window, cursor, state, 'A' + str(a.vblank))
+    try:
+        while frame < a.vblank:
+            step = min(STEP, a.vblank - frame)
+            m.send(f'frame_advance {step}', 'done frame_advance', 1800)
+            frame += step
+            window.fill(m, m.word(cursor))
+        m.send(f'save_state {path(a.out)}.mcs', 'ok save_state', 120)
+        m.send(f'screenshot {path(a.out)}.png', 'screenshot', 30)
+    finally:
+        m.quit()
+
+
+def run(a):
+    out = f'{ds.OUT}/{a.name}'
+    states = f'{out}/states'
+    os.makedirs(states, exist_ok=True)
+    me = [sys.executable, '-I', os.path.abspath(__file__)]
+    common = [a.disc, a.replay, a.name]
+    lead = subprocess.Popen(me + ['leader'] + common, stdout=open(f'{out}/leader.txt', 'w'), stderr=subprocess.STDOUT)
+    started, running = set(), {}
+    while True:
+        for state in sorted(glob.glob(f'{states}/*.mcs')):
+            if state not in started and len(running) < a.workers:
+                started.add(state)
+                base = os.path.basename(state)[:-4]
+                log = open(f'{out}/worker_{base}.txt', 'w')
+                running[state] = subprocess.Popen(me + ['worker'] + common + [state, '--every', str(a.every)],
+                                                  stdout=log, stderr=subprocess.STDOUT)
+                print(f'worker {base}', flush=True)
+        for state, p in list(running.items()):
+            if p.poll() is not None:
+                print(f'worker {os.path.basename(state)[:-4]} ended, code {p.returncode}', flush=True)
+                del running[state]
+        if lead.poll() is not None and not running and all(s in started for s in glob.glob(f'{states}/*.mcs')):
+            break
+        time.sleep(5)
+    print(f'leader ended, code {lead.returncode}; {len(started)} levels', flush=True)
+
+
+_vdp1 = None
+
+
+def score_one(job):
+    """A frame's scores beside it (FRAME.json), unless they are there."""
+    global _vdp1
+    npz, rel, absolute = job
+    if os.path.exists(npz[:-4] + '.json'):
+        return 0
+    if _vdp1 is None:
+        _vdp1 = ds.Vdp1(dll=ds.VDP1LIB)
+    try:
+        result = ds.score_frame(npz, _vdp1, rel, absolute, False)
+    except Exception as e:      # a frame half written, a list the tool can't read: named, not fatal
+        result = {'frame': os.path.basename(npz)[:-4], 'error': repr(e)}
+    result['dir'] = os.path.basename(os.path.dirname(npz))
+    with open(npz[:-4] + '.json.tmp', 'w') as f:
+        json.dump(result, f)
+    os.replace(npz[:-4] + '.json.tmp', npz[:-4] + '.json')
+    return 1
+
+
+def score(a):
+    from multiprocessing import Pool
+    jobs = [(p, 0.01, 4) for p in sorted(glob.glob(f'{ds.OUT}/{a.name}_*/*.npz'))]
+    with Pool(a.jobs) as pool:
+        done = sum(pool.imap_unordered(score_one, jobs, chunksize=4))
+    print(f'{done} frames scored, {len(jobs)} in all', flush=True)
+
+
+def rank(a):
+    """The worst of the run: frames grouped by level and by what was painted over what."""
+    frames = []
+    for p in sorted(glob.glob(f'{ds.OUT}/{a.name}_*/*.json')):
+        r = json.load(open(p))
+        if 'error' not in r:
+            frames.append(r)
+    bugs = {}
+    for r in frames:
+        for over, under, n in r['pairs']:
+            if n < a.least:
+                continue
+            b = bugs.setdefault((r['level'], over, under), {'frames': 0, 'pixels': 0, 'worst': (0, None)})
+            b['frames'] += 1
+            b['pixels'] += n
+            if n > b['worst'][0]:
+                b['worst'] = (n, r)
+    ranked = sorted(bugs.items(), key=lambda kv: -kv[1]['pixels'])
+    out = [{'level': k[0], 'over': k[1], 'under': k[2], 'frames': b['frames'], 'pixels': b['pixels'],
+            'worst': b['worst'][0], 'worst_frame': b['worst'][1]['frame'], 'dir': b['worst'][1]['dir'],
+            'lara': b['worst'][1]['lara'], 'box': b['worst'][1]['box']} for k, b in ranked]
+    json.dump(out, open(f'{ds.OUT}/{a.name}/bugs.json', 'w'), indent=1)
+    print(f'{len(frames)} frames, {len(out)} pairs with {a.least}+ wrong pixels in a frame; build/depthstudy/{a.name}/bugs.json')
+    print(f'{"level":14s} {"painted":22s} {"over":22s} {"frames":>6s} {"pixels":>8s} {"worst":>6s}  at')
+    for b in out[:a.top]:
+        print(f'{b["level"][8:]:14s} {b["over"][:22]:22s} {b["under"][:22]:22s} {b["frames"]:6d} {b["pixels"]:8d} '
+              f'{b["worst"]:6d}  {b["dir"]}/{b["worst_frame"]}')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    p = sub.add_parser('score')
+    p.add_argument('name')
+    p.add_argument('--jobs', type=int, default=8)
+    p = sub.add_parser('rank')
+    p.add_argument('name')
+    p.add_argument('--least', type=int, default=20, help='wrong pixels of one thing over another, in a frame, to count')
+    p.add_argument('--top', type=int, default=40)
+    for name in ('run', 'leader', 'worker', 'at'):
+        p = sub.add_parser(name)
+        p.add_argument('disc')
+        p.add_argument('replay')
+        p.add_argument('name')
+        if name == 'worker':
+            p.add_argument('state')
+        if name in ('run', 'worker'):
+            p.add_argument('--every', type=int, default=240)
+        if name == 'run':
+            p.add_argument('--workers', type=int, default=8)
+        if name == 'at':
+            p.add_argument('vblank', type=int)
+            p.add_argument('out')
+    a = ap.parse_args()
+    if a.cmd in ('score', 'rank'):
+        return {'score': score, 'rank': rank}[a.cmd](a)
+    a.disc = path(a.disc)
+    {'run': run, 'leader': leader, 'worker': worker, 'at': at}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()

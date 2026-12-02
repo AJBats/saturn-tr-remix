@@ -370,15 +370,20 @@ def score(faces, order, nearest, near_face, skip, rel, absolute):
         zlast[f['px']] = f['z']
     wrong = (last >= 0) & ~skip & (zlast > nearest * (1 + rel) + absolute)
     counts = dict.fromkeys(CLASSES, 0)
-    for p in np.flatnonzero(wrong):
-        a, b = faces[last[p]], faces[near_face[p]]
+    pairs = {}
+    at = np.flatnonzero(wrong)
+    both, n = np.unique(np.stack([last[at], near_face[at]]), axis=1, return_counts=True) if len(at) else ((), ())
+    for (i, j), count in zip(np.transpose(both), n):
+        a, b = faces[i], faces[j]
         if a['kind'] == 'room':
-            counts['room over room' if b['kind'] == 'room' else 'room over object'] += 1
+            c = 'room over room' if b['kind'] == 'room' else 'room over object'
         elif b['kind'] == 'room':
-            counts['object over room'] += 1
+            c = 'object over room'
         else:
-            counts['object, its own faces' if a['inst'] == b['inst'] else 'object over object'] += 1
-    return counts, wrong
+            c = 'object, its own faces' if a['inst'] == b['inst'] else 'object over object'
+        counts[c] += int(count)
+        pairs[a['name'], b['name']] = pairs.get((a['name'], b['name']), 0) + int(count)
+    return counts, wrong, pairs
 
 
 def score_frame(path, v, rel, absolute, png):
@@ -395,12 +400,17 @@ def score_frame(path, v, rel, absolute, png):
         elif f['kind'] == 'unknown':
             skip[f['px']] = True
     result = {'frame': os.path.basename(path)[:-4], 'level': str(cap['level']), 'commands': len(faces),
+              'lara': [int(x) for x in cap['lara']] if 'lara' in cap else None,     # tools/depthsoak.py's
               'judged': int(((near_face >= 0) & ~skip).sum()), 'unjudged': int(skip.sum()), 'orders': {}}
     made = orders(faces, '_CUT_' in str(cap['level']))
     result['today_is_drawn'] = made['today'] == made['drawn']
     for name, order in made.items():
-        counts, wrong = score(faces, order, nearest, near_face, skip, rel, absolute)
+        counts, wrong, pairs = score(faces, order, nearest, near_face, skip, rel, absolute)
         result['orders'][name] = counts
+        if name == 'drawn':     # what was painted over what, the most pixels first
+            result['pairs'] = sorted(([a, b, n] for (a, b), n in pairs.items()), key=lambda x: -x[2])[:12]
+            ys, xs = np.nonzero(wrong.reshape(H, W))
+            result['box'] = [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())] if len(xs) else None
         if png and name in ('drawn', 'retail'):
             from PIL import Image
             from vdp1 import rgb
