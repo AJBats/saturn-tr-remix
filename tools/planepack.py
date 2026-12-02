@@ -505,6 +505,22 @@ def rebase_luma(colours, counts, d):
     return total
 
 
+def rebase_rgb(colours, counts, base):
+    """saturn/render.cpp rebaseNearest: rebase_adds judged channel by channel (REBASE_RGB=1)."""
+    sums = [[sum(n * max(((c >> s) & 31) - d, 0) for c, n in zip(colours, counts)) for s in (0, 5, 10)] for d in range(32)]
+    total = sum(counts)
+    adds = [0] * LEVELS
+    last = 0
+    for level in range(LEVELS - 1, -1, -1):
+        if level >= base:
+            adds[level] = min(16 + level - base, 31) - GOURAUD_NEUTRAL
+            continue
+        err = [sum(int((sums[d][k] - sums[0][k] * level // base) * 16 / total) ** 2 for k in range(3)) for d in range(32)]
+        last = max(last, err.index(min(err)))
+        adds[level] = -last
+    return adds
+
+
 def rebase_adds(colours, rows, curve=None):
     """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
     colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398): above the light that
@@ -519,6 +535,8 @@ def rebase_adds(colours, rows, curve=None):
         for i in row:
             counts[i] += 1
     start = rebase_luma(colours, counts, 0)
+    if os.environ.get('REBASE_RGB') == '1' and not curve:
+        return rebase_rgb(colours, counts, base)
     adds = []
     for level in range(LEVELS):
         if level >= base:

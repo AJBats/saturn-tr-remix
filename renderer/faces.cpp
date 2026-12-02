@@ -241,6 +241,20 @@ static uint32_t darkenedCopy(ShadeCache* cache, uint32_t w1, int32_t k)
     return cache->copies + slot * (SHADE_TABLE_SIZE >> 3);
 }
 
+// The gouraud table of corners d steps down, k of them taken already.
+static void shadeLeft(uint32_t* grd, const int32_t* d, int32_t k)
+{
+    uint32_t g[4];
+    for (int32_t i = 0; i < 4; i++)
+    {
+        int32_t v = 16 - (d[i] - k);
+        v = v < 0 ? 0 : v > 31 ? 31 : v;
+        g[i] = uint32_t(v) * 1057;
+    }
+    grd[0] = (g[0] << 16) | g[1];
+    grd[1] = (g[2] << 16) | g[3];
+}
+
 extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
 {
     int32_t d[4], lo = 99, hi = -99;
@@ -251,6 +265,25 @@ extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, Shad
         hi = max(hi, d[i]);
     }
     uint32_t w1 = cmd[1];
+    uint32_t mode = (w1 >> 16) & 0x3F;
+    if (!(mode & PMOD_GOURAUD))
+        return;                     // its colours as they are
+    if (!(mode & 0x38))
+    {
+        // a polygon of one colour: darkened in place
+        int32_t k = lo == hi ? lo : max(0, min(lo, hi - 16));
+        uint32_t c = w1 & 0xFFFF;
+        uint32_t dark = c & 0x8000;
+        for (int32_t s = 0; s < 15; s += 5) {
+            dark |= uint32_t(max(0, int32_t((c >> s) & 31) - k)) << s;
+        }
+        cmd[1] = (w1 & 0xFFFF0000) | dark;
+        shadeLeft(grd, d, k);
+        return;
+    }
+    if (mode != (PMOD_LUT16 | PMOD_GOURAUD)) {
+        cache = nullptr;            // half transparent: gouraud alone
+    }
     if (lo == hi && cache)
     {
         uint32_t copy = darkenedCopy(cache, w1, lo);
@@ -275,15 +308,7 @@ extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, Shad
     {
         k = 0;
     }
-    uint32_t g[4];
-    for (int32_t i = 0; i < 4; i++)
-    {
-        int32_t v = 16 - (d[i] - k);
-        v = v < 0 ? 0 : v > 31 ? 31 : v;
-        g[i] = uint32_t(v) * 1057;
-    }
-    grd[0] = (g[0] << 16) | g[1];
-    grd[1] = (g[2] << 16) | g[3];
+    shadeLeft(grd, d, k);
 }
 
 // A room face's shades by its colour table (w1's): its texture's, or the level's.
@@ -2191,7 +2216,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.tails = list.tails;
     // the level's shades as they stand (the ring's fade), beside the textures' (facesroom.s)
     for (int32_t g = 0; g < 32; g++) {
-        gShadeRebase.global[g] = list.shadeGouraud[g];
+        gShadeRebase.global[g] = list.shadeGouraud[32 + g];
     }
     run.shadeGouraud = (const uint16_t*)&gShadeRebase;
     run.shade = list.shade;

@@ -61,7 +61,7 @@ extern ShadeRebase gShadeRebase;
 extern uint16_t gRebaseClasses[REBASE_CLASSES][32];
 extern uint8_t gRebaseClassOf[REBASE_SLOTS];
 
-// A room face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
+// A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
 // the rest (facesroom.s .LdeepStub).
 extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache);
@@ -138,7 +138,8 @@ struct CommandList
     uint16_t* heads;        // +20 each bucket's last command added (link), 0 for none
     uint16_t* tails;        // +24 ... and its first, whose link the join sets
     const Material* materials;      // +28
-    const uint16_t* shadeGouraud;   // +32 shade 0 .. 31 to its gouraud colour
+    const uint16_t* shadeGouraud;   // +32 shade 0 .. 31 to its entry: 32 for meshes and sprites, which may be
+                                    // SHADE_DEEP (gouraud colours or past them), then 32 plain gouraud colours
     ShadeCache* shade;      // +36 the CPU's shaded colour tables, or none
     const uint8_t* shadeLevel;      // +40 shade 0 .. 31 to its gouraud level, for water
     const Sprite* sprites;  // +44 the level's, for a sprite's face

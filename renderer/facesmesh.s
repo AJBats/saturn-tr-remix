@@ -19,7 +19,7 @@
 ! Vertex: int16 x, y; int16 z; uint8 g, clip.
 ! Material: uint32 w0 (control | jump << 16), w1, w2, flags (MAT_SHADEABLE 1).
 ! CommandList: +0 cmd, +4 end, +8 grd, +12 link, +16 grdLink, +20 heads,
-! +24 tails, +28 materials, +32 shadeGouraud, +36 shade (ShadeCache, or 0),
+! +24 tails, +28 materials, +32 shadeGouraud (the meshes' half), +36 shade (ShadeCache, or 0),
 ! +40 shadeLevel.
 ! ShadeCache: +0 frame, +4 copies (vram / 8), +8 vram, +12 miss(cache, key,
 ! slot), +16 keys[256], +1040 frames[256].
@@ -281,7 +281,17 @@
     extu.b  r0, r0
     add     r0, r0
     mov.w   @(r0, r6), r7
-    cmp/eq  r1, r2
+    mov     r1, r0
+    or      r2, r0
+    or      r3, r0
+    or      r7, r0
+    cmp/pz  r0
+    bt      5f
+    bsr     .Ldeep              ! past gouraud's 16 steps (SHADE_DEEP)
+    nop
+    bra     4f
+    nop
+5:  cmp/eq  r1, r2
     bf      3f
     cmp/eq  r1, r3
     bf      3f
@@ -656,6 +666,30 @@ _facesMeshAsm:
     shll16  r5                  ! CMD_FLIP_H << 16
 1:  rts
     nop
+
+    ! a face whose shades r1, r2, r3, r7 take more than gouraud's 16 steps
+    ! (faces.cpp rebaseDeep); r0 .. r3, r5 .. r7
+    .align 2
+.Ldeep:
+    sts.l   pr, @-r15
+    mov.l   r4, @-r15
+    mov.l   r7, @-r15
+    mov.l   r3, @-r15
+    mov.l   r2, @-r15
+    mov.l   r1, @-r15
+    mov     r9, r4
+    mov     r10, r5
+    mov     r15, r6
+    mov.l   .LrebaseDeep, r0
+    jsr     @r0
+    mov.l   @(36, r13), r7
+    add     #16, r15
+    mov.l   @r15+, r4
+    lds.l   @r15+, pr
+    rts
+    nop
+    .align 2
+.LrebaseDeep:   .long   _rebaseDeep
 
     ! a shaded copy of the material's colour table for gouraud value r1 in
     ! the list's cache (flush.s .LshadeTable): w1 written through it, r0 not

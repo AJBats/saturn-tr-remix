@@ -441,7 +441,7 @@ Room** renderWalk(Room* cameraRoom)
 // brighter from shade 15 down, darker from 16 up, in even steps to black, as
 // the original), and as a VDP1 gouraud entry.
 static uint8 gShadeLevel[32];
-static uint16 gShadeGouraud[32];
+static uint16 gShadeGouraud[64];    // the meshes' and sprites' entries, then the plain gouraud colours (faces.h)
 static int32 gShadesFaded;      // the levels the ring's fade has them down (shadesFade)
 
 // With the PlayStation's colours (gPs1Colours) the level's colour tables hold their colours as light
@@ -465,6 +465,24 @@ static int32 shadeLevel(int32 shade)
     return light * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE;
 }
 
+// The objects' one curve (tools/objectcurve.py): the steps off at light 0 .. PS1_BASE, another base
+// light reading it in proportion. One for them all, as a colour that two parts of a mesh share must
+// be drawn alike on both.
+static const uint8 kObjectCurve[PS1_BASE + 1] = { 31, 17, 14, 12, 10, 8, 7, 5, 4, 3, 3, 2, 1, 0 };
+
+// Shade g's entry for a mesh or a sprite, now levels up.
+static uint16 objectShade(int32 g, int32 now)
+{
+#if defined(NO_REBASE) || defined(NO_OBJECT_REBASE)
+    return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
+#else
+    const int32 light = 31 - g;
+    const int32 base = gPs1Colours && PS1_LIGHTING ? PS1_BASE : 16;
+    const int32 down = (light >= base ? -X_MIN(light - base, 15) : int32(kObjectCurve[(light * PS1_BASE + base / 2) / base])) - now;
+    return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
+#endif
+}
+
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
 static void shadesBuild(int32 now)
 {
@@ -472,7 +490,8 @@ static void shadesBuild(int32 now)
     {
         const uint32 c = uint32(X_MAX(shadeLevel(g) + now, 0));
         gShadeLevel[g] = c;
-        gShadeGouraud[g] = (c << 10) | (c << 5) | c;
+        gShadeGouraud[g] = objectShade(g, now);
+        gShadeGouraud[32 + g] = (c << 10) | (c << 5) | c;
     }
 }
 
@@ -767,6 +786,42 @@ static uint32 rebaseLuma(const uint16* colours, const uint32* counts, int32 d)
     return sum;
 }
 
+#ifdef REBASE_RGB
+// The texels' summed channels with d steps off every one.
+static void rebaseSums(const uint16* colours, const uint32* counts, int32 d, int32* sums)
+{
+    for (int32 k = 0; k < 3; k++)
+    {
+        sums[k] = 0;
+        for (int32 c = 0; c < 16; c++) {
+            sums[k] += int32(counts[c]) * X_MAX(int32((colours[c] >> (5 * k)) & 31) - d, 0);
+        }
+    }
+}
+
+// The darkness whose mean colour is nearest light / base of the table's own, channel by channel.
+static int32 rebaseNearest(const int32 (*sums)[3], int32 total, int32 light, int32 base)
+{
+    int32 best = 0;
+    uint32 least = 0xFFFFFFFF;
+    for (int32 d = 0; d < 32; d++)
+    {
+        uint32 err = 0;
+        for (int32 k = 0; k < 3; k++)
+        {
+            const int32 off = (sums[d][k] - sums[0][k] * light / base) * 16 / total;    // 1/16 steps
+            err += uint32(off * off);
+        }
+        if (err < least)
+        {
+            least = err;
+            best = d;
+        }
+    }
+    return best;
+}
+#endif
+
 static void rebaseInit(uint32 count)
 {
     render::ShadeRebase &r = render::gShadeRebase;
@@ -795,7 +850,7 @@ static void rebaseInit(uint32 count)
     memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
     // class 0: the level's shades, for a slot no texture has
     for (int32 s = 0; s < 32; s++) {
-        render::gRebaseClasses[0][s] = gShadeGouraud[s];
+        render::gRebaseClasses[0][s] = gShadeGouraud[32 + s];
     }
     rebaseClasses = 1;
     for (uint32 i = 0; i < count; i++)
@@ -819,6 +874,13 @@ static void rebaseInit(uint32 count)
         }
         const uint32 start = rebaseLuma(colours, counts, 0);
         const uint8* curve = levelCurve();
+#ifdef REBASE_RGB
+        int32 sums[32][3];
+        for (int32 d = 0; d < 32; d++) {
+            rebaseSums(colours, counts, d, sums[d]);
+        }
+        int32 last = 0;
+#endif
         uint16 shades[32];
         for (int32 s = 0; s < 32; s++)
         {
@@ -835,6 +897,12 @@ static void rebaseInit(uint32 count)
                 shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
                 continue;
             }
+#ifdef REBASE_RGB
+            // s rises as the light falls: never lighter
+            last = X_MAX(last, rebaseNearest(sums, int32(4 * w * h), light, base));
+            shades[s] = last > 16 ? uint16(SHADE_DEEP | last) : uint16((16 - last) * 1057);
+            continue;
+#endif
             // the darkness whose mean is nearest start * light / base
             const uint32 want = uint32((uint64_t(start) * light) / base);
             int32 d = 0;
