@@ -480,23 +480,19 @@ def gouraud_add(level):
     return min(level + 16 - PS1_BASE, 31) - GOURAUD_NEUTRAL
 
 
-# Textures whose neighbours share a material, given one curve by hand so a colour they share is
-# drawn alike on both sides of a joint (OPEN_ISSUES 398): the steps off at light 0 .. 16 of a
-# 16-light scale, a base-light scale reading it in proportion. saturn/render.cpp gHandCurves holds
-# the same. NO_HAND_CURVES=1: every texture on its own curve.
-CAVES_SNOW = (27, 21, 18, 15, 13, 11, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0)
-HAND_CURVES = {
-    ("LEVEL1", 14): CAVES_SNOW,     # snow
-    ("LEVEL1", 4): CAVES_SNOW,      # rock with a snow edge
-    ("LEVEL1", 21): CAVES_SNOW,     # snow over rock
-    ("LEVEL1", 18): CAVES_SNOW,     # rock
+# Levels whose room textures all fade by one curve, so a colour two of them share is drawn alike on
+# both sides of a joint (OPEN_ISSUES 398): the steps off at light 0 .. PS1_BASE, another base light
+# reading it in proportion. saturn/render.cpp gLevelCurves holds the same. NO_HAND_CURVES=1: every
+# texture on its own curve.
+LEVEL_CURVES = {
+    "LEVEL1": (27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0),
 }
 
 
-def hand_curve(level_name, tex):
+def level_curve(level_name):
     if os.environ.get('NO_HAND_CURVES') == '1':
         return None
-    return HAND_CURVES.get((level_name, tex))
+    return LEVEL_CURVES.get(level_name)
 
 
 def rebase_luma(colours, counts, d):
@@ -513,7 +509,7 @@ def rebase_adds(colours, rows, curve=None):
     """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
     colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398): above the light that
     leaves its table as it is a level brighter a light; below it the steps that put its texels'
-    mean brightness at light / base of its own, black at light 0; a hand curve (HAND_CURVES) in its
+    mean brightness at light / base of its own, black at light 0; the level's curve (LEVEL_CURVES) in its
     place when given. NO_REBASE=1: gouraud_add's."""
     if os.environ.get('NO_REBASE') == '1':
         return [gouraud_add(level) for level in range(LEVELS)]
@@ -529,7 +525,7 @@ def rebase_adds(colours, rows, curve=None):
             adds.append(min(16 + level - base, 31) - GOURAUD_NEUTRAL)
             continue
         if curve:
-            adds.append(-curve[(level * 16 + base // 2) // base])
+            adds.append(-curve[(level * PS1_BASE + base // 2) // base])
             continue
         want = start * level // base
         d, at = 0, start
@@ -726,7 +722,7 @@ def write_art(base, lvl, textures, tiled):
 
     def adds(tex):
         if tex not in adds_of:
-            adds_of[tex] = rebase_adds(textures.sources[tex][1], picture(tex), hand_curve(lvl.name, tex))
+            adds_of[tex] = rebase_adds(textures.sources[tex][1], picture(tex), level_curve(lvl.name))
         return adds_of[tex]
     for (tex, kq), p in palette_of.items():
         k = round(add_at(adds(tex), kq * step))

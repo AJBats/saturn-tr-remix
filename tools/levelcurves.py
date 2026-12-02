@@ -99,8 +99,8 @@ def main():
     base = planepack.PS1_BASE
     data = {"textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA,
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
-            "trial": [planepack.CAVES_SNOW[(light * 16 + base // 2) // base] for light in range(base)] + [0],
-            "trialOf": [t for (n, t) in planepack.HAND_CURVES if n == LEVEL],
+            "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
+            "trialOf": [14, 4, 21, 18],
             "pairs": {f"{a},{b}": p for (a, b), p in shared.items() if p},
             "joints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints.items()]}
     html = open(os.path.join(HERE, "levelcurves.html"), encoding="utf-8").read()

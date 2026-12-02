@@ -733,23 +733,19 @@ void renderHolesShown(bool shown)
 // share a table.
 static int32 rebaseClasses;
 
-// Textures whose neighbours share a material, given one curve by hand so a colour they share is
-// drawn alike on both sides of a joint: the steps off at light 0 .. 16 of a 16-light scale, a
-// base-light scale reading it in proportion (tools/planepack.py HAND_CURVES, the same).
-static const uint8 kCavesSnow[17] = { 27, 21, 18, 15, 13, 11, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0 };
-static const struct { LevelID level; uint16 texture; const uint8* curve; } gHandCurves[] = {
-    { LVL_TR1_1, 14, kCavesSnow },      // snow
-    { LVL_TR1_1, 4, kCavesSnow },       // rock with a snow edge
-    { LVL_TR1_1, 21, kCavesSnow },      // snow over rock
-    { LVL_TR1_1, 18, kCavesSnow },      // rock
+// Levels whose room textures all fade by one curve, so a colour two of them share is drawn alike on
+// both sides of a joint: the steps off at light 0 .. PS1_BASE, another base light reading it in
+// proportion (tools/planepack.py LEVEL_CURVES, the same).
+static const struct { LevelID level; uint8 curve[PS1_BASE + 1]; } gLevelCurves[] = {
+    { LVL_TR1_1, { 27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0 } },
 };
 
-static const uint8* handCurve(uint32 texture)
+static const uint8* levelCurve()
 {
 #ifndef NO_HAND_CURVES
-    for (uint32 i = 0; i < sizeof(gHandCurves) / sizeof(gHandCurves[0]); i++) {
-        if (gHandCurves[i].level == gLevelID && gHandCurves[i].texture == texture)
-            return gHandCurves[i].curve;
+    for (uint32 i = 0; i < sizeof(gLevelCurves) / sizeof(gLevelCurves[0]); i++) {
+        if (gLevelCurves[i].level == gLevelID)
+            return gLevelCurves[i].curve;
     }
 #endif
     return NULL;
@@ -822,7 +818,7 @@ static void rebaseInit(uint32 count)
             counts[texels[b] & 15]++;
         }
         const uint32 start = rebaseLuma(colours, counts, 0);
-        const uint8* curve = handCurve(i);
+        const uint8* curve = levelCurve();
         uint16 shades[32];
         for (int32 s = 0; s < 32; s++)
         {
@@ -835,7 +831,7 @@ static void rebaseInit(uint32 count)
             }
             if (curve)
             {
-                const int32 d = curve[(light * 16 + base / 2) / base];
+                const int32 d = curve[(light * PS1_BASE + base / 2) / base];
                 shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
                 continue;
             }
