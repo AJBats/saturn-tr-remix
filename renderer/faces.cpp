@@ -219,6 +219,10 @@ static uint32_t shadedCopy(ShadeCache* cache, uint32_t w1, uint32_t g)
 }
 
 ShadeRebase gShadeRebase;
+#ifdef DEEP_STATS
+// [cache master 0, slave 1][deep faces, one shade, a copy for k, gouraud alone, spare x 4]
+extern "C" { volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; }
+#endif
 uint16_t gRebaseClasses[REBASE_CLASSES][32];
 uint8_t gRebaseClassOf[REBASE_SLOTS];
 
@@ -241,6 +245,17 @@ static uint32_t darkenedCopy(ShadeCache* cache, uint32_t w1, int32_t k)
     return cache->copies + slot * (SHADE_TABLE_SIZE >> 3);
 }
 
+// The steps a colour table takes for corners lo .. hi steps down: any from hi - 16 to lo draws the
+// same, so 8 or 15 where one of them will do, for few copies of a table; a face that spans more than
+// 16 takes its lightest corner's.
+static inline int32_t tableSteps(int32_t lo, int32_t hi)
+{
+    int32_t least = max(0, hi - 16);
+    if (least > lo)
+        return max(0, lo);
+    return least <= 8 && lo >= 8 ? 8 : least <= 15 && lo >= 15 ? 15 : least;
+}
+
 // The gouraud table of corners d steps down, k of them taken already.
 static void shadeLeft(uint32_t* grd, const int32_t* d, int32_t k)
 {
@@ -255,7 +270,7 @@ static void shadeLeft(uint32_t* grd, const int32_t* d, int32_t k)
     grd[1] = (g[2] << 16) | g[3];
 }
 
-extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
+extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
 {
     int32_t d[4], lo = 99, hi = -99;
     for (int32_t i = 0; i < 4; i++)
@@ -266,12 +281,17 @@ extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, Shad
     }
     uint32_t w1 = cmd[1];
     uint32_t mode = (w1 >> 16) & 0x3F;
+#ifdef DEEP_STATS
+    volatile uint32_t* st = gDeepStats[cache == gStatMaster ? 0 : 1];
+    st[0]++;
+    st[lo == hi ? 1 : hi > 16 && lo > 0 ? 2 : 3]++;
+#endif
     if (!(mode & PMOD_GOURAUD))
         return;                     // its colours as they are
     if (!(mode & 0x38))
     {
         // a polygon of one colour: darkened in place
-        int32_t k = lo == hi ? lo : max(0, min(lo, hi - 16));
+        int32_t k = lo == hi ? lo : tableSteps(lo, hi);
         uint32_t c = w1 & 0xFFFF;
         uint32_t dark = c & 0x8000;
         for (int32_t s = 0; s < 15; s += 5) {
@@ -293,15 +313,23 @@ extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, Shad
             return;
         }
     }
-    // the lightest corner's table, or the one that just reaches the darkest
-    int32_t k = max(0, min(lo, hi - 16));
+    int32_t k = tableSteps(lo, hi);
     if (k && cache)
     {
         uint32_t copy = darkenedCopy(cache, w1, k);
+        // its slots are taken: any other step count that draws the same
+        for (int32_t other = max(1, hi - 16); !copy && other <= lo; other++)
+        {
+            k = other;
+            copy = darkenedCopy(cache, w1, k);
+        }
         if (copy) {
             cmd[1] = (w1 & 0xFFFF0000) | copy;
         } else {
             k = 0;
+#ifdef DEEP_STATS
+            st[6]++;
+#endif
         }
     }
     else

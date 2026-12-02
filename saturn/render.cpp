@@ -500,14 +500,26 @@ static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // th
 // A copy for the key, in the pair of slots holding index whose copy was drawn
 // longest ago, unless both are drawn this frame or the last (VDP1 may be
 // drawing that one): its table address / 8, or 0.
+#ifdef DEEP_STATS
+namespace render { extern "C" { extern volatile uint32_t gDeepStats[2][8]; extern const ShadeCache* gStatMaster; } }
+#endif
 static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t index)
 {
+#ifdef DEEP_STATS
+    render::gStatMaster = &gShadeCaches[0];
+    render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][4]++;
+#endif
     uint32 a = index & ~1;
     uint32 drawnA = cache->frames[a];
     uint32 drawnB = cache->frames[a + 1];
     index = drawnB < drawnA ? a + 1 : a;
     if (X_MIN(drawnA, drawnB) + 2 > cache->frame)
+    {
+#ifdef DEEP_STATS
+        render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][5]++;
+#endif
         return 0;
+    }
     cache->keys[index] = key;
     cache->frames[index] = cache->frame;
 

@@ -101,6 +101,9 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
+ifeq ($(DEEP_STATS),1)
+CFLAGS  += -DDEEP_STATS
+endif
 ifeq ($(REBASE_RGB),1)
 CFLAGS  += -DREBASE_RGB  # trial (issue 398): the rooms' curves judged channel by channel
 endif
