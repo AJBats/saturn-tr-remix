@@ -337,6 +337,10 @@ struct Lara : ItemObj
 
     void updateObjectsCollision()
     {
+    #ifdef TEST_FLY
+        if (extraL->dozy)
+            return;     // flying, nothing meets her
+    #endif
         if (health > 0) {
             collideObjects(0, NULL);
         }
@@ -1565,7 +1569,9 @@ struct Lara : ItemObj
 
         if (vSpeed > 154) {
             hit(LARA_MAX_HEALTH, pos, 0);
+        #ifndef TEST_FLY
             health = -1;    // retail's outright, not 1000 off
+        #endif
         } else {
             hit((X_SQR(vSpeed - 140) * LARA_MAX_HEALTH) / 196, pos, 0);
         }
@@ -3980,6 +3986,9 @@ struct Lara : ItemObj
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
+    #ifdef TEST_FLY
+        return;     // nothing hurts her
+    #endif
         if (health <= 0 || damage <= 0)
             return;
 
@@ -3988,11 +3997,69 @@ struct Lara : ItemObj
         health -= damage;   // below 0 too, as retail's; LaraControl makes it -1
     }
 
+#ifdef TEST_FLY
+    // Makefile FLY=1's test build: a jump flies her (swimming through the air
+    // as under water, Jump held to swim), a tap of Jump lands her; nothing
+    // hurts her.
+    void flyStart()
+    {
+        extraL->dozy = true;
+        waterState = WATER_STATE_UNDER;
+        flags &= ~ITEM_FLAG_GRAVITY;
+        pos.y -= 256;
+        updateRoom(0);
+        animSet(ANIM_UW_GLIDE, true);
+        state = goalState = STATE_UW_SWIM;
+        angle.x = ANGLE(30);
+        angle.z = 0;
+        vSpeed = 30;
+        hSpeed = 0;
+        extraL->head.angle = extraL->torso.angle = _vec3s(0, 0, 0);
+        stopScreaming();
+    }
+
+    void flyUpdate()
+    {
+        static int32 held;      // ticks Jump held in flight; -1: the press that took off
+        if (health <= 0 || inventory.state != INV_STATE_NONE)
+            return;
+        health = LARA_MAX_HEALTH;
+        oxygen = LARA_MAX_OXYGEN;
+        if (!extraL->dozy)
+        {
+            if (waterState == WATER_STATE_ABOVE && isKeyHit(IN_JUMP))
+            {
+                flyStart();
+                held = -1;
+            }
+            return;
+        }
+        if (input & IN_JUMP)
+        {
+            if (held >= 0) {
+                held++;
+            }
+            return;
+        }
+        if (held > 0 && held < 10)      // a tap: she lands, or swims on in water
+        {
+            extraL->dozy = false;
+            if (!ROOM_FLAG_WATER(room->info->flags)) {
+                leaveWater();
+            }
+        }
+        held = 0;
+    }
+#endif
+
     virtual void update()
     {
         vec3i oldPos = pos;
 
         updateInput();
+    #ifdef TEST_FLY
+        flyUpdate();
+    #endif
 
         // dead, GAME OVER comes up after 10 s, or after 2 s at any button
         // (retail's ControlPhase, 0600f66c: DEATH_WAIT 300, DEATH_WAIT_MIN 60).

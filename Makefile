@@ -86,6 +86,9 @@ endif
 ifdef SHIMMER_ONE_IN
 CFLAGS  += -DSHIMMER_ONE_IN=$(SHIMMER_ONE_IN)    # testing: water's shimmers this dense
 endif
+ifdef FLY
+CFLAGS  += -DTEST_FLY    # testing: nothing hurts Lara, a jump flies her and a tap of Jump lands her (openlara/lara.h flyUpdate)
+endif
 ifdef HW_NO_ENEMIES
 CFLAGS  += -DHW_NO_ENEMIES    # testing: no enemy ever wakes, to walk a level in peace
 endif
