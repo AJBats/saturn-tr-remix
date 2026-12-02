@@ -526,8 +526,7 @@ struct MeshStore
 // vertices, its face textures' side, its crystals, its rings' width and height
 // (each a ring of the rooms round a crystal), its face textures' VDP1 VRAM
 // offset (their colour table 32 bytes before; each side * side 4-bit texels,
-// one after another, drawn as parallelograms v0, v1, v1 + v2 - v0, v2 whose
-// end codes stop each row at the far edge, no light), its rings' offset in
+// one after another, drawn as quads v0 v1 v2 v2, no light), its rings' offset in
 // the level's file, or with CRYSTAL_RINGS_IN_STORE from the section's start
 // (each crystal's, width * height 4-bit texels, rows from the top, colours
 // 0 .. 14); then each face's vertices (v0 v1 v2, pad), each

@@ -1224,9 +1224,10 @@ class Packer:
 
     def crystal_record(self, mesh):
         """The crystal's mesh with each triangle on its own texture, drawn as a
-        parallelogram v0, v1, v1 + v2 - v0, v2 whose texture's end codes stop each row at the far edge
-        (arrangement 0: the mesh triangles' way), as crystalShine fills it."""
-        tris = [((FACE_TYPE_FT << FACE_TYPE_SHIFT) | tex, idx, 0)
+        quad v0 v1 v2 v2 (TRIANGLE_PLAIN: its edges the triangle's own, where
+        the mesh triangles' parallelogram would stop rows in steps a texel
+        wide), as crystalShine fills it."""
+        tris = [((FACE_TYPE_FT << FACE_TYPE_SHIFT) | tex, idx, TRIANGLE_PLAIN)
                 for tex, idx in zip(self.crystal["textures"], self.crystal["triangles"])]
         out = Out()
         write_mesh_record(out, "the crystal", mesh.center, mesh.radius, mesh.vertices, mesh.normals, None, [], tris)
