@@ -21,6 +21,7 @@ from texart import texels_of  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 # level, title, the two textures, Lara's start (room, x, y, z, yaw): the starts the seam discs use
 SPOTS = [
+    ("LEVEL10C", "Pyramid: 46 | 60, a flat wall, 9 steps drawn", 46, 60, (21, 47616, -10752, 30208, 0xA000)),
     ("LEVEL8C", "Sanctuary: cliff rock 4 | 33", 4, 33, (15, 49664, -8448, 36352, 0x86BB)),
     ("LEVEL6", "Midas: 39 | 81", 39, 81, (42, 36352, -4608, 29184, 0x5B7E)),
     ("LEVEL8A", "Khamoon: 6 | 36", 6, 36, (62, 42496, 768, 42496, 0x7945)),
