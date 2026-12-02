@@ -8,9 +8,11 @@ changes it keeps a save state, build/depthstudy/NAME/states/VBLANK_LEVEL.mcs. Fo
 worker) starts from it and captures a frame every --every vertical blanks until the level changes again, into
 build/depthstudy/NAME_VBLANK_LEVEL/VBLANK.npz as depthstudy's capture does, with Lara's place beside each
 (the replay ring's newest record: tick, room, x, y, z, yaw). The states stay: a frame found by the scores can be
-gone back to (`at`).
+gone back to (`at`), by its game tick.
 
-    python -I tools/depthsoak.py at build/ds_NAME build/bot/CHAIN.rpl NAME VBLANK OUT   OUT.mcs and OUT.png there
+    python -I tools/depthsoak.py at build/ds_NAME build/bot/CHAIN.rpl NAME LEVEL OUT TICK     OUT.mcs and OUT.png there
+    python -I tools/depthsoak.py clip build/ds_NAME build/bot/CHAIN.rpl NAME LEVEL OUT TICK [TICK ...] [--span 75]
+                                                            the screen in motion around ticks of one level, OUT/TICK.webp
     python -I tools/depthsoak.py score NAME [--jobs 8]      each frame's scores beside it (may run while workers do)
     python -I tools/depthsoak.py rank NAME                  the worst pairs (what was painted over what), by level
 """
@@ -172,21 +174,73 @@ def worker(a):
     print('done', flush=True)
 
 
+def tick_of(m, syms, ring):
+    """The game tick of the replay ring's newest record in the level being played."""
+    level = m.word(syms['gLevelID'])
+    recs = [REC.unpack_from(m.read(ring, REC.size * RING), i * REC.size) for i in range(RING)]
+    return max((r[0] for r in recs if r[1] == level), default=0)
+
+
+def to_tick(a, tick, tag):
+    """A Mednafen from the level's state, run on to a game tick (a frame's `lara` tick, a worker log's). By tick
+    and not by vertical blank: a worker's captures each hold the game a blank or two its count leaves out, so its
+    blank numbers fall behind as a level goes on."""
+    cap, syms, cursor, ring, window, _ = tools(a.disc, a.replay)
+    state = sorted(glob.glob(f'{ds.OUT}/{a.name}/states/*_{a.level}.mcs'))[0]
+    m = from_state(cap, a, window, cursor, state, tag)
+
+    def advance(blanks, read=True):
+        m.send(f'frame_advance {blanks}', 'done frame_advance', 1800)
+        window.fill(m, m.word(cursor))
+        return tick_of(m, syms, ring) if read else None     # reading the ring costs a second
+
+    def reach(tick):                # a blank is half a tick at most
+        now = tick_of(m, syms, ring)
+        while now < tick:
+            now = advance(STEP if now < tick - STEP // 2 else 16 if now < tick - 8 else 2)
+        return now
+
+    reach(tick)
+    return m, advance, reach
+
+
 def at(a):
-    """The state before a vertical blank, run on to it: a save state and a picture there."""
-    cap, syms, cursor, _, window, _ = tools(a.disc, a.replay)
-    states = sorted(glob.glob(f'{ds.OUT}/{a.name}/states/*.mcs'))
-    state = [s for s in states if int(os.path.basename(s).split('_')[0]) <= a.vblank][-1]
-    frame = int(os.path.basename(state).split('_')[0])
-    m = from_state(cap, a, window, cursor, state, 'A' + str(a.vblank))
+    """A level run on to a game tick: a save state and a picture there."""
+    m, _, _ = to_tick(a, a.ticks[0], f'A{a.ticks[0]}')
     try:
-        while frame < a.vblank:
-            step = min(STEP, a.vblank - frame)
-            m.send(f'frame_advance {step}', 'done frame_advance', 1800)
-            frame += step
-            window.fill(m, m.word(cursor))
         m.send(f'save_state {path(a.out)}.mcs', 'ok save_state', 120)
         m.send(f'screenshot {path(a.out)}.png', 'screenshot', 30)
+    finally:
+        m.quit()
+
+
+def clip(a):
+    """Moving pictures around game ticks of one level: the game's own screen, a picture every second vertical
+    blank from --span ticks before to --span after, as OUT/TICK.webp; OUT/TICK.png is the tick itself."""
+    from PIL import Image
+    os.makedirs(a.out, exist_ok=True)
+    wanted = sorted(a.ticks)
+    m, advance, reach = to_tick(a, wanted[0] - a.span, f'C{wanted[0]}')
+    try:
+        for tick in wanted:
+            now = reach(tick - a.span)
+            shots, middle = [], None
+            while now < tick + a.span and len(shots) < 8 * a.span:
+                now = advance(2, len(shots) % 8 == 7) or now
+                shot = f'{path(a.out)}/{tick}_{len(shots):04d}.png'
+                m.send(f'screenshot {shot}', 'screenshot', 30)
+                shots.append(shot)
+                if middle is None and now >= tick:
+                    middle = len(shots) - 1
+            pictures = [Image.open(s).convert('RGB') for s in shots]
+            pictures[0].save(f'{a.out}/{tick}.webp', save_all=True, append_images=pictures[1:], duration=33,
+                             loop=0, quality=80)
+            pictures[middle if middle is not None else -1].save(f'{a.out}/{tick}.png')
+            for p in pictures:
+                p.close()
+            for s in shots:
+                os.remove(s)        # the clip holds them
+            print(f'{tick}: {len(shots)} pictures', flush=True)
     finally:
         m.quit()
 
@@ -287,7 +341,7 @@ def main():
     p.add_argument('name')
     p.add_argument('--least', type=int, default=20, help='wrong pixels of one thing over another, in a frame, to count')
     p.add_argument('--top', type=int, default=40)
-    for name in ('run', 'leader', 'worker', 'at'):
+    for name in ('run', 'leader', 'worker', 'at', 'clip'):
         p = sub.add_parser(name)
         p.add_argument('disc')
         p.add_argument('replay')
@@ -298,14 +352,17 @@ def main():
             p.add_argument('--every', type=int, default=240)
         if name == 'run':
             p.add_argument('--workers', type=int, default=8)
-        if name == 'at':
-            p.add_argument('vblank', type=int)
+        if name in ('at', 'clip'):
+            p.add_argument('level', help="as in the state's name: LVL_TR1_3B")
             p.add_argument('out')
+            p.add_argument('ticks', type=int, nargs=1 if name == 'at' else '+')
+        if name == 'clip':
+            p.add_argument('--span', type=int, default=75)
     a = ap.parse_args()
     if a.cmd in ('score', 'rank'):
         return {'score': score, 'rank': rank}[a.cmd](a)
     a.disc = path(a.disc)
-    {'run': run, 'leader': leader, 'worker': worker, 'at': at}[a.cmd](a)
+    {'run': run, 'leader': leader, 'worker': worker, 'at': at, 'clip': clip}[a.cmd](a)
 
 
 if __name__ == '__main__':
