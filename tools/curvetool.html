@@ -43,6 +43,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
     <button data-preset="one">One curve, knee 8</button>
     <button data-preset="linear">Straight to black</button>
   </span>
+  <button id="proposal" title="All rows: the three snow textures on plain Snow's curve, Rock on its own">Proposal: snow textures share Snow's curve</button>
   <span class="flex"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button></span>
   <label class="flex"><input type="checkbox" id="link"> Link rows (one curve)</label>
   <label class="flex"><input type="checkbox" id="touch" checked> Rows touch</label>
@@ -130,6 +131,7 @@ function autoHandles(pts, only) {
 function preset(name, i) {
   const own = ROWS[i].own;
   let pts;
+  if (name === 'snow') return preset('own', ROWS[i].name === 'Rock' ? i : 0);
   if (name === 'today') pts = [anchor(0, 0), anchor(16, 16)];
   else if (name === 'own') pts = [anchor(0, 0), anchor(8, own[8]), anchor(12, own[4]), anchor(16, own[0])];
   else if (name === 'one') pts = [anchor(0, 0), anchor(8, 8), anchor(16, 31)];
@@ -472,6 +474,11 @@ document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
   for (let i = 0; i < N; i++) if (all || i === state.sel) { state.rows[i].pts = preset(b.dataset.preset, i); autoRebase(i); }
   update(); save();
 });
+document.getElementById('proposal').onclick = () => {
+  remember();
+  for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
+  update(); save();
+};
 ['link', 'touch', 'ps1'].forEach(id => document.getElementById(id).onchange = () => update());
 document.getElementById('flat').oninput = drawTiles;
 document.getElementById('copy').onclick = () => {
@@ -503,7 +510,7 @@ try {
   const s = JSON.parse(localStorage.getItem('rebase-curves'));
   if (s && s.rows && s.rows.length === N && s.rows.every(r => r.pts.length && r.pts[0].a)) { Object.assign(state, s); loaded = true; }
 } catch (e) { /* none */ }
-if (!loaded) for (let i = 0; i < N; i++) { state.rows[i].pts = preset('own', i); autoRebase(i); }
+if (!loaded || location.hash === '#proposal') for (let i = 0; i < N; i++) { state.rows[i].pts = preset(location.hash === '#proposal' ? 'snow' : 'own', i); autoRebase(i); }
 update();
 </script>
 </body>
