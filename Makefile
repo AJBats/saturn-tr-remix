@@ -101,6 +101,9 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
+ifeq ($(NO_HAND_CURVES),1)
+CFLAGS  += -DNO_HAND_CURVES  # testing (issue 398): every room texture on its own curve
+endif
 ifeq ($(NO_REBASE),1)
 CFLAGS  += -DNO_REBASE  # testing (issue 398): room faces shaded the old way, for a side by side
 endif

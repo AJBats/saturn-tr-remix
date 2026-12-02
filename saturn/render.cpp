@@ -733,6 +733,28 @@ void renderHolesShown(bool shown)
 // share a table.
 static int32 rebaseClasses;
 
+// Textures whose neighbours share a material, given one curve by hand so a colour they share is
+// drawn alike on both sides of a joint: the steps off at light 0 .. 16 of a 16-light scale, a
+// base-light scale reading it in proportion (tools/planepack.py HAND_CURVES, the same).
+static const uint8 kCavesSnow[17] = { 27, 21, 18, 15, 13, 11, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0 };
+static const struct { LevelID level; uint16 texture; const uint8* curve; } gHandCurves[] = {
+    { LVL_TR1_1, 14, kCavesSnow },      // snow
+    { LVL_TR1_1, 4, kCavesSnow },       // rock with a snow edge
+    { LVL_TR1_1, 21, kCavesSnow },      // snow over rock
+    { LVL_TR1_1, 18, kCavesSnow },      // rock
+};
+
+static const uint8* handCurve(uint32 texture)
+{
+#ifndef NO_HAND_CURVES
+    for (uint32 i = 0; i < sizeof(gHandCurves) / sizeof(gHandCurves[0]); i++) {
+        if (gHandCurves[i].level == gLevelID && gHandCurves[i].texture == texture)
+            return gHandCurves[i].curve;
+    }
+#endif
+    return NULL;
+}
+
 static uint32 rebaseLuma(const uint16* colours, const uint32* counts, int32 d)
 {
     uint32 sum = 0;
@@ -800,6 +822,7 @@ static void rebaseInit(uint32 count)
             counts[texels[b] & 15]++;
         }
         const uint32 start = rebaseLuma(colours, counts, 0);
+        const uint8* curve = handCurve(i);
         uint16 shades[32];
         for (int32 s = 0; s < 32; s++)
         {
@@ -808,6 +831,12 @@ static void rebaseInit(uint32 count)
             {
                 const uint32 c = X_MIN(16 + light - base, 31);
                 shades[s] = uint16(c * 1057);
+                continue;
+            }
+            if (curve)
+            {
+                const int32 d = curve[(light * 16 + base / 2) / base];
+                shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
                 continue;
             }
             // the darkness whose mean is nearest start * light / base
