@@ -481,8 +481,7 @@ def gouraud_add(level):
 
 
 # Levels whose room textures all fade by one curve, so a colour two of them share is drawn alike on
-# both sides of a joint (OPEN_ISSUES 398): the steps off at light 0 .. PS1_BASE, another base light
-# reading it in proportion. saturn/render.cpp gLevelCurves holds the same. NO_HAND_CURVES=1: every
+# both sides of a joint (OPEN_ISSUES 398): the steps off at light 0 .. PS1_BASE. saturn/render.cpp gLevelCurves holds the same. NO_HAND_CURVES=1: every
 # texture on its own curve.
 LEVEL_CURVES = {
     "LEVEL1": (27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0),
@@ -495,70 +494,49 @@ def level_curve(level_name):
     return LEVEL_CURVES.get(level_name)
 
 
-def rebase_luma(colours, counts, d):
-    """saturn/render.cpp rebaseLuma: the texels' summed luma with d steps off every channel."""
-    total = 0
-    for c, n in zip(colours, counts):
-        if n:
-            r, g, b = (max(((c >> s) & 31) - d, 0) for s in (0, 5, 10))
-            total += n * (77 * r + 150 * g + 29 * b)
-    return total
+PS1_DITHER = (-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2)
 
 
-def rebase_rgb(colours, counts, base):
-    """saturn/render.cpp rebaseNearest: rebase_adds judged channel by channel (REBASE_RGB=1)."""
-    sums = [[sum(n * max(((c >> s) & 31) - d, 0) for c, n in zip(colours, counts)) for s in (0, 5, 10)] for d in range(32)]
-    total = sum(counts)
-    adds = [0] * LEVELS
-    last = 0
-    for level in range(LEVELS - 1, -1, -1):
-        if level >= base:
-            adds[level] = min(16 + level - base, 31) - GOURAUD_NEUTRAL
-            continue
-        err = [sum(int((sums[d][k] - sums[0][k] * level // base) * 16 / total) ** 2 for k in range(3)) for d in range(32)]
-        last = max(last, err.index(min(err)))
-        adds[level] = -last
-    return adds
+def ps1_channel(v, light):
+    """saturn/render.cpp ps1Channel: a channel of v (of 31) as the PlayStation draws it under a light of
+    PS1_BASE, the mean over its dither's 16 pixels, in 1/16 steps."""
+    lit = v * 8 * light // PS1_BASE
+    return sum(max(lit + d, 0) >> 3 for d in PS1_DITHER)
+
+
+def rebase_curve(channels):
+    """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture with channels[v]
+    channels of v, the least squared difference from the PlayStation's over its texels, never lighter
+    as the light falls."""
+    top = max((v for v in range(32) if channels[v]), default=0)
+    curve, last = [0] * (PS1_BASE + 1), 0
+    for light in range(PS1_BASE - 1, -1, -1):
+        want = [ps1_channel(v, light) for v in range(32)]
+        best = None
+        for d in range(last, max(top, last) + 1):
+            err = sum(channels[v] * (max(v - d, 0) * 16 - want[v]) ** 2 for v in range(1, top + 1) if channels[v])
+            if best is None or err < best[0]:
+                best = (err, d)
+        last = curve[light] = best[1]
+    return curve
 
 
 def rebase_adds(colours, rows, curve=None):
     """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
-    colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398): above the light that
-    leaves its table as it is a level brighter a light; below it the steps that put its texels'
-    mean brightness at light / base of its own, black at light 0; the level's curve (LEVEL_CURVES) in its
-    place when given. NO_REBASE=1: gouraud_add's."""
-    if os.environ.get('NO_REBASE') == '1':
+    colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398). With the PlayStation's light:
+    above the light that leaves its table as it is a level brighter a light; below it the steps of
+    rebase_curve, or the level's curve (LEVEL_CURVES) when given. Otherwise, or NO_REBASE=1,
+    gouraud_add's."""
+    if os.environ.get('NO_REBASE') == '1' or os.environ.get('PS1_LIGHTING') != '1':
         return [gouraud_add(level) for level in range(LEVELS)]
-    base = PS1_BASE if os.environ.get('PS1_LIGHTING') == '1' else GOURAUD_NEUTRAL
-    counts = [0] * 16
-    for row in rows:
-        for i in row:
-            counts[i] += 1
-    start = rebase_luma(colours, counts, 0)
-    if os.environ.get('REBASE_RGB') == '1' and not curve:
-        return rebase_rgb(colours, counts, base)
-    adds = []
-    for level in range(LEVELS):
-        if level >= base:
-            adds.append(min(16 + level - base, 31) - GOURAUD_NEUTRAL)
-            continue
-        if curve:
-            adds.append(-curve[(level * PS1_BASE + base // 2) // base])
-            continue
-        want = start * level // base
-        d, at = 0, start
-        while d < 31:
-            nxt = rebase_luma(colours, counts, d + 1)
-            if nxt < want:
-                if want - nxt < at - want:
-                    d += 1
-                break
-            d += 1
-            at = nxt
-            if not nxt:
-                break
-        adds.append(-d)
-    return adds
+    if not curve:
+        channels = [0] * 32
+        for row in rows:
+            for i in row:
+                for s in (0, 5, 10):
+                    channels[(colours[i] >> s) & 31] += 1
+        curve = rebase_curve(channels)
+    return [-curve[level] if level < PS1_BASE else min(level - PS1_BASE, 31 - GOURAUD_NEUTRAL) for level in range(LEVELS)]
 
 
 def add_at(adds, level):

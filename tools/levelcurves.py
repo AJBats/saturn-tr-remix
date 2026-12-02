@@ -26,8 +26,20 @@ SPOTS = {"caves": ("LEVEL1", "Caves", (27238, 6656, 50674, 0x5A16), 2048, 4608),
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
 
 
-def use_counts(tx):
-    return np.bincount(tx.ravel(), minlength=16).tolist()
+def earlier(cols, counts, rgb):
+    """The steps off at light 0 .. PS1_BASE by the rules tried before: the texels' mean brightness nearest
+    its share of the light, or (rgb) their mean colour."""
+    base = planepack.PS1_BASE
+    c = np.array([[(x >> s) & 31 for s in (0, 5, 10)] for x in cols])
+    means = np.array([counts @ np.maximum(c - d, 0) / counts.sum() for d in range(32)])
+    if not rgb:
+        means = means @ np.array([[77], [150], [29]]) / 256
+    out, last = [0] * (base + 1), 0
+    for light in range(base - 1, -1, -1):
+        err = ((means - means[0] * light / base) ** 2).sum(1).round(9)
+        err[:last] = np.inf
+        out[light] = last = int(err.argmin())
+    return out
 
 
 def main():
@@ -75,8 +87,9 @@ def main():
         textures.append({"w": w, "h": h, "colors": [[(c >> s) & 31 for s in (0, 5, 10)] for c in cols],
                          "clear": [int(c == 0) for c in cols], "use": [round(float(u), 4) for u in use_of[t]],
                          "texels": "".join("0123456789abcdef"[i] for i in tx.ravel()),
-                         "own": [-a for a in planepack.rebase_adds(cols, tx.tolist())[:planepack.PS1_BASE + 1]],
-                         "rgb": [-a for a in planepack.rebase_rgb(cols, use_counts(tx), planepack.PS1_BASE)[:planepack.PS1_BASE + 1]],
+                         "own": earlier(cols, np.bincount(tx.ravel(), minlength=16), False),
+                         "rgb": earlier(cols, np.bincount(tx.ravel(), minlength=16), True),
+                         "pixel": planepack.rebase_curve([int((use_of[t][:, None] * tx.size * (np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in cols]) == v)).sum().round()) for v in range(32)]),
                          "faces": area[t], "corner": corner[t]})
 
     shared = {}

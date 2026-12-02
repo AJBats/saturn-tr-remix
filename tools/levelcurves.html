@@ -84,7 +84,6 @@ T.forEach(x => {
   };
   const want = {};
   const ps1 = (c, L) => want[L + ',' + c] = want[L + ',' + c] || c.map(v => ps1Avg(v, L));
-  x.pixel = fit((L, d) => used.reduce((a, [c, n]) => { const p = ps1(c, L); return a + n * off(c, d).reduce((b, v, k) => b + (v - p[k]) ** 2, 0); }, 0));
   x.bright = fit((L, d) => Math.abs(top.reduce((a, [c, n]) => a + n * (lum(off(c, d)) - lum(ps1(c, L))), 0)));
 });
 

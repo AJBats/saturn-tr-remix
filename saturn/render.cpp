@@ -465,22 +465,23 @@ static int32 shadeLevel(int32 shade)
     return light * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE;
 }
 
-// The objects' one curve (tools/objectcurve.py): the steps off at light 0 .. PS1_BASE, another base
-// light reading it in proportion. One for them all, as a colour that two parts of a mesh share must
-// be drawn alike on both.
-static const uint8 kObjectCurve[PS1_BASE + 1] = { 31, 17, 14, 12, 10, 8, 7, 5, 4, 3, 3, 2, 1, 0 };
+// The objects' one curve with the PlayStation's light (tools/objectcurve.py): the steps off at light
+// 0 .. PS1_BASE. One for them all, as a colour that two parts of a mesh share must be drawn alike on
+// both.
+static const uint8 kObjectCurve[PS1_BASE + 1] = { 25, 23, 18, 14, 12, 10, 8, 6, 5, 4, 3, 2, 1, 0 };
 
 // Shade g's entry for a mesh or a sprite, now levels up.
 static uint16 objectShade(int32 g, int32 now)
 {
-#if defined(NO_REBASE) || defined(NO_OBJECT_REBASE)
-    return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
-#else
-    const int32 light = 31 - g;
-    const int32 base = gPs1Colours && PS1_LIGHTING ? PS1_BASE : 16;
-    const int32 down = (light >= base ? -X_MIN(light - base, 15) : int32(kObjectCurve[(light * PS1_BASE + base / 2) / base])) - now;
-    return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
+#if !defined(NO_REBASE) && !defined(NO_OBJECT_REBASE)
+    if (gPs1Colours && PS1_LIGHTING)
+    {
+        const int32 light = 31 - g;
+        const int32 down = (light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light])) - now;
+        return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
+    }
 #endif
+    return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
 }
 
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
@@ -756,17 +757,14 @@ void renderHolesShown(bool shown)
 // From the colour tables as VDP1's memory has them, every mip level's: the shade from
 // which each room texture's faces are that dark. A half-transparent one darkens what's
 // behind it however dark it is, so it stays.
-// Each room texture's shades (faces.h ShadeRebase, OPEN_ISSUES 398). The light that leaves a
-// colour table as it is, base (16; the PlayStation's colours hold theirs at PS1_BASE), and above
-// it a level brighter a light as ever; below it, the steps d to take off every channel so that
-// the texels' mean brightness (luma, 77 150 29) is light / base of the table's own, reaching
-// black at light 0: the PlayStation's multiply, on average. Textures with the same shades
-// share a table.
+// Each room texture's shades with the PlayStation's light (faces.h ShadeRebase, OPEN_ISSUES 398). Light
+// PS1_BASE leaves a colour table as it is, each light above it is a level brighter; below it, the steps
+// to take off every channel that put the texels nearest what the PlayStation's multiply and dither
+// draw (rebaseCurve). Textures with the same shades share a table.
 static int32 rebaseClasses;
 
 // Levels whose room textures all fade by one curve, so a colour two of them share is drawn alike on
-// both sides of a joint: the steps off at light 0 .. PS1_BASE, another base light reading it in
-// proportion (tools/planepack.py LEVEL_CURVES, the same).
+// both sides of a joint: the steps off at light 0 .. PS1_BASE (tools/planepack.py LEVEL_CURVES, the same).
 static const struct { LevelID level; uint8 curve[PS1_BASE + 1]; } gLevelCurves[] = {
     { LVL_TR1_1, { 27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0 } },
 };
@@ -782,62 +780,58 @@ static const uint8* levelCurve()
     return NULL;
 }
 
-static uint32 rebaseLuma(const uint16* colours, const uint32* counts, int32 d)
+// What the PlayStation draws a channel of v (of 31) as under light l of PS1_BASE, in 1/16 steps: the
+// mean over its dither's 16 pixels.
+static int32 ps1Channel(int32 v, int32 l)
 {
-    uint32 sum = 0;
-    for (int32 c = 0; c < 16; c++)
-    {
-        if (!counts[c])
-            continue;
-        const uint32 col = colours[c];
-        const int32 r = X_MAX(int32(col & 31) - d, 0);
-        const int32 g = X_MAX(int32((col >> 5) & 31) - d, 0);
-        const int32 b = X_MAX(int32((col >> 10) & 31) - d, 0);
-        sum += counts[c] * uint32(77 * r + 150 * g + 29 * b);
+    static const int8 dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };
+    const int32 lit = v * 8 * l / PS1_BASE;
+    int32 sum = 0;
+    for (int32 i = 0; i < 16; i++) {
+        sum += X_MAX(lit + dither[i], 0) >> 3;
     }
     return sum;
 }
 
-#ifdef REBASE_RGB
-// The texels' summed channels with d steps off every one.
-static void rebaseSums(const uint16* colours, const uint32* counts, int32 d, int32* sums)
+// The steps off at light 0 .. PS1_BASE for a texture with counts[v] channels of v: the least squared
+// difference from the PlayStation's over its texels, never lighter as the light falls
+// (tools/planepack.py rebase_curve, the same).
+static void rebaseCurve(const uint16 (*ps1)[32], const uint32* counts, uint8* curve)
 {
-    for (int32 k = 0; k < 3; k++)
+    int32 top = 0;
+    for (int32 v = 0; v < 32; v++)
     {
-        sums[k] = 0;
-        for (int32 c = 0; c < 16; c++) {
-            sums[k] += int32(counts[c]) * X_MAX(int32((colours[c] >> (5 * k)) & 31) - d, 0);
+        if (counts[v])
+            top = v;
+    }
+    int32 last = 0;
+    curve[PS1_BASE] = 0;
+    for (int32 l = PS1_BASE - 1; l >= 0; l--)
+    {
+        uint32 least = 0xFFFFFFFF;
+        for (int32 d = last, first = last; d <= X_MAX(top, first); d++)
+        {
+            uint32 err = 0;
+            for (int32 v = 1; v <= top; v++)
+            {
+                if (!counts[v])
+                    continue;
+                const int32 off = X_MAX(v - d, 0) * 16 - ps1[l][v];
+                err += counts[v] * uint32(off * off);
+            }
+            if (err < least)
+            {
+                least = err;
+                last = d;
+            }
         }
+        curve[l] = uint8(last);
     }
 }
-
-// The darkness whose mean colour is nearest light / base of the table's own, channel by channel.
-static int32 rebaseNearest(const int32 (*sums)[3], int32 total, int32 light, int32 base)
-{
-    int32 best = 0;
-    uint32 least = 0xFFFFFFFF;
-    for (int32 d = 0; d < 32; d++)
-    {
-        uint32 err = 0;
-        for (int32 k = 0; k < 3; k++)
-        {
-            const int32 off = (sums[d][k] - sums[0][k] * light / base) * 16 / total;    // 1/16 steps
-            err += uint32(off * off);
-        }
-        if (err < least)
-        {
-            least = err;
-            best = d;
-        }
-    }
-    return best;
-}
-#endif
 
 static void rebaseInit(uint32 count)
 {
     render::ShadeRebase &r = render::gShadeRebase;
-    const int32 base = gPs1Colours && PS1_LIGHTING ? PS1_BASE : 16;
     const render::Texture* textures = (const render::Texture*)level.textures;
     uint32 lo = 0xFFFF, hi = 0;
     for (uint32 i = 0; i < count; i++)
@@ -853,10 +847,17 @@ static void rebaseInit(uint32 count)
     r.classOf = render::gRebaseClassOf;
     rebaseClasses = 0;
 #ifdef NO_REBASE
-    lo = 1, hi = 0;
+    return;
 #endif
-    if (lo > hi)
+    if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
         return;
+    static uint16 ps1[PS1_BASE][32];
+    for (int32 l = 0; l < PS1_BASE; l++)
+    {
+        for (int32 v = 0; v < 32; v++) {
+            ps1[l][v] = uint16(ps1Channel(v, l));
+        }
+    }
     r.base8 = lo;
     const uint32 slots = X_MIN((hi - lo) / 4 + 3, uint32(REBASE_SLOTS));
     memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
@@ -884,56 +885,25 @@ static void rebaseInit(uint32 count)
             counts[texels[b] >> 4]++;
             counts[texels[b] & 15]++;
         }
-        const uint32 start = rebaseLuma(colours, counts, 0);
         const uint8* curve = levelCurve();
-#ifdef REBASE_RGB
-        int32 sums[32][3];
-        for (int32 d = 0; d < 32; d++) {
-            rebaseSums(colours, counts, d, sums[d]);
+        uint8 own[PS1_BASE + 1];
+        if (!curve)
+        {
+            uint32 channels[32] = {};
+            for (int32 c = 0; c < 16; c++)
+            {
+                for (int32 k = 0; k < 15; k += 5) {
+                    channels[(colours[c] >> k) & 31] += counts[c];
+                }
+            }
+            rebaseCurve(ps1, channels, own);
+            curve = own;
         }
-        int32 last = 0;
-#endif
         uint16 shades[32];
         for (int32 s = 0; s < 32; s++)
         {
             const int32 light = 31 - s;
-            if (light >= base)
-            {
-                const uint32 c = X_MIN(16 + light - base, 31);
-                shades[s] = uint16(c * 1057);
-                continue;
-            }
-            if (curve)
-            {
-                const int32 d = curve[(light * PS1_BASE + base / 2) / base];
-                shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
-                continue;
-            }
-#ifdef REBASE_RGB
-            // s rises as the light falls: never lighter
-            last = X_MAX(last, rebaseNearest(sums, int32(4 * w * h), light, base));
-            shades[s] = last > 16 ? uint16(SHADE_DEEP | last) : uint16((16 - last) * 1057);
-            continue;
-#endif
-            // the darkness whose mean is nearest start * light / base
-            const uint32 want = uint32((uint64_t(start) * light) / base);
-            int32 d = 0;
-            uint32 at = start;
-            while (d < 31)
-            {
-                const uint32 next = rebaseLuma(colours, counts, d + 1);
-                if (next < want)
-                {
-                    if (want - next < at - want) {
-                        d++;
-                    }
-                    break;
-                }
-                d++;
-                at = next;
-                if (!next)
-                    break;
-            }
+            const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }
         int32 cls = 0;
