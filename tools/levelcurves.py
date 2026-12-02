@@ -1,8 +1,9 @@
-"""The whole-level curve tool (OPEN_ISSUES 398): every room texture of Caves with the Remix disc's own
-colours and vertex light, a corner of the level drawn live as VDP1 would shade it, and the curves
-the textures fade by edited by hand (tools/levelcurves.html). Game data inside, so it goes to build/.
+"""The whole-level curve tool (OPEN_ISSUES 398): every room texture of a level with the Remix disc's own
+colours and vertex light, a corner of the level drawn live as VDP1 would shade it, the curves
+the textures fade by edited by hand, and one texture's every step beside the PlayStation's
+(tools/levelcurves.html). Game data inside, so it goes to build/.
 
-usage: python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out.html>
+usage: python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out.html> [spot: caves, damocles]
 """
 import collections
 import json
@@ -19,14 +20,20 @@ import trsat  # noqa: E402
 from texart import texels_of  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEVEL = "LEVEL1"
-LARA = (27238, 6656, 50674, 0x5A16)     # where the user stood her
-AHEAD, REACH = 2048, 4608               # the corner: faces with a corner this near the point ahead of her
+# level, name, where Lara stands, then the corner: how far ahead of her, and faces with a corner this near it
+SPOTS = {"caves": ("LEVEL1", "Caves", (27238, 6656, 50674, 0x5A16), 2048, 4608),
+         "damocles": ("LEVEL4", "St. Francis' Folly", (15872, 19968, 43520, 0xA000), 0, 2600)}
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
+
+
+def use_counts(tx):
+    return np.bincount(tx.ravel(), minlength=16).tolist()
 
 
 def main():
     data_dir, psx_dir, out_path = sys.argv[1:4]
+    spot = sys.argv[4] if len(sys.argv) > 4 else "caves"
+    LEVEL, title, LARA, AHEAD, REACH = SPOTS[spot]
     lvl, psx = trsat.load(data_dir, LEVEL), trpsx.load(psx_dir, LEVEL)
     pack_level.ps1_light(lvl, psx)
     table = pack_level.TextureTable(lvl)
@@ -38,7 +45,10 @@ def main():
 
     faces, verts, edges = [], [], collections.defaultdict(list)
     area, corner = collections.Counter(), collections.Counter()
-    for r in lvl.rooms:
+    spare = {r.alternate for r in lvl.rooms}    # the rooms a flipped map swaps in
+    for n, r in enumerate(lvl.rooms):
+        if n in spare:
+            continue
         base = len(verts)
         verts += [(r.x + v[0], v[1], r.z + v[2], v[3] & 31) for v in r.vertices]
         for c, tex in [(q[:4], q[4]) for q in r.quads] + [(t[:3], t[3]) for t in r.triangles]:
@@ -66,6 +76,7 @@ def main():
                          "clear": [int(c == 0) for c in cols], "use": [round(float(u), 4) for u in use_of[t]],
                          "texels": "".join("0123456789abcdef"[i] for i in tx.ravel()),
                          "own": [-a for a in planepack.rebase_adds(cols, tx.tolist())[:planepack.PS1_BASE + 1]],
+                         "rgb": [-a for a in planepack.rebase_rgb(cols, use_counts(tx), planepack.PS1_BASE)[:planepack.PS1_BASE + 1]],
                          "faces": area[t], "corner": corner[t]})
 
     shared = {}
@@ -97,7 +108,7 @@ def main():
                 if lights:
                     joints[p[0], q[0], lights, int(p[2] and q[2])] += 1
     base = planepack.PS1_BASE
-    data = {"textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA,
+    data = {"textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
             "trialOf": [14, 4, 21, 18],

@@ -21,11 +21,23 @@ canvas{display:block;max-width:100%}#curve{background:#0c0d10;cursor:crosshair;t
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 textarea{width:100%;height:70px;background:#0c0d10;color:var(--text);border:1px solid var(--line);font:11px ui-monospace,monospace}
 td{padding:1px 8px 1px 0}#count b{font-size:18px}
+#steps{margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
+.pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
+#ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 12px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}
 </style></head><body>
-<header><b>Caves curves</b> Start from
-<button data-p="own">Old: each its own</button><button data-p="trial">Last trial: four textures</button>
+<header><b id="title"></b> Start from
+<button data-p="own">Each its own: now</button><button data-p="rgb">Each its own: the fix</button><button data-p="trial" class="caves">Last trial: four textures</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
 <span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
+<section id="steps"><h2>Every step: Saturn takes away, PS1 multiplies</h2>
+<div class="pick" id="pick"></div>
+<div id="charts"><div><canvas id="chS" width="620" height="300"></canvas></div><div><canvas id="chP" width="620" height="300"></canvas></div></div>
+<div class="note">Lines: the texture's average red, green and blue, 0 to 31, as both machines store color. Yellow dots under the Saturn chart: the steps the level's 14 lights use (filled: the fix, ring: now). Orange area: past what gouraud can do, so it needs a darkened color table. On the PS1 chart, light 104 is full brightness here (the Remix color tables hold the PS1's colors at 104 of its 128); 8 PS1 steps make one of our lights.</div>
+<div class="row" style="margin-top:8px"><span>Palettes</span><select id="mode"><option value="light">At each light level</option><option value="sat">Every Saturn step, with the nearest PS1 color</option><option value="ps1">Every PS1 step, with the nearest Saturn step</option></select>
+<label><input type="checkbox" id="dither" checked> PS1 dither</label><label><input type="checkbox" id="lift"> Show 4x brighter</label>
+<label><input type="checkbox" id="onlyDark"> Dark end only</label>
+<span class="note">Each row: the 16-color palette, brightest first, the texture drawn with it, and its average red / green / blue. Orange number: needs a darkened color table. Yellow number: a step one of the lights uses.</span></div>
+<div id="ladder"></div></section>
 <main><div>
 <section><h2>Curve: how much is taken off at each light</h2>
 <div class="row" id="tabs"></div><canvas id="curve" width="476" height="330"></canvas>
@@ -38,7 +50,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
 <label><input type="checkbox" id="multi"> PS1 multiply instead</label>
 <span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div></section>
-<section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">All of Caves</option></select>
+<section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
 <span class="note">Click one to put it on the selected curve, again for its own. Border colour: its curve. Red: in a 3+ step joint.</span></div>
 <div class="row"><button id="assign">Put all shown on the selected curve</button><span id="picked" class="note"></span></div>
@@ -47,7 +59,7 @@ Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv
 <script>
 window.addEventListener('error', e => { document.getElementById('count').textContent = 'Error: ' + e.message; });
 const D = /*DATA*/null, T = D.textures, B = D.base, $ = id => document.getElementById(id);
-const GROUPS = ['A', 'B', 'C', 'D'], COL = { A: '#7cc4ff', B: '#f0a35e', C: '#c58cff', D: '#8fd18f', own: '#6b737d' };
+const GROUPS = ['A', 'B', 'C', 'D'], COL = { A: '#7cc4ff', B: '#f0a35e', C: '#c58cff', D: '#8fd18f', own: '#6b737d', fix: '#e8e8e8' };
 
 // --- the curves ---------------------------------------------------------------
 // each texture's mean brightness with d steps off
@@ -92,14 +104,16 @@ function at(p, t) {
 const sample = p => Array.from({ length: B + 1 }, (_, l) => Math.max(0, Math.min(31, Math.round(at(p, B - l)))));
 const ALL = Array.from({ length: B + 1 }, (_, i) => B - i);
 function fresh(name) {
+  if (name === 'rgb') return { ...fresh('own'), of: T.map(() => 'fix') };
   const c = {};
   GROUPS.forEach(g => c[g] = from(FIT, [13, 9, 5, 2, 0]));
   if (name === 'trial') c.A = from(D.trial, ALL);
   if (name === 'gouraud') c.A = from(D.gouraud, ALL);
   return { sel: 'A', curves: c, of: T.map((_, t) => name === 'own' ? 'own' : name === 'trial' ? (D.trialOf.includes(t) ? 'A' : 'own') : 'A') };
 }
-let S = fresh('one'), dark = [], picked = null, C;
-try { const s = JSON.parse(localStorage.getItem('level-curves')); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
+const KEY = 'level-curves' + (D.spot === 'caves' ? '' : '-' + D.spot);
+let S = fresh(D.spot === 'caves' ? 'one' : 'rgb'), dark = [], picked = null, C;
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
 const past = [], future = [], remember = () => { past.push(JSON.stringify(S)); future.length = 0; };
 function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON.parse(x.pop()); update(); }
 
@@ -142,7 +156,7 @@ function buildCards() {
   shown().sort((a, b) => T[b].corner - T[a].corner || T[b].faces - T[a].faces).forEach(t => {
     const d = document.createElement('div'), cv = document.createElement('canvas'), s = document.createElement('div');
     d.className = 'card'; d.append(cv, s);
-    d.onclick = () => { remember(); picked = t; S.of[t] = S.of[t] === S.sel ? 'own' : S.sel; update(); };
+    d.onclick = () => { remember(); picked = steps = t; S.of[t] = S.of[t] === S.sel ? 'own' : S.sel; update(); };
     $('cards').append(d); cards[t] = { d, cv, s };
   });
 }
@@ -326,7 +340,7 @@ $('view').onpointerup = e => {
     const r = $('view').getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2 }, cam);
     const h = ray.intersectObject(mesh)[0];
-    if (h) { picked = D.faces[h.faceIndex / 2 | 0][4]; update(); if (cards[picked]) cards[picked].d.scrollIntoView({ block: 'nearest' }); }
+    if (h) { picked = steps = D.faces[h.faceIndex / 2 | 0][4]; update(); if (cards[picked]) cards[picked].d.scrollIntoView({ block: 'nearest' }); }
   }
   look = null;
 };
@@ -342,11 +356,109 @@ function frame() {
   R.render(scene, cam);
 }
 
+// --- one texture's every step --------------------------------------------------
+const DITHER = [[-4, 0, -3, 1], [2, -2, 3, -1], [-3, 1, -4, 0], [3, -1, 2, -2]], FULL = B * 8;
+const RGB = ['#ff6b6b', '#6bd06b', '#6ba8ff'];
+let steps = 66;
+const satC = (c, d) => c.map(v => Math.max(0, v - d));
+const ps1C = (c, L, x, y) => c.map(v => {
+  const e = Math.min(255, Math.floor(v * 8 * L / FULL));
+  return Math.max(0, Math.min(255, e + ($('dither').checked ? DITHER[y & 3][x & 3] : 0))) >> 3;
+});
+function mean(t, f) { const m = [0, 0, 0]; T[t].colors.forEach((c, i) => f(c).forEach((v, k) => { m[k] += v * T[t].use[i]; })); return m; }
+const satMean = (t, d) => mean(t, c => satC(c, d));
+const ps1Mean = (t, L) => mean(t, c => {
+  const m = [0, 0, 0];
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) ps1C(c, L, x, y).forEach((v, k) => { m[k] += v / 16; });
+  return m;
+});
+const miss = (a, b) => a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0);
+function chart(id, title, n, xs, f, ticks, deep, dots) {
+  const g = $(id).getContext('2d'), W = 620, H = 300, x = i => 34 + i / (n - 1) * (W - 48), y = v => H - 40 - v / 31 * (H - 72);
+  g.fillStyle = '#0c0d10'; g.fillRect(0, 0, W, H);
+  if (deep !== null) { g.fillStyle = 'rgba(240,163,94,.13)'; g.fillRect(x(deep), y(31), x(n - 1) - x(deep), y(0) - y(31)); }
+  g.font = '12px system-ui'; g.fillStyle = '#dde2e8'; g.fillText(title, 34, 18);
+  g.fillStyle = '#8a929c'; g.strokeStyle = '#22262d';
+  for (let v = 0; v < 32; v += 5) { g.beginPath(); g.moveTo(x(0), y(v)); g.lineTo(x(n - 1), y(v)); g.stroke(); g.fillText(v, 10, y(v) + 4); }
+  ticks.forEach(i => { g.beginPath(); g.moveTo(x(i), y(31)); g.lineTo(x(i), y(0)); g.stroke(); g.fillText(xs(i), x(i) - 7, H - 6); });
+  const pts = Array.from({ length: n }, (_, i) => f(i));
+  for (let k = 0; k < 3; k++) {
+    g.strokeStyle = g.fillStyle = RGB[k]; g.lineWidth = 1.5; g.beginPath();
+    pts.forEach((p, i) => i ? g.lineTo(x(i), y(p[k])) : g.moveTo(x(0), y(p[k]))); g.stroke();
+    pts.forEach((p, i) => { g.beginPath(); g.arc(x(i), y(p[k]), n > 50 ? 1.3 : 2.2, 0, 7); g.fill(); });
+  }
+  g.lineWidth = 1;
+  dots.forEach(([i, fill, dy]) => { g.beginPath(); g.arc(x(i), y(0) + dy, 3, 0, 7); g.strokeStyle = g.fillStyle = '#f0c419'; fill ? g.fill() : g.stroke(); });
+}
+const lift = v => Math.min(255, v * 255 / 31 * ($('lift').checked ? 4 : 1));
+function bitmap(w, h, cssW, cssH, f) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h; cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
+  const g = cv.getContext('2d'), im = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const c = f(x, y), o = (y * w + x) * 4;
+    if (!c) continue;
+    for (let k = 0; k < 3; k++) im.data[o + k] = lift(c[k]);
+    im.data[o + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  return cv;
+}
+const sum3 = c => c[0] + c[1] + c[2];
+function swatches(t, f) {
+  const order = T[t].colors.filter((c, i) => T[t].use[i] > 0).sort((a, b) => sum3(b) - sum3(a));
+  return bitmap(16 * 8, 8, 256, 24, (x, y) => order[x >> 3] && f(order[x >> 3], x, y));
+}
+const tile = (t, f, size) => bitmap(T[t].w, T[t].h, size, size, (x, y) => f(T[t].colors[parseInt(T[t].texels[y * T[t].w + x], 16)], x, y));
+const num = m => m.map(v => v.toFixed(1)).join(' / ');
+function drawSteps() {
+  if (!T[steps] || !T[steps].faces) steps = shown()[0];
+  const t = steps, own = T[t].own, fix = T[t].rgb;
+  $('pick').innerHTML = '';
+  shown().sort((a, b) => T[b].corner - T[a].corner).forEach(i => {
+    const d = document.createElement('div');
+    d.append(tile(i, c => c, 56), document.createElement('br'), '' + i);
+    d.className = i === t ? 'on' : ''; d.onclick = () => { steps = i; drawSteps(); }; $('pick').append(d);
+  });
+  chart('chS', 'Saturn, texture ' + t + ': steps taken off, 0 to 31', 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
+    [...fix.map(d => [d, 1, 8]), ...own.map(d => [d, 0, 17])]);
+  chart('chP', 'PS1, texture ' + t + ': every light, ' + FULL + ' down to 0', FULL + 1, i => FULL - i, i => ps1Mean(t, FULL - i),
+    Array.from({ length: B + 1 }, (_, i) => i * 8), null, []);
+  const ladS = Array.from({ length: 32 }, (_, d) => satMean(t, d)), ladP = Array.from({ length: FULL + 1 }, (_, L) => ps1Mean(t, L));
+  const near = (m, list) => list.reduce((b, v, i) => miss(v, m) < miss(list[b], m) - 1e-9 ? i : b, 0);
+  const mode = $('mode').value, two = mode === 'light';
+  let rows = [];
+  if (two) for (let l = B; l >= 0; l--) rows.push({ name: 'light ' + l, sat: [own[l], fix[l]], L: l * 8 });
+  else if (mode === 'sat') for (let d = 0; d < 32; d++) rows.push({ sat: [d], L: near(ladS[d], ladP), used: fix.includes(d) });
+  else for (let L = FULL; L >= 0; L--) rows.push({ sat: [near(ladP[L], ladS)], L, used: L % 8 === 0 });
+  if ($('onlyDark').checked) rows = rows.filter(r => r.L <= 32);
+  const tab = document.createElement('table'), rest = '<th></th><th></th><th></th>';
+  const satHead = (two ? ['Saturn now', 'Saturn, the fix'] : ['Saturn']).map(h => '<th>' + h + '</th>' + rest).join(''), psHead = '<th>PS1</th>' + rest;
+  tab.innerHTML = '<tr>' + (two ? '<th>Light</th>' : '') + (mode === 'ps1' ? psHead + satHead : satHead + psHead) + '</tr>';
+  rows.forEach(r => {
+    const tr = document.createElement('tr'), cell = x => { const td = document.createElement('td'); td.append(x); tr.append(td); return td; };
+    const sat = () => r.sat.forEach(d => {
+      const td = cell('-' + d);
+      if (d > 16 && !(r.used && mode === 'sat')) td.style.color = '#f0a35e';
+      cell(swatches(t, c => satC(c, d))); cell(tile(t, c => satC(c, d), 48)); cell(num(ladS[d]));
+    });
+    const ps1 = () => {
+      cell('x' + r.L + '/' + FULL);
+      cell(swatches(t, (c, x, y) => ps1C(c, r.L, x, y))); cell(tile(t, (c, x, y) => ps1C(c, r.L, x, y), 48)); cell(num(ladP[r.L]));
+    };
+    if (r.used) tr.className = 'used';
+    if (two) cell(r.name);
+    if (mode === 'ps1') { ps1(); sat(); } else { sat(); ps1(); }
+    tab.append(tr);
+  });
+  $('ladder').innerHTML = ''; $('ladder').append(tab);
+}
+
 // --- everything ---------------------------------------------------------------
 function update() {
   const c = {};
   GROUPS.forEach(g => c[g] = sample(S.curves[g]));
-  dark = T.map((t, i) => S.of[i] === 'own' ? t.own : c[S.of[i]]);
+  dark = T.map((t, i) => S.of[i] === 'own' ? t.own : S.of[i] === 'fix' ? t.rgb : c[S.of[i]]);
   C = count();
   $('tabs').innerHTML = '';
   GROUPS.forEach(g => {
@@ -357,15 +469,15 @@ function update() {
     $('tabs').append(b);
   });
   const top = Object.entries(C.worst).sort((a, b) => b[1][1] * b[1][0] - a[1][1] * a[1][0]).slice(0, 8);
-  $('count').innerHTML = '<b>' + C.near + '</b> around this corner, <b>' + C.all + '</b> in all of Caves<table>' +
+  $('count').innerHTML = '<b>' + C.near + '</b> around this corner, <b>' + C.all + '</b> in the whole level<table>' +
     top.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v[1] + ' joints</td><td>up to ' + v[0] + ' steps</td></tr>').join('') + '</table>';
-  $('picked').textContent = picked === null ? '' : 'Selected: texture ' + picked + ', ' + (S.of[picked] === 'own' ? 'its own curve' : 'curve ' + S.of[picked]);
+  $('picked').textContent = picked === null ? '' : 'Selected: texture ' + picked + ', ' + (S.of[picked] === 'own' ? 'its own curve, as now' : S.of[picked] === 'fix' ? 'its own curve, the fix' : 'curve ' + S.of[picked]);
   $('json').value = JSON.stringify({
     curves: Object.fromEntries(GROUPS.filter(g => S.of.includes(g)).map(g => [g, { points: S.curves[g], darkness: c[g] }])),
     textures: Object.fromEntries(S.of.map((g, t) => [t, g]).filter(x => x[1] !== 'own')),
   });
-  drawCurve(); drawCards(); shadeView();
-  try { localStorage.setItem('level-curves', JSON.stringify(S)); } catch (e) { /* no storage */ }
+  drawCurve(); drawCards(); shadeView(); drawSteps();
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* no storage */ }
 }
 document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { remember(); S = fresh(b.dataset.p); update(); });
 $('undo').onclick = () => step(past, future);
@@ -385,6 +497,9 @@ $('load').onclick = () => {
     update();
   } catch (e) { $('msg').textContent = e.message; }
 };
+$('title').textContent = D.name + ' curves';
+if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remove());
+['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
 if (location.hash) S = fresh(location.hash.slice(1));
 home(); buildCards(); update(); frame();
 </script></body></html>
