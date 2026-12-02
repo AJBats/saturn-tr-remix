@@ -76,6 +76,7 @@
     .equ    ROOM_FACING,    20  ! uint16 [6]
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
+    .equ    FACE_SHADE_SPLIT_1, 0x10    ! faces.h FACE_SHADE_SPLIT, in the flags' second byte
     .equ    SPARSE_LINES,   64  ! faces.cpp's
 
     .equ    SHADING_FAR,    1
@@ -647,6 +648,11 @@
     shlr8   r0
     tst     #0xF0, r0
     bt      .LfaceClose\sfx     ! corner A within the distance faces.cpp splits at
+    .ifeq \tri
+    mov.b   @(1, r4), r0
+    tst     #FACE_SHADE_SPLIT_1, r0
+    bf      .LfaceClose\sfx     ! split at any
+    .endif
 .LFaceMaterial\sfx:
     MATERIAL
     ! too dark to see? Corner A settles it for most faces
@@ -1677,7 +1683,10 @@ _facesRoomNear:
     cmp/gt  r6, r0
     bf      3f
     mov     r0, r6              ! the farthest corner's depth
-3:  mov.w   .LnearFastFar, r0
+3:  mov.b   @(1, r4), r0
+    tst     #FACE_SHADE_SPLIT_1, r0
+    bf      .LnearSplitIt
+    mov.w   .LnearFastFar, r0
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 4096: whole with Fast, as DECIDE has it
     mov.l   @(4, r15), r0
@@ -1686,6 +1695,7 @@ _facesRoomNear:
     mov.w   .LnearSplitFar, r0
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 3072: whole
+.LnearSplitIt:
     mov     #NEAR_PLANE, r6
     mov.w   @(4, r1), r0
     cmp/gt  r0, r6

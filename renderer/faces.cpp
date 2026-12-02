@@ -592,7 +592,7 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_DETAIL_MIP     (1u << 18)
 #define FACE_DETAIL_QUAD_SHIFT  18
 #define FACE_TYPE_F         1
-#define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
+#define ROOM_QUAD_FLAGS     (0x00FFFFFF & ~FACE_SHADE_SPLIT)    // but the kept decisions
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
 #define TEX_ATTR_SPARSE     0       // the lab's lists are the original's
@@ -1331,7 +1331,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         return;
     const bool coloured = ((flags >> FACE_TYPE_SHIFT) & FACE_TYPE_MASK) == FACE_TYPE_F;
     const int32_t off = max(max(offFrame(a), offFrame(b)), max(offFrame(c), offFrame(d)));
-    const bool wanted = near || farthest <= NEAR_SPLIT || off > OFF_FRAME_MAX;
+    const bool wanted = near || (q.flags & FACE_SHADE_SPLIT) || farthest <= NEAR_SPLIT || off > OFF_FRAME_MAX;
     if (!sparse && !coloured && tex.reserved && wanted && nearSplit(room, t, split, list, q, triangle))
         return;
     if (cut)
@@ -1352,7 +1352,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     if (sparse && variant < 2 && min(along, across) >= SPARSE_LINES)
         return;
     if (!coloured && cacheable(t, flags)) {
-        const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
+        const_cast<RoomQuad &>(q).flags = (q.flags & 0x00FFFFFF) | ((variant | 8) << 24);
     }
     uint32_t* w = list.cmd;
     roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, depthKey(farthest));

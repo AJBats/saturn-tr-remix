@@ -937,6 +937,40 @@ static int32 shadeDarkness(uint32 i, int32 shade)
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
 
+// The room quads whose corners span more than gouraud's 16 steps, marked to be drawn split.
+#ifdef SHADE_SPLIT
+static void roomsShadeSplitInit(uint32 count)
+{
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        const Room &room = rooms[i];
+        const uint8* vertices = (const uint8*)room.data.vertices;
+        for (int32 k = 0; k < room.info->quadsCount; k++)
+        {
+            RoomQuad &q = const_cast<RoomQuad &>(room.data.quads[k]);
+            const uint32 texture = q.flags & 0x3FFF;
+#ifdef SPLIT_ONLY
+            if (texture != SPLIT_ONLY)
+                continue;
+#endif
+            if (texture >= count)
+                continue;
+            int32 lo = 31, hi = 0;
+            for (int32 c = 0; c < 4; c++)
+            {
+                const int32 d = shadeDarkness(texture, vertices[q.indices[c] / 8 * 4 + 3] & 31);
+                lo = X_MIN(lo, d);
+                hi = X_MAX(hi, d);
+            }
+            if (hi - X_MAX(lo, 0) > 16) {
+                q.flags |= FACE_SHADE_SPLIT;
+            }
+        }
+    }
+}
+
+#endif
+
 static void roomsDarkInit(uint32 count)
 {
     for (uint32 i = 0; i < count; i++)
@@ -1153,6 +1187,9 @@ void renderLevelInit()
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
+#ifdef SHADE_SPLIT
+    roomsShadeSplitInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
+#endif
 
     // the rooms' faces in what high work RAM is left, then where they are
     osPlaceRoomFaces();

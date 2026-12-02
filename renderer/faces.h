@@ -45,6 +45,10 @@ struct Material
 // tables (full res and two mip levels) side by side. slots 0 turns it off: every face then
 // takes global, the level's shades as they were.
 #define SHADE_DEEP          0x8000
+
+// A room quad's flags: its corners span more steps than a colour table and gouraud can give one
+// command, so it is drawn split however far it is (facesroom.s _facesRoomNear).
+#define FACE_SHADE_SPLIT    0x00100000
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
 #define REBASE_CLASSES      192
 
