@@ -13,6 +13,8 @@ gone back to (`at`), by its game tick.
     python -I tools/depthsoak.py at build/ds_NAME build/bot/CHAIN.rpl NAME LEVEL OUT TICK     OUT.mcs and OUT.png there
     python -I tools/depthsoak.py clip build/ds_NAME build/bot/CHAIN.rpl NAME LEVEL OUT TICK [TICK ...] [--span 75]
                                                             the screen in motion around ticks of one level, OUT/TICK.webp
+    python -I tools/depthsoak.py frames build/ds_NAME build/bot/CHAIN.rpl NAME LEVEL OUT TICK [TICK ...]
+                                                            frames at ticks of one level, with the camera, OUT/TICK.npz
     python -I tools/depthsoak.py score NAME [--jobs 8]      each frame's scores beside it (may run while workers do)
     python -I tools/depthsoak.py rank NAME                  the worst pairs (what was painted over what), by level
 """
@@ -34,6 +36,7 @@ import depthstudy as ds  # noqa: E402
 REC = struct.Struct('>IHHiiiHHHhII')    # tools/replaycheck.py's: tick, level, room, x, y, z, yaw, ...
 RING = 64
 STEP = 240
+ROOMS_CONTEXT = 192     # sizeof(RoomsContext)
 IDLE = 30000        # a worker with no frame drawn for this long ends (the longest video runs under 9000)
 
 
@@ -48,7 +51,13 @@ def tools(disc, replay):
     elf = f'{disc}/0MAIN.elf'
     raw = cap.symbols(elf)
     window = replaycheck.Window(replay, raw['_kReplay'][0][0])
-    return cap, ds.symbols(elf), cap.symbol(raw, '_gReplayMaster'), cap.symbol(raw, '_gReplayRing'), window, replay_file
+    syms = ds.symbols(elf)
+    # the rooms' context is one of three statics named gCtx: the one of RoomsContext's size
+    for line in ds.subprocess_run([ds.NM, '-C', '-S', elf]).splitlines():
+        p = line.split(None, 3)
+        if len(p) == 4 and p[3] == 'render::gCtx' and int(p[1], 16) == ROOMS_CONTEXT:
+            syms['rooms context'] = int(p[0], 16)
+    return cap, syms, cap.symbol(raw, '_gReplayMaster'), cap.symbol(raw, '_gReplayRing'), window, replay_file
 
 
 def path(p):
@@ -109,6 +118,12 @@ def take(m, syms, ring, ids):
         header = struct.unpack('>8I', m.read(store_at, 32))
         index = m.read(store_at + header[4], header[1] * 2)
         recs = [REC.unpack_from(m.read(ring, REC.size * RING), i * REC.size) for i in range(RING)]
+        view = {}
+        if 'rooms context' in syms:     # renderer/rooms.h RoomsContext: the camera +12, its matrix's place +24, its room +64
+            ctx = m.read(syms['rooms context'], 68)
+            view = dict(camera=np.array(struct.unpack_from('>3i', ctx, 12), np.int64),
+                        view=np.array(struct.unpack('>12i', m.read(struct.unpack_from('>I', ctx, 24)[0], 48)), np.int64),
+                        camera_room=struct.unpack_from('>I', ctx, 64)[0])
         m.send('breakpoint_clear', 'breakpoint', 10)
         m.send(f'breakpoint {ds.symbol(syms, "plotStart"):08X}', 'ok breakpoint', 10)
         m.send('run', 'break pc=', 20)
@@ -122,7 +137,7 @@ def take(m, syms, ring, ids):
     return dict(vram=np.frombuffer(vram, np.uint8), depth=np.frombuffer(depth, '>u4'),
                 marks=np.frombuffer(marks, '>u4'), heads=np.frombuffer(heads, '>u4'),
                 index=np.frombuffer(index, '>u2'), level=ids[level] if level < len(ids) else '',
-                cmds_at=syms['render::gFrameCmds'], lara=np.array(lara[:7], np.int64))
+                cmds_at=syms['render::gFrameCmds'], lara=np.array(lara[:7], np.int64), **view)
 
 
 def from_state(cap, a, window, cursor, state, tag):
@@ -210,6 +225,26 @@ def at(a):
     try:
         m.send(f'save_state {path(a.out)}.mcs', 'ok save_state', 120)
         m.send(f'screenshot {path(a.out)}.png', 'screenshot', 30)
+    finally:
+        m.quit()
+
+
+def frames(a):
+    """Frames at game ticks of one level, captured as a worker's with the camera beside each: OUT/TICK.npz."""
+    os.makedirs(a.out, exist_ok=True)
+    wanted = sorted(a.ticks)
+    cap, syms, cursor, ring, window, _ = tools(a.disc, a.replay)
+    ids = ds.level_ids()
+    m, advance, reach = to_tick(a, wanted[0] - 1, f'F{wanted[0]}')
+    try:
+        for tick in wanted:
+            reach(tick - 1)         # held at a blank, the frame being made is this tick's or the next's
+            got = take(m, syms, ring, ids)
+            if got is None:
+                print(f'{tick}: no frame drawn', flush=True)
+                continue
+            np.savez_compressed(f'{a.out}/{tick:07d}.npz', **got)
+            print(f'{tick}: tick {got["lara"][0]} room {got["lara"][2]} camera {got.get("camera")}', flush=True)
     finally:
         m.quit()
 
@@ -341,7 +376,7 @@ def main():
     p.add_argument('name')
     p.add_argument('--least', type=int, default=20, help='wrong pixels of one thing over another, in a frame, to count')
     p.add_argument('--top', type=int, default=40)
-    for name in ('run', 'leader', 'worker', 'at', 'clip'):
+    for name in ('run', 'leader', 'worker', 'at', 'clip', 'frames'):
         p = sub.add_parser(name)
         p.add_argument('disc')
         p.add_argument('replay')
@@ -352,7 +387,7 @@ def main():
             p.add_argument('--every', type=int, default=240)
         if name == 'run':
             p.add_argument('--workers', type=int, default=8)
-        if name in ('at', 'clip'):
+        if name in ('at', 'clip', 'frames'):
             p.add_argument('level', help="as in the state's name: LVL_TR1_3B")
             p.add_argument('out')
             p.add_argument('ticks', type=int, nargs=1 if name == 'at' else '+')
@@ -362,7 +397,7 @@ def main():
     if a.cmd in ('score', 'rank'):
         return {'score': score, 'rank': rank}[a.cmd](a)
     a.disc = path(a.disc)
-    {'run': run, 'leader': leader, 'worker': worker, 'at': at, 'clip': clip}[a.cmd](a)
+    {'run': run, 'leader': leader, 'worker': worker, 'at': at, 'clip': clip, 'frames': frames}[a.cmd](a)
 
 
 if __name__ == '__main__':

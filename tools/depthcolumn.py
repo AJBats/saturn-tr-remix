@@ -267,6 +267,8 @@ def score_frame(path, v, focal=FOCAL):
             m = both == u
             pieces.append((key(i, (int(cx[m][0]), int(cz[m][0]))), i, px[m], f['z'][m]))
     pieces.sort(key=lambda p: p[0])
+    if DEBUG is not None:
+        DEBUG['pieces'] = pieces
     result['orders']['cut'], result['pairs_cut'] = paint([p[1:] for p in pieces])
     return result
 
