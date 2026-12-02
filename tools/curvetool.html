@@ -43,6 +43,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
     <button data-preset="one">One curve, knee 8</button>
     <button data-preset="linear">Straight to black</button>
   </span>
+  <span class="flex"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button></span>
   <label class="flex"><input type="checkbox" id="link"> Link rows (one curve)</label>
   <label class="flex"><input type="checkbox" id="touch" checked> Rows touch</label>
   <label class="flex"><input type="checkbox" id="ps1"> PS1 multiply under each row</label>
@@ -90,6 +91,26 @@ const COLOURS = ['#7cc4ff', '#f0a35e', '#c58cff', '#8fd18f'];
 // from the first, through its out-handle and the second's in-handle, to the second; a handle's
 // length is how hard it pulls the curve its way.
 const state = { sel: 0, rows: ROWS.map(() => ({ pts: [], rebase: null, kAuto: true, k: 0 })) };
+
+// undo: the rows as they were before each change; redo: as they were before each undo
+const past = [], future = [];
+function remember() {
+  past.push(JSON.stringify(state.rows));
+  if (past.length > 300) past.shift();
+  future.length = 0;
+}
+function undo() {
+  if (!past.length) return;
+  future.push(JSON.stringify(state.rows));
+  state.rows = JSON.parse(past.pop());
+  drag = null; update(); save();
+}
+function redo() {
+  if (!future.length) return;
+  past.push(JSON.stringify(state.rows));
+  state.rows = JSON.parse(future.pop());
+  drag = null; update(); save();
+}
 
 function anchor(t, d) { return { t, d, a: [0, 0], b: [0, 0], free: false }; }
 
@@ -323,16 +344,17 @@ function hitTest(pts, x, y) {
 CV.addEventListener('contextmenu', e => e.preventDefault());
 CV.addEventListener('dblclick', e => {
   const [x, y] = mouse(e), pts = ptsOf(state.sel), hit = hitTest(pts, x, y);
-  if (hit) { autoHandles(pts, hit.p); clampHandles(pts); update(); save(); }
+  if (hit) { remember(); autoHandles(ptsOf(state.sel), hit.p); clampHandles(ptsOf(state.sel)); update(); save(); }
 });
 CV.addEventListener('mousedown', e => {
   const [x, y] = mouse(e), pts = ptsOf(state.sel), hit = hitTest(pts, x, y);
   if (e.button === 2) {
     if (hit && hit.what === 'anchor' && pts.length > 2 && hit.p !== pts[0] && hit.p !== pts[pts.length - 1]) {
-      pts.splice(pts.indexOf(hit.p), 1); clampHandles(pts); update(); save();
+      remember(); pts.splice(pts.indexOf(hit.p), 1); clampHandles(pts); update(); save();
     }
     return;
   }
+  remember();
   if (hit) { drag = hit; return; }
   // a new anchor on the curve where clicked, its handles smooth
   const t = Math.max(0.1, Math.min(15.9, ft(x)));
@@ -370,6 +392,7 @@ document.getElementById('strips').addEventListener('click', e => {
   const info = cv._info || [];
   const i = info.findIndex(f => y >= f.y - 6 && y < f.y + QH * SCALE);
   if (i < 0) return;
+  remember();
   if (e.shiftKey) state.rows[i].rebase = null;
   else {
     const q = Math.round((x - LABEL) / (QW * SCALE));
@@ -418,10 +441,10 @@ function buildRowCtls() {
       '<label class="flex"><input type="checkbox"' + (r.kAuto ? ' checked' : '') + '> auto</label></span>' +
       '<button>Auto rebase</button>';
     const [sel, k, auto, btn] = [div.querySelector('select'), div.querySelector('input[type=number]'), div.querySelector('input[type=checkbox]'), div.querySelector('button')];
-    sel.onchange = () => { r.rebase = sel.value ? +sel.value : null; update(); };
-    k.onchange = () => { r.k = Math.max(0, Math.min(31, +k.value)); update(); };
-    auto.onchange = () => { r.kAuto = auto.checked; if (!r.kAuto) r.k = rb.k; update(); };
-    btn.onclick = () => { autoRebase(i); update(); };
+    sel.onchange = () => { remember(); r.rebase = sel.value ? +sel.value : null; update(); };
+    k.onchange = () => { remember(); r.k = Math.max(0, Math.min(31, +k.value)); update(); };
+    auto.onchange = () => { remember(); r.kAuto = auto.checked; if (!r.kAuto) r.k = rb.k; update(); };
+    btn.onclick = () => { remember(); autoRebase(i); update(); save(); };
     box.appendChild(div);
   });
 }
@@ -444,6 +467,7 @@ function update() {
 }
 
 document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
+  remember();
   const all = document.getElementById('presetTarget').value === 'all';
   for (let i = 0; i < N; i++) if (all || i === state.sel) { state.rows[i].pts = preset(b.dataset.preset, i); autoRebase(i); }
   update(); save();
@@ -459,10 +483,20 @@ document.getElementById('copy').onclick = () => {
 document.getElementById('load').onclick = () => {
   try {
     const rows = JSON.parse(document.getElementById('json').value);
+    remember();
     rows.forEach((r, i) => { if (!state.rows[i]) return; state.rows[i].pts = r.points.map(p => ({ t: 16 - p.light, d: p.d, a: p.in, b: p.out, free: true })).sort((a, b) => a.t - b.t); state.rows[i].rebase = r.rebase_light; state.rows[i].kAuto = false; state.rows[i].k = r.k; });
     update(); save();
   } catch (e) { alert('Could not read that: ' + e.message); }
 };
+
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+});
+document.getElementById('undo').onclick = undo;
+document.getElementById('redo').onclick = redo;
 
 let loaded = false;
 try {
