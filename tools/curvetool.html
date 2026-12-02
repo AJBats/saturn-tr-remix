@@ -53,7 +53,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
       <h2>Curve: darkness by light</h2>
       <div class="tabs" id="tabs"></div>
       <canvas id="curve" width="536" height="380"></canvas>
-      <div class="note">Click to add a point, drag to move, right-click (or drag off the box) to remove. Left is light 16 (full), right is light 0. Down is darker: steps taken off every colour, 0 to 31. The dashed line is gouraud's 16-step reach from the vanilla palette. Dots are what the vertices get: the curve rounded at each light.</div>
+      <div class="note">Squares are points, circles their handles: a handle's direction sets the curve's slope there and its length how hard it pulls. Drag a handle to bend (the other side follows; hold Shift to move one alone); double-click a point to smooth its handles again. Click empty space to add a point, right-click a point to remove it. Left is light 16 (full), right is light 0. Down is darker: steps taken off every colour, 0 to 31. The dashed line is gouraud's 16-step reach from the vanilla palette. Dots are what the vertices get: the curve rounded at each light.</div>
       <div id="rowctls"></div>
     </section>
     <section style="margin-top:16px">
@@ -85,36 +85,67 @@ const QUADS = 16, QW = 16, QH = 20, SCALE = 3, BAND = 22, LABEL = 90;
 const COLOURS = ['#7cc4ff', '#f0a35e', '#c58cff', '#8fd18f'];
 
 // --- curves -------------------------------------------------------------------
-// a row's points: [t, d], t = 16 - light (0 left .. 16 right), d = steps off (0 .. 31)
+// a row's anchors: {t, d, a: [dt, dd] its in-handle, b: [dt, dd] its out-handle, free: handles apart}
+// t = 16 - light (0 left .. 16 right), d = steps off (0 .. 31). Between two anchors a cubic Bezier
+// from the first, through its out-handle and the second's in-handle, to the second; a handle's
+// length is how hard it pulls the curve its way.
 const state = { sel: 0, rows: ROWS.map(() => ({ pts: [], rebase: null, kAuto: true, k: 0 })) };
+
+function anchor(t, d) { return { t, d, a: [0, 0], b: [0, 0], free: false }; }
+
+// handles a third of the way to the neighbours, along the line between them (smooth)
+function autoHandles(pts, only) {
+  pts.forEach((p, i) => {
+    if (only !== undefined && only !== p) return;
+    const prev = pts[i - 1] || p, next = pts[i + 1] || p;
+    const span = next.t - prev.t || 1, slope = (next.d - prev.d) / span;
+    const before = i ? (p.t - prev.t) / 3 : 0, after = i < pts.length - 1 ? (next.t - p.t) / 3 : 0;
+    p.a = [-before, -before * slope];
+    p.b = [after, after * slope];
+    p.free = false;
+  });
+}
 
 function preset(name, i) {
   const own = ROWS[i].own;
-  if (name === 'today') return [[0, 0], [16, 16]];
-  if (name === 'own') return own.map((d, light) => [16 - light, d]).reverse();
-  if (name === 'one') return [[0, 0], [8, 8], [16, 31]];
-  return [[0, 0], [16, 31]];
+  let pts;
+  if (name === 'today') pts = [anchor(0, 0), anchor(16, 16)];
+  else if (name === 'own') pts = [anchor(0, 0), anchor(8, own[8]), anchor(12, own[4]), anchor(16, own[0])];
+  else if (name === 'one') pts = [anchor(0, 0), anchor(8, 8), anchor(16, 31)];
+  else pts = [anchor(0, 0), anchor(16, 31)];
+  autoHandles(pts);
+  return pts;
 }
 
-// monotone cubic (Fritsch-Carlson) through the points, at t
+// a handle's t kept between its anchor and the neighbour, so the curve never turns back
+function clampHandles(pts) {
+  pts.forEach((p, i) => {
+    const room0 = i ? p.t - pts[i - 1].t : 0, room1 = i < pts.length - 1 ? pts[i + 1].t - p.t : 0;
+    p.a[0] = Math.max(-room0, Math.min(0, p.a[0]));
+    p.b[0] = Math.min(room1, Math.max(0, p.b[0]));
+  });
+}
+
+function bez(p0, p1, p2, p3, u) {
+  const v = 1 - u;
+  return v * v * v * p0 + 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u * p3;
+}
+
 function curveAt(pts, t) {
-  const p = pts;
-  if (t <= p[0][0]) return p[0][1];
-  if (t >= p[p.length - 1][0]) return p[p.length - 1][1];
-  const n = p.length, dx = [], dy = [], m = [];
-  for (let i = 0; i < n - 1; i++) { dx.push(p[i + 1][0] - p[i][0]); dy.push((p[i + 1][1] - p[i][1]) / dx[i]); }
-  m.push(dy[0]);
-  for (let i = 1; i < n - 1; i++) m.push(dy[i - 1] * dy[i] <= 0 ? 0 : (dy[i - 1] + dy[i]) / 2);
-  m.push(dy[n - 2]);
-  for (let i = 0; i < n - 1; i++) {
-    if (dy[i] === 0) { m[i] = m[i + 1] = 0; continue; }
-    const a = m[i] / dy[i], b = m[i + 1] / dy[i], s = a * a + b * b;
-    if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * dy[i]; m[i + 1] = k * b * dy[i]; }
-  }
+  if (t <= pts[0].t) return pts[0].d;
+  const last = pts[pts.length - 1];
+  if (t >= last.t) return last.d;
   let i = 0;
-  while (t > p[i + 1][0]) i++;
-  const h = dx[i], u = (t - p[i][0]) / h, u2 = u * u, u3 = u2 * u;
-  return (2 * u3 - 3 * u2 + 1) * p[i][1] + (u3 - 2 * u2 + u) * h * m[i] + (-2 * u3 + 3 * u2) * p[i + 1][1] + (u3 - u2) * h * m[i + 1];
+  while (t > pts[i + 1].t) i++;
+  const A = pts[i], B = pts[i + 1];
+  const x0 = A.t, x1 = A.t + A.b[0], x2 = B.t + B.a[0], x3 = B.t;
+  let lo = 0, hi = 1;
+  for (let n = 0; n < 40; n++) {
+    const u = (lo + hi) / 2;
+    if (bez(x0, x1, x2, x3, u) < t) lo = u; else hi = u;
+  }
+  const u = (lo + hi) / 2;
+  return bez(A.d, A.d + A.b[1], B.d + B.a[1], B.d, u);
 }
 
 function rowState(i) { return document.getElementById('link').checked ? state.rows[state.sel] : state.rows[i]; }
@@ -260,32 +291,75 @@ function drawCurve() {
     const d = sampled(i);
     CX.fillStyle = COLOURS[i];
     d.forEach((v, light) => { CX.beginPath(); CX.arc(tx(16 - light), dy(v), sel ? 2.5 : 1.8, 0, 7); CX.fill(); });
-    if (sel) pts.forEach(p => { CX.strokeStyle = '#fff'; CX.lineWidth = 1.5; CX.strokeRect(tx(p[0]) - 4, dy(p[1]) - 4, 8, 8); });
+    if (sel) pts.forEach((p, k) => {
+      CX.lineWidth = 1; CX.strokeStyle = '#9aa3ad'; CX.fillStyle = '#0c0d10';
+      [[p.a, k > 0], [p.b, k < pts.length - 1]].forEach(([h, has]) => {
+        if (!has) return;
+        CX.beginPath(); CX.moveTo(tx(p.t), dy(p.d)); CX.lineTo(tx(p.t + h[0]), dy(p.d + h[1])); CX.stroke();
+        CX.beginPath(); CX.arc(tx(p.t + h[0]), dy(p.d + h[1]), 4, 0, 7); CX.fill(); CX.stroke();
+      });
+      CX.fillStyle = '#fff'; CX.fillRect(tx(p.t) - 5, dy(p.d) - 5, 10, 10);
+    });
     const rb = rebaseOf(i, d);
     if (sel && rb.light !== null) { CX.fillStyle = '#f0c419'; CX.globalAlpha = 1; CX.fillRect(tx(16 - rb.light) - 1, dy(0), 2, 10); CX.fillText('rebase k ' + rb.k, tx(16 - rb.light) + 4, dy(0) + 10); }
     CX.globalAlpha = 1;
   }
 }
 
-let drag = null;
+let drag = null;     // {p, what: 'anchor' | 'a' | 'b'}
+function mouse(e) {
+  const r = CV.getBoundingClientRect();
+  return [(e.clientX - r.left) * CV.width / r.width, (e.clientY - r.top) * CV.height / r.height];
+}
+function hitTest(pts, x, y) {
+  for (let k = 0; k < pts.length; k++) {
+    const p = pts[k];
+    if (k > 0 && Math.hypot(tx(p.t + p.a[0]) - x, dy(p.d + p.a[1]) - y) < 7) return { p, what: 'a' };
+    if (k < pts.length - 1 && Math.hypot(tx(p.t + p.b[0]) - x, dy(p.d + p.b[1]) - y) < 7) return { p, what: 'b' };
+  }
+  const p = pts.find(p => Math.abs(tx(p.t) - x) < 8 && Math.abs(dy(p.d) - y) < 8);
+  return p ? { p, what: 'anchor' } : null;
+}
 CV.addEventListener('contextmenu', e => e.preventDefault());
+CV.addEventListener('dblclick', e => {
+  const [x, y] = mouse(e), pts = ptsOf(state.sel), hit = hitTest(pts, x, y);
+  if (hit) { autoHandles(pts, hit.p); clampHandles(pts); update(); save(); }
+});
 CV.addEventListener('mousedown', e => {
-  const r = CV.getBoundingClientRect(), x = (e.clientX - r.left) * CV.width / r.width, y = (e.clientY - r.top) * CV.height / r.height;
-  const pts = ptsOf(state.sel);
-  const hit = pts.findIndex(p => Math.abs(tx(p[0]) - x) < 8 && Math.abs(dy(p[1]) - y) < 8);
-  if (e.button === 2) { if (hit >= 0 && pts.length > 2) { pts.splice(hit, 1); update(); } return; }
-  if (hit >= 0) { drag = pts[hit]; return; }
-  const p = [Math.max(0, Math.min(16, ft(x))), Math.max(0, Math.min(31, fd(y)))];
-  pts.push(p); pts.sort((a, b) => a[0] - b[0]); drag = p; update();
+  const [x, y] = mouse(e), pts = ptsOf(state.sel), hit = hitTest(pts, x, y);
+  if (e.button === 2) {
+    if (hit && hit.what === 'anchor' && pts.length > 2 && hit.p !== pts[0] && hit.p !== pts[pts.length - 1]) {
+      pts.splice(pts.indexOf(hit.p), 1); clampHandles(pts); update(); save();
+    }
+    return;
+  }
+  if (hit) { drag = hit; return; }
+  // a new anchor on the curve where clicked, its handles smooth
+  const t = Math.max(0.1, Math.min(15.9, ft(x)));
+  const p = anchor(t, Math.max(0, Math.min(31, fd(y))));
+  pts.push(p); pts.sort((a, b) => a.t - b.t); autoHandles(pts, p); clampHandles(pts);
+  drag = { p, what: 'anchor' }; update();
 });
 window.addEventListener('mousemove', e => {
   if (!drag) return;
-  const r = CV.getBoundingClientRect(), x = (e.clientX - r.left) * CV.width / r.width, y = (e.clientY - r.top) * CV.height / r.height;
-  const pts = ptsOf(state.sel);
-  if ((x < -20 || x > CV.width + 20 || y < -20 || y > CV.height + 20) && pts.length > 2) { pts.splice(pts.indexOf(drag), 1); drag = null; update(); return; }
-  drag[0] = Math.max(0, Math.min(16, ft(x))); drag[1] = Math.max(0, Math.min(31, fd(y)));
-  pts.sort((a, b) => a[0] - b[0]);
-  for (let i = 1; i < pts.length; i++) if (pts[i][0] - pts[i - 1][0] < 0.05) pts[i][0] = Math.min(16, pts[i - 1][0] + 0.05);
+  const [x, y] = mouse(e), pts = ptsOf(state.sel), p = drag.p, k = pts.indexOf(p);
+  if (drag.what === 'anchor') {
+    const lo = k ? pts[k - 1].t + 0.1 : 0, hi = k < pts.length - 1 ? pts[k + 1].t - 0.1 : 16;
+    p.t = k === 0 ? 0 : k === pts.length - 1 ? 16 : Math.max(lo, Math.min(hi, ft(x)));
+    p.d = Math.max(0, Math.min(31, fd(y)));
+  } else {
+    const h = [ft(x) - p.t, fd(y) - p.d];
+    const other = drag.what === 'a' ? 'b' : 'a';
+    p[drag.what] = h;
+    if (!e.shiftKey && !p.free) {
+      // the other handle opposite, keeping its own length
+      const len = Math.hypot(p[other][0], p[other][1]) || 0.01, l = Math.hypot(h[0], h[1]) || 1;
+      p[other] = [-h[0] / l * len, -h[1] / l * len];
+    } else {
+      p.free = true;
+    }
+  }
+  clampHandles(pts);
   update();
 });
 window.addEventListener('mouseup', () => { if (drag) { drag = null; save(); } });
@@ -355,7 +429,7 @@ function buildRowCtls() {
 function exportJson() {
   return JSON.stringify(ROWS.map((row, i) => {
     const d = sampled(i), rb = rebaseOf(i, d);
-    return { texture: row.name, points: ptsOf(i).map(p => [+(16 - p[0]).toFixed(2), +p[1].toFixed(2)]), darkness_by_light: d, rebase_light: rb.light, k: rb.k };
+    return { texture: row.name, points: ptsOf(i).map(p => ({ light: +(16 - p.t).toFixed(2), d: +p.d.toFixed(2), in: p.a.map(v => +v.toFixed(2)), out: p.b.map(v => +v.toFixed(2)) })), darkness_by_light: d, rebase_light: rb.light, k: rb.k };
   }), null, 1);
 }
 
@@ -385,7 +459,7 @@ document.getElementById('copy').onclick = () => {
 document.getElementById('load').onclick = () => {
   try {
     const rows = JSON.parse(document.getElementById('json').value);
-    rows.forEach((r, i) => { if (!state.rows[i]) return; state.rows[i].pts = r.points.map(p => [16 - p[0], p[1]]).sort((a, b) => a[0] - b[0]); state.rows[i].rebase = r.rebase_light; state.rows[i].kAuto = false; state.rows[i].k = r.k; });
+    rows.forEach((r, i) => { if (!state.rows[i]) return; state.rows[i].pts = r.points.map(p => ({ t: 16 - p.light, d: p.d, a: p.in, b: p.out, free: true })).sort((a, b) => a.t - b.t); state.rows[i].rebase = r.rebase_light; state.rows[i].kAuto = false; state.rows[i].k = r.k; });
     update(); save();
   } catch (e) { alert('Could not read that: ' + e.message); }
 };
@@ -393,7 +467,7 @@ document.getElementById('load').onclick = () => {
 let loaded = false;
 try {
   const s = JSON.parse(localStorage.getItem('rebase-curves'));
-  if (s && s.rows && s.rows.length === N) { Object.assign(state, s); loaded = true; }
+  if (s && s.rows && s.rows.length === N && s.rows.every(r => r.pts.length && r.pts[0].a)) { Object.assign(state, s); loaded = true; }
 } catch (e) { /* none */ }
 if (!loaded) for (let i = 0; i < N; i++) { state.rows[i].pts = preset('own', i); autoRebase(i); }
 update();
