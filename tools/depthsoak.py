@@ -63,11 +63,18 @@ def leader(a):
     t0 = time.time()
     try:
         m.send('deterministic', 'deterministic', 10)
-        frame, level = 0, None
+        frame, level, started = 0, None, False
+        first = b''.join(struct.pack('>HH', *p) for p in window.pairs[:2])
         while True:
             frame += STEP
             m.send(f'run_to_frame {frame}', 'done run_to_frame', 1800)
             at = m.word(cursor)
+            if not started:
+                # nothing written till the program is in memory with its cursor at the start: a window filled
+                # from what the cursor's place holds before that lands on the replay's first pairs
+                if at > 2 or m.read(window.base, 8) != first:
+                    continue
+                started = True
             if pairs <= at < pairs + replay_file.WINDOW:
                 print(f'the replay ended by vertical blank {frame}', flush=True)
                 break

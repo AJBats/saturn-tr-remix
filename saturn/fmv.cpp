@@ -343,6 +343,14 @@ static void videoFailed(const char* name, uint32_t why)
 #define WHY_NOT_STARTED     3
 #define WHY_BAD_FILE        4
 
+// A depth study build (tools/depthstudy.py) keeps tables in high work RAM that leave the longer videos no
+// room: it goes on without them, the game after a video being the same.
+#ifdef DEPTH_STUDY
+#define NO_ROOM(name)   return
+#else
+#define NO_ROOM(name)   videoFailed(name, WHY_NO_ROOM)
+#endif
+
 #ifndef FMV_PS1
 // --- The retail videos: sound -----------------------------------------------
 
@@ -553,14 +561,6 @@ static const uint8_t* chunkAt(uint32_t offset, uint32_t size)
     }
     return data;
 }
-
-// A depth study build (tools/depthstudy.py) keeps tables in high work RAM that leave the longer videos no
-// room: it goes on without them, the game after a video being the same.
-#ifdef DEPTH_STUDY
-#define NO_ROOM(name)   return
-#else
-#define NO_ROOM(name)   videoFailed(name, WHY_NO_ROOM)
-#endif
 
 // FMV/name.CPK from the disc
 static void playFilm(const char* name)
