@@ -3362,6 +3362,7 @@ extern Nav::Cell* gLaraNavCells;
 extern int32 dynSectorsCount;
 extern int32 dynSectorsMax;
 const void* osMeshStore();
+const uint8* osLevelFile();
 void osPlaceRoomFaces();
 void osRoomFacesFlipped();
 #endif

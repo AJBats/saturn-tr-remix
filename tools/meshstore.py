@@ -9,7 +9,8 @@ quads and triangles). The level packer writes one for the whole level
 meshes: each mesh's bytes in the game's layout, once each; index: each
 level mesh's place in meshes, or NO_MESH; textures: the level's texture
 entries (srca, colr, size, attr, color); palette: its 256 colours; pmod:
-textured faces' draw mode.
+textured faces' draw mode; crystal: the save crystal's section
+(renderer/types.h CrystalArt), or none.
 
 The store: its header (MeshStore), each level mesh's record (uint16), each
 record's offset in the store (uint32), each record's faces' offset from that
@@ -18,14 +19,14 @@ Material); then the records, each the mesh's 20-byte header as the game
 keeps it, its groups for meshrot.dsp (4 vertices each: lit by normals, the 4
 normals' bytes + 128 then the 4 vertices' int16 x y z, 10 longwords; else
 the vertices alone, 6), its shades (a byte a vertex, to a longword), its
-faces.
+faces; then the crystal's section (renderer/types.h CrystalArt).
 """
 import struct
 
 import facepack
 
-MAGIC = 0x4D534831          # 'MSH1'
-HEADER = struct.Struct('>8I')
+MAGIC = 0x4D534832          # 'MSH2'
+HEADER = struct.Struct('>9I')
 NO_MESH = 0xFFFF
 
 
@@ -62,7 +63,7 @@ def shades(mesh):
     return data + bytes(-len(data) % 4)
 
 
-def build(meshes, index, textures, palette, pmod):
+def build(meshes, index, textures, palette, pmod, crystal=b''):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -82,12 +83,14 @@ def build(meshes, index, textures, palette, pmod):
         set_offsets.append(at + len(body) - sets_at)
         body += faces
         body += bytes(-len(body) % 4)
+    crystal_at = (at + len(body)) if crystal else 0
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
-                                index_at, meshes_at, sets_at, materials_at))
+                                index_at, meshes_at, sets_at, materials_at, crystal_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
     out += struct.pack(f'>{len(set_offsets)}I', *set_offsets)
     out += material_bytes
     out += body
+    out += crystal
     return bytes(out)

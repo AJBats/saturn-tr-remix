@@ -326,6 +326,12 @@ const void* osMeshStore()
     return gMeshStore;
 }
 
+// The level's file as it loaded, in low work RAM (osLoadLevel).
+const uint8* osLevelFile()
+{
+    return LEVEL_ADDR;
+}
+
 // The rooms' vertices, which the DSP reads by DMA (from high work RAM only),
 // one after another.
 void osPlaceRooms()

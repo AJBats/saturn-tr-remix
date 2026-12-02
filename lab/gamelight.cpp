@@ -111,7 +111,13 @@ void calcLightingDynamic(const PoseLight* room, const vec3i &point)
             dir.x >>= 4;
             dir.y >>= 4;
             dir.z >>= 4;
-            int32_t len = phd_sqrt(X_SQR(dir.x) + X_SQR(dir.y) + X_SQR(dir.z));
+            // the length rounded up, so the direction is never longer than
+            // one: near the light dir is a few units, and a length rounded
+            // down made it up to 1.7 long, past the shade's range (a flash)
+            int32_t sq = X_SQR(dir.x) + X_SQR(dir.y) + X_SQR(dir.z);
+            int32_t len = phd_sqrt(sq);
+            if (len * len != sq)
+                len++;
 
             if (len)
             {

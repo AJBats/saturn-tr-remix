@@ -87,6 +87,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
 import sfx  # noqa: E402
@@ -104,6 +105,7 @@ FACE_TYPE_F, FACE_TYPE_FT, FACE_TYPE_FTA = 1, 2, 3
 FACE_TYPE_SHIFT = 14
 TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
+TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
 SPARSE_EMPTY = 0.8
 MASK_RING = 1           # sectors round a dip whose plane tiles are masks too
 MASK_DEEP = 256         # a sector more of them for each this much deeper the dip goes
@@ -680,6 +682,24 @@ class TextureTable:
         self.entries.append([(base + 32) >> 3, base >> 3, ((w // 8) << 8) | h, attr, 0])
         return len(self.entries) - 1
 
+    def dynamic(self, colors, w, h, count, attr):
+        """count textures the game fills as it plays (saturn/render.cpp
+        crystalShine): one colour table, then their texels side by side, none
+        yet, in a segment of their own before the cache. Their entries."""
+        if any(k[0] == "item" for k in self.index):
+            raise ValueError("dynamic textures go in before the inventory's")
+        n = w * h // 2
+        seg = self.add_segment(struct.pack(">16H", *colors) + bytes(n * count))
+        self.cache_off = (len(self.blob) + 31) & ~31
+        if self.cache_off + len(self.lvl.item_tex_data) > 0x80000 - VRAM_TEX_BASE:
+            raise ValueError(f"textures need {self.cache_off + len(self.lvl.item_tex_data)} bytes of VDP1 VRAM")
+        base = VRAM_TEX_BASE + seg
+        first = len(self.entries)
+        for k in range(count):
+            self.sources.append((bytes(n), list(colors), seg, False))
+            self.entries.append([(base + 32 + k * n) >> 3, base >> 3, ((w // 8) << 8) | h, attr, 0])
+        return list(range(first, first + count))
+
     def item(self, tex, attr):
         """Inventory item textures, in VRAM after the blob while the inventory is open."""
         key = ("item", tex, attr)
@@ -910,6 +930,13 @@ class TextureTable:
 TRIANGLE_VARIANT = {0: 1, 10: 1, 2: 2, 8: 2, 4: 3, 14: 3, 6: 4, 12: 4}
 TRIANGLE_ARRANGEMENT = {0: 0, 4: 0, 10: 2, 14: 2, 2: 1, 6: 1, 8: 3, 12: 3}
 TRIANGLE_PLAIN = 0x80   # a textured triangle drawn without the parallelogram
+CRYSTAL_FACE = 16       # the crystal's face textures' texels a side (renderer/types.h CrystalArt)
+CRYSTAL_FACES_MAX = 8   # ... and the most faces it may have (saturn/render.cpp CRYSTAL_FACES_MAX)
+# Levels whose crystals' rings go in the mesh store (high work RAM), not after the level's file:
+# their low work RAM is the pool of changeable sectors, and the bot's 100% run of Tihocan
+# changes 1217 rooms' sectors where its 5 rings would leave the pool 844.
+CRYSTAL_RINGS_HIGH = {"LEVEL7B"}
+CRYSTAL_RINGS_IN_STORE = 0x80000000     # renderer/types.h CrystalArt.rings
 
 # Mesh.hasNormals: what follows a mesh's vertices
 MESH_LIGHT_NORMALS = 1  # an 8-bit normal (and a pad byte) per vertex
@@ -1160,14 +1187,92 @@ class Packer:
         """Each level mesh's record for the store: the diet's (made first, its
         textures going in before the inventory's), or its original's, once
         for the indices sharing it."""
+        self.crystal = self.crystal_art()
         diet_records = {i: self.diet_mesh(dm) for i, dm in simplified.items()}
         originals = {}
+        if self.crystal:
+            mi = self.crystal["mesh"]
+            originals[self.lvl.mesh_offsets[mi]] = self.crystal_record(self.meshes[mi])
         records = []
         for i, (src_offset, mesh) in enumerate(zip(self.lvl.mesh_offsets, self.meshes)):
             if i not in diet_records and src_offset not in originals:
                 originals[src_offset] = self.mesh_record(i, mesh)
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
         return records
+
+    # --- the save crystal (tools/crystalart.py) ---------------------------
+
+    def crystal_art(self):
+        """The crystal's picture, and a texture for each of its triangles that
+        the game fills from it as it plays; None for a level without one, or
+        with CRYSTAL_ART=0 in the environment."""
+        lvl = self.lvl
+        model = next((m for m in lvl.models if m["type"] == ITEM["CRYSTAL"]), None)
+        if model is None or os.environ.get("CRYSTAL_ART") == "0":
+            return None
+        mesh = self.meshes[model["start"]]
+        tris = [idx for _, idx, _ in mesh.faces if len(idx) == 3]
+        if not mesh.normals or len(tris) != len(mesh.faces) or len(tris) > CRYSTAL_FACES_MAX:
+            raise ValueError(f"the crystal's mesh: {len(mesh.faces)} faces, {len(tris)} triangles, "
+                             f"{'with' if mesh.normals else 'no'} normals")
+        art = crystalart.bake(lvl, self.textures.sources, os.environ.get("CRYSTAL_PNG"))
+        if art is None:
+            return None
+        textures = self.textures.dynamic(art[0][2], CRYSTAL_FACE, CRYSTAL_FACE, len(tris), TEX_ATTR_UNLIT)
+        return {"mesh": model["start"], "textures": textures, "triangles": tris, "rings": art,
+                "normals": [[max(-127, min(127, c >> 7)) for c in n] for n in mesh.normals]}
+
+    def crystal_record(self, mesh):
+        """The crystal's mesh with each triangle on its own texture, drawn as a
+        quad v0 v1 v2 v2 (TRIANGLE_PLAIN: its edges the triangle's own, where
+        the mesh triangles' parallelogram would stop rows in steps a texel
+        wide), as crystalShine fills it."""
+        tris = [((FACE_TYPE_FT << FACE_TYPE_SHIFT) | tex, idx, TRIANGLE_PLAIN)
+                for tex, idx in zip(self.crystal["textures"], self.crystal["triangles"])]
+        out = Out()
+        write_mesh_record(out, "the crystal", mesh.center, mesh.radius, mesh.vertices, mesh.normals, None, [], tris)
+        return bytes(out.b)
+
+    def crystal_rings(self, data):
+        """The packed level with each crystal's ring after it, two texels a
+        byte (the game keeps them in low work RAM with the level, and unpacks
+        the nearest crystal's: saturn/render.cpp crystalNearest); in
+        CRYSTAL_RINGS_HIGH's levels they go after the crystal's section
+        instead."""
+        c = self.crystal
+        if not c:
+            return data
+        c["packed"] = b"".join(bytes((texels[k] << 4) | texels[k + 1] for k in range(0, len(texels), 2))
+                               for _, texels, _ in c["rings"])
+        if self.lvl.name in CRYSTAL_RINGS_HIGH:
+            return data
+        data += bytes(-len(data) % 16)
+        c["rings_at"] = len(data)
+        return data + c["packed"]
+
+    def crystal_section(self, index, data):
+        """What the game reads of the crystal (renderer/types.h CrystalArt),
+        from the packed level's texture entries (where drop_unread left them);
+        index: each level mesh's record. Empty without one."""
+        c = self.crystal
+        if not c:
+            return b""
+        counts = struct.unpack_from(">I14H", data, 0)[1:]
+        offsets = struct.unpack_from(">35I", data, 32)
+        srca = [struct.unpack_from(">H", data, offsets[15] + 16 * t)[0] << 3 for t in c["textures"]]
+        face = CRYSTAL_FACE * CRYSTAL_FACE // 2
+        if max(c["textures"]) >= counts[8] or any(a != srca[0] + k * face for k, a in enumerate(srca)):
+            raise ValueError("the crystal's textures aren't side by side")
+        out = b"".join(struct.pack(">4B", *t, 0) for t in c["triangles"])
+        out += b"".join(struct.pack(">4b", *n, 0) for n in c["normals"])
+        for item, _, colours in c["rings"]:
+            out += struct.pack(">3i16H", item["x"], item["y"], item["z"], *colours)
+        rings = c.get("rings_at")
+        if rings is None:       # in the store, from the section's start
+            rings = CRYSTAL_RINGS_IN_STORE | (16 + len(out))
+            out += c["packed"]
+        return struct.pack(">H6BII", index[c["mesh"]], len(c["triangles"]), len(c["normals"]), CRYSTAL_FACE,
+                           len(c["rings"]), crystalart.WIDTH, crystalart.HEIGHT, srca[0], rings) + out
 
     # --- the diet (tools/diet.py) -----------------------------------------
 
@@ -1728,17 +1833,19 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records):
+def mesh_store(data, records, crystal=None):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
-    one once, with the level's mesh indices to them."""
+    one once, with the level's mesh indices to them; crystal: what makes the
+    save crystal's section from those indices (Packer.crystal_section)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
     index = [place.setdefault(record, len(place)) for record in records]
     textures = [struct.unpack_from(">5H", data, offsets[15] + 16 * i) for i in range(counts[8])]
     palette = struct.unpack_from(">256H", data, offsets[0])
-    return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD)
+    return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
+                           crystal(index, data) if crystal else b"")
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -1838,7 +1945,7 @@ def main():
     if ps1_art or BASE_LIGHT is not None:
         ps1_objects(lvl, ps1_art)
     packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1", ps1_art)
-    data = packer.pack()
+    data = packer.crystal_rings(packer.pack())
     planepack.write_art(os.path.splitext(out_path)[0], lvl, packer.textures, plane_tiles)
     report_sounds(name, sounds, len(packer.sfx))
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -1855,7 +1962,7 @@ def main():
         f.write(packer.sfx)
     with open(os.path.splitext(out_path)[0] + ".ITX", "wb") as f:
         f.write(lvl.item_tex_data)
-    store = mesh_store(data, packer.records)
+    store = mesh_store(data, packer.records, packer.crystal_section)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
