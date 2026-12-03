@@ -599,6 +599,7 @@ static void faceVoid(CommandList &list, const Vertex* a, const Vertex* b, const 
     list.cmd += 8;
     list.grd += 2;
     list.link += sizeof(Command) >> 3;
+    list.grdLink += 1 << 16;
 }
 
 static inline int32_t zMax(const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
