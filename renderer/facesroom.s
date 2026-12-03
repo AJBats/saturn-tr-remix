@@ -76,8 +76,6 @@
     .equ    ROOM_FACING,    20  ! uint16 [6]
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
-    .equ    FACE_SPLIT_HALVES_1, 0x60   ! FACE_SPLIT_ROWS | FACE_SPLIT_COLUMNS
-    .equ    FACE_SPLIT_COLUMNS_1, 0x40
     .equ    FACE_SHADE_SPLIT_1, 0x10    ! faces.h FACE_SHADE_SPLIT, in the flags' second byte
     .equ    SPARSE_LINES,   64  ! faces.cpp's
 
@@ -1698,16 +1696,6 @@ _facesRoomNear:
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 3072: whole
 .LnearSplitIt:
-    mov.w   .LnearSplitFar, r0
-    cmp/gt  r0, r6
-    bf      .LnearQuarters
-    mov.b   @(1, r4), r0
-    tst     #FACE_SPLIT_HALVES_1, r0
-    bt      .LnearQuarters
-    mov.l   .LnearHalvesAt, r0
-    jmp     @r0                 ! far off, in halves
-    nop
-.LnearQuarters:
     mov     #NEAR_PLANE, r6
     mov.w   @(4, r1), r0
     cmp/gt  r0, r6
@@ -1831,233 +1819,11 @@ _facesRoomNear:
 
     .align 2
 .LnearMissAt:   .long   .Lmiss
-.LnearHalvesAt: .long   .LnearHalves
 .LnearNoFast:   .long   0xEFFFFFFF  ! w1 without Fast (PMOD_HSS)
 .LnearQuads:    .short  RUN_QUADS
 .LnearTrust:    .short  1000
 .LnearFastFar:  .short  4096    ! faces.cpp NO_FAST_NEAR
 .LnearSplitFar: .short  3072    ! faces.cpp NEAR_SPLIT
-
-    ! a far quad in two halves, each the first or last rows of its texture whole (turned for
-    ! columns) at its mip level: as _facesRoomNear, whose pr is on the stack
-    .macro  HALVES_FRONT v
-    mov.w   @(4, \v), r0
-    cmp/gt  r0, r6
-    bt      .LhalvesToC
-    .endm
-    .macro  HALVES_TRUSTED v
-    mov.w   @\v, r0
-    add     r6, r0
-    cmp/hi  r8, r0
-    bt      .LhalvesToC
-    mov.w   @(2, \v), r0
-    add     r6, r0
-    cmp/hi  r8, r0
-    bt      .LhalvesToC
-    .endm
-
-    .align 2
-.LnearHalves:
-    mov     #NEAR_PLANE, r6
-    HALVES_FRONT r1
-    HALVES_FRONT r2
-    HALVES_FRONT r3
-    HALVES_FRONT r7
-    MATERIAL
-    mov.w   @(8, r14), r0
-    cmp/pz  r0
-    bf      .LhalvesToC         ! a texture the cache can't take
-    mov.b   @(13, r14), r0
-    tst     #2, r0
-    bf      .LhalvesToC         ! sparse
-    mov     r13, r0
-    tst     #CLIP_FRAME, r0
-    bt      1f
-    mov.w   .LhalvesTrust, r6
-    mov     r6, r8
-    add     r8, r8
-    HALVES_TRUSTED r1
-    HALVES_TRUSTED r2
-    HALVES_TRUSTED r3
-    HALVES_TRUSTED r7
-1:  mov.b   @(1, r4), r0
-    tst     #FACE_SPLIT_COLUMNS_1, r0
-    bt/s    2f
-    mov     #0, r13
-    mov     #1, r13             ! turned: A D C B, its rows the face's columns
-    mov     r2, r0
-    mov     r7, r2
-    bra     2f
-    mov     r0, r7
-.LhalvesToC:
-    lds.l   @r15+, pr
-    rts
-    mov     #2, r0
-.LhalvesTrust:  .short  1000
-    .align 2
-
-    ! the mip level, as DECIDE
-2:  mov     #0, r6
-    SPAN    r1, r2, r6, r8
-    SPAN    r7, r3, r6, r8
-    mov.l   @(RUN_LOD, gbr), r0
-    tst     r0, r0
-    bt      3f
-    mulu.w  r0, r6
-    mov     r13, r0
-    add     r0, r0
-    add     #14, r0
-    mov.w   @(r0, r14), r0
-    extu.w  r0, r6              ! 4 x the texels along a line
-    sts     macl, r8
-    cmp/hi  r8, r6
-    bf      3f
-    mov.b   @(12, r14), r0
-    tst     r0, r0
-    bt      3f
-    add     #2, r13
-    shll    r8
-    cmp/hi  r8, r6
-    bf      3f
-    cmp/eq  #1, r0
-    bt      3f
-    add     #2, r13
-
-    ! its word 2 from the cache as the frame's faces before found it, else looked up
-3:  mov.l   @(32, r14), r8
-    mov.l   @(RUN_FRAME, gbr), r0
-    cmp/eq  r0, r8
-    bt      4f
-    mov.l   r0, @(32, r14)
-    mov     #0, r0
-    mov.l   r0, @(36, r14)
-    mov.l   r0, @(40, r14)
-    mov.l   r0, @(44, r14)
-    mov.l   r0, @(48, r14)
-    mov.l   r0, @(52, r14)
-    mov.l   r0, @(56, r14)
-    mov.l   r0, @(60, r14)
-4:  mov     r13, r0
-    shll2   r0
-    add     #36, r0
-    mov.l   @(r0, r14), r8
-    tst     r8, r8
-    bf      5f
-    mov     r13, r8
-    shll2   r8
-    shll2   r8
-    mov.l   @(RUN_VARIANTS, gbr), r0
-    add     r0, r8              ! the variant's
-    mov.l   @r8, r6
-    mov.w   @(8, r14), r0
-    mov.b   @(r0, r6), r0
-    extu.b  r0, r0
-    tst     r0, r0
-    bt      .LhalvesToC         ! not in the cache: C takes it in
-    mov.l   r5, @-r15
-    add     #-1, r0
-    mov     r0, r6
-    shll2   r0
-    shll    r0
-    mov.l   @(4, r8), r5
-    add     r0, r5
-    mov.l   @(RUN_FRAME, gbr), r0
-    mov.l   r0, @r5             ! drawn this frame
-    mov.w   @(10, r8), r0
-    mulu.w  r0, r6
-    mov.w   @(8, r8), r0
-    extu.w  r0, r5
-    sts     macl, r0
-    add     r0, r5
-    shll16  r5
-    mov.b   @(12, r8), r0
-    mov.w   @(r0, r14), r0
-    extu.w  r0, r0
-    or      r0, r5
-    mov     r13, r0
-    shll2   r0
-    add     #36, r0
-    mov.l   r5, @(r0, r14)      ! for the frame's other faces
-    mov     r5, r8
-    mov.l   @r15+, r5
-5:  mov     r13, r0
-    shlr    r0
-    shll2   r0                  ! its colour table follows the texture's
-    mov.l   @(4, r14), r6
-    add     r6, r0
-    mov.l   r0, @(RUN_PIECE_W1, gbr)
-    mov.l   @r14, r0
-    mov.l   r0, @(RUN_PIECE_W0, gbr)
-    extu.b  r8, r6
-    shlr    r6                  ! a half's rows
-    bt      .LhalvesToC
-    mov     r8, r0
-    shlr8   r0
-    extu.b  r0, r0
-    mulu.w  r6, r0
-    sts     macl, r13
-    shlr    r13                 ! a half's characters / 8
-    bt      .LhalvesToC
-    shll16  r13
-    sub     r6, r8              ! word 2 with a half's rows
-
-    mov.l   r4, @-r15
-    mov.l   r5, @-r15
-    add     #-40, r15           ! AD's and BC's middles, A, B, C, D, word 2, its step
-    mov.l   r1, @(16, r15)
-    mov.l   r2, @(20, r15)
-    mov.l   r3, @(24, r15)
-    mov.l   r7, @(28, r15)
-    mov.l   r8, @(32, r15)
-    mov.l   r13, @(36, r15)
-    mov     r15, r13
-    mov     r1, r6
-    bsr     .LnearMid
-    mov     r7, r8
-    mov     r2, r6
-    bsr     .LnearMid
-    mov     r3, r8
-    mov.l   @(RUN_WIBBLE, gbr), r0
-    tst     r0, r0
-    bt      6f
-    mov     r15, r13
-    bsr     .LnearWibble
-    nop
-    bsr     .LnearWibble
-    nop
-6:  mov.l   @(16, r15), r1
-    mov.l   @(20, r15), r2
-    mov     r15, r7
-    mov     r15, r3
-    add     #8, r3
-    mov.l   @(52, r15), r0      ! the face's clip flags, under r4, r5 and pr
-    and     #CLIP_FRAME, r0
-    mov     r0, r13
-    mov.l   @(32, r15), r8
-    bsr     .LnearDraw
-    nop
-    bt      7f
-    mov     r15, r1
-    mov     r15, r2
-    add     #8, r2
-    mov.l   @(24, r15), r3
-    mov.l   @(28, r15), r7
-    mov.l   @(52, r15), r0
-    and     #CLIP_FRAME, r0
-    mov     r0, r13
-    mov.l   @(32, r15), r8
-    mov.l   @(36, r15), r0
-    bsr     .LnearDraw
-    add     r0, r8
-7:  add     #40, r15
-    mov.l   @r15+, r5
-    mov.l   @r15+, r4
-    lds.l   @r15+, pr
-    bf/s    8f
-    mov     #0, r0
-    mov     #-1, r0
-8:  rts
-    nop
 
     ! a level: corners r1 r2 r3 r7, the first piece's word 2 r8, the step r6,
     ! off the frame r13, level r5: its pieces, T set when the list is full

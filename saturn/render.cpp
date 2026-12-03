@@ -1012,39 +1012,6 @@ static void roomsShadeSplitInit(uint32 count)
             }
             if (hi - X_MAX(lo, 0) > 16) {
                 q.flags |= FACE_SHADE_SPLIT;
-#if SHADE_SPLIT > 1
-                // the lights of the corners, the edges' middles and the centre
-                int32_t l[9];
-                for (int32_t c = 0; c < 4; c++) {
-                    l[c] = vertices[q.indices[c] / 8 * 4 + 3] & 31;
-                }
-                for (int32_t c = 0; c < 4; c++) {
-                    l[4 + c] = (l[c] + l[(c + 1) & 3]) >> 1;
-                }
-                l[8] = (l[0] + l[1] + l[2] + l[3]) >> 2;
-                auto over = [&](const uint8 (*pieces)[4], int32_t count) {
-                    int32 worst = 0;
-                    for (int32_t p = 0; p < count; p++)
-                    {
-                        int32 a = 31, b = 0;
-                        for (int32_t c = 0; c < 4; c++)
-                        {
-                            const int32 d = shadeDarkness(texture, l[pieces[p][c]]);
-                            a = X_MIN(a, d);
-                            b = X_MAX(b, d);
-                        }
-                        worst = X_MAX(worst, b - X_MAX(a, 0) - 16);
-                    }
-                    return worst;
-                };
-                static const uint8 kRows[2][4] = { { 0, 1, 5, 7 }, { 7, 5, 2, 3 } };
-                static const uint8 kColumns[2][4] = { { 0, 4, 6, 3 }, { 4, 1, 2, 6 } };
-                static const uint8 kQuarters[4][4] = { { 0, 4, 8, 7 }, { 4, 1, 5, 8 }, { 8, 5, 2, 6 }, { 7, 8, 6, 3 } };
-                const int32 rows = over(kRows, 2), columns = over(kColumns, 2);
-                if (X_MIN(rows, columns) <= over(kQuarters, 4) + 1) {
-                    q.flags |= rows <= columns ? FACE_SPLIT_ROWS : FACE_SPLIT_COLUMNS;
-                }
-#endif
             }
         }
     }

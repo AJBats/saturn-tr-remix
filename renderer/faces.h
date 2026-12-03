@@ -49,10 +49,6 @@ struct Material
 // A room quad's flags: its corners span more steps than a colour table and gouraud can give one
 // command, so it is drawn split however far it is (facesroom.s _facesRoomNear).
 #define FACE_SHADE_SPLIT    0x00100000
-// ... and far off two halves of it do, cut across AD and BC (rows) or AB and DC (columns).
-#define FACE_SPLIT_ROWS     0x00200000
-#define FACE_SPLIT_COLUMNS  0x00400000
-#define FACE_SPLIT_FLAGS    (FACE_SHADE_SPLIT | FACE_SPLIT_ROWS | FACE_SPLIT_COLUMNS)
 // Trial SHADE_PICK: the steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
 // and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
 #define REBASE_PICKS        15
