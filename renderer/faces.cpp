@@ -592,7 +592,7 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_DETAIL_MIP     (1u << 18)
 #define FACE_DETAIL_QUAD_SHIFT  18
 #define FACE_TYPE_F         1
-#define ROOM_QUAD_FLAGS     (0x00FFFFFF & ~FACE_SHADE_SPLIT)    // but the kept decisions
+#define ROOM_QUAD_FLAGS     (0x00FFFFFF & ~FACE_SPLIT_FLAGS)    // but the kept decisions
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
 #define TEX_ATTR_SPARSE     0       // the lab's lists are the original's
@@ -1302,6 +1302,77 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     return true;
 }
 
+// The edge's middle as VDP1 should have it, from its ends' screen places and depths
+// (facesroom.s .LnearMid).
+NEAR_CODE static void edgeMid(const FaceRoom &room, const Vertex* a, const Vertex* b, Vertex &m)
+{
+    const int32_t u = (int32_t(b->z) << 15) / (a->z + b->z);
+    m.x = a->x + (((b->x - a->x) * u + (1 << 14)) >> 15);
+    m.y = a->y + (((b->y - a->y) * u + (1 << 14)) >> 15);
+    m.z = (a->z + b->z) >> 1;
+    m.g = (a->g + b->g) >> 1;
+    uint32_t clip = 0;
+    if (uint32_t(m.x) > FRAME_WIDTH || uint32_t(m.y) > FRAME_HEIGHT) clip |= CLIP_FRAME;
+    if (m.x < room.clip[0]) clip |= CLIP_LEFT;
+    if (m.x > room.clip[2]) clip |= CLIP_RIGHT;
+    if (m.y < room.clip[1]) clip |= CLIP_TOP;
+    if (m.y > room.clip[3]) clip |= CLIP_BOTTOM;
+    m.clip = clip;
+}
+
+// A far quad in two halves, each the upper or lower rows of the texture whole (turned for
+// columns) at its mip level; false when there's no having them.
+NEAR_CODE static bool roomHalves(const FaceRoom &room, RoomTextures &t, CommandList &list, const RoomQuad &q,
+                                 uint32_t flags, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
+{
+    const uint32_t turned = (q.flags & FACE_SPLIT_COLUMNS) != 0;
+    const RoomMaterial &m = t.materials[flags & FACE_TEXTURE];
+    const uint32_t want = t.lod * (turned ? max(span(a, d), span(b, c)) : max(span(a, b), span(d, c)));
+    uint32_t variant = turned;
+    if (t.lod && m.lines[turned] > want && m.mips) {
+        variant += m.lines[turned] > 2 * want && m.mips > 1 ? 4 : 2;
+    }
+    flags = wholeTexture(t, flags, variant);
+    if (!(flags & FACE_DETAIL))
+        return false;
+    uint32_t w[3];
+    roomMaterial(t, flags, w);
+    const uint32_t bytes = ((w[2] >> 8) & 0xFF) * (w[2] & 0xFF) * 2;   // half the characters
+    if ((w[2] & 1) || (bytes & 7))
+        return false;
+    const uint32_t size = (w[2] & 0xFFFFFF00) | ((w[2] & 0xFF) >> 1);
+
+    Vertex mid[2];
+    edgeMid(room, a, turned ? b : d, mid[0]);
+    edgeMid(room, turned ? d : b, c, mid[1]);
+    const Vertex* piece[2][4] = { { a, b, &mid[1], &mid[0] }, { &mid[0], &mid[1], c, d } };
+    if (turned)
+    {
+        piece[0][1] = &mid[0];
+        piece[0][2] = &mid[1];
+        piece[0][3] = d;
+        piece[1][1] = b;
+        piece[1][2] = c;
+        piece[1][3] = &mid[1];
+    }
+    for (uint32_t i = 0; i < 2; i++)
+    {
+        const Vertex* const* p = piece[i];
+        if (p[0]->clip & p[1]->clip & p[2]->clip & p[3]->clip & CLIP_EDGES)
+            continue;
+        if (list.cmd == list.end)
+            break;
+        list.cmd[0] = w[0];
+        list.cmd[1] = w[1];
+        list.cmd[2] = size + ((bytes >> 3) * i << 16);
+        roomCorners(list, flags, p[0], p[1], p[2], p[3], depthKey(zMax(p[0], p[1], p[2], p[3])));
+#ifdef DEEP_STATS
+        gDeepStats[list.shade == gStatMaster ? 0 : 1][7]++;
+#endif
+    }
+    return true;
+}
+
 // A room face near the camera: split, filled where the far plane cuts it, or
 // whole as facesroom.s DECIDE would have drawn it.
 NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const RoomSplit &split, CommandList &list,
@@ -1331,6 +1402,9 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         return;
     const bool coloured = ((flags >> FACE_TYPE_SHIFT) & FACE_TYPE_MASK) == FACE_TYPE_F;
     const int32_t off = max(max(offFrame(a), offFrame(b)), max(offFrame(c), offFrame(d)));
+    if ((q.flags & (FACE_SPLIT_ROWS | FACE_SPLIT_COLUMNS)) && !cut && !triangle && farthest > NEAR_SPLIT &&
+        off <= NEAR_TRUST && tex.reserved && !sparse && !coloured && roomHalves(room, t, list, q, flags, a, b, c, d))
+        return;
     const bool wanted = near || (q.flags & FACE_SHADE_SPLIT) || farthest <= NEAR_SPLIT || off > OFF_FRAME_MAX;
     if (!sparse && !coloured && tex.reserved && wanted && nearSplit(room, t, split, list, q, triangle))
         return;

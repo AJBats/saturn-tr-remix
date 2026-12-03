@@ -49,6 +49,10 @@ struct Material
 // A room quad's flags: its corners span more steps than a colour table and gouraud can give one
 // command, so it is drawn split however far it is (facesroom.s _facesRoomNear).
 #define FACE_SHADE_SPLIT    0x00100000
+// ... and far off two halves of it do, cut across AD and BC (rows) or AB and DC (columns).
+#define FACE_SPLIT_ROWS     0x00200000
+#define FACE_SPLIT_COLUMNS  0x00400000
+#define FACE_SPLIT_FLAGS    (FACE_SHADE_SPLIT | FACE_SPLIT_ROWS | FACE_SPLIT_COLUMNS)
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
 #define REBASE_CLASSES      192
 

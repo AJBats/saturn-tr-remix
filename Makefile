@@ -102,7 +102,7 @@ ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
 ifneq ($(SHADE_SPLIT),)
-CFLAGS  += -DSHADE_SPLIT  # trial (issue 398): room quads spanning more than 16 steps drawn split
+CFLAGS  += -DSHADE_SPLIT=$(SHADE_SPLIT)  # trial (issue 398): room quads spanning more than 16 steps drawn split, 1 in quarters, 2 in halves far off where they do
 endif
 ifneq ($(SPLIT_ONLY),)
 CFLAGS  += -DSPLIT_ONLY=$(SPLIT_ONLY)    # ... this texture's alone
