@@ -53,6 +53,10 @@ struct Material
 #define FACE_SPLIT_ROWS     0x00200000
 #define FACE_SPLIT_COLUMNS  0x00400000
 #define FACE_SPLIT_FLAGS    (FACE_SHADE_SPLIT | FACE_SPLIT_ROWS | FACE_SPLIT_COLUMNS)
+// Trial SHADE_PICK: the steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
+// and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
+#define REBASE_PICKS        15
+extern uint8_t gRebasePicks[192][REBASE_PICKS];
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
 #define REBASE_CLASSES      192
 

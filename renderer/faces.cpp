@@ -221,10 +221,22 @@ static uint32_t shadedCopy(ShadeCache* cache, uint32_t w1, uint32_t g)
 ShadeRebase gShadeRebase;
 #ifdef DEEP_STATS
 // [cache master 0, slave 1][deep faces, one shade, a copy for k, gouraud alone, spare x 4]
-extern "C" { volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; }
+extern "C" { volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; volatile uint32_t gDeepOver[2][32]; volatile uint32_t gDeepLog[2][129][6]; }
 #endif
 uint16_t gRebaseClasses[REBASE_CLASSES][32];
 uint8_t gRebaseClassOf[REBASE_SLOTS];
+#ifdef SHADE_PICK
+uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS];
+
+// A room face's table past 16 steps of span, by its texture.
+static int32_t pickedSteps(uint32_t w1, int32_t lo, int32_t hi, int32_t k)
+{
+    const uint32_t slot = ((w1 & 0xFFFF) - gShadeRebase.base8) >> 2;
+    if (hi - k <= 16 || slot >= gShadeRebase.slots)
+        return k;
+    return max(k, gRebasePicks[gShadeRebase.classOf[slot]][min(hi, 31) - 17]);
+}
+#endif
 
 // A copy of w1's colour table darkened k steps (1 .. 31), in the cache: its address / 8,
 // or 0. Up to 16 it is the shaded copy a grey of 16 - k makes, shared with those.
@@ -285,6 +297,19 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32
     volatile uint32_t* st = gDeepStats[cache == gStatMaster ? 0 : 1];
     st[0]++;
     st[lo == hi ? 1 : hi > 16 && lo > 0 ? 2 : 3]++;
+    // faces by the steps their darkest corner is left too bright
+    gDeepOver[cache == gStatMaster ? 0 : 1][max(0, min(hi - max(lo, 0) - 16, 31))]++;
+    if (hi - max(lo, 0) > 16)
+    {
+        const uint32_t cpu = cache == gStatMaster ? 0 : 1;
+        volatile uint32_t* log = gDeepLog[cpu][1 + gDeepLog[cpu][0][0]++ % 128];
+        log[0] = uint32_t(__builtin_return_address(0));
+        log[1] = w1;
+        log[2] = (uint32_t(d[0] & 255) << 24) | (uint32_t(d[1] & 255) << 16) | (uint32_t(d[2] & 255) << 8) | (d[3] & 255);
+        log[3] = cmd[3];
+        log[4] = cmd[5];
+        log[5] = cmd[2];
+    }
 #endif
     if (!(mode & PMOD_GOURAUD))
         return;                     // its colours as they are
@@ -314,6 +339,9 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32
         }
     }
     int32_t k = tableSteps(lo, hi);
+#ifdef SHADE_PICK
+    k = pickedSteps(w1, lo, hi, k);
+#endif
     if (k && cache)
     {
         uint32_t copy = darkenedCopy(cache, w1, k);

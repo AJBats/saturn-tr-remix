@@ -829,6 +829,42 @@ static void rebaseCurve(const uint16 (*ps1)[32], const uint32* counts, uint8* cu
     }
 }
 
+#ifdef SHADE_PICK
+// What a table k steps down is off by over the texels: at a corner as lit as the texture, where the
+// gouraud lifts the channels the table took to 0, and at one hi steps down, past what it can darken.
+static uint32 pickLight(const uint32* counts, int32 k)
+{
+    uint32 err = 0;
+    for (int32 v = 0; v < k; v++) {
+        err += counts[v] * uint32(k - v);
+    }
+    return err;
+}
+
+static uint32 pickDark(const uint32* counts, int32 k, int32 hi)
+{
+    uint32 err = 0;
+    for (int32 v = k + 17; v < 32; v++) {
+        err += counts[v] * uint32(v - k - 16 - X_MAX(v - hi, 0));
+    }
+    return err;
+}
+
+// The table for each darkest corner: the larger of the two errors the least.
+static void rebasePicks(const uint32* counts, uint8* picks)
+{
+    int32 k = 0;
+    for (int32 i = 0; i < REBASE_PICKS; i++)
+    {
+        const int32 hi = i + 17;
+        while (k < hi - 16 && k < 15 && pickDark(counts, k, hi) > pickLight(counts, k + 1)) {
+            k++;
+        }
+        picks[i] = uint8(k);
+    }
+}
+#endif
+
 static void rebaseInit(uint32 count)
 {
     render::ShadeRebase &r = render::gShadeRebase;
@@ -887,15 +923,15 @@ static void rebaseInit(uint32 count)
         }
         const uint8* curve = levelCurve();
         uint8 own[PS1_BASE + 1];
+        uint32 channels[32] = {};
+        for (int32 c = 0; c < 16; c++)
+        {
+            for (int32 k = 0; k < 15; k += 5) {
+                channels[(colours[c] >> k) & 31] += counts[c];
+            }
+        }
         if (!curve)
         {
-            uint32 channels[32] = {};
-            for (int32 c = 0; c < 16; c++)
-            {
-                for (int32 k = 0; k < 15; k += 5) {
-                    channels[(colours[c] >> k) & 31] += counts[c];
-                }
-            }
             rebaseCurve(ps1, channels, own);
             curve = own;
         }
@@ -907,14 +943,26 @@ static void rebaseInit(uint32 count)
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }
         int32 cls = 0;
+#ifdef SHADE_PICK
+        uint8 picks[REBASE_PICKS];
+        rebasePicks(channels, picks);
+        while (cls < rebaseClasses && (memcmp(render::gRebaseClasses[cls], shades, sizeof(shades)) ||
+                                       memcmp(render::gRebasePicks[cls], picks, sizeof(picks)))) {
+            cls++;
+        }
+#else
         while (cls < rebaseClasses && memcmp(render::gRebaseClasses[cls], shades, sizeof(shades))) {
             cls++;
         }
+#endif
         if (cls == rebaseClasses)
         {
             if (rebaseClasses == REBASE_CLASSES)
                 continue;       // out of tables: the level's shades
             memcpy(render::gRebaseClasses[cls], shades, sizeof(shades));
+#ifdef SHADE_PICK
+            memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
+#endif
             rebaseClasses++;
         }
         const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;

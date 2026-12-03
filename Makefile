@@ -104,6 +104,9 @@ endif
 ifneq ($(SHADE_SPLIT),)
 CFLAGS  += -DSHADE_SPLIT=$(SHADE_SPLIT)  # trial (issue 398): room quads spanning more than 16 steps drawn split, 1 in quarters, 2 in halves far off where they do
 endif
+ifeq ($(SHADE_PICK),1)
+CFLAGS  += -DSHADE_PICK  # trial (issue 398): a face spanning more than 16 steps takes the table its texture looks best by
+endif
 ifneq ($(SPLIT_ONLY),)
 CFLAGS  += -DSPLIT_ONLY=$(SPLIT_ONLY)    # ... this texture's alone
 endif
