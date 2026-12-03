@@ -225,7 +225,6 @@ extern "C" { volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; 
 #endif
 uint16_t gRebaseClasses[REBASE_CLASSES][32];
 uint8_t gRebaseClassOf[REBASE_SLOTS];
-#ifdef SHADE_PICK
 uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS];
 
 // A room face's table past 16 steps of span, by its texture.
@@ -236,7 +235,6 @@ static int32_t pickedSteps(uint32_t w1, int32_t lo, int32_t hi, int32_t k)
         return k;
     return max(k, gRebasePicks[gShadeRebase.classOf[slot]][min(hi, 31) - 17]);
 }
-#endif
 
 // A copy of w1's colour table darkened k steps (1 .. 31), in the cache: its address / 8,
 // or 0. Up to 16 it is the shaded copy a grey of 16 - k makes, shared with those.
@@ -339,9 +337,7 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32
         }
     }
     int32_t k = tableSteps(lo, hi);
-#ifdef SHADE_PICK
     k = pickedSteps(w1, lo, hi, k);
-#endif
     if (k && cache)
     {
         uint32_t copy = darkenedCopy(cache, w1, k);
@@ -354,10 +350,12 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32
         if (copy) {
             cmd[1] = (w1 & 0xFFFF0000) | copy;
         } else {
-            k = 0;
 #ifdef DEEP_STATS
             st[6]++;
+            if (hi - max(lo, 0) > 16)
+                st[7]++;
 #endif
+            k = 0;
         }
     }
     else
@@ -620,7 +618,7 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_DETAIL_MIP     (1u << 18)
 #define FACE_DETAIL_QUAD_SHIFT  18
 #define FACE_TYPE_F         1
-#define ROOM_QUAD_FLAGS     (0x00FFFFFF & ~FACE_SHADE_SPLIT)    // but the kept decisions
+#define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
 #define TEX_ATTR_SPARSE     0       // the lab's lists are the original's
@@ -1359,7 +1357,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         return;
     const bool coloured = ((flags >> FACE_TYPE_SHIFT) & FACE_TYPE_MASK) == FACE_TYPE_F;
     const int32_t off = max(max(offFrame(a), offFrame(b)), max(offFrame(c), offFrame(d)));
-    const bool wanted = near || (q.flags & FACE_SHADE_SPLIT) || farthest <= NEAR_SPLIT || off > OFF_FRAME_MAX;
+    const bool wanted = near || farthest <= NEAR_SPLIT || off > OFF_FRAME_MAX;
     if (!sparse && !coloured && tex.reserved && wanted && nearSplit(room, t, split, list, q, triangle))
         return;
     if (cut)
@@ -1380,7 +1378,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     if (sparse && variant < 2 && min(along, across) >= SPARSE_LINES)
         return;
     if (!coloured && cacheable(t, flags)) {
-        const_cast<RoomQuad &>(q).flags = (q.flags & 0x00FFFFFF) | ((variant | 8) << 24);
+        const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }
     uint32_t* w = list.cmd;
     roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, depthKey(farthest));

@@ -829,7 +829,6 @@ static void rebaseCurve(const uint16 (*ps1)[32], const uint32* counts, uint8* cu
     }
 }
 
-#ifdef SHADE_PICK
 // What a table k steps down is off by over the texels: at a corner as lit as the texture, where the
 // gouraud lifts the channels the table took to 0, and at one hi steps down, past what it can darken.
 static uint32 pickLight(const uint32* counts, int32 k)
@@ -863,7 +862,6 @@ static void rebasePicks(const uint32* counts, uint8* picks)
         picks[i] = uint8(k);
     }
 }
-#endif
 
 static void rebaseInit(uint32 count)
 {
@@ -943,26 +941,18 @@ static void rebaseInit(uint32 count)
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }
         int32 cls = 0;
-#ifdef SHADE_PICK
         uint8 picks[REBASE_PICKS];
         rebasePicks(channels, picks);
         while (cls < rebaseClasses && (memcmp(render::gRebaseClasses[cls], shades, sizeof(shades)) ||
                                        memcmp(render::gRebasePicks[cls], picks, sizeof(picks)))) {
             cls++;
         }
-#else
-        while (cls < rebaseClasses && memcmp(render::gRebaseClasses[cls], shades, sizeof(shades))) {
-            cls++;
-        }
-#endif
         if (cls == rebaseClasses)
         {
             if (rebaseClasses == REBASE_CLASSES)
                 continue;       // out of tables: the level's shades
             memcpy(render::gRebaseClasses[cls], shades, sizeof(shades));
-#ifdef SHADE_PICK
             memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
-#endif
             rebaseClasses++;
         }
         const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
@@ -984,40 +974,6 @@ static int32 shadeDarkness(uint32 i, int32 shade)
     const uint32 e = r.classes[32 * r.classOf[slot] + shade];
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
-
-// The room quads whose corners span more than gouraud's 16 steps, marked to be drawn split.
-#ifdef SHADE_SPLIT
-static void roomsShadeSplitInit(uint32 count)
-{
-    for (int32 i = 0; i < level.roomsCount; i++)
-    {
-        const Room &room = rooms[i];
-        const uint8* vertices = (const uint8*)room.data.vertices;
-        for (int32 k = 0; k < room.info->quadsCount; k++)
-        {
-            RoomQuad &q = const_cast<RoomQuad &>(room.data.quads[k]);
-            const uint32 texture = q.flags & 0x3FFF;
-#ifdef SPLIT_ONLY
-            if (texture != SPLIT_ONLY)
-                continue;
-#endif
-            if (texture >= count)
-                continue;
-            int32 lo = 31, hi = 0;
-            for (int32 c = 0; c < 4; c++)
-            {
-                const int32 d = shadeDarkness(texture, vertices[q.indices[c] / 8 * 4 + 3] & 31);
-                lo = X_MIN(lo, d);
-                hi = X_MAX(hi, d);
-            }
-            if (hi - X_MAX(lo, 0) > 16) {
-                q.flags |= FACE_SHADE_SPLIT;
-            }
-        }
-    }
-}
-
-#endif
 
 static void roomsDarkInit(uint32 count)
 {
@@ -1235,9 +1191,6 @@ void renderLevelInit()
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
-#ifdef SHADE_SPLIT
-    roomsShadeSplitInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
-#endif
 
     // the rooms' faces in what high work RAM is left, then where they are
     osPlaceRoomFaces();

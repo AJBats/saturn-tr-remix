@@ -45,14 +45,6 @@ struct Material
 // tables (full res and two mip levels) side by side. slots 0 turns it off: every face then
 // takes global, the level's shades as they were.
 #define SHADE_DEEP          0x8000
-
-// A room quad's flags: its corners span more steps than a colour table and gouraud can give one
-// command, so it is drawn split however far it is (facesroom.s _facesRoomNear).
-#define FACE_SHADE_SPLIT    0x00100000
-// Trial SHADE_PICK: the steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
-// and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
-#define REBASE_PICKS        15
-extern uint8_t gRebasePicks[192][REBASE_PICKS];
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
 #define REBASE_CLASSES      192
 
@@ -68,6 +60,10 @@ struct ShadeRebase
 extern ShadeRebase gShadeRebase;
 extern uint16_t gRebaseClasses[REBASE_CLASSES][32];
 extern uint8_t gRebaseClassOf[REBASE_SLOTS];
+// The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
+// and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
+#define REBASE_PICKS        15
+extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS];
 
 // A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
