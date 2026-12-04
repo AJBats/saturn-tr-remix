@@ -336,6 +336,60 @@ GAPS = {
 }
 
 
+# Tall walls drawn as one quad, their texture stretched over the whole height, cut into quads one above the
+# other, each with the whole texture: level, then (room, quad) by the level's own numbers. Only for a texture
+# that is a material (sand, rock) and reads the same repeated. Each piece sorts by its own far corner, so a
+# wall that runs away from the camera no longer goes behind what its near end hides, and warps less.
+WALL_CUTS = {
+    # the Obelisk of Khamoon: the sand wall under the ledge Lara hangs from, 4352 high, five quads along;
+    # room 64 is room 37's other state and holds the same wall
+    "LEVEL8B": [(37, 84), (37, 90), (37, 93), (37, 96), (37, 99),
+                (64, 79), (64, 85), (64, 88), (64, 91), (64, 94)],
+}
+WALL_CUT_STEP = 1024
+
+
+def cut_walls(lvl):
+    """The level's WALL_CUTS made: the quad keeps its number as the top piece, the others are added after the
+    room's last, their new corners on the wall's two upright edges with the light between the ends'."""
+    cuts = made = 0
+    for index, number in WALL_CUTS.get(lvl.name, ()):
+        room = next(r for r in lvl.rooms if r.index == index)
+        quad = room.quads[number]
+        v = [room.vertices[i] for i in quad[:4]]
+        top, bottom = min(c[1] for c in v), max(c[1] for c in v)
+        if sorted(c[1] for c in v) != [top, top, bottom, bottom]:
+            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall")
+        # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
+        levels = [top] + list(range(top + WALL_CUT_STEP, bottom - WALL_CUT_STEP // 4, WALL_CUT_STEP)) + [bottom]
+        new = {}
+
+        def corner(i, y):
+            """The room's vertex on corner i's upright edge at height y."""
+            x, _, z, light = v[i]
+            if y == v[i][1]:
+                return quad[i]
+            other = next(c for c in v if c[0] == x and c[2] == z and c[1] != v[i][1])
+            if y == other[1]:
+                return quad[v.index(other)]
+            if (x, y, z) not in new:
+                t = (y - v[i][1]) / (other[1] - v[i][1])
+                k = round((light & 31) + ((other[3] & 31) - (light & 31)) * t)
+                room.vertices.append((x, y, z, (light & 0x8000) | k << 10 | k << 5 | k))
+                new[x, y, z] = len(room.vertices) - 1
+            return new[x, y, z]
+
+        pieces = []
+        for a, b in zip(levels, levels[1:]):
+            pieces.append((*[corner(i, a if v[i][1] == top else b) for i in range(4)], *quad[4:]))
+        room.quads[number] = pieces[0]
+        room.quads.extend(pieces[1:])
+        cuts += 1
+        made += len(pieces) - 1
+    if cuts:
+        print(f"{lvl.name}: {cuts} tall walls cut, {made} quads more")
+
+
 def close_gaps(lvl):
     for index, corners, texture in GAPS.get(lvl.name, ()):
         room = lvl.rooms[index]
@@ -1929,6 +1983,7 @@ def main():
                       tuple(int(v) for v in os.environ["TRIGGER_AT"].split(":")) if os.environ.get("TRIGGER_AT") else None,
                       "end" in triggered)
     close_gaps(lvl)
+    cut_walls(lvl)
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
     if os.environ.get("SHIMMERS") != "0":
