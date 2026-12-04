@@ -871,6 +871,16 @@ int main(int argc, char** argv)
                    c.target.pos.y, c.target.pos.z, c.bounce);
         }
 
+        // VIEW=1: what the renderer would walk from after each tick (tools/roomstream.py):
+        // the level, the camera's room, position and target, the flip map's state
+        static bool viewOn = getenv("VIEW") != NULL;
+        if (viewOn && players[0])
+        {
+            const Camera &c = players[0]->extraL->camera;
+            printf("view %d %d %d %d %d %d %d %d %d %d\n", tick, int32(gLevelID), int32(c.view.room - rooms), c.view.pos.x,
+                   c.view.pos.y, c.view.pos.z, c.target.pos.x, c.target.pos.y, c.target.pos.z, int32(gSaveGame.flipped));
+        }
+
         if (getenv("BOUNCE") && players[0] && players[0]->extraL->camera.bounce) {
             printf("tick %4d: camera bounce %d\n", tick, players[0]->extraL->camera.bounce);
         }
