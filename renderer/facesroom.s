@@ -1700,6 +1700,17 @@ _facesRoomNear:
     cmp/gt  r0, r6
     bt      .LnearToC
     MATERIAL
+    .ifdef SPLIT_TOGGLE
+    mov.l   .LnearToggle, r0
+    mov.l   @r0, r0
+    tst     r0, r0
+    bf      .LnearWhole
+    bra     8f
+    nop
+    .align 2
+.LnearToggle:   .long   _gSplitsOff + 0x20000000
+8:
+    .endif
     mov.w   @(8, r14), r0
     cmp/pz  r0
     bf      .LnearWhole         ! a texture the cache can't take

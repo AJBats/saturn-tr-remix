@@ -101,6 +101,9 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
+ifeq ($(SPLIT_TOGGLE),1)
+CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
+endif
 ifeq ($(DEEP_STATS),1)
 CFLAGS  += -DDEEP_STATS
 endif

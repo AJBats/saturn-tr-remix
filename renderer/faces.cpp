@@ -632,6 +632,9 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 
 static int32_t gViewFar = VIEW_FAR; // facesFar's
 extern "C" { volatile int32_t gFacesVoidWay; }
+#ifdef SPLIT_TOGGLE
+extern "C" { volatile int32_t gSplitsOff; }
+#endif
 void facesFar(int32_t far)
 {
     gViewFar = far;
