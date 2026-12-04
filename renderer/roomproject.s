@@ -92,7 +92,13 @@
     mov.l   @(R_CAUSTICS, gbr), r0
     mov     r0, r1
     mov.l   @(R_COUNT, gbr), r0
+    .ifdef FINE_LIGHT
+    shll2   r3
+    shll2   r3
+    shll    r3
+    .else
     shll8   r3
+    .endif
     sub     r5, r0
     and     #31, r0
     add     r0, r0
@@ -193,7 +199,14 @@
     cmp/gt  r1, r3
     bf      10f
     mov     r1, r3
-10: shlr8   r3
+10:
+    .ifdef FINE_LIGHT
+    shlr2   r3
+    shlr2   r3
+    shlr    r3
+    .else
+    shlr8   r3
+    .endif
     .else
     mov     #FOG_MIN_8, r0
     shll8   r0
@@ -228,9 +241,18 @@
     ! fog: shade + (z - FOG_MIN) >> 8, at most 31
 9:  mov     r11, r1
     sub     r0, r1
+    .ifdef FINE_LIGHT
+    shlr2   r1
+    shlr2   r1
+    shlr    r1
+    add     r1, r3
+    mov     #-8, r1
+    extu.b  r1, r1              ! 31 in eighths
+    .else
     shlr8   r1
     add     r1, r3
     mov     #31, r1
+    .endif
     cmp/ge  r1, r3
     bf      10b
     bra     10b

@@ -101,6 +101,9 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
+ifeq ($(FINE_LIGHT),1)
+CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1  # trial (issue 398): room corners' lights in eighths, near faces' pieces shaded as the whole face; pack with FINE_LIGHT=1 too
+endif
 ifeq ($(SPLIT_TOGGLE),1)
 CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
 endif

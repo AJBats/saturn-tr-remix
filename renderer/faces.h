@@ -46,7 +46,15 @@ struct Material
 // takes global, the level's shades as they were.
 #define SHADE_DEEP          0x8000
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
+#ifdef FINE_LIGHT
+#define ROOM_SHADES         256     // a room corner's shade is in eighths
+#define SHADE_FINE          3
+#define REBASE_CLASSES      40
+#else
+#define ROOM_SHADES         32
+#define SHADE_FINE          0
 #define REBASE_CLASSES      192
+#endif
 
 struct ShadeRebase
 {
@@ -54,11 +62,11 @@ struct ShadeRebase
     uint32_t slots;             // +4  slots in classOf; 0 off
     const uint16_t* classes;    // +8  the shades' tables, 32 entries each
     const uint8_t* classOf;     // +12 each slot's table
-    uint16_t global[32];        // +16 the level's shades (CommandList.shadeGouraud)
+    uint16_t global[ROOM_SHADES];        // +16 the level's shades (CommandList.shadeGouraud)
 };
 
 extern ShadeRebase gShadeRebase;
-extern uint16_t gRebaseClasses[REBASE_CLASSES][32];
+extern uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
 extern uint8_t gRebaseClassOf[REBASE_SLOTS];
 // The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
 // and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.

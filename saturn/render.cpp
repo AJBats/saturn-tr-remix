@@ -658,14 +658,14 @@ static uint16 roomBlack(const Room &room)
         if (seenAtFloor(room.data.triangles[k].flags & 0x3FFF))
             return 0;
     }
-    int32 brightest = 31;
+    int32 brightest = 31 << SHADE_FINE;
     for (int32 i = 0; i < room.info->verticesCount; i++) {
         brightest = X_MIN(brightest, int32(room.data.vertices[i].g));
     }
     if (ROOM_FLAG_WATER(room.info->flags)) {
-        brightest = X_MAX(brightest - 3, 0);
+        brightest = X_MAX(brightest - (3 << SHADE_FINE), 0);
     }
-    return uint16(FOG_MIN + (31 - brightest) * 256);
+    return uint16(FOG_MIN + (31 - (brightest >> SHADE_FINE)) * 256);
 }
 
 // The rooms' tables from rooms[] as they stand (again after a flip map).
@@ -863,6 +863,9 @@ static void rebasePicks(const uint32* counts, uint8* picks)
     }
 }
 
+#ifdef FINE_LIGHT
+namespace render { void facesStepShades(); }
+#endif
 static void rebaseInit(uint32 count)
 {
     render::ShadeRebase &r = render::gShadeRebase;
@@ -896,8 +899,8 @@ static void rebaseInit(uint32 count)
     const uint32 slots = X_MIN((hi - lo) / 4 + 3, uint32(REBASE_SLOTS));
     memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
     // class 0: the level's shades, for a slot no texture has
-    for (int32 s = 0; s < 32; s++) {
-        render::gRebaseClasses[0][s] = gShadeGouraud[32 + s];
+    for (int32 s = 0; s < ROOM_SHADES; s++) {
+        render::gRebaseClasses[0][s] = gShadeGouraud[32 + (s >> SHADE_FINE)];
     }
     rebaseClasses = 1;
     for (uint32 i = 0; i < count; i++)
@@ -933,11 +936,17 @@ static void rebaseInit(uint32 count)
             rebaseCurve(ps1, channels, own);
             curve = own;
         }
-        uint16 shades[32];
-        for (int32 s = 0; s < 32; s++)
+        uint16 shades[ROOM_SHADES];
+        for (int32 s = 0; s < ROOM_SHADES; s++)
         {
+#ifdef FINE_LIGHT
+            const int32 fine = X_MAX(248 - s, 0), light = fine >> 3, part = fine & 7;
+            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * 8 + 4) >> 3, 15)
+                                              : (curve[light] * (8 - part) + curve[light + 1] * part + 4) >> 3;
+#else
             const int32 light = 31 - s;
             const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
+#endif
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }
         int32 cls = 0;
@@ -960,6 +969,9 @@ static void rebaseInit(uint32 count)
             render::gRebaseClassOf[slot + level] = uint8(cls);
         }
     }
+#ifdef FINE_LIGHT
+    render::facesStepShades();
+#endif
     crashLog("REBASE", (rebaseClasses << 16) | slots);
     r.slots = slots;
 }
@@ -971,7 +983,7 @@ static int32 shadeDarkness(uint32 i, int32 shade)
     const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - r.base8) / 4;
     if (slot >= r.slots)
         return 16 - shadeLevel(shade);
-    const uint32 e = r.classes[32 * r.classOf[slot] + shade];
+    const uint32 e = r.classes[ROOM_SHADES * r.classOf[slot] + (shade << SHADE_FINE)];
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
 

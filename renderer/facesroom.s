@@ -363,9 +363,14 @@
 2:  mov.l   @(12, r6), r0
     mov.b   @(r0, r8), r0
     extu.b  r0, r0              ! its texture's table
+    .ifdef FINE_LIGHT
+    shll8   r0
+    shll    r0
+    .else
     shll2   r0
     shll2   r0
     shll2   r0
+    .endif
     mov.l   @(8, r6), r6
     add     r0, r6
 1:
@@ -442,6 +447,10 @@
     .macro  WATER v
     mov.b   @(6, \v), r0
     extu.b  r0, r0
+    .ifdef FINE_LIGHT
+    shlr2   r0
+    shlr    r0
+    .endif
     mov.b   @(r0, r6), r8       ! the level
     mov.w   @(4, \v), r0
     sub     r14, r0             ! z - 1024
@@ -652,7 +661,13 @@
     ! too dark to see? Corner A settles it for most faces
     mov.b   @(13, r14), r0
     extu.b  r0, r0
+    .ifdef FINE_LIGHT
     shlr2   r0
+    shll2   r0
+    add     r0, r0              ! in eighths
+    .else
+    shlr2   r0
+    .endif
     mov     r0, r8
     mov.b   @(6, r1), r0
     extu.b  r0, r0
@@ -1619,6 +1634,32 @@ _facesRoomAsm:
     bt      .LnearToC
     .endm
 
+! corner v copied to the stack at 'at', its shade the steps its texture's table r6 takes off for it,
+! + 16, in quarters (faces.cpp stepCode); r0, r5, r8
+    .macro  STEPS v, at
+    mov     r15, r5
+    add     #\at, r5
+    mov.l   @\v, r0
+    mov.l   r0, @r5
+    mov.l   @(4, \v), r0
+    mov.l   r0, @(4, r5)
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    add     r0, r0
+    mov.w   @(r0, r6), r0
+    mov     r0, r8
+    and     #31, r0
+    shll2   r0
+    cmp/pz  r8
+    bt      1f
+    bra     2f
+    add     #64, r0             ! deep
+1:  neg     r0, r0
+    add     #64, r0
+    add     #64, r0
+2:  mov.b   r0, @(6, r5)
+    .endm
+
 ! v's place held near the frame, its last word kept, to the stack at 'at'; r0, r6
     .macro  HOLD v, at
     mov.w   @\v, r0
@@ -1785,8 +1826,13 @@ _facesRoomNear:
     shll16  r6                  ! a quadrant's characters / 8, << 16
     mov.l   r4, @-r15
     mov.l   r5, @-r15
+    .ifdef FINE_LIGHT
+    bsr     .LnearFine
+    nop
+    .else
     bsr     .LnearSplit
     mov     #0, r5
+    .endif
     mov.l   @r15+, r5
     mov.l   @r15+, r4
     lds.l   @r15+, pr
@@ -1825,6 +1871,44 @@ _facesRoomNear:
 .LnearTrust:    .short  1000
 .LnearFastFar:  .short  4096    ! faces.cpp NO_FAST_NEAR
 .LnearSplitFar: .short  3072    ! faces.cpp NEAR_SPLIT
+
+    .ifdef FINE_LIGHT
+    ! .LnearSplit's first level, the corners copied with the steps they take off for shades
+    ! (faces.cpp gStepShades); as they are under water
+.LnearFine:
+    mov.l   @(RUN_PLAIN, gbr), r0
+    cmp/pz  r0
+    bt      1f
+    bra     .LnearSplit
+    mov     #0, r5
+1:  sts.l   pr, @-r15
+    mov.l   r6, @-r15
+    mov.l   r8, @-r15
+    add     #-32, r15
+    mov.l   @(RUN_PIECE_W1, gbr), r0
+    mov.l   r0, @(4, r9)
+    TEXTURE_SHADES
+    STEPS   r1, 0
+    STEPS   r2, 8
+    STEPS   r3, 16
+    STEPS   r7, 24
+    mov     r15, r1
+    mov     r15, r2
+    add     #8, r2
+    mov     r15, r3
+    add     #16, r3
+    mov     r15, r7
+    add     #24, r7
+    mov.l   @(32, r15), r8
+    mov.l   @(36, r15), r6
+    bsr     .LnearSplit
+    mov     #0, r5
+    add     #40, r15
+    lds.l   @r15+, pr
+    rts
+    nop
+    .align 2
+    .endif
 
     ! a level: corners r1 r2 r3 r7, the first piece's word 2 r8, the step r6,
     ! off the frame r13, level r5: its pieces, T set when the list is full
@@ -1963,7 +2047,13 @@ _facesRoomNear:
     ! the view's midpoint of r6 and r8 to the point at r13, its clip flags
     ! none, r13 past it; r0, r5, r6, r8, r14
 .LnearMid:
+    .ifdef FINE_LIGHT
+    mov.l   @r6, r0             ! (copies: by their places on the frame)
+    mov.l   @r8, r14
+    cmp/hs  r0, r14
+    .else
     cmp/hs  r6, r8
+    .endif
     bt      1f
     mov     r6, r0
     mov     r8, r6
@@ -2394,7 +2484,11 @@ _facesRoomNear:
     mov.l   @(RUN_PLAIN, gbr), r0
     cmp/pz  r0
     bf      8f
+    .ifdef FINE_LIGHT
+    mov.l   .LnearStepShades, r6
+    .else
     TEXTURE_SHADES
+    .endif
     SHADE   r1
     SHADE   r2
     SHADE   r3
@@ -2431,6 +2525,9 @@ _facesRoomNear:
     .align 2
 .LnearMirror:   .long   .Lmirror
 .LnearShaded:   .long   .LshadedCopy
+    .ifdef FINE_LIGHT
+.LnearStepShades: .long _gStepShades
+    .endif
 .LnearDeep:     .long   .LdeepStub
 .LnearWater:    .long   .LwaterShade
 
