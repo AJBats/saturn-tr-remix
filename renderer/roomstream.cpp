@@ -24,7 +24,7 @@ struct StreamRoom
 
 int32_t gStreamStep = 4096;
 int32_t gStreamKeep = 30;
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
 StreamStats gStreamStats;
 #endif
 
@@ -77,7 +77,7 @@ void streamInit(uint8_t* block, uint32_t bytes, RoomGeometry* geometry, uint32_t
         gRooms[i].at = NOWHERE;
         gRooms[i].drawn = 0;
     }
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
     memset(&gStreamStats, 0, sizeof(gStreamStats));
 #endif
     streamChanged();
@@ -153,7 +153,7 @@ static uint32_t place(uint32_t room, const uint8_t* state, const Wanted* wanted,
             uint32_t at = fit(room, units);
             if (at != NOWHERE)
                 return at;
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
             gStreamStats.gaps++;
 #endif
         }
@@ -263,7 +263,7 @@ void streamStep(RoomsContext* ctx)
         memcpy(p + points + quads, s.triangles, s.triangleCount * sizeof(RoomQuad));
         addresses(room, s);
         gLeft -= bytes;
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
         gStreamStats.copied += bytes;
 #endif
     }
@@ -299,7 +299,7 @@ void streamStep(RoomsContext* ctx)
         ctx->voids++;
     }
 
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
     gStreamStats.held = gUsed * UNIT;
     gStreamStats.most = gStreamStats.held > gStreamStats.most ? gStreamStats.held : gStreamStats.most;
     gStreamStats.waits += waiting;

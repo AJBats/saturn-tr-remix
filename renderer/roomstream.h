@@ -44,7 +44,7 @@ void streamStep(RoomsContext* ctx);
 // Bytes copied a walk, walks a room is kept after the last that listed it.
 extern int32_t gStreamStep, gStreamKeep;
 
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
 struct StreamStats
 {
     uint32_t held, most;        // bytes in the block now, the most
