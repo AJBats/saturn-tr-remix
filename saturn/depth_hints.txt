@@ -35,3 +35,11 @@ LVL_TR1_1     *              item 20        m0 q5  behind room 13 q92
 # the icicle hanging in room 14 under room 13's floor blocks 30,48 and 29,48
 # (hunt: from blocks 29,48 29,47 28,47)
 LVL_TR1_1     *              static 14:0    behind room 13 q111 q106
+
+# Atlantis: the slamming doors. Each stands in the thickness of the wall beside its doorway, 114 to 352
+# behind the two wall faces either side of the opening, open or shut (it slides along the wall, never
+# through it): from the room's side those faces always hide it, and only the opening shows it.
+LVL_TR1_10B   *              item 84        behind room 40 q48 q49
+LVL_TR1_10B   *              item 176       behind room 93 q3 q4
+LVL_TR1_10B   *              item 7         behind room 2 q3 q7
+LVL_TR1_10B   *              item 4         behind room 1 q43 q47
