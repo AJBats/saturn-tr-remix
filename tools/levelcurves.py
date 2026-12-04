@@ -23,6 +23,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # level, name, where Lara stands, then the corner: how far ahead of her, and faces with a corner this near it
 SPOTS = {"caves": ("LEVEL1", "Caves", (27238, 6656, 50674, 0x5A16), 2048, 4608),
          "damocles": ("LEVEL4", "St. Francis' Folly", (15872, 19968, 43520, 0xA000), 0, 2600)}
+# other places to stand: name, x, y, z, yaw
+GOTO = {"caves": [("Dark corridor (room 23)", 12800, 3840, 72192, 0xE000), ("Wolf ledge", 28773, 4352, 49888, 0xD08E)],
+        "damocles": [("The back wall", 15872, 19968, 45000, 0x0800)]}
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
 
 
@@ -62,7 +65,11 @@ def main():
         if n in spare:
             continue
         base = len(verts)
-        verts += [(r.x + v[0], v[1], r.z + v[2], v[3] & 31) for v in r.vertices]
+        # each corner's light as the game has it, 0 .. 31, then in the PlayStation's own finer steps
+        fine = psx.rooms[n].vertices if len(psx.rooms[n].vertices) == len(r.vertices) else []
+        verts += [(r.x + v[0], v[1], r.z + v[2], v[3] & 31,
+                   fine[i][3] / 8 if fine and tuple(fine[i][:3]) == tuple(v[:3]) and abs(fine[i][3] / 8 - (v[3] & 31)) <= 1 else v[3] & 31)
+                  for i, v in enumerate(r.vertices)]
         for c, tex in [(q[:4], q[4]) for q in r.quads] + [(t[:3], t[3]) for t in r.triangles]:
             if tex >= count:
                 continue
@@ -121,7 +128,9 @@ def main():
                 if lights:
                     joints[p[0], q[0], lights, int(p[2] and q[2])] += 1
     base = planepack.PS1_BASE
-    data = {"textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
+    os.environ.pop("NO_HAND_CURVES")
+    locked = planepack.level_curve(LEVEL)
+    data = {"goto": GOTO.get(spot, []), "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
             "trialOf": [14, 4, 21, 18],

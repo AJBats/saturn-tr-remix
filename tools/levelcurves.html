@@ -3,7 +3,7 @@
 <title>Level Curves</title>
 <style>
 :root{--bg:#111316;--panel:#1a1d22;--line:#2c3139;--text:#dde2e8;--dim:#8a929c;--accent:#f0c419}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,sans-serif}
+*{box-sizing:border-box}body{display:flex;flex-direction:column;margin:0;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,sans-serif}
 header{padding:8px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 header b{font-size:15px;margin-right:8px}
 main{display:grid;grid-template-columns:500px minmax(0,1fr);gap:12px;padding:12px 16px}
@@ -14,20 +14,21 @@ button,select{background:#23272e;color:var(--text);border:1px solid var(--line);
 button:hover{border-color:var(--dim)}button.on{border-color:var(--accent);color:var(--accent)}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}.note{color:var(--dim);font-size:12px}
 canvas{display:block;max-width:100%}#curve{background:#0c0d10;cursor:crosshair;touch-action:none}
-#view{width:100%;height:480px;border-radius:4px}
+#view{width:100%;height:560px;border-radius:4px}
 #cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px}
 .card{border:3px solid var(--line);border-radius:4px;padding:3px;cursor:pointer;font-size:11px;background:#14171b}
 .card canvas{width:100%;image-rendering:pixelated}.card.bad{background:#5a2024}.card.picked{outline:2px solid #fff}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 textarea{width:100%;height:70px;background:#0c0d10;color:var(--text);border:1px solid var(--line);font:11px ui-monospace,monospace}
 td{padding:1px 8px 1px 0}#count b{font-size:18px}
-#steps{margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
+#steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
 #ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}
 </style></head><body>
 <header><b id="title"></b> Start from
 <button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
+<button data-p="locked" id="plocked">In the game now</button><button data-p="cap12">Cap at 12</button><button data-p="line12">Straight to 12</button><button data-p="line27">Straight to 27</button>
 <span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
 <section id="steps"><h2>Every step: Saturn takes away, PS1 multiplies</h2>
 <div class="pick" id="pick"></div>
@@ -46,9 +47,14 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <section><h2>Export / import</h2><textarea id="json"></textarea><div class="row" style="margin:6px 0 0"><button id="copy">Copy</button><button id="load">Load from box</button><span class="note" id="msg"></span></div></section>
 </div><div>
 <section><h2>The corner, live</h2><canvas id="view"></canvas>
-<div class="row" style="margin-top:6px"><button id="home">Back to Lara's spot</button>
+<div class="row" style="margin-top:6px"><b>Faces</b><select id="pieces"><option value="0">Split up close, as the game</option><option value="1">All whole</option><option value="2">All split in 4</option></select>
+<b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: the PS1's own steps</option></select>
+<label><input type="checkbox" id="fog" checked> Distance darkness</label>
+<b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option></select></div>
+<div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
+<div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
 <label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
-<label><input type="checkbox" id="multi"> PS1 multiply instead</label>
+<label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label>
 <span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div></section>
 <section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
@@ -135,10 +141,13 @@ function fresh(name) {
   GROUPS.forEach(g => c[g] = from(FIT, [13, 9, 5, 2, 0]));
   if (name === 'trial') c.A = from(D.trial, ALL);
   if (name === 'gouraud') c.A = from(D.gouraud, ALL);
+  if (name === 'locked') c.A = from(D.locked, ALL);
+  if (name === 'cap12') c.A = from((D.locked || FIT).map(d => Math.min(d, 12)), ALL);
+  if (name === 'line12' || name === 'line27') c.A = [anchor(0, 0), anchor(B, +name.slice(4))].map((q, i, p) => smooth(p)[i]);
   return { sel: 'A', curves: c, of: T.map((_, t) => name === 'own' ? 'own' : name === 'trial' ? (D.trialOf.includes(t) ? 'A' : 'own') : 'A') };
 }
-const KEY = 'level-curves' + (D.spot === 'caves' ? '' : '-2-' + D.spot);
-let S = fresh(D.spot === 'caves' ? 'one' : 'pixel'), dark = [], picked = null, C;
+const KEY = 'level-curves-3' + (D.spot === 'caves' ? '' : '-2-' + D.spot);
+let S = fresh(D.locked ? 'locked' : 'pixel'), dark = [], picked = null, C;
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
 const past = [], future = [], remember = () => { past.push(JSON.stringify(S)); future.length = 0; };
 function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON.parse(x.pop()); update(); }
@@ -291,11 +300,24 @@ T.forEach((x, t) => {
 });
 const atlas = new THREE.DataTexture(atlasData, AN * 64, AR * 64, THREE.RGBAFormat);
 atlas.magFilter = atlas.minFilter = THREE.NearestFilter; atlas.needsUpdate = true;
+// the steps off by texture (row) and light in eighths (column), the curve's own in between
+const curveData = new Float32Array(256 * T.length), curveTex = new THREE.DataTexture(curveData, 256, T.length, THREE.RedFormat, THREE.FloatType);
+curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
-  uniforms: { m: { value: atlas }, multi: { value: 0 } }, side: THREE.BackSide,
-  vertexShader: `attribute float add; attribute float lit; attribute float mark; varying vec2 u; varying float a; varying float l; varying float k;
-    void main() { u = uv; a = add; l = lit; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform sampler2D m; uniform float multi; varying vec2 u; varying float a; varying float l; varying float k;
+  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 } }, side: THREE.BackSide,
+  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse; attribute vec2 st; attribute float tex; attribute float mark;
+    uniform float fog; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+    void main() {
+      vec4 z = -vec4((modelViewMatrix * vec4(c0.xyz, 1.0)).z, (modelViewMatrix * vec4(c1.xyz, 1.0)).z, (modelViewMatrix * vec4(c2.xyz, 1.0)).z, (modelViewMatrix * vec4(c3.xyz, 1.0)).z);
+      vec4 off = fog > 0.5 ? clamp((z - 12288.0) / 256.0, 0.0, 31.0) : vec4(0.0);
+      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = max(coarse - floor(off), 0.0);
+      far = max(max(z.x, z.y), max(z.z, z.w));
+      u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+    float steps(float l) { return texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)).r; }
+    float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
+    float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? l : floor(l + 0.01); }
     void main() {
       vec4 t = texture2D(m, u);
       if (t.a < 0.5) discard;
@@ -303,45 +325,65 @@ const mat = new THREE.ShaderMaterial({
       float e = mod(gl_FragCoord.x, 4.0), f = mod(gl_FragCoord.y, 4.0);
       vec4 w = f < 1.0 ? vec4(-4.0, 0.0, -3.0, 1.0) : f < 2.0 ? vec4(2.0, -2.0, 3.0, -1.0) : f < 3.0 ? vec4(-3.0, 1.0, -4.0, 0.0) : vec4(3.0, -1.0, 2.0, -2.0);
       float n = e < 1.0 ? w.x : e < 2.0 ? w.y : e < 3.0 ? w.z : w.w;
-      c = multi > 0.5 ? floor(clamp(floor(c * 8.0 * l) + n, 0.0, 255.0) / 8.0) : clamp(c + floor(a + 0.5), 0.0, 31.0);
+      if (multi > 0.5) {
+        c = floor(clamp(floor(c * 8.0 * mixed(P, q) / ${B}.0) + n, 0.0, 255.0) / 8.0);
+      } else {
+        vec4 v = fine > 0.5 ? P : floor(L + 0.5);
+        vec2 a = vec2(0.0), b = vec2(1.0);
+        if (pieces > 1.5 || (pieces < 0.5 && far <= 3072.0)) { a = floor(min(q, 0.999) * 2.0) / 2.0; b = a + 0.5; }
+        vec4 s = vec4(steps(lightAt(v, a)), steps(lightAt(v, vec2(b.x, a.y))), steps(lightAt(v, b)), steps(lightAt(v, vec2(a.x, b.y))));
+        c = clamp(c - floor(mixed(floor(s + 0.5), (q - a) / (b - a)) + 0.5), 0.0, 31.0);
+      }
       c /= 31.0;
       if (k > 0.5) c = mix(c, vec3(1.0, 0.15, 0.15), 0.3);
       gl_FragColor = vec4(c, 1.0);
     }`,
 });
 const NV = D.faces.length * 6, geo = new THREE.BufferGeometry(), SIX = [0, 1, 2, 0, 2, 3];
-const aAdd = new Float32Array(NV), aLit = new Float32Array(NV), aMark = new Float32Array(NV);
+const aMark = new Float32Array(NV);
 {
-  const p = new Float32Array(NV * 3), uv = new Float32Array(NV * 2), st = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  for (const name in A) A[name].push(new Float32Array(NV * A[name][0]));
   let n = 0;
   D.faces.forEach(f => {
-    const t = f[4], x = T[t];
+    const t = f[4], x = T[t], vs = [0, 1, 2, 3].map(i => D.verts[f[i]]);
     SIX.forEach(j => {
-      const v = D.verts[f[j]];
-      p.set([v[0], -v[1], -v[2]], n * 3);
-      uv.set([(t % AN * 64 + st[j][0] * (x.w - 0.02) + 0.01) / (AN * 64), ((t / AN | 0) * 64 + st[j][1] * (x.h - 0.02) + 0.01) / (AR * 64)], n * 2);
-      aLit[n++] = v[3] / B;
+      const v = vs[j], put = (name, list) => A[name][1].set(list, n * A[name][0]);
+      put('position', [v[0], -v[1], -v[2]]);
+      put('uv', [(t % AN * 64 + st[j][0] * (x.w - 0.02) + 0.01) / (AN * 64), ((t / AN | 0) * 64 + st[j][1] * (x.h - 0.02) + 0.01) / (AR * 64)]);
+      vs.forEach((w, i) => put('c' + i, [w[0], -w[1], -w[2], w[4]]));
+      put('coarse', vs.map(w => w[3])); put('st', st[j]); put('tex', [t]);
+      n++;
     });
   });
-  for (const [name, a, k] of [['position', p, 3], ['uv', uv, 2], ['add', aAdd, 1], ['lit', aLit, 1], ['mark', aMark, 1]])
-    geo.setAttribute(name, new THREE.BufferAttribute(a, k));
+  for (const name in A) geo.setAttribute(name, new THREE.BufferAttribute(A[name][1], A[name][0]));
+  geo.setAttribute('mark', new THREE.BufferAttribute(aMark, 1));
 }
 const mesh = new THREE.Mesh(geo, mat);
 mesh.frustumCulled = false;
 scene.add(mesh);
 let yaw, pitch;
-function home() {
-  const [x, y, z, a] = D.lara;
+function home(to) {
+  const [x, y, z, a] = to || D.lara;
   yaw = a / 65536 * 2 * Math.PI; pitch = -0.12;
   cam.position.set(x - Math.sin(yaw) * 1300, -(y - 1050), -(z - Math.cos(yaw) * 1300));
 }
 const dir = () => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
 function shadeView() {
-  const mark = $('wrong').checked;
+  const mark = $('wrong').checked, group = {};
   let n = 0;
-  D.faces.forEach(f => SIX.forEach(j => { aAdd[n] = add(f[4], D.verts[f[j]][3]); aMark[n++] = mark && C.bad.has(f[4]) ? 1 : 0; }));
-  geo.attributes.add.needsUpdate = geo.attributes.mark.needsUpdate = true;
-  mat.uniforms.multi.value = $('multi').checked ? 1 : 0;
+  D.faces.forEach(f => SIX.forEach(() => { aMark[n++] = mark && C.bad.has(f[4]) ? 1 : 0; }));
+  geo.attributes.mark.needsUpdate = true;
+  GROUPS.forEach(g => group[g] = Array.from({ length: 256 }, (_, i) => i >= B * 8 ? -Math.min(i / 8 - B, 15) : Math.max(0, Math.min(31, at(S.curves[g], B - i / 8)))));
+  T.forEach((x, t) => {
+    const g = group[S.of[t]], d = dark[t];
+    for (let i = 0; i < 256; i++) {
+      const l = i >> 3, r = (i & 7) / 8;
+      curveData[t * 256 + i] = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
+    }
+  });
+  curveTex.needsUpdate = true;
+  for (const k of ['fog', 'fine', 'pieces']) mat.uniforms[k].value = k === 'fog' ? +$(k).checked : +$(k).value;
 }
 const keys = {};
 addEventListener('keydown', e => {
@@ -376,13 +418,31 @@ $('view').onpointerup = e => {
 function frame() {
   requestAnimationFrame(frame);
   const w = $('view').clientWidth, h = $('view').clientHeight, s = R.getSize(new THREE.Vector2());
-  if (s.x !== w || s.y !== h) { R.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+  if (s.x !== w || s.y !== h) R.setSize(w, h, false);
   const v = keys.shift ? 120 : 40, d = dir(), r = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
   cam.position.addScaledVector(d, v * ((keys.w || 0) - (keys.s || 0)));
   cam.position.addScaledVector(r, v * ((keys.d || 0) - (keys.a || 0)));
   cam.position.y += v * ((keys.e || 0) - (keys.q || 0));
   cam.lookAt(cam.position.clone().add(d));
-  R.render(scene, cam);
+  const both = $('show').value === '0', draw = (x, wide, multi) => {
+    mat.uniforms.multi.value = multi;
+    R.setViewport(x, 0, wide, h); R.setScissor(x, 0, wide, h); R.render(scene, cam);
+  };
+  const aspect = w / h / (both ? 2 : 1);
+  if (cam.aspect !== aspect) { cam.aspect = aspect; cam.updateProjectionMatrix(); }
+  R.setScissorTest(true);
+  if (both) { draw(0, w / 2, 1); draw(w / 2, w / 2, 0); } else draw(0, w, $('show').value === '2' ? 1 : 0);
+  if (++meterAt % 30 === 1) meter();
+}
+// the view drawn both ways, small: how much darker and how far off the Saturn's is, on average
+let meterAt = 0;
+const MW = 240, MH = 160, small = new THREE.WebGLRenderTarget(MW, MH), bufs = [0, 1].map(() => new Uint8Array(MW * MH * 4));
+function meter() {
+  [0, 1].forEach(i => { mat.uniforms.multi.value = i; R.setRenderTarget(small); R.setScissorTest(false); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(small, 0, 0, MW, MH, bufs[i]); });
+  R.setRenderTarget(null);
+  let bias = 0, off = 0, n = 0;
+  for (let i = 0; i < MW * MH * 4; i++) if (i % 4 < 3) { const d = bufs[0][i] - bufs[1][i]; bias += d; off += Math.abs(d); n++; }
+  $('meter').textContent = 'Saturn ' + (bias / n >= 0 ? '+' : '') + (bias / n).toFixed(1) + ' on average, off by ' + (off / n).toFixed(1);
 }
 
 // --- one texture's every step --------------------------------------------------
@@ -513,7 +573,10 @@ function update() {
 document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { remember(); S = fresh(b.dataset.p); update(); });
 $('undo').onclick = () => step(past, future);
 $('redo').onclick = () => step(future, past);
-$('home').onclick = home;
+$('home').onclick = () => home();
+D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => home(g.slice(1)); $('goto').append(b, ' '); });
+if (!D.locked) $('plocked').remove();
+['fog', 'fine', 'pieces'].forEach(i => $(i).onchange = update);
 $('scope').onchange = () => { buildCards(); update(); };
 $('light').oninput = drawCards;
 $('wrong').onchange = $('multi').onchange = update;
@@ -533,6 +596,7 @@ for (const k in PICKS) $('col-' + k).onchange = drawSteps;
 $('title').textContent = D.name + ' curves';
 if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remove());
 ['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
-if (location.hash) S = fresh(location.hash.slice(1));
-home(); buildCards(); update(); frame();
+if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
+const at0 = +(location.hash.split(',')[1] || 0);
+home(at0 ? D.goto[at0 - 1].slice(1) : null); buildCards(); update(); frame();
 </script></body></html>
