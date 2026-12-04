@@ -20,6 +20,9 @@ rooms and tiny windows: it sees a little more than the game does.
     python tools/roomstream.py views        the bot's run through the logic build (WSL)
     python tools/roomstream.py              the report, every level
     python tools/roomstream.py LEVEL7A      one level
+    python tools/roomstream.py sight [LEVEL..]
+                                            the sight rule: rooms copied once a view lists them
+                                            and kept a while after, with no cache size
 """
 import math
 import os
@@ -312,6 +315,61 @@ def report(level):
     return '\n'.join(out)
 
 
+SIGHT_KEEP = (0, 2, 5, 10, 30)     # seconds a room stays after the view last listed it
+SIGHT_SPEED = (2, 8, 20)           # KB copied a tick (0.24 ms a KB on the Saturn: copybench)
+
+
+def sight(both, seen, speed, keep):
+    """The sight rule: a room is copied in once a view first lists it, in turn and speed bytes a
+    tick, and thrown out keep ticks after a view last listed it; until its copy is done it is not
+    drawn. No cache size: what is held is the result. The first view's rooms come with the level.
+    Returns (most bytes held, rooms late, the longest wait in ticks, ticks with a room not drawn)."""
+    held, last, wanted, queue = {}, {}, {}, []
+    left = most = late = longest = missing = 0
+    for tick, (now, flipped) in enumerate(seen):
+        rooms = both[flipped]
+        for r in now:
+            last[r] = tick
+            if r not in held and r not in wanted:
+                if tick == 0:
+                    held[r] = rooms[r].bytes
+                else:
+                    wanted[r] = tick
+                    queue.append(r)
+        left += speed
+        while queue and rooms[queue[0]].bytes <= left:
+            r = queue.pop(0)
+            left -= rooms[r].bytes
+            held[r] = rooms[r].bytes
+            wait = tick - wanted.pop(r)
+            if wait:
+                late += 1
+                longest = max(longest, wait)
+        if not queue:
+            left = 0
+        missing += bool(queue)
+        for r in [r for r in held if tick - last[r] > keep]:
+            del held[r]
+        most = max(most, sum(held.values()))
+    return most, late, longest, missing
+
+
+def sight_report(level):
+    both = read_level(LEVELS[level])
+    seen = level_views(level)
+    total = sum(r.bytes for r in both[0])
+    lines = ['%s: %d ticks, all rooms %.1f KB' % (LEVELS[level], len(seen), total / 1024)]
+    lines.append('  kept for | most held KB (freed) at 8 KB a tick')
+    for keep in SIGHT_KEEP:
+        most = sight(both, seen, 8 * 1024, keep * 30)[0]
+        lines.append('  %6d s | %6.1f (%5.1f)' % (keep, most / 1024, (total - most) / 1024))
+    lines.append('  KB a tick | rooms late | longest wait, ticks | ticks with a room not drawn (kept 5 s)')
+    for speed in SIGHT_SPEED:
+        most, late, longest, missing = sight(both, seen, speed * 1024, 150)
+        lines.append('  %9d | %10d | %19d | %d (%.2f%%)' % (speed, late, longest, missing, 100 * missing / len(seen)))
+    return '\n'.join(lines)
+
+
 def views():
     os.makedirs(OUT, exist_ok=True)
     cmd = (f'HOST_OUT=build/roomstream sh host/build.sh && export VIEW=1 REPLAY={CHAIN} && '
@@ -327,9 +385,11 @@ def main():
     if not os.path.exists(VIEWS):
         sys.exit('no views: python tools/roomstream.py views')
     names = sys.argv[1:]
+    by_sight = names[:1] == ['sight']
+    names = names[by_sight:]
     levels = [k for k, v in LEVELS.items() if not names or v in names]
     with Pool(min(len(levels), os.cpu_count() or 1)) as pool:
-        for text in pool.imap(report, levels):
+        for text in pool.imap(sight_report if by_sight else report, levels):
             print(text, flush=True)
 
 
