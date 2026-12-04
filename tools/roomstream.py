@@ -194,7 +194,7 @@ def play(both, seen, size, depth, ahead, packed=False):
     and bytes of those copies, the most in one tick, rooms that failed."""
     cache = Cache(size, packed)
     ticks = rooms_in = bytes_in = worst = 0
-    last, flip = frozenset(), 0
+    last, flip, left = frozenset(), 0, 0
     for tick, (now, flipped) in enumerate(seen):
         rooms = both[flipped]
         if flipped != flip:
@@ -215,8 +215,9 @@ def play(both, seen, size, depth, ahead, packed=False):
             ticks += 1
             bytes_in += copied
             worst = max(worst, copied)
-        left = ahead
-        if left:
+        if ahead:
+            # a room's copy goes on over as many ticks as it takes
+            left = min(left + ahead, 1 << 20)
             for r in about(rooms, now, depth):
                 if r in cache.at:
                     continue
@@ -225,8 +226,11 @@ def play(both, seen, size, depth, ahead, packed=False):
                 # never at the cost of a room seen in the last second
                 keep = held | {k for k, t in cache.used.items() if tick - t < 30}
                 if not cache.place(r, rooms[r].bytes, tick - 30, keep):
+                    left = 0
                     break
                 left -= rooms[r].bytes
+            else:
+                left = 0    # nothing waits: spare time isn't saved up
         last = now
     return ticks, rooms_in, bytes_in, worst, cache.failed, cache.peak
 
