@@ -43,3 +43,10 @@ LVL_TR1_10B   *              item 84        behind room 40 q48 q49
 LVL_TR1_10B   *              item 176       behind room 93 q3 q4
 LVL_TR1_10B   *              item 7         behind room 2 q3 q7
 LVL_TR1_10B   *              item 4         behind room 1 q43 q47
+
+# The Tomb of Tihocan: the door from the long corridor to the side passage (item 25). It hangs in the
+# plane of the corridor's wall and opens into the passage, never to the corridor's side of that wall:
+# the wall's two faces next to the opening hide it open, and shut it lies beside them. Room 10 is room
+# 35's other state.
+LVL_TR1_7B    *              item 25        behind room 35 q1 q2
+LVL_TR1_7B    *              item 25        behind room 10 q1 q2
