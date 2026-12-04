@@ -89,6 +89,12 @@ endif
 ifdef FLY
 CFLAGS  += -DTEST_FLY    # testing: nothing hurts Lara, a jump flies her and a tap of Jump lands her (openlara/lara.h flyUpdate)
 endif
+ifdef STREAM
+# testing: the room block's bytes, the bytes copied a walk and the walks a room is kept (renderer/roomstream.h),
+# as STREAM=bytes,step,keep
+comma := ,
+CFLAGS  += -DROOM_STREAM_BYTES=$(word 1,$(subst $(comma), ,$(STREAM))) -DROOM_STREAM_STEP=$(word 2,$(subst $(comma), ,$(STREAM))) -DROOM_STREAM_KEEP=$(word 3,$(subst $(comma), ,$(STREAM)))
+endif
 ifdef HW_NO_ENEMIES
 CFLAGS  += -DHW_NO_ENEMIES    # testing: no enemy ever wakes, to walk a level in peace
 endif

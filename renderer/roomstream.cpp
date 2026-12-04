@@ -22,8 +22,12 @@ struct StreamRoom
     uint8_t pair;
 };
 
-int32_t gStreamStep = 4096;
-int32_t gStreamKeep = 30;
+#ifndef ROOM_STREAM_STEP
+#define ROOM_STREAM_STEP 4096
+#define ROOM_STREAM_KEEP 30
+#endif
+int32_t gStreamStep = ROOM_STREAM_STEP;
+int32_t gStreamKeep = ROOM_STREAM_KEEP;
 #if defined(HW_LOG) || defined(TICK_REPLAY)
 StreamStats gStreamStats;
 #endif

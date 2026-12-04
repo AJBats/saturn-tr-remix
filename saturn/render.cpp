@@ -564,7 +564,9 @@ int32 gStreamPastCount;
 #endif
 
 // High work RAM for the rooms' vertices and faces a view wants (renderer/roomstream.h)
+#ifndef ROOM_STREAM_BYTES
 #define ROOM_STREAM_BYTES   (48 * 1024)
+#endif
 static render::FrameLevel gFrameLevel;
 
 // The shadows' material in the level's mesh store (tools/facepack.py packs it a black polygon drawn
