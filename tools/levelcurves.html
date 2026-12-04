@@ -51,6 +51,8 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: the PS1's own steps</option></select>
 <label><input type="checkbox" id="fog" checked> Distance darkness</label>
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option></select></div>
+<div class="row"><label><input type="checkbox" id="keep"> <b>1. Splits keep the whole face's shading</b></label>
+<label><input type="checkbox" id="fit"> <b>2. Corners adjusted to the PS1</b></label> <span id="fitted" class="note"></span></div>
 <div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
 <label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
@@ -304,17 +306,18 @@ atlas.magFilter = atlas.minFilter = THREE.NearestFilter; atlas.needsUpdate = tru
 const curveData = new Float32Array(256 * T.length), curveTex = new THREE.DataTexture(curveData, 256, T.length, THREE.RedFormat, THREE.FloatType);
 curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
-  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 } }, side: THREE.BackSide,
-  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse; attribute vec2 st; attribute float tex; attribute float mark;
-    uniform float fog; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, fit: { value: 0 } }, side: THREE.BackSide,
+  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted; attribute vec2 st; attribute float tex; attribute float mark;
+    uniform float fog, fit, fine; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     void main() {
       vec4 z = -vec4((modelViewMatrix * vec4(c0.xyz, 1.0)).z, (modelViewMatrix * vec4(c1.xyz, 1.0)).z, (modelViewMatrix * vec4(c2.xyz, 1.0)).z, (modelViewMatrix * vec4(c3.xyz, 1.0)).z);
       vec4 off = fog > 0.5 ? clamp((z - 12288.0) / 256.0, 0.0, 31.0) : vec4(0.0);
-      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = max(coarse - floor(off), 0.0);
+      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = fit > 0.5 ? fitted : fine > 0.5 ? vec4(c0.w, c1.w, c2.w, c3.w) : coarse;
+      L = max(L - (fine > 0.5 ? off : floor(off)), 0.0);
       far = max(max(z.x, z.y), max(z.z, z.w));
       u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }`,
-  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces, keep; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     float steps(float l) { return texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)).r; }
     float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
     float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? l : floor(l + 0.01); }
@@ -328,9 +331,9 @@ const mat = new THREE.ShaderMaterial({
       if (multi > 0.5) {
         c = floor(clamp(floor(c * 8.0 * mixed(P, q) / ${B}.0) + n, 0.0, 255.0) / 8.0);
       } else {
-        vec4 v = fine > 0.5 ? P : floor(L + 0.5);
+        vec4 v = fine > 0.5 ? L : floor(L + 0.5);
         vec2 a = vec2(0.0), b = vec2(1.0);
-        if (pieces > 1.5 || (pieces < 0.5 && far <= 3072.0)) { a = floor(min(q, 0.999) * 2.0) / 2.0; b = a + 0.5; }
+        if (keep < 0.5 && (pieces > 1.5 || (pieces < 0.5 && far <= 3072.0))) { a = floor(min(q, 0.999) * 2.0) / 2.0; b = a + 0.5; }
         vec4 s = vec4(steps(lightAt(v, a)), steps(lightAt(v, vec2(b.x, a.y))), steps(lightAt(v, b)), steps(lightAt(v, vec2(a.x, b.y))));
         c = clamp(c - floor(mixed(floor(s + 0.5), (q - a) / (b - a)) + 0.5), 0.0, 31.0);
       }
@@ -342,7 +345,7 @@ const mat = new THREE.ShaderMaterial({
 const NV = D.faces.length * 6, geo = new THREE.BufferGeometry(), SIX = [0, 1, 2, 0, 2, 3];
 const aMark = new Float32Array(NV);
 {
-  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], fitted: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
   for (const name in A) A[name].push(new Float32Array(NV * A[name][0]));
   let n = 0;
   D.faces.forEach(f => {
@@ -352,7 +355,7 @@ const aMark = new Float32Array(NV);
       put('position', [v[0], -v[1], -v[2]]);
       put('uv', [(t % AN * 64 + st[j][0] * (x.w - 0.02) + 0.01) / (AN * 64), ((t / AN | 0) * 64 + st[j][1] * (x.h - 0.02) + 0.01) / (AR * 64)]);
       vs.forEach((w, i) => put('c' + i, [w[0], -w[1], -w[2], w[4]]));
-      put('coarse', vs.map(w => w[3])); put('st', st[j]); put('tex', [t]);
+      put('coarse', vs.map(w => w[3])); put('fitted', vs.map(w => w[3])); put('st', st[j]); put('tex', [t]);
       n++;
     });
   });
@@ -382,8 +385,66 @@ function shadeView() {
       curveData[t * 256 + i] = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
     }
   });
-  curveTex.needsUpdate = true;
-  for (const k of ['fog', 'fine', 'pieces']) mat.uniforms[k].value = k === 'fog' ? +$(k).checked : +$(k).value;
+  curveTex.needsUpdate = true; meterAt = 0;
+  for (const k of ['fog', 'keep', 'fit']) mat.uniforms[k].value = +$(k).checked;
+  for (const k of ['fine', 'pieces']) mat.uniforms[k].value = +$(k).value;
+  clearTimeout(fitSoon);
+  if ($('fit').checked) { $('fitted').textContent = 'adjusting...'; fitSoon = setTimeout(fitCorners, 300); } else $('fitted').textContent = '';
+}
+// --- the corners' lights, moved so that whole faces lie nearest the PS1's picture -----
+// a corner is every vertex of one place and light; the ones round a face with a dark corner
+// (light 4 or under) and 3 lights across move, for all the faces they are in
+let fitSoon = null;
+const spot = new Map(), cornerOf = D.verts.map(v => { const k = [v[0], v[1], v[2], v[3]].join(); if (!spot.has(k)) spot.set(k, spot.size); return spot.get(k); });
+const lightOf = new Float64Array(spot.size);
+D.verts.forEach((v, i) => { lightOf[cornerOf[i]] = v[4]; });
+const faceCorners = D.faces.map(f => [0, 1, 2, 3].map(i => cornerOf[f[i]])), facesOf = Array.from(lightOf, () => []);
+faceCorners.forEach((c, n) => new Set(c).forEach(k => facesOf[k].push(n)));
+const shadowFaces = faceCorners.map((c, n) => n).filter(n => { const l = faceCorners[n].map(k => lightOf[k]); return Math.min(...l) <= 4.5 && Math.max(...l) - Math.min(...l) >= 3; });
+const moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
+const SAMPLES = [];
+for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) { const a = x / 4, b = y / 4; SAMPLES.push([(1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b]); }
+const bright = T.map(x => Float64Array.from({ length: 233 }, (_, i) => x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.max(0, Math.min(31, v - (i / 4 - 18))), 0) / 3, 0) * 255 / 31));
+const aim = D.faces.map((f, n) => {
+  const x = T[f[4]], l = faceCorners[n].map(k => lightOf[k]);
+  return SAMPLES.map(w => { const q = w[0] * l[0] + w[1] * l[1] + w[2] * l[2] + w[3] * l[3]; return x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.min(31, v * q / B), 0) / 3, 0) * 255 / 31; });
+});
+function fitCorners() {
+  const grid = $('fine').value === '1' ? 8 : 1, moves = grid === 8 ? [-1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1] : [-3, -2, -1, 1, 2, 3];
+  const now = lightOf.map(l => Math.min(31, Math.round(l * grid) / grid));
+  const miss = (n, abs) => {
+    const t = D.faces[n][4], b = bright[t], s = faceCorners[n].map(k => curveData[t * 256 + Math.round(now[k] * 8)]), g = aim[n];
+    let e = 0;
+    for (let i = 0; i < 25; i++) {
+      const w = SAMPLES[i], at = Math.max(0, Math.min(231.999, (w[0] * s[0] + w[1] * s[1] + w[2] * s[2] + w[3] * s[3] + 18) * 4)), j = at | 0, d = b[j] + (b[j + 1] - b[j]) * (at - j) - g[i];
+      e += abs ? Math.abs(d) / 25 : d * d;
+    }
+    return e;
+  };
+  const off = () => shadowFaces.reduce((a, n) => a + miss(n, true), 0) / (shadowFaces.length || 1), before = off();
+  for (let round = 0; round < 6; round++) {
+    let changed = 0;
+    for (const k of moving) {
+      const was = now[k];
+      let best = was, least = facesOf[k].reduce((a, n) => a + miss(n), 0);
+      for (const m of moves) {
+        const l = was + m;
+        if (l < 0 || l > 31) continue;
+        now[k] = l;
+        const e = facesOf[k].reduce((a, n) => a + miss(n), 0);
+        if (e < least - 1e-6) { least = e; best = l; }
+      }
+      now[k] = best;
+      changed += best !== was;
+    }
+    if (!changed) break;
+  }
+  const a = geo.attributes.fitted;
+  let n = 0;
+  faceCorners.forEach(c => SIX.forEach(() => { c.forEach((k, i) => { a.array[n * 4 + i] = now[k]; }); n++; }));
+  a.needsUpdate = true; meterAt = 0;
+  const gone = moving.filter(k => Math.abs(now[k] - lightOf[k]) > 0.6).length;
+  $('fitted').textContent = shadowFaces.length + ' shadow faces, drawn whole: off by ' + before.toFixed(1) + ' before, ' + off().toFixed(1) + ' adjusted; ' + gone + ' corners moved';
 }
 const keys = {};
 addEventListener('keydown', e => {
@@ -576,7 +637,7 @@ $('redo').onclick = () => step(future, past);
 $('home').onclick = () => home();
 D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => home(g.slice(1)); $('goto').append(b, ' '); });
 if (!D.locked) $('plocked').remove();
-['fog', 'fine', 'pieces'].forEach(i => $(i).onchange = update);
+['fog', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
 $('scope').onchange = () => { buildCards(); update(); };
 $('light').oninput = drawCards;
 $('wrong').onchange = $('multi').onchange = update;
