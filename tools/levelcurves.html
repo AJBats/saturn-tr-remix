@@ -50,6 +50,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <div class="row" style="margin-top:6px"><b>Faces</b><select id="pieces"><option value="0">Split up close, as the game</option><option value="1">All whole</option><option value="2">All split in 4</option></select>
 <b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: the PS1's own steps</option></select>
 <label><input type="checkbox" id="fog" checked> Distance darkness</label>
+<label><input type="checkbox" id="cut" checked> Cut at 20 blocks</label>
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option></select></div>
 <div class="row"><label><input type="checkbox" id="keep"> <b>1. Splits keep the whole face's shading</b></label>
 <label><input type="checkbox" id="fit"> <b>2. Corners adjusted to the PS1</b></label> <span id="fitted" class="note"></span></div>
@@ -291,6 +292,7 @@ CV.onpointerup = () => { drag = null; };
 
 // --- the corner ---------------------------------------------------------------
 const R = new THREE.WebGLRenderer({ canvas: $('view'), preserveDrawingBuffer: true }), scene = new THREE.Scene();
+R.setClearColor(0x000000, 1);
 const cam = new THREE.PerspectiveCamera(60, 1, 30, 60000);
 const AN = 16, AR = Math.ceil(T.length / AN), atlasData = new Uint8Array(AN * 64 * AR * 64 * 4);
 T.forEach((x, t) => {
@@ -306,7 +308,7 @@ atlas.magFilter = atlas.minFilter = THREE.NearestFilter; atlas.needsUpdate = tru
 const curveData = new Float32Array(256 * T.length), curveTex = new THREE.DataTexture(curveData, 256, T.length, THREE.RedFormat, THREE.FloatType);
 curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
-  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, fit: { value: 0 } }, side: THREE.BackSide,
+  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
   vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted; attribute vec2 st; attribute float tex; attribute float mark;
     uniform float fog, fit, fine; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     void main() {
@@ -317,13 +319,13 @@ const mat = new THREE.ShaderMaterial({
       far = max(max(z.x, z.y), max(z.z, z.w));
       u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }`,
-  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces, keep; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     float steps(float l) { return texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)).r; }
     float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
     float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? l : floor(l + 0.01); }
     void main() {
       vec4 t = texture2D(m, u);
-      if (t.a < 0.5) discard;
+      if (t.a < 0.5 || (cut > 0.5 && far > 20480.0)) discard;     // a face goes whole when any corner is past it, on both machines
       vec3 c = floor(t.rgb * 255.0 / 8.0 + 0.01);
       float e = mod(gl_FragCoord.x, 4.0), f = mod(gl_FragCoord.y, 4.0);
       vec4 w = f < 1.0 ? vec4(-4.0, 0.0, -3.0, 1.0) : f < 2.0 ? vec4(2.0, -2.0, 3.0, -1.0) : f < 3.0 ? vec4(-3.0, 1.0, -4.0, 0.0) : vec4(3.0, -1.0, 2.0, -2.0);
@@ -386,7 +388,7 @@ function shadeView() {
     }
   });
   curveTex.needsUpdate = true; meterAt = 0;
-  for (const k of ['fog', 'keep', 'fit']) mat.uniforms[k].value = +$(k).checked;
+  for (const k of ['fog', 'cut', 'keep', 'fit']) mat.uniforms[k].value = +$(k).checked;
   for (const k of ['fine', 'pieces']) mat.uniforms[k].value = +$(k).value;
   clearTimeout(fitSoon);
   if ($('fit').checked) { $('fitted').textContent = 'adjusting...'; fitSoon = setTimeout(fitCorners, 300); } else $('fitted').textContent = '';
@@ -637,7 +639,7 @@ $('redo').onclick = () => step(future, past);
 $('home').onclick = () => home();
 D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => home(g.slice(1)); $('goto').append(b, ' '); });
 if (!D.locked) $('plocked').remove();
-['fog', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
+['fog', 'cut', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
 $('scope').onchange = () => { buildCards(); update(); };
 $('light').oninput = drawCards;
 $('wrong').onchange = $('multi').onchange = update;
