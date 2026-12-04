@@ -558,6 +558,11 @@ static uint32 gModelDrawn[MAX_MODELS];
 
 static render::Vertex gVertices[MAX_VERTICES] __attribute__((aligned(16)));
 
+#ifdef TICK_REPLAY
+render::StreamStats gStreamPast[24];
+int32 gStreamPastCount;
+#endif
+
 // High work RAM for the rooms' vertices and faces a view wants (renderer/roomstream.h)
 #define ROOM_STREAM_BYTES   (48 * 1024)
 static render::FrameLevel gFrameLevel;
@@ -977,6 +982,12 @@ void renderLevelInit()
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
+#ifdef TICK_REPLAY
+    // a replay through several levels: each level's numbers kept as the next begins (read from a save state)
+    if (gStreamPastCount < int32(sizeof(gStreamPast) / sizeof(gStreamPast[0]))) {
+        gStreamPast[gStreamPastCount++] = *uncached(&render::gStreamStats);
+    }
+#endif
     // the rooms' vertices and faces come to high work RAM as views want them
     render::streamInit((uint8_t*)highAlloc(ROOM_STREAM_BYTES), ROOM_STREAM_BYTES, gGeometry, level.roomsCount, roomSource);
 }
