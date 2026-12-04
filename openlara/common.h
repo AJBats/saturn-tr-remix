@@ -3347,13 +3347,10 @@ const void* osPressStart();     // the title's own picture (USATIT), under "Pres
 const int32* osLoadDemo(LevelID id);
 const void* osLoadLevel(LevelID id);
 #ifdef __SATURN__
-void osPlaceRooms(); // the rooms' vertices in high work RAM, where the DSP reads them
 // High work RAM for the level, from what the program leaves: 16-byte aligned,
 // until the next level loads; NULL if none is left. The level's mesh store
-// (DATA/<level>.MSH) is there; the rooms' faces take what the renderer's
-// tables leave, in the packer's order (level.roomsHigh) as long as it lasts,
-// the rest staying in low work RAM; after a flip map, the faces flipped into
-// a room with a place there move into it (osRoomFacesFlipped).
+// (DATA/<level>.MSH) is there, the renderer's tables, and the block the rooms'
+// vertices and faces are copied into as views want them (renderer/roomstream.h).
 void* osHighAlloc(uint32 bytes);
 void* osLowAlloc(uint32 bytes);     // from the low work RAM the level leaves, all of it again for the next
 uint32 osLowLeft();
@@ -3363,8 +3360,6 @@ extern int32 dynSectorsCount;
 extern int32 dynSectorsMax;
 const void* osMeshStore();
 const uint8* osLevelFile();
-void osPlaceRoomFaces();
-void osRoomFacesFlipped();
 #endif
 
 #ifdef PROFILING

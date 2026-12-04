@@ -1,5 +1,6 @@
 // The rooms seen (rooms.h): the walk and the jobs through rooms.s.
 #include "rooms.h"
+#include "roomstream.h"
 
 #include "platform.h"
 
@@ -229,6 +230,7 @@ void roomsSeen(bool take)
     gBoxCounts[set] = gCtx.boxCount;
 #endif
     roomsSeenAsm(&gCtx);
+    streamStep(&gCtx);
     roomsJobsAsm(&gCtx);
     if (gHide)
     {

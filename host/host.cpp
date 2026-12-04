@@ -194,8 +194,6 @@ void osGameComplete() {}
 void osDrawDebug() {}
 void osJoyVibrate(int32 index, int32 L, int32 R) {}
 void osSetPalette(const uint16* palette) {}
-void osPlaceRooms() {}
-void osRoomFacesFlipped() {}
 
 // settings and the saved game: none in backup RAM, as a fresh Saturn, till a
 // game is saved; then the passport opens on its Load Game page, as retail's

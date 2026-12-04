@@ -294,8 +294,8 @@ static uint32 loadOrHalt(const char* name, const char* ext, void* dst, uint32 ma
 
 // High work RAM the program leaves (from its bss's end to the master's
 // stack, MASTER_STACK of it kept for that): the level's, taken in order as it
-// loads (its mesh store, its rooms' vertices, the renderer's tables, the
-// rooms' faces as they fit), all of it again for the next.
+// loads (its mesh store, the renderer's tables, the block its rooms' vertices
+// and faces are copied into: renderer/roomstream.h), all of it again for the next.
 extern "C" uint8 _bss_end[], _stack_top[];     // saturn.ld's __bss_end, __stack_top
 #define MASTER_STACK    (8 * 1024)
 static uint8* gHighFree;
@@ -330,91 +330,6 @@ const void* osMeshStore()
 const uint8* osLevelFile()
 {
     return LEVEL_ADDR;
-}
-
-// The rooms' vertices, which the DSP reads by DMA (from high work RAM only),
-// one after another.
-void osPlaceRooms()
-{
-    uint32 bytes = 0;
-    for (int32 i = 0; i < level.roomsCount; i++) {
-        bytes += rooms[i].info->verticesCount * sizeof(RoomVertex);
-    }
-    uint8* next = (uint8*)osHighAlloc(bytes);
-    if (!next)
-    {
-        crashLog("ROOMVTX", bytes);
-        while (1);  // TODO error screen
-    }
-    for (int32 i = 0; i < level.roomsCount; i++)
-    {
-        RoomData &data = rooms[i].data;
-        uint32 size = rooms[i].info->verticesCount * sizeof(RoomVertex);
-        memcpy(next, data.vertices, size);
-        data.vertices = (const RoomVertex*)next;
-        next += size;
-    }
-}
-
-// The rooms' faces, which the CPUs read every frame: in high work RAM in the
-// packer's order (level.roomsHigh: the rooms of the views that see the most
-// faces first) as long as it lasts, the rest left in low work RAM, where the
-// level holds them. A room with an alternate has room there for the larger
-// of the two's faces, and holds whichever a flip map has in place.
-static uint8* gFacesHigh[MAX_ROOMS];   // a room's place in high work RAM, or none
-
-static uint32 facesSize(const RoomInfo* info)
-{
-    return info->quadsCount * sizeof(RoomQuad) + info->trianglesCount * sizeof(RoomTriangle);
-}
-
-// Room i's faces, from where they are, to its place in high work RAM.
-static void facesHigh(int32 i)
-{
-    RoomData &data = rooms[i].data;
-    const RoomInfo* info = rooms[i].info;
-    uint8* next = gFacesHigh[i];
-    uint32 quads = info->quadsCount * sizeof(RoomQuad);
-    memcpy(next, data.quads, quads);
-    memcpy(next + quads, data.triangles, info->trianglesCount * sizeof(RoomTriangle));
-    data.quads = (const RoomQuad*)next;
-    data.triangles = (const RoomTriangle*)(next + quads);
-}
-
-void osPlaceRoomFaces()
-{
-    int32 placed = 0;
-    memset(gFacesHigh, 0, sizeof(gFacesHigh));
-    for (int32 k = 0; k < level.roomsCount && level.roomsHigh[k] != NO_ROOM; k++)
-    {
-        int32 i = level.roomsHigh[k];
-        uint32 size = facesSize(rooms[i].info);
-        if (rooms[i].alternateRoom != NO_ROOM) {
-            size = X_MAX(size, facesSize(rooms[rooms[i].alternateRoom].info));
-        }
-        gFacesHigh[i] = (uint8*)osHighAlloc(size);
-        if (!gFacesHigh[i])
-            continue;
-        facesHigh(i);
-        placed++;
-    }
-    crashLog("ROOMS", (placed << 24) | (level.roomsCount << 16) | (highLeft() >> 10));    // KB left
-}
-
-void osRoomFacesFlipped()
-{
-    for (int32 i = 0; i < level.roomsCount; i++)
-    {
-        int32 a = rooms[i].alternateRoom;
-        if (!gFacesHigh[i] || a == NO_ROOM)
-            continue;
-        // the faces flipped out go back to the level's copy (read_PKD
-        // relocates its offsets by its address); those flipped in move up
-        const RoomData &home = rooms[a].info->data;
-        rooms[a].data.quads = (const RoomQuad*)(LEVEL_ADDR + uint32(home.quads));
-        rooms[a].data.triangles = (const RoomTriangle*)(LEVEL_ADDR + uint32(home.triangles));
-        facesHigh(i);
-    }
 }
 
 // A title picture kept in low work RAM for screenShow, if the title leaves room.

@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "pose.h"
 #include "rooms.h"
+#include "roomstream.h"
 #include "textures.h"
 #include "vertices.h"
 
@@ -556,6 +557,9 @@ static uint32 gModelNodes[MAX_MODELS];
 static uint32 gModelDrawn[MAX_MODELS];
 
 static render::Vertex gVertices[MAX_VERTICES] __attribute__((aligned(16)));
+
+// High work RAM for the rooms' vertices and faces a view wants (renderer/roomstream.h)
+#define ROOM_STREAM_BYTES   (48 * 1024)
 static render::FrameLevel gFrameLevel;
 
 // The shadows' material in the level's mesh store (tools/facepack.py packs it a black polygon drawn
@@ -677,11 +681,44 @@ static void roomTables()
     render::roomsPortalsPrepare(gPortals, portals);
 }
 
+// A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
+// high work RAM while a view wants them (renderer/roomstream.h).
+static void roomSource(uint32_t i, render::StreamSource &s)
+{
+    const Room &room = rooms[i];
+    const RoomInfo* info = room.info;
+    s.points = room.data.vertices;
+    s.quads = room.data.quads;
+    s.triangles = room.data.triangles;
+    s.pointCount = info->verticesCount;
+    s.quadCount = info->quadsCount;
+    s.triangleCount = info->trianglesCount;
+    s.yBottom = info->yBottom;
+    s.xSectors = info->xSectors;
+    s.zSectors = info->zSectors;
+    s.pair = room.alternateRoom != NO_ROOM;
+}
+
+#ifdef HW_LOG
+void renderStreamStats(uint32 out[6])
+{
+    const render::StreamStats &s = *uncached(&render::gStreamStats);
+    out[0] = s.held;
+    out[1] = s.most;
+    out[2] = s.copied;
+    out[3] = s.waits;
+    out[4] = s.over;
+    out[5] = s.gaps;
+}
+#endif
+
 // (before the level's tables are made, they are made flipped)
 void renderRoomsFlipped()
 {
-    if (gRoomLevel) {
+    if (gRoomLevel)
+    {
         roomTables();
+        render::streamChanged();
     }
 }
 
@@ -940,9 +977,8 @@ void renderLevelInit()
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
-    // the rooms' faces in what high work RAM is left, then where they are
-    osPlaceRoomFaces();
-    roomTables();
+    // the rooms' vertices and faces come to high work RAM as views want them
+    render::streamInit((uint8_t*)highAlloc(ROOM_STREAM_BYTES), ROOM_STREAM_BYTES, gGeometry, level.roomsCount, roomSource);
 }
 
 void renderLevelFree()

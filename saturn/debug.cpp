@@ -1266,6 +1266,18 @@ static void drawDebug()
         {
             overlayRow(6, gSoundRow);
             benchDraw();
+            // the rooms' block (renderer/roomstream.h): KB held and the most, KB copied in all, walks with a
+            // room waiting for its copy or left out for the block's size, rooms let go to make a gap
+            uint32 stream[6];
+            renderStreamStats(stream);
+            char text[64];
+            char* p = appendStat(text, "rooms ", stream[0] >> 10);
+            p = appendStat(p, "most ", stream[1] >> 10);
+            p = appendStat(p, "in ", stream[2] >> 10);
+            p = appendStat(p, "wait ", stream[3]);
+            p = appendStat(p, "out ", stream[4]);
+            appendStat(p, "gap ", stream[5]);
+            overlayRow(13, text);
         }
     }
 
