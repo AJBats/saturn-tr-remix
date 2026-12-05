@@ -386,7 +386,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         const Vertex* c = corner(vertices, q->corners[2]);
         const Vertex* d = corner(vertices, q->corners[3]);
         MeshFace fate = inside ? MESH_FACE_DRAWN : meshFace(a, b, c, d);
-        if (backface(a, b, c) || fate == MESH_FACE_LEFT)
+        if ((i < set->quads - set->cards && backface(a, b, c)) || fate == MESH_FACE_LEFT)
             continue;
         bool fill = fate == MESH_FACE_VOID;
         int32_t mean = int32_t(uint32_t(a->z + b->z + c->z + d->z) >> 2);
