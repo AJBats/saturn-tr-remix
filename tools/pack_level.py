@@ -1009,11 +1009,12 @@ def flush_doors(lvl, meshes):
                 mesh.vertices = [(x, y, max(z, 0)) for x, y, z in mesh.vertices]
 
 
-def box_inside(lvl, mesh):
-    """The faces of a box drawn from both sides that show its inside, when nothing can see them: every face
-    lies on a side of the mesh's bounding box and has one twin on its corners wound the other way, and no face
-    looking out has a see-through texel. (Atlantis' push block; with both kept, the far side's inside sorts
-    over the near side at a slant.)"""
+def box_inside(mesh):
+    """The faces of a box drawn from both sides that show its inside: every face lies on a side of the mesh's
+    bounding box and has one twin on its corners wound the other way. (Atlantis' push block, the wooden door of
+    Natla's Mines, Midas' grate, Khamoon's and Vilcabamba's gates.) At a slant the far side's inside sorts over
+    the near side; without them a see-through texel of the near side shows what is behind the box, not the back
+    of its far side."""
     lo = [min(v[i] for v in mesh.vertices) for i in range(3)]
     hi = [max(v[i] for v in mesh.vertices) for i in range(3)]
     if not mesh.faces or min(h - l for h, l in zip(hi, lo)) == 0:
@@ -1035,23 +1036,15 @@ def box_inside(lvl, mesh):
         twins.setdefault(frozenset(corners), []).append(looks_in)
         if looks_in:
             inside.append(k)
-            continue
-        if ftype in (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR):
-            continue
-        if ftype in (trsat.MESH_T_TEX_TRANSP, trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP):
-            t = lvl.object_textures[flags >> 4 if ftype in trsat.MESH_QUADS else flags & 0x0FFF]
-            texels = lvl.object_tex_data[t["tile"] * 8:t["tile"] * 8 + t["w"] * t["h"] // 2]
-            if any(b >> 4 == 0 or b & 15 == 0 for b in texels):
-                return []
     if any(sorted(pair) != [False, True] for pair in twins.values()):
         return []
     return inside
 
 
-def solid_boxes(lvl, meshes, skip):
+def solid_boxes(meshes, skip):
     for index, mesh in enumerate(meshes):
         if index not in skip:
-            inside = set(box_inside(lvl, mesh))
+            inside = set(box_inside(mesh))
             mesh.faces = [f for k, f in enumerate(mesh.faces) if k not in inside]
 
 
@@ -1075,7 +1068,9 @@ class Packer:
             name = next((n for n, v in ITEM.items() if v == m["type"]), "")
             if name.startswith("INV_") and lvl.item_textures:
                 self.inventory_meshes.update(range(m["start"], m["start"] + m["count"]))
-        solid_boxes(lvl, self.meshes, self.inventory_meshes)
+        entered = {k for m in lvl.models if m["type"] == ITEM["CABIN"]      # Natla's Mines' hut: Lara walks into it
+                   for k in range(m["start"], m["start"] + m["count"])}
+        solid_boxes(self.meshes, self.inventory_meshes | entered)
 
     def color_index(self, color):
         if self.ps1_art or BASE_LIGHT is not None:
