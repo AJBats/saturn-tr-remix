@@ -124,7 +124,10 @@ def load(data_dir, name):
     r.skip(r.u32(), 4)  # mesh tree
     r.skip(r.u32(), 2)  # frames
     r.skip(r.u32(), 20)  # models
-    r.skip(r.u32(), 32)  # static meshes
+    lvl.static_meshes = []
+    for _ in range(r.u32()):
+        sid, mesh = r.u32(), r.u16()
+        lvl.static_meshes.append(dict(id=sid, mesh=mesh, vbox=r.unpack("6h"), cbox=r.unpack("6h"), flags=r.u16()))
 
     lvl.object_textures = []
     for _ in range(r.u32()):
@@ -148,6 +151,28 @@ def load(data_dir, name):
     lvl.sound_map = list(r.unpack("256h"))
     lvl.sound_infos = [r.unpack("4H") for _ in range(r.u32())]
     return lvl
+
+
+class Mesh:
+    """A mesh from the mesh data: vertices, a light per vertex (0 bright, 8191 black) or normals, and faces as
+    (vertex numbers, texture); a quad's corners go round it, a b c d, while its texture's go in rows (a b get the
+    first two, d c the last two). Textures under 256 are one texel, a colour."""
+
+    def __init__(self, data, offset):
+        r = Reader(data, offset)
+        self.center = r.unpack("3h")
+        self.radius, self.flags = r.s16(), r.u16()
+        count = r.s16()
+        n = abs(count)
+        self.vertices = [r.unpack("4h")[:3] for _ in range(n)]
+        self.normals = [r.unpack("4h")[:3] for _ in range(n)] if count > 0 else None
+        self.intensities = None if count > 0 else [r.s16() for _ in range(n)]
+        self.quads = [(v[:4], v[4] & 0x7FFF) for v in (r.unpack("5H") for _ in range(r.u16()))]
+        self.triangles = [(v[:3], v[3] & 0x7FFF) for v in (r.unpack("4H") for _ in range(r.u16()))]
+
+
+def meshes(lvl):
+    return [Mesh(lvl.mesh_data, off) for off in lvl.mesh_offsets]
 
 
 def texel(lvl, tile, x, y):
