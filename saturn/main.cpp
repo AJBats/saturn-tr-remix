@@ -13,6 +13,7 @@
 #include "sound.h"
 #include "system.h"
 #include "trace.h"
+#include "overlay.h"
 
 // make START_LEVEL=LVL_TR1_2 ... starts in a level, for testing
 #ifndef START_LEVEL
@@ -74,6 +75,97 @@ static LevelID replayLevel()
     }
     return LVL_TR1_1;
 }
+
+#ifndef REPLAY_WINDOW
+// The replay's end, for a run nobody drives (the Saturn): after its last tick the game stops and the screen
+// reads how long it took and where it left the game, to set beside another build's and the host's record
+// of that tick.
+static uint32 gReplayEnd;           // the replay's ticks
+static uint32 gReplayStart;         // the vertical blank its first tick ran in
+static uint32 gReplayLast;          // the vertical blank the last frame began in
+static uint32 gReplayBlanks;        // vertical blanks its ticks took
+static uint32 gReplayFrames[3];     // frames of 2 vertical blanks or under, of 3, of more
+static ReplayRec gReplayFinal;      // the game after its last tick
+
+static char* reportText(char* p, const char* text)
+{
+    while (*text) {
+        *p++ = *text++;
+    }
+    *p = 0;
+    return p;
+}
+
+static char* reportNumber(char* p, const char* name, int32 value)
+{
+    p = reportText(p, name);
+    uint32 v = value < 0 ? uint32(-value) : uint32(value);
+    if (value < 0) {
+        *p++ = '-';
+    }
+    char digits[10];
+    int32 n = 0;
+    do {
+        digits[n++] = char('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (n) {
+        *p++ = digits[--n];
+    }
+    *p = 0;
+    return p;
+}
+
+// After a tick's update: gReplayTick ticks have run.
+static void replayReport()
+{
+    if (!gReplayEnd)
+    {
+        for (uint32 i = 0; kReplay[i * 2]; i++) {
+            gReplayEnd += kReplay[i * 2];
+        }
+    }
+    uint32 now = gVblankCount;
+    if (gReplayTick == 1) {
+        gReplayStart = now;
+    }
+    else if (gReplayTick <= gReplayEnd)
+    {
+        uint32 took = now - gReplayLast;
+        gReplayFrames[took <= 2 ? 0 : took == 3 ? 1 : 2]++;
+    }
+    gReplayLast = now;
+    if (gReplayTick == gReplayEnd)
+    {
+        gReplayBlanks = now - gReplayStart;
+        gReplayFinal = gReplayRing[(gReplayTick - 1) & 63];
+    }
+    if (gReplayTick < gReplayEnd)
+        return;
+    char row[64];
+    char* p = reportNumber(row, "replay ticks ", int32(gReplayEnd));
+    reportNumber(p, " blanks ", int32(gReplayBlanks));
+    overlayRow(3, row);
+    p = reportNumber(row, "frames of 2: ", int32(gReplayFrames[0]));
+    p = reportNumber(p, " 3: ", int32(gReplayFrames[1]));
+    reportNumber(p, " more: ", int32(gReplayFrames[2]));
+    overlayRow(4, row);
+    p = reportNumber(row, "room ", gReplayFinal.room);
+    p = reportNumber(p, " x ", gReplayFinal.x);
+    p = reportNumber(p, " y ", gReplayFinal.y);
+    reportNumber(p, " z ", gReplayFinal.z);
+    overlayRow(5, row);
+    p = reportNumber(row, "health ", gReplayFinal.health);
+    p = reportNumber(p, " seed ", int32(gReplayFinal.seed >> 16));
+    reportNumber(p, " ", int32(gReplayFinal.seed & 0xFFFF));
+    overlayRow(6, row);
+    overlayFrame();
+    // held there, over the last frame drawn: the game going on would cover it (a death's passport)
+    crashHold(true);    // no frames from here on, and meant
+    while (1) {
+    }
+}
+#endif
 #endif
 
 #ifndef TICK_REPLAY
@@ -297,6 +389,9 @@ int main()
         }
 #ifdef TICK_REPLAY
         gReplayTick++;
+#ifndef REPLAY_WINDOW
+        replayReport();
+#endif
 #endif
 #ifdef HW_LOG
         if (const ItemObj* lara = (const ItemObj*)(const void*)players[0]) {
