@@ -343,6 +343,14 @@ static void videoFailed(const char* name, uint32_t why)
 #define WHY_NOT_STARTED     3
 #define WHY_BAD_FILE        4
 
+// A depth study build (tools/depthstudy.py) keeps tables in high work RAM that leave the longer videos no
+// room: it goes on without them, the game after a video being the same.
+#ifdef DEPTH_STUDY
+#define NO_ROOM(name)   return
+#else
+#define NO_ROOM(name)   videoFailed(name, WHY_NO_ROOM)
+#endif
+
 #ifndef FMV_PS1
 // --- The retail videos: sound -----------------------------------------------
 
@@ -583,7 +591,7 @@ static void playFilm(const char* name)
 
     uint32_t* picture = (uint32_t*)((uintptr_t(_fmvbss_end) + 15) & ~15u);
     if (uintptr_t(picture) + width * height * 2 > uintptr_t(_stack_top) - MASTER_STACK)
-        videoFailed(name, WHY_NO_ROOM);
+        NO_ROOM(name);
     memset(picture, 0, width * height * 2);
     gBooks = (Codebooks*)renderScratch(sizeof(Codebooks) * MAX_STRIPS);
 
@@ -833,7 +841,7 @@ static void playStream(const char* name)
     mem.picture = (uint32_t*)high;
     mem.books = high + STREAM_PICTURE_BYTES;
     if (uintptr_t(high) + STREAM_PICTURE_BYTES + 2 * FMV_BOOK_BYTES > uintptr_t(_stack_top) - MASTER_STACK)
-        videoFailed(name, WHY_NO_ROOM);
+        NO_ROOM(name);
 
     gVideoName = name;
     crashLog(name, 0);

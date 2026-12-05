@@ -12,3 +12,8 @@ mcp_screenshot.png
 toolchain/
 # this machine's make settings (FFMPEG_DIR)
 local.mk
+# Claude Code's agent worktrees
+.claude/
+# strays: an assembler run with no output named, a browser tool's crash log
+a.out
+debug.log

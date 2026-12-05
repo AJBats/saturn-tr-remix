@@ -68,6 +68,11 @@ void hintsBegin(const uint16_t* rooms, uint32_t count);
 struct HintFaces
 {
     int32_t buckets;
+    // A push block's: each quad sorted by its farthest corner, less an eighth of what its mean lies
+    // nearer, an upright one a bucket farther. A block stands on the level's grid as the room's own
+    // faces do, which sort by their farthest corner: a wall that ends where a block's side begins
+    // hides it, and goes after it.
+    int32_t grid;
     int32_t count;
     uint16_t polygons[HINT_FACES];      // or HINT_EVERY
     const DepthHint* hints[HINT_FACES];

@@ -194,8 +194,6 @@ void osGameComplete() {}
 void osDrawDebug() {}
 void osJoyVibrate(int32 index, int32 L, int32 R) {}
 void osSetPalette(const uint16* palette) {}
-void osPlaceRooms() {}
-void osRoomFacesFlipped() {}
 
 // settings and the saved game: none in backup RAM, as a fresh Saturn, till a
 // game is saved; then the passport opens on its Load Game page, as retail's
@@ -869,6 +867,16 @@ int main(int argc, char** argv)
             const Camera &c = players[0]->extraL->camera;
             printf("     cam %d: %d %d %d target %d %d %d bounce %d\n", tick, c.view.pos.x, c.view.pos.y, c.view.pos.z, c.target.pos.x,
                    c.target.pos.y, c.target.pos.z, c.bounce);
+        }
+
+        // VIEW=1: what the renderer would walk from after each tick (tools/roomstream.py):
+        // the level, the camera's room, position and target, the flip map's state
+        static bool viewOn = getenv("VIEW") != NULL;
+        if (viewOn && players[0])
+        {
+            const Camera &c = players[0]->extraL->camera;
+            printf("view %d %d %d %d %d %d %d %d %d %d\n", tick, int32(gLevelID), int32(c.view.room - rooms), c.view.pos.x,
+                   c.view.pos.y, c.view.pos.z, c.target.pos.x, c.target.pos.y, c.target.pos.z, int32(gSaveGame.flipped));
         }
 
         if (getenv("BOUNCE") && players[0] && players[0]->extraL->camera.bounce) {

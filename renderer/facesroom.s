@@ -266,9 +266,7 @@
     .endm
 
 ! r6 the bucket of the corners' largest z, doubled (a triangle's C twice,
-! wherever turning and mirroring put it), and the command's last word: its
-! gouraud table, and that z's place within the bucket (the join's order
-! inside one); r0
+! wherever turning and mirroring put it); r0
     .macro  BUCKET
     .ifdef DEPTH_STUDY
     mov.l   @(RUN_STUDY, gbr), r0
@@ -298,31 +296,54 @@
     cmp/gt  r6, r0
     bf      3f
     mov     r0, r6
-3:  mov     r6, r0
-    and     #15, r0
-    or      r12, r0
-    mov.l   r0, @(28, r9)       ! w7
-    shlr2   r6
+3:  shlr2   r6
     shlr2   r6
     add     r6, r6
     .endm
 
-! the command's first word r8 linked to the last in bucket r6 (doubled), and
-! the bucket's last made this; r0, r14
+! the command's first word r8, and the command on to the end of bucket r6's
+! (doubled) chain: the last made links to it, so that a bucket's faces are
+! drawn in the order made; its last word; r0, r14
     .macro  LINK
+    mov.l   @(RUN_TAILS, gbr), r0
+    add     r6, r0
+    mov.w   @r0, r14            ! the bucket's last made (0: none)
+    mov.w   r11, @r0            ! now this
+    tst     r14, r14
+    bf/s    .Llinks\@
+    mov.l   r8, @r9             ! w0: the chain's end
+    mov.l   @(RUN_HEADS, gbr), r0
+    add     r6, r0
+    bra     .Llinked\@
+    mov.w   r11, @r0            ! the bucket's first
+.Llinks\@:
+    sub     r11, r14
+    shll2   r14
+    shll    r14
+    add     r9, r14             ! the last made's command
+    mov     r11, r0
+    mov.w   r0, @(2, r14)       ! its link: this
+.Llinked\@:
+    mov.l   r12, @(28, r9)      ! w7: the gouraud table
+    .endm
+
+! the command's first word r8 linked to the first in bucket r6 (doubled), and
+! the bucket's first made this: drawn before what the bucket holds; its last
+! word; r0, r14
+    .macro  LINK_FIRST
     mov.l   @(RUN_HEADS, gbr), r0
     add     r6, r0              ! the bucket's head
     mov.w   @r0, r14
     extu.w  r14, r14
-    mov.w   r11, @r0            ! this the bucket's last
+    mov.w   r11, @r0            ! this the bucket's first
     tst     r14, r14
     or      r14, r8
     bf/s    1f
     mov.l   r8, @r9             ! w0
     mov.l   @(RUN_TAILS, gbr), r0
     add     r6, r0
-    mov.w   r11, @r0            ! and its first
-1:
+    mov.w   r11, @r0            ! and its last
+1:  mov.l   r12, @(28, r9)      ! w7: the gouraud table
     .endm
 
 ! the corners A B C D to the command; r0
@@ -1497,8 +1518,7 @@ _facesRoomAsm:
     mov     #5, r6
     shll8   r6
     add     r6, r6              ! the far plane's bucket, doubled
-    mov.l   r12, @(28, r9)      ! w7
-    LINK
+    LINK_FIRST
     NEXT
     rts
     nop

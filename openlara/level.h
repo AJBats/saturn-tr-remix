@@ -150,9 +150,6 @@ void readLevel(const uint8* data)
 
     DataStream f(data, 0);
     readLevelStream(f);
-#ifdef __SATURN__
-    osPlaceRooms();
-#endif
 
     // prepare models // TODO prerocess
     memset(models, 0, sizeof(models));
@@ -335,7 +332,6 @@ void levelCommit()
     {
         gFlipsDue = 0;
 #ifdef __SATURN__
-        osRoomFacesFlipped();
         renderRoomsFlipped();
 #endif
     }

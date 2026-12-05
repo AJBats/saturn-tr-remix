@@ -28,8 +28,10 @@ A pixel written by anything else with no depth (a sprite, a shimmer, a face with
 or clamped) isn't judged; the report says how many.
 
 Each frame is scored as drawn, and again in other orders made here from the same faces:
-    today    16-unit buckets, rooms before meshes in one, the last made first (checked against the frame as drawn)
-    retail   one unit of depth, ties as made: branch fine-keys' order
+    today    16-unit buckets; in one the rooms' faces as made, then the meshes' the last made first, or in a
+             cutscene's level by their depth to a unit, ties as made (checked against the frame as drawn)
+    retail   one unit of depth for both, ties as made (rooms before meshes)
+    old      16-unit buckets, rooms before meshes in one, each the last made first
 """
 import argparse
 import bisect
@@ -316,6 +318,7 @@ def faces_of(cap, v):
             sure = [not clip[i] & CLIP_UNSURE and z[i] > 0 and abs(xy[i][0]) < COORD_UNSURE and abs(xy[i][1]) < COORD_UNSURE
                     for i in range(4)]
             face['zs'] = z
+            face['xy'] = xy
             good = [z[i] for i in range(4) if sure[i]]
             if len(good) < 3:
                 face['kind'] = 'unknown'
@@ -335,7 +338,7 @@ def faces_of(cap, v):
     return out
 
 
-def orders(faces):
+def orders(faces, by_depth):
     """The judged faces' places in each order: the frame's own, and those made here."""
     judged = [i for i, f in enumerate(faces) if f['z'] is not None]
 
@@ -343,9 +346,19 @@ def orders(faces):
         zs = f['zs']
         return max(zs) if f['list'] == 0 else (sum(zs) & 0xFFFFFFFF) >> 2
 
-    today = sorted(judged, key=lambda i: (-min(max(key(faces[i]) >> OT_SHIFT, 0), OT_LAST), faces[i]['list'], -faces[i]['slot']))
+    def bucket(i):
+        return min(max(key(faces[i]) >> OT_SHIFT, 0), OT_LAST)
+
+    def place(i):       # a mesh face's, within its bucket
+        return key(faces[i]) & ((1 << OT_SHIFT) - 1) if faces[i]['list'] else 0
+
+    if by_depth:
+        today = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -place(i), faces[i]['slot']))
+    else:
+        today = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -faces[i]['slot'] if faces[i]['list'] else faces[i]['slot']))
     retail = sorted(judged, key=lambda i: (-key(faces[i]), faces[i]['list'], faces[i]['slot']))
-    return {'drawn': judged, 'today': today, 'retail': retail}
+    old = sorted(judged, key=lambda i: (-bucket(i), faces[i]['list'], -faces[i]['slot']))
+    return {'drawn': judged, 'today': today, 'retail': retail, 'old': old}
 
 
 def score(faces, order, nearest, near_face, skip, rel, absolute):
@@ -358,15 +371,20 @@ def score(faces, order, nearest, near_face, skip, rel, absolute):
         zlast[f['px']] = f['z']
     wrong = (last >= 0) & ~skip & (zlast > nearest * (1 + rel) + absolute)
     counts = dict.fromkeys(CLASSES, 0)
-    for p in np.flatnonzero(wrong):
-        a, b = faces[last[p]], faces[near_face[p]]
+    pairs = {}
+    at = np.flatnonzero(wrong)
+    both, n = np.unique(np.stack([last[at], near_face[at]]), axis=1, return_counts=True) if len(at) else ((), ())
+    for (i, j), count in zip(np.transpose(both), n):
+        a, b = faces[i], faces[j]
         if a['kind'] == 'room':
-            counts['room over room' if b['kind'] == 'room' else 'room over object'] += 1
+            c = 'room over room' if b['kind'] == 'room' else 'room over object'
         elif b['kind'] == 'room':
-            counts['object over room'] += 1
+            c = 'object over room'
         else:
-            counts['object, its own faces' if a['inst'] == b['inst'] else 'object over object'] += 1
-    return counts, wrong
+            c = 'object, its own faces' if a['inst'] == b['inst'] else 'object over object'
+        counts[c] += int(count)
+        pairs[a['name'], b['name']] = pairs.get((a['name'], b['name']), 0) + int(count)
+    return counts, wrong, pairs
 
 
 def score_frame(path, v, rel, absolute, png):
@@ -383,12 +401,17 @@ def score_frame(path, v, rel, absolute, png):
         elif f['kind'] == 'unknown':
             skip[f['px']] = True
     result = {'frame': os.path.basename(path)[:-4], 'level': str(cap['level']), 'commands': len(faces),
+              'lara': [int(x) for x in cap['lara']] if 'lara' in cap else None,     # tools/depthsoak.py's
               'judged': int(((near_face >= 0) & ~skip).sum()), 'unjudged': int(skip.sum()), 'orders': {}}
-    made = orders(faces)
+    made = orders(faces, '_CUT_' in str(cap['level']))
     result['today_is_drawn'] = made['today'] == made['drawn']
     for name, order in made.items():
-        counts, wrong = score(faces, order, nearest, near_face, skip, rel, absolute)
+        counts, wrong, pairs = score(faces, order, nearest, near_face, skip, rel, absolute)
         result['orders'][name] = counts
+        if name == 'drawn':     # what was painted over what, the most pixels first
+            result['pairs'] = sorted(([a, b, n] for (a, b), n in pairs.items()), key=lambda x: -x[2])[:12]
+            ys, xs = np.nonzero(wrong.reshape(H, W))
+            result['box'] = [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())] if len(xs) else None
         if png and name in ('drawn', 'retail'):
             from PIL import Image
             from vdp1 import rgb

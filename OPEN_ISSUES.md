@@ -44,7 +44,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
 | 205-218, 389, 392, 395 | Scene look: lighting and effects |
-| 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
+| 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
 The section at the very end lists the issues that need a decision first.
@@ -364,6 +364,19 @@ issue says otherwise.
 - What it can ride on: room textures are already 4-bit with 16-colour tables, and the shaded-copies cache (e320c97) already makes darkened table copies for far faces.
 - Step 1, under way on branch `fog-rebase`: a test card on the Saturn's own VDP1 with Colosseum grandstand, cave and cave ruin textures and others, fog to the far cut as today beside fog to black by a table change, to judge the look before building it into the game.
 - Test card, 2026-12-01 (`make fogcard` on the branch, 0b5cac3; Mednafen): one fixed table at 16 over 32 steps sent dim textures black by mid-strip, a sharp fall. The even fade fixes it: each texture's mean brightness (luma of its texels' 0..31 channels) falls in a straight line to black at the cut, 16 quads a strip, so its darkness at the cut is its own brightest texel channel (14 to 29 across the 16 textures). Keeping the own table as long as gouraud reaches, the darkened table takes over at 14 to 16 steps, late in the fade, one switch a texture; Caves rock (brightest 14) needs none. The look: smooth to black on all 16, the switch unseen; a texture's brightest specks go in the last sixteenth.
+- Rooms prototype, 2026-12-01, branch `fog-rebase` (b20bbb0; `NO_REBASE=1` builds today's shading for side by sides, c13d645): each room texture's 32 shades made at level load so its mean brightness is light / base of its own (base 16, Remix 13), reaching black at light 0 (the PlayStation's multiply, on average); a face past gouraud's 16 steps draws on a darkened copy from the shaded-copies cache (keys past -16 marked by bit 31), faces.cpp rebaseDeep. Fog rides along: it is in the vertex shade already. Mednafen, today / prototype / retail PS1 at the same spot. Colosseum arena (room 63 at 42496:-768:38400, looking down the long side): along the right-hand grandstand wall, mean brightness every 6 pixels toward the cut, Original 77 55 44 28 24 23 15 20 15 15 then 0 (a dim plateau and the cut) / 73 50 36 15 3 0 / PS1 63 47 24 7 1 0; Remix 85 72 54 31 19 13 8 13 8 9 then 0 / 80 63 45 23 6 0. `valley-dark` and `cistern-dark`, both Lighting choices: dim walls lift toward the PS1's (valley upper left 7.7 / 28.7 / PS1 26.8, Original); Lost Valley's floor doesn't change (likely its VDP2 plane, unchecked). Not done: the CPU cost, RAM (~13 KB of tables as built), VDP2 planes, static meshes, items, sprites, the ring's fade; no Saturn run. Pictures in the main checkout's `build/fog_pics`.
+- On the Saturn, 2026-12-01, Remix, self-tracing discs from b20bbb0+c13d645 (`NO_REBASE=1` for today), one run each, all 29.9 fps; ms a frame, today / prototype. Arena (`arena-fog` on the branch's hwtest.sh, look held from Lara's head down the long side, 45 frames): rooms 16.00 / 17.50, the master's wait for the tick 13.78 / 10.89, VDP1 wait 0 / 1.41. Cistern diagonal (`cistern`, 7 frames): rooms 15.90 / 17.14, wait for the tick 5.13 / 3.90. So about 1.2 to 1.5 ms of slave time a frame, the texture's table found for every room face plus the darkened tables; not yet split between the two.
+- Per-texture curves break continuity, 2026-12-01: the same colour in two textures darkens by each texture's own curve, so neighbours differ (the user saw it as squares at the Caves snow edges). Test card `FOGCARD=snow|ps1|seams|groups|palettes` on the branch; a material per colour (snow colours on the snow curve, rock on the rock) leaves steps between faces, as multiply does, since gouraud subtracts one amount from every colour. Whole game, vertex light only (scratchpad seamsurvey.py): of 168,049 edges where room textures change, 23,058 meet with the shared colours 2+ steps apart, 5,244 by 4+; most in the Sanctuary, Midas, Khamoon, Colosseum and Atlantis, fewest in the Mines and Cistern; the worst pairs are pieces of one cliff or wall split over textures, and sandstone blocks beside sand. One curve for every texture has none by construction. `tools/curvetool.py` writes a curves editor (build/fog_pics/curve_tool.html) for the user to fit curves by hand.
+- Locked for Caves, 2026-12-02 (user, in Mednafen with Remix, beside retail PS1 and Saturn at the dark corner 14@27238:6656:50674 yaw 0x5A16: "looks perfect"; they will review in more detail later): every Caves room texture, VDP2 plane included, fades by one curve, steps off at light 0 .. 13 = 27 22 17 13 9 6 5 4 4 3 2 1 1 0 (branch 067a5c3: `gLevelCurves` in saturn/render.cpp, `LEVEL_CURVES` in tools/planepack.py, kept the same by hand; `NO_HAND_CURVES=1` builds without). It is the least-squares fit to the PS1's multiply over the level's textures, weighted by faces, smoothed through five points. Every other level keeps the per-texture curves; a level that shows mismatched neighbours in play testing gets a curve of its own. `tools/levelcurves.py` is the editor (Caves' corner drawn live, joints counted); it reads no fog. Cost: snow brighter than the PS1's in dim light (5 steps off at light 6, per-texture 11). Giving only textures 14, 4, 21 and 18 one curve was worse (Caves joints 3+ steps apart: per-texture 136, those four 417, one curve 0). Not done: the Original lighting set (it takes the same curve, scaled to base 16, never looked at), a look at distance fog, a Saturn run, statics and items (still the old shading).
+- Next, the user's order, 2026-12-02: (1) the rebased shading on objects, items and Lara, so they too go to full dark. Test spot: the Damocles key room (St. Francis' Folly), very dramatic light, which tests two things at once: the room's corner reaching full black like the PS1's, and Lara standing in that black going black herself (today she glows in shadow, her textures too bright for gouraud's 16 steps). (2) Proper pricing of all of it (rooms, deep tables, objects), then make it as fast as possible.
+- Objects, 2026-12-02 (branch 2de3667): meshes and sprites take one curve, `kObjectCurve` (tools/objectcurve.py, the fit over 15 levels' object textures); `NO_OBJECT_REBASE=1` without. Checked in Mednafen on Lara alone, Folly room 24 (24@53760:19200:39424, ambient 8191): her mean 16.5 -> 3.4 red, PS1 1.7. At the Damocles key room's corner (38@15872:19968:43520 yaw 0xA000) the key's lamp lights Lara on the PS1 too (the user agrees, misremembered); the corner itself, full shadow on the PS1, stays the test of the rooms: wall mean PS1 9/6/3 of 255, per-texture curves 29/3/0 (subtracting leaves the red), `REBASE_RGB=1` (the fit judged a channel at a time, off by default, the user's call) 13/0/0. Underwater and the lab not done.
+- Saturn price, 2026-12-02, Remix, one run each, all 29.9 fps, ms a frame, today / rooms / rooms + objects: ledge rooms 15.03 / 16.81 / 16.94, draws 11.99 / 12.21 / 13.63; arena rooms 16.08 / 17.15 / 16.45, draws 6.81 / 6.58 / 7.84 (the arena's WAIT vdp1 is 0 / 1.44 / 1.55 and its stages move with it: read it with care). Faces past gouraud a frame (Mednafen, `DEEP_STATS=1`): ledge 69 master + 68 slave, arena 83 + 28; refused a table, drawn too bright: ledge 5.6 -> 2.4 slave, 0.8 -> 0.2 master after trying other steps. Next for speed: the rooms' per-face texture lookup, rebaseDeep in assembly, more or better hashed table slots.
+- After f4c9ec4 (other step counts tried when a table is refused), one run each, ledge / arena: rooms 17.44 / 16.65, draws 13.83 / 8.06: no faster.
+- The curves' goal, 2026-12-02 (user, from the curve tool's corner of the Damocles room: "the closest match to PS1"): each texture keeps its own curve, but its steps are the ones nearest what the PlayStation draws (multiply, then its 4x4 dither) over the texels, in place of an even fade of the mean brightness, which left the dark too bright and red. Objects and Lara take the same rule in their one curve. Caves keeps its locked curve. Remix only: Original lighting draws as before all this. Folly neighbours 3+ steps apart 133 -> 53. Damocles corner wall, of 255: 29/3/0 -> 3/0/0, PS1 9/6/3. `tools/levelcurves.py ... damocles` is the tool (every step beside the PlayStation's). Owed: the user's look in the game, seams on all 15 levels, the Saturn price (more faces pass 16 steps), Lara's dark room again. The user's plan for the options: Palette original / remix and Lighting original / remix, apart; new lighting on the Saturn palette is the one mix they expect.
+- Faces spanning more than gouraud's 16 steps, 2026-12-02 (user, the Damocles block's shading changing as they move): a face gets one colour table, so its dark end clamps at 16 steps past the lightest corner; near faces are drawn split, each quarter with its own table, so the shading changes with position. 1,279 of about 114,000 room faces in the 15 levels, 438 off by 4 or more, by room light alone (most: Caves 273). Trial `SHADE_SPLIT=1` (branch b067e22, off by default) draws such quads split at any distance; the user: "the split works". Left: quarters that still span more than 16 (about 7 faces in the room), triangles, shimmer far off, gaps. Saturn price, one run each, Remix, off / on, all 29.9 fps, ms a frame: Damocles room (38@20992:19968:44544 yaw 0xC400) rooms 8.05 / 9.58, slave idle 18.96 / 17.15, VDP1 draws 19.68 / 22.55; Caves ledge rooms 17.53 / 17.89, slave idle 4.44 / 4.44, VDP1 draws 28.17 / 28.30. How many faces were split in either view wasn't counted.
+- The split cheaper far off, 2026-12-02 and 03: trial `SHADE_SPLIT=2` (fog-rebase b2c0214; `=1` is quarters as before): past 3072 a quad goes in two halves, drawn from the whole texture's cached mip levels, where halves shade within a step of quarters (1,012 of 1,241 quads in the 15 levels; 863 as well or better); the rest and nearer ones in quarters. Saturn, Remix, one run each, all 29.9 fps, ms a frame, off / quarters / halves: Damocles rooms 8.02 / 9.61 / 9.07, VDP1 draws (median) 19.7 / 22.6 / 20.5, slave idle 18.97 / 17.15 / 17.65 (45 frames read of 127); Caves room 23 (23@12800:3840:72192 yaw 0xE000) rooms 8.60 / 12.30 / 11.24, VDP1 draws (median) 20.4 / 23.9 / 21.6 (7 frames; the off and halves runs each hold one impossible 80.7 ms span, so their waits and idle are not used). Mednafen commands a frame: Damocles 368 / 423 / 393, room 23 378 / 512 / 449. Both rooms' walls, not a walk through them: shimmer not looked at by the user.
+- Faces past 16 steps without a split, 2026-12-03 (the user's question, whether the rebase point had to be where it was: it was only being careful): trial `SHADE_PICK=1` (fog-rebase 6ad34f2, off by default, no SHADE_SPLIT). A table k steps down serves corners k - 15 to k + 16, the gouraud brightening too; k above the lightest corner costs only the channels the table took to 0, lifted there. Each texture's k for each darkest corner is picked at load (rebasePicks: the larger of the two errors the least). Worst corner error, mean over texels and channels, of 255, 1,241 quads in the 15 levels, worst / quads over one Saturn level (8.2): whole, lightest corner's table 24.2 / 161; split in 4, the same 12.3 / 21; whole, picked 10.1 / 21. Splitting in 4 at the middle left 305 of the 1,241 past 16 steps; the Damocles back wall (z 48128, x 16384-17408) is one. Saturn, one run each, 29.9 fps, off / picked, ms a frame: Damocles rooms 8.02 / 8.22, VDP1 draws (median) 19.7 / 19.7; room 23 rooms 8.60 / 8.70, VDP1 draws 20.4 / 20.4. Owed: the user's look, a walk in Caves, load time, meshes (they keep the lightest corner's table; Mednafen counts 14 to 24 faces a frame past 16 at three spots, Lara's share not separated; the user sees nothing wrong on her).
+- The shadow jump, 2026-12-03 (user's A/B screenshots, SPLIT_TOGGLE=1 739b587): a split face averages its corners' light and then takes the curve, a whole one averages the steps, so a face with a dark corner brightens as it splits. Caves' shadow faces (a corner at light 4 or under, 3 across), off the PlayStation's, of 255, computed: whole 13.0, split 8.4. The user's pick in tools/levelcurves.html (40da18d): the Caves curve as it is, lights in the PlayStation's own steps (8-bit, not 5), splits that keep the whole face's shading, and corners' lights moved offline so whole faces lie nearest the PlayStation's (Caves 13.0 -> 3.1 in eighths of a level, 4.0 in whole levels; Folly 10.7 -> 1.9 and 2.4). Not built in the game. Shade tables of 256 x 2 bytes would take 12 KB in Caves but up to 78 KB (LEVEL8A, 156 tables), against 41 to 46 KB left in the tightest levels (the 11-29 audit): one byte an entry and only the dark lights in eighths is about 20 KB there, 10 today. RoomVertex.g is a whole byte already. Fog darkens after the corners are moved, so the far rock still goes black sooner than the PlayStation's.
 
 ### 219. Pose: each rotation waits on the multiplier
 *Kind: speed · Size: about 4% of the new pose, ~0.05 ms (estimated) · Fix:
@@ -536,41 +549,6 @@ Fix: small*
   LEVEL1's stamped icicle and planks on screen; render.cpp's own hints cost
   ~0.2 ms there). Both could be asm: the bit test inside the model and
   static handlers, the holding beside `facesmesh.s`.
-
-### 244. Some rooms' faces stay in low work RAM at four levels
-*Kind: speed · Size: LEVEL6 17 rooms of 79, LEVEL7A 44 of 139, LEVEL7B 10 of
-114, LEVEL10B 18 of 101 (tools/ramaudit.py) · Fix: medium*
-
-- The level's arena takes the rooms' faces last, room by room as they fit
-  (`os.cpp osPlaceRoomFaces`); the rest stay where the level file has them,
-  in low work RAM, which the slave reads more slowly every frame it draws
-  those rooms.
-- **Measured 2026-11-03 (Mednafen, room 103, Near Ours, Texels 1):** 41 cycles a face read. The same
-  frame's `facesRoomAsm` is 17.30 ms with every room's faces low and 16.84 ms as it ships (326 of 1357
-  faces read from high), so about 15.4 ms with all of them high: 1.5 ms to win at that view.
-- **It has grown:** LEVEL7A's faces got 37,296 bytes of high work RAM at 33102ae (48 rooms) and get
-  6,832 now (11 rooms), on an HW_LOG build at both: the program grew 30,448 bytes between them, which
-  is all of the loss. That view's rooms need 22 KB. Any more growth takes the rest.
-- **What grew:** 17.9 KB of code (near faces 7.7, retail's camera 3.8, debug 2.5, FMV 1.0, the rest
-  2.9) and 12.5 KB of buffers and tables (3,328 room vertices 7.7, the stamps page 1.3, sort keys 1.1).
-- **Against retail:** the code isn't the problem: retail's is 380 KB and ours 212 KB, and our port of
-  its camera 3.8 KB against its 5.4 KB. Buffers are: about 270 KB of data in retail, 570 KB of bss in
-  ours. Retail's one room vertex buffer is 48,000 bytes (1,500 of 32 bytes at `06094564`), overwritten
-  room by room; ours hold the frame's rooms, 88 KB. Its near faces are 4.9 KB against our 9.0, of which
-  2.6 is the old path behind the menu's Near Ours, which a build without the menu can't reach.
-- **Test discs read worse than the game:** a build without HW_LOG ends 19,632 bytes lower, which would
-  leave LEVEL7A's faces about 26.5 KB (by subtraction, not run).
-- **After 2026-11-03** (`gSaveBuffer` gone, the old near path gone, no vertices kept for split corners:
-  15 KB; room 103, Near 4096, Texels 1): a test disc gives LEVEL7A's faces 21.8 KB (23 rooms), 16 of the
-  view's 26 rooms high, `facesRoomAsm` 16.82 -> 15.89 ms; a build without HW_LOG 41.4 KB (53 rooms), all
-  26 high, 15.41 ms. HW_LOG costs a test disc 19.6 KB of this and 0.48 ms at that view.
-- **Candidates:** issues 264, 265 and 266.
-- **Levers:** 242's reserve (face sets in low work RAM instead, 8-byte room
-  faces, the meshes' parts folded into their headers, the draws' limit
-  measured in play, the rooms projected in place over the DSP's rotated
-  vertices), and the program's biggest buffers (ramaudit lists them:
-  OpenLara's `enemiesExtra` 64.5 KB, the frame's commands 56, the vertices
-  40, the rooms' rotated vertices 38).
 
 ### 245. Levels load about a second slower than with the old renderer
 *Kind: speed · Size: Mednafen, from gNextLevel to the first frame drawn:
@@ -930,6 +908,8 @@ over 14.6, at most 188 · Fix: medium, parked*
 - Priced 2026-11-14, a trial on branch `column-order` (worktree ../trs_column, f749e7b, built with `COLUMN_ORDER=1`, off by default): room faces keyed from corners A and C's columns in `facesroom.s` BUCKET (per-run tables for faces whose front is to -x or -z, the face's bucket handed to C and to near pieces); meshes by their draw's column with depth steps inside it (`facesmesh.s` DEPTH, the column found in C from the draw's matrix); sprites by a rank from their depth; hints off. `tools/frameprof.py`, 4 lists each, ms a list of the functions touched, master / slave: ledge +0.40 / +0.34, cistern -0.18 / +0.76 (the join moved to the slave), valley-ledge +0.43 / +0.67, cistern-water +0.24 / +0.46. Of that: room faces +0.33 to +0.59 (13 more instructions a face), mesh faces +0.21 to +0.32 (10 more), the draw's column in C +0.19 to +0.41, room setup +0.07 to +0.15; the join 0.3 to 0.4 cheaper over both CPUs (fewer buckets in use). The same commands drawn at every spot.
 - Pictures at ledge, cistern, valley-ledge, cistern-water, caves-planks and cistern-warp match today's but for which face wins a shared edge; at cistern-warp the wall no longer covers the floor at the lower left.
 - Not in the trial: statics cut at the sector lines; sprites' and shimmers' own columns; height per column rather than per room; wall triangles facing -x or -z (a column off); Lara's own faces near the camera sorted in steps of 40 to 60 units (16 today). Not run on the Saturn.
+- Scored on the game's own frames, 2026-12-02 (`tools/depthcolumn.py` on the 100% run's 9,595 captured frames of issue 389, main 2f538ab; the camera's tilt, turn and place in its column found from the room corners on the grid, walls as the witness for the sector lines; 195 frames with too few room corners left out). Wrong pixels over the 9,400: drawn 1,325,010; each object face whole in its column 667,176; object faces cut at the column lines (pixel by pixel) 547,240 (-59%). By kind, drawn / cut: room over room 390,220 / 105,804; object over room 563,892 / 70,097; room over object 28,637 / 73,145; an object's own faces 262,023 / 234,146; object over object 80,238 / 64,048. Frames with 100+ wrong: 2,220 / 1,082. On the 8,968 frames whose sector lines were found clearly: 1,257,958 / 413,560 (-67%); on the other 432 the tool's order is worse than drawn (67,052 / 133,680), and in the four cutscenes too (camera fit not checked there): the tool's limits, not shown to be the order's. New in the cut order: room 40 over room 40 at Atlantis (1,198 to 12,607), room 56 at the Lost Valley (490 to 7,245), room 22 over static 41 at the Sanctuary unchanged (9,496 / 9,632). Objects under a floor of their own column (stacked rooms) had to go before that room's faces: the game would take it from the item's room.
+- The gaps closed in the tool, 2026-12-02 (`tools/depthboxes.py`, on 32 scenes captured again with the camera by `depthsoak.py frames`: the top 20 of issue 389's hunt and the 12 frames the first column order made worst; `build/depthstudy/game3/scenes`, pictures in `build/depthstudy/game3/boxes`). The unit is a box, one room's part of a column; boxes stacked in a column the farthest in height first; an object face on a column line goes to the camera's side as a wall of that column, before the objects standing in it; object faces cut at column lines and box heights; a piece inside no box, or past the plane of a floor or ceiling face of its box (a block sunk in a slope, a mutant through a ceiling), before that box's room faces. Wrong pixels over the 32 frames: drawn 100,525; the box order with object faces whole 19,820; cut (pixel by pixel) 7,979, of which 7,551 are one object's own faces (the Midas bush 4,790, Lara against the camera 1,813, the Sanctuary plank 615, an egg 333). Whole faces fail on the big grid objects: Vilcabamba's trapdoor, the Folly block, Tihocan's slam gate, the lava, an Atlantis slam door. The camera a capture holds is a frame off its list (exact when the camera rests): the tool fits tilt and turn to the room corners from there, walls settling the sector lines. Not in the game yet.
 
 ### 313. A sprite effect costs about 2,000 master cycles a frame
 *Kind: speed - Size: about 0.07 ms master and 0.04 ms slave a splash, Saturn - Fix: not looked into*
@@ -950,6 +930,37 @@ over 14.6, at most 188 · Fix: medium, parked*
 
 - Reported in play, 2026-11-29: in the room where the gorillas ambush Lara (their items 67, 68, 69 are in room 36), climbing a ledge and looking down drops the frame rate, where the user doesn't think the view should cost that much.
 - Not reproduced yet. Next: a save state at the view from the user, then the trace (`tools/trace.py capture`) to see which of VDP1, master or slave is over, and an `hwtest.sh` spot for it.
+
+### 399. Room streaming: what is left after the first version
+*Kind: memory, speed · Size: a 48 KB block replaces 60-150 KB of rooms in high work RAM · Fix: small each*
+
+- **What it is (branch `stream`, 2026-12-04):** a room's vertices and faces are copied from the level
+  file in low work RAM to a 48 KB block in high work RAM when the walk first lists the room
+  (`renderer/roomstream.cpp streamStep`, between the walk's two stages), 4 KB a walk, and kept 30 walks
+  after the walk stops listing it. Listed rooms are held nearest the camera first; one that does not fit,
+  or is not copied yet, is not drawn that walk (a black fill in its window). `make STREAM=bytes,step,keep`
+  sets the three for a test build.
+- **Whole game, the bot's replay in Mednafen (1,130,339 ticks, every tick as the logic build):** most
+  held 46.6 KB (City of Khamoon), then Colosseum 42.6, Palace Midas 40.4, Obelisk 40.3, Lost Valley
+  40.1; no walk left a room out for the limit; walks with a room waiting for its copy at most 0.9% of a
+  level (Khamoon, 601); 72 times a room fitted no gap though the space was there (all Khamoon), an
+  out-of-view room thrown out early for it.
+- **Saturn 2026-12-04:** the bot's Khamoon replay (11,470 ticks) took 22,949 vertical blanks on main and
+  on the branch, 11 frames of 3 on both, the same game at its end. Standing traces, all 29.9 fps: the
+  slave's walk 0.60 -> 0.71 ms at the Caves ledge, 4.30 -> 4.93 ms at the Cistern diagonal (room 99),
+  where the slave has 0.3-0.4 ms idle.
+- **Open, the walk's own cost:** the 0.6 ms at the Cistern is `streamStep` sorting the listed rooms every
+  walk; nothing is copied standing still. A walk whose list is the last walk's could skip it.
+- **Open, the list asks for more than is seen:** a room is listed by its window's rectangle; the model
+  (`tools/roomstream.py`) lists 27 rooms in a closed Khamoon corridor. Which listed rooms put pixels on
+  screen is not measured.
+- **Parked (the user, 2026-12-04: only if seen in play testing):** a quad keeps its turn and mip level in
+  its flags' top byte; a room thrown out and copied again has lost them, so single faces near their
+  tipping point differ from main's (27 of 155 sampled ticks, 17 to 1,251 pixels; a build that throws
+  nothing out matches main to the pixel, `tools/replaypics.py`). The fix would write that byte back to
+  the level file's copy when a room is let go.
+- **Not built:** a fade-in for a late room (none seen needed), settings in the debug menu, a block
+  smaller than 48 KB where a level never needs it.
 
 ## Production code: clean-up
 
@@ -1023,6 +1034,43 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 244. Some rooms' faces stay in low work RAM at four levels
+*Closed 2026-12-04: the rooms a view draws are always read from high work RAM (room streaming, issue 399); the ranking is gone.*
+
+*Kind: speed · Size: LEVEL6 17 rooms of 79, LEVEL7A 44 of 139, LEVEL7B 10 of
+114, LEVEL10B 18 of 101 (tools/ramaudit.py) · Fix: medium*
+
+- The level's arena takes the rooms' faces last, room by room as they fit
+  (`os.cpp osPlaceRoomFaces`); the rest stay where the level file has them,
+  in low work RAM, which the slave reads more slowly every frame it draws
+  those rooms.
+- **Measured 2026-11-03 (Mednafen, room 103, Near Ours, Texels 1):** 41 cycles a face read. The same
+  frame's `facesRoomAsm` is 17.30 ms with every room's faces low and 16.84 ms as it ships (326 of 1357
+  faces read from high), so about 15.4 ms with all of them high: 1.5 ms to win at that view.
+- **It has grown:** LEVEL7A's faces got 37,296 bytes of high work RAM at 33102ae (48 rooms) and get
+  6,832 now (11 rooms), on an HW_LOG build at both: the program grew 30,448 bytes between them, which
+  is all of the loss. That view's rooms need 22 KB. Any more growth takes the rest.
+- **What grew:** 17.9 KB of code (near faces 7.7, retail's camera 3.8, debug 2.5, FMV 1.0, the rest
+  2.9) and 12.5 KB of buffers and tables (3,328 room vertices 7.7, the stamps page 1.3, sort keys 1.1).
+- **Against retail:** the code isn't the problem: retail's is 380 KB and ours 212 KB, and our port of
+  its camera 3.8 KB against its 5.4 KB. Buffers are: about 270 KB of data in retail, 570 KB of bss in
+  ours. Retail's one room vertex buffer is 48,000 bytes (1,500 of 32 bytes at `06094564`), overwritten
+  room by room; ours hold the frame's rooms, 88 KB. Its near faces are 4.9 KB against our 9.0, of which
+  2.6 is the old path behind the menu's Near Ours, which a build without the menu can't reach.
+- **Test discs read worse than the game:** a build without HW_LOG ends 19,632 bytes lower, which would
+  leave LEVEL7A's faces about 26.5 KB (by subtraction, not run).
+- **After 2026-11-03** (`gSaveBuffer` gone, the old near path gone, no vertices kept for split corners:
+  15 KB; room 103, Near 4096, Texels 1): a test disc gives LEVEL7A's faces 21.8 KB (23 rooms), 16 of the
+  view's 26 rooms high, `facesRoomAsm` 16.82 -> 15.89 ms; a build without HW_LOG 41.4 KB (53 rooms), all
+  26 high, 15.41 ms. HW_LOG costs a test disc 19.6 KB of this and 0.48 ms at that view.
+- **Candidates:** issues 264, 265 and 266.
+- **Levers:** 242's reserve (face sets in low work RAM instead, 8-byte room
+  faces, the meshes' parts folded into their headers, the draws' limit
+  measured in play, the rooms projected in place over the DSP's rotated
+  vertices), and the program's biggest buffers (ramaudit lists them:
+  OpenLara's `enemiesExtra` 64.5 KB, the frame's commands 56, the vertices
+  40, the rooms' rotated vertices 38).
 
 ### 395. The Colosseum doesn't fade to black at its farthest (to check against retail)
 *Closed 2026-12-01: matches retail. The user compared ours, retail Saturn and retail PS1 on the arena floor (room 63, looking along the long side) in Mednafen: retail Saturn shows the same far end, a limit of fogging by VDP1's additive gouraud (bright texels keep their colour to the cut). Tabled.*

@@ -24,6 +24,12 @@ stopped.
 
 After the replay's last tick it runs --after vertical blanks more, a picture
 every --shot-every of them in BUILD/replaycheck_shots/.
+
+--pictures N: at every Nth tick, the picture at each of the PICTURE_RUN
+vertical blanks from the one the tick shows up in (BUILD/replaycheck_pictures/
+tick_T_K.png), for two builds' pictures of one replay set side by side
+(tools/replaypics.py). --pace: the vertical blank and the newest tick at each
+read, to BUILD/replaycheck_pace.txt (a replay build draws a frame a tick).
 """
 import argparse
 import os
@@ -45,6 +51,8 @@ READ_EVERY = 40         # a tick takes two vertical blanks or more: each stays i
 FILL_EVERY = 8          # reads between window fills (a fill's worth of pairs is far more than 8 reads use)
 STUCK = 20000           # the longest video between levels runs under 9000
 STILL_SHOT = 600        # with no tick (a video between levels), a picture this often
+PICTURE_RUN = 6         # --pictures: this many vertical blanks' pictures a tick
+PICTURE_NEAR = 45       # --pictures: a vertical blank at a time from this many ticks before (a read sees 20 go by)
 LEVEL_NAMES = ['TITLE', 'GYM', 'Caves', 'Vilcabamba', 'Lost Valley', 'Qualopec', 'CUT1', "St. Francis' Folly",
                'Colosseum', 'Palace Midas', 'The Cistern', 'Tihocan', 'CUT2', 'City of Khamoon', 'Obelisk of Khamoon',
                'Sanctuary of the Scion', "Natla's Mines", 'CUT3', 'Atlantis', 'CUT4', 'The Great Pyramid']
@@ -119,6 +127,8 @@ def main():
     ap.add_argument('--save-at', type=int, default=0, help='a save state (to --state) once the game reaches this tick, '
                     'and the run stops there')
     ap.add_argument('--state', help='the save state --save-at writes')
+    ap.add_argument('--pictures', type=int, default=0, help='pictures at every Nth tick, to BUILD/replaycheck_pictures')
+    ap.add_argument('--pace', action='store_true', help='vertical blank and tick at each read, to BUILD/replaycheck_pace.txt')
     a = ap.parse_args()
     build = os.path.abspath(a.build)
     if a.make:
@@ -156,8 +166,26 @@ def main():
     part = None
     level = None
     since_tick = stills = 0
+    pictures = os.path.join(build, 'replaycheck_pictures')
+    if a.pictures:
+        os.makedirs(pictures, exist_ok=True)
+    next_picture = first_tick + a.pictures
+    pace = open(os.path.join(build, 'replaycheck_pace.txt'), 'w') if a.pace else None
     t0 = time.time()
     try:
+        def read_ring():
+            """The ring's records counted; the newest tick in it."""
+            nonlocal newest
+            data = m.read(ring, REC.size * RING)
+            for i in range(RING):
+                r = REC.unpack_from(data, i * REC.size)
+                # (the game ticks on past the replay's last: those settle the last ones)
+                if final <= r[0] < final + 100000 and r[0] & 63 == i:
+                    if r[0] <= last:
+                        pending.setdefault(r[0], Counter())[r[1:]] += 1
+                    newest = max(newest, r[0])
+            return data
+
         def settle(upto):
             """The ticks before upto, left the ring: each compared with the host's."""
             nonlocal final, part, level
@@ -195,8 +223,8 @@ def main():
                 if at > len(window.pairs):
                     sys.exit(f"the replay's cursor reads {at}: past its {len(window.pairs)} pairs")
                 window.fill(m, at)
-            data = m.read(ring, REC.size * RING)
             if not started:
+                data = m.read(ring, REC.size * RING)
                 # nothing counted till the run's first tick is in the ring:
                 # while the disc boots, its memory holds leftovers
                 if REC.unpack_from(data, 0)[1:] != first_rec:
@@ -206,13 +234,21 @@ def main():
                 started = True
                 print(f'started at vertical blank {frame}', flush=True)
             got = newest
-            for i in range(RING):
-                r = REC.unpack_from(data, i * REC.size)
-                # (the game ticks on past the replay's last: those settle the last ones)
-                if final <= r[0] < final + 100000 and r[0] & 63 == i:
-                    if r[0] <= last:
-                        pending.setdefault(r[0], Counter())[r[1:]] += 1
-                    newest = max(newest, r[0])
+            read_ring()
+            if pace:
+                print(frame, newest, file=pace)
+            if a.pictures and next_picture <= last and newest >= next_picture - PICTURE_NEAR:
+                while newest < next_picture and frame < 10 ** 9:
+                    frame += 1
+                    m.send(f'run_to_frame {frame}', 'done run_to_frame', 600)
+                    read_ring()
+                for k in range(PICTURE_RUN):
+                    shot = os.path.join(pictures, f'tick_{next_picture:07}_{k}.png').replace(os.sep, '/')
+                    m.send(f'screenshot {shot}', 'screenshot', 30)
+                    frame += 1
+                    m.send(f'run_to_frame {frame}', 'done run_to_frame', 600)
+                read_ring()
+                next_picture += a.pictures
             since_tick = since_tick + READ_EVERY if newest == got else 0
             if since_tick and since_tick % STILL_SHOT == 0:
                 # no tick: a video or a picture between levels, or a load
@@ -233,7 +269,7 @@ def main():
                 m.send(f'screenshot {shot}', 'screenshot', 30)
                 print(f'HELD: no tick for {STUCK} vertical blanks after tick {newest} ({shot})', flush=True)
                 break
-            if frame % 36000 == 0:
+            if frame // 36000 != (frame - READ_EVERY) // 36000:
                 rate = frame / (time.time() - t0)
                 print(f'  vertical blank {frame}: tick {newest} ({rate:.0f} vertical blanks a second)', flush=True)
         else:
@@ -248,6 +284,8 @@ def main():
                 print(f'  +{(k + 1) * a.shot_every}: {level_name(lvl)}, picture {shot}', flush=True)
     finally:
         m.quit()
+        if pace:
+            pace.close()
     print(f'compared {stats["compared"]} ticks; not read {stats["missed"]}; read once only {stats["unsure"]}; '
           f'{stills} pictures while no tick came, in {shots}')
     if part is not None:

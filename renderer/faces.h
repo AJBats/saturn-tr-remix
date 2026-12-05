@@ -105,13 +105,14 @@ struct FaceSet
 // the screen whichever way the line between them points at the camera.
 #define CARD_HALF(half)     ((half) & 0xFF)
 #define CARD_LENGTH(half)   ((half) >> 8)
+#define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 
 struct FaceQuad
 {
     uint16_t corners[4];    // byte offsets from the mesh's vertices (FaceSet.back)
     uint16_t material;
     uint16_t half;          // a card's half width, in model units (1 .. 255), and
-                            // CARD_LENGTH; 0 else
+                            // CARD_LENGTH; else QUAD_UPRIGHT or 0
 };
 
 // Drawn as the parallelogram v0, x, x + y - v0, y (x, y: v1, v2, or v2, v1
@@ -157,8 +158,9 @@ struct CommandList
     const Sprite* sprites;  // +44 the level's, for a sprite's face
     int32_t voidX0, voidY0, voidX1, voidY1; // +48 the box round this frame's fills so far, x0 > x1 none
     int32_t voidArea;       // +64 ... and their areas added up
+    uint32_t byDepth;       // +68 the meshes' list: the join orders a bucket's commands by their places in it
 #ifdef DEPTH_STUDY
-    uintptr_t study;        // +68 a command at address a has its corners' depths at study + (a >> 1)
+    uintptr_t study;        // +72 a command at address a has its corners' depths at study + (a >> 1)
 #endif
 };
 
@@ -221,11 +223,12 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // the frame or past a plane, so no face is culled for that; MESH_WATER: under
 // water, its shades fading to teal with distance; MESH_ON_TOP: its faces sorted
 // MESH_ON_TOP_BUCKETS nearer than they lie (frame.cpp frameMesh), the compass's needle
-// over its dial.
+// over its dial; MESH_GRID: a push block's, sorted as HintFaces.grid says.
 #define MESH_INSIDE     1
 #define MESH_WATER      2
 #define MESH_ON_TOP     4
 #define MESH_ON_TOP_BUCKETS 1
+#define MESH_GRID       8
 extern "C" void facesMeshAsm(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list);
 
 // A mesh's cards' corners placed in its projected vertices: each corner its

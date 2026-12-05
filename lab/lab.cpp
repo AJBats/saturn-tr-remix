@@ -637,6 +637,7 @@ static void newRoomsInit()
     level.roomTextures = textures;
     level.clear = sceneArray<const Command>("CMDS")[0];
     level.vertices = gVertices;
+    level.meshesByDepth = 0;
     frameInit(level);
     frameSplit(gDraws, gDrawCount, 0);
     frameLists();

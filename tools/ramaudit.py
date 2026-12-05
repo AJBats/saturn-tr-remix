@@ -6,10 +6,9 @@ video skipped) and, once one is playing (the game counting frames again),
 reads what os.cpp took for it:
 
   high work RAM: the level's arena, from the program's bss to the master's
-  stack (MASTER_STACK of it kept): its mesh store, its rooms' vertices, the
-  renderer's tables, then the rooms' faces as they fit (osPlaceRoomFaces:
-  a room's faces are where its RoomData points); the rest stay in low work
-  RAM, where the slave reads them slower;
+  stack (MASTER_STACK of it kept): its mesh store, the renderer's tables and
+  the block the rooms in view are copied to (renderer/roomstream.h,
+  render.cpp ROOM_STREAM_BYTES); what is left is free;
   low work RAM: the level's file, its room texture set, the colour tables'
   other versions and the inventory's item textures (osLoadLevel), then
   the creatures' path cells and, with all the rest, the pool of changeable
@@ -39,13 +38,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SIZE = os.path.join(ROOT, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
+MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+SIZE = os.path.join(MAIN, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
 KB = 1024
 HWRAM_TOP = 0x06100000
 SECTOR_SIZE = 8             # openlara Sector
-NO_ROOM = 0xFF
 MASTER_STACK = 8 * KB       # os.cpp
-ROOM_SIZE, ROOM_QUADS = 64, 12  # openlara Room, its data.quads
 
 # openlara LevelID: each level's id, by the name its files have
 LEVEL_IDS = {name: i for i, name in enumerate(
@@ -82,19 +80,6 @@ def program(elf, syms, top):
     return arena_start, arena
 
 
-def rooms_placed(med, rooms, ranks, name):
-    """The rooms the packer ranked for high work RAM (level.roomsHigh, up to
-    NO_ROOM: a flipped room shares its pair's place, and so isn't ranked),
-    how many of them have their faces there, and the level's rooms."""
-    with open(os.path.join(ROOT, 'build', 'data', name + '.PKD'), 'rb') as f:
-        count = struct.unpack('>6xH', f.read(8))[0]     # pack_level's header: 'SAT1', 0, rooms
-    data = med.read(rooms, ROOM_SIZE * count)
-    order = med.read(struct.unpack('>I', med.read(ranks, 4))[0], count)
-    ranked = list(order[:order.index(NO_ROOM)] if NO_ROOM in order else order)
-    placed = sum(struct.unpack_from('>I', data, ROOM_SIZE * i + ROOM_QUADS)[0] >> 24 == 0x06 for i in ranked)
-    return placed, len(ranked), count
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--build', default='build/ramaudit')
@@ -106,7 +91,11 @@ def main():
         if name not in LEVEL_IDS:
             sys.exit(f'{name}: not a level ({", ".join(LEVELS)})')
 
-    made = subprocess.run(['make', f'BUILD={args.build}', 'START_LEVEL=LVL_TR1_GYM', 'disc', '-j8'], cwd=ROOT,
+    # (in a worktree, the main checkout's toolchain and discs: worktree builds take them by name)
+    there = [] if MAIN == ROOT else [f'ER={MAIN}/external_resources'.replace(os.sep, '/'),
+                                     f'TOOLCHAIN={MAIN}/toolchain/gcc-14.2.0'.replace(os.sep, '/'),
+                                     f'M68K_PREFIX={MAIN}/toolchain/m68k/m68k-apple-macos-'.replace(os.sep, '/')]
+    made = subprocess.run(['make', f'BUILD={args.build}', 'START_LEVEL=LVL_TR1_GYM', 'disc', '-j8'] + there, cwd=ROOT,
                           stdout=subprocess.DEVNULL)
     if made.returncode:
         sys.exit(f'make: exit {made.returncode}')
@@ -117,16 +106,13 @@ def main():
     high_free = capture.symbol(syms, '__ZL9gHighFree')
     dyn_count = capture.symbol(syms, '_dynSectorsCount')
     dyn_max = capture.symbol(syms, '_dynSectorsMax')
-    rooms = capture.symbol(syms, '_rooms')
-    level = syms['_level'][0]
-    ranks = level[0] + level[1] - 4    # level.roomsHigh, Level's last field
     next_level = capture.symbol(syms, '_gNextLevel')
     level_id = capture.symbol(syms, '_gLevelID')
     skip = capture.symbol(syms, '__ZL10gSkipVideo')
     frames = capture.symbol(syms, '_gStats') + 24     # gStats.frames: the game's frames drawn
 
     print()
-    print('Each level (KB):          arena used  left   ranked rooms placed (all)   changeable sectors  low work RAM spare')
+    print('Each level (KB):          arena used  left   changeable sectors  low work RAM spare')
     med = capture.Mednafen(os.path.join(ROOT, args.build, 'disc', 'tomb.cue'), name='ramaudit')
     try:
         med.send('deterministic', 'deterministic', 10)
@@ -160,11 +146,8 @@ def main():
             high = struct.unpack('>I', med.read(high_free, 4))[0] - arena_start
             used = struct.unpack('>i', med.read(dyn_count, 4))[0]
             pool = struct.unpack('>i', med.read(dyn_max, 4))[0]
-            placed, ranked, count = rooms_placed(med, rooms, ranks, name)
-            faces = f'{placed:3d} of {ranked:3d} ({count:3d})'
-            note = '' if placed == ranked else '  ranked rooms in low work RAM'
-            print(f'  {name:8s} (id {lid:2d})        {high / KB:6.1f} {(arena - high) / KB:6.1f}   {faces:>22s}   '
-                  f'   {used:5d} of {pool:5d}   {(pool - used) * SECTOR_SIZE / KB:6.1f}{note}', flush=True)
+            print(f'  {name:8s} (id {lid:2d})        {high / KB:6.1f} {(arena - high) / KB:6.1f}   '
+                  f'   {used:5d} of {pool:5d}   {(pool - used) * SECTOR_SIZE / KB:6.1f}', flush=True)
     finally:
         med.quit()
 
