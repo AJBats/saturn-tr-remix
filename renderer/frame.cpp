@@ -14,6 +14,7 @@ namespace render {
 
 #define FACE_WATER  (1u << 30)
 #define FACE_ON_TOP (1u << 28)  // render.cpp's: a mesh drawn over what it lies on
+#define FACE_GRID   (1u << 27)  // ... a push block's (faces.h MESH_GRID)
 #define FACE_LINE_H (8u << 14)  // FaceType FACE_TYPE_LINE_H: renderRect's line, a fill's
 #define X_MAX(a, b) ((a) > (b) ? (a) : (b))
 
@@ -31,7 +32,7 @@ RoomSplit gSplit;
 RoomRun gRoomRun;
 
 static uint16_t gHeads[2][OT_SIZE + 1] __attribute__((aligned(4)));
-static uint16_t gTails[2][OT_SIZE];
+static uint16_t gTails[2][OT_SIZE + 1] __attribute__((aligned(4)));
 static FrameLevel gLevel;
 static Command gClear;          // the list's first command, jumping to the first bucket's
 
@@ -102,6 +103,8 @@ void frameLists()
                   gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[1], gLevel.sprites);
     facesListInit(gMeshList, gFrameCmds, gFrameGrd, gMeshFirst, MAX_CMDS - 1, gHeads[1], gTails[1], gLevel.materials,
                   gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[0], gLevel.sprites);
+    gRoomList.byDepth = 0;
+    gMeshList.byDepth = gLevel.meshesByDepth;
 #ifdef RENDER_LAB
     gSplit.top = MAX_VERTICES;
     gSplit.bottom = roomsBottom();
@@ -293,9 +296,16 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
         facesMeshHinted(set, vertices, mode & ~MESH_ON_TOP, gMeshList, nearer, gHeld, gHeldCount, MAX_HELD);
         return;
     }
-    if (!frameMeshHinted(i, set, vertices, mode)) {
-        facesMeshAsm(set, vertices, mode, &gMeshList);
+    if (frameMeshHinted(i, set, vertices, mode & ~MESH_GRID))
+        return;
+    if (mode & MESH_GRID)
+    {
+        HintFaces block = {};
+        block.grid = 1;
+        facesMeshHinted(set, vertices, mode & ~MESH_GRID, gMeshList, block, gHeld, gHeldCount, MAX_HELD);
+        return;
     }
+    facesMeshAsm(set, vertices, mode, &gMeshList);
 }
 
 // --- the frame ---------------------------------------------------------------
@@ -858,7 +868,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                                                    : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
         int32_t inside = posed ? verticesInsideOf(i) : d.inside;
         uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
-                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0);
+                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) | (d.flags & FACE_GRID ? MESH_GRID : 0);
         frameMesh(i, set, vertices, mode);
     }
     frameHintsPlace(true, s.masterWait);

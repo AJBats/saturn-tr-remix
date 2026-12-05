@@ -86,6 +86,15 @@ endif
 ifdef SHIMMER_ONE_IN
 CFLAGS  += -DSHIMMER_ONE_IN=$(SHIMMER_ONE_IN)    # testing: water's shimmers this dense
 endif
+ifdef FLY
+CFLAGS  += -DTEST_FLY    # testing: nothing hurts Lara, a jump flies her and a tap of Jump lands her (openlara/lara.h flyUpdate)
+endif
+ifdef STREAM
+# testing: the room block's bytes, the bytes copied a walk and the walks a room is kept (renderer/roomstream.h),
+# as STREAM=bytes,step,keep
+comma := ,
+CFLAGS  += -DROOM_STREAM_BYTES=$(word 1,$(subst $(comma), ,$(STREAM))) -DROOM_STREAM_STEP=$(word 2,$(subst $(comma), ,$(STREAM))) -DROOM_STREAM_KEEP=$(word 3,$(subst $(comma), ,$(STREAM)))
+endif
 ifdef HW_NO_ENEMIES
 CFLAGS  += -DHW_NO_ENEMIES    # testing: no enemy ever wakes, to walk a level in peace
 endif
@@ -197,7 +206,7 @@ M68K_HEADERS := $(patsubst saturn/%.68k,$(BUILD)/gen/%_m68k.h,$(wildcard saturn/
 HEADERS := $(wildcard saturn/*.h openlara/*.h openlara/*/*.h renderer/*.h) $(DSP_HEADERS) $(M68K_HEADERS) \
 	$(BUILD)/gen/depth_hints.h $(BUILD)/gen/occluders.h $(FLAGS_FILE)
 
-.PHONY: all disc levels dspbench vdp1bench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
+.PHONY: all disc levels dspbench vdp1bench copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
 
 # keep intermediate files (0MAIN.BIN) produced through pattern rules
 .SECONDARY:
@@ -307,9 +316,13 @@ $(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGH
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
+# A level is packed again when one of its own mesh edits changes (tools/mesh_edits/<level>/, tools/trsat.py):
+# the level's name is known only as the rule is used, hence the second expansion.
+.SECONDEXPANSION:
+
 build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%.ITX build/data/%.MSH build/data/%.PLC build/data/%.PLN &: \
 		tools/pack_level.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) \
+		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
 	OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
@@ -319,7 +332,7 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 # on its Gamma item, is between the two sets (saturn/os.cpp).
 build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) \
+		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
 	CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
@@ -403,6 +416,28 @@ $(V1BENCH)/0MAIN.elf: $(patsubst %,$(V1BENCH)/obj/%.o,$(V1BENCH_SRC)) saturn/sat
 
 vdp1bench: $(V1BENCH)/disc/tomb.cue
 $(eval $(call DISC_RULE,$(V1BENCH),))
+
+# What a copy from low to high work RAM costs (copybench/bench.cpp): a program of its own, on a disc of
+# its own, on the DSP benchmark's start-up and its DMA loop: make copybench
+COPYBENCH := build/copybench
+COPYBENCH_SRC := copybench/bench.cpp copybench/copy.s dspbench/platform.cpp dspbench/crt0.s dspbench/kernels.s \
+	saturn/font.cpp saturn/dsp.cpp
+COPYBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(BENCH)/gen -ffunction-sections
+
+$(COPYBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/dsp.h saturn/font.h $(BENCH)/gen/dma_dsp.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(COPYBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
+		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(COPYBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(COPYBENCH_FLAGS) -c $< -o $@
+
+$(COPYBENCH)/0MAIN.elf: $(patsubst %,$(COPYBENCH)/obj/%.o,$(COPYBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(COPYBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+copybench: $(COPYBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(COPYBENCH),))
 
 # What the Saturn can do for the PlayStation's videos (fmvbench/bench.cpp, docs/ps1-fmv.md step 3): a
 # program of its own, on a disc of its own, on the DSP benchmark's start-up: make fmvbench. With the

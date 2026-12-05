@@ -38,7 +38,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NM = os.path.join(ROOT, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
+# (a worktree has no toolchain of its own: the main checkout's beside it)
+TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+NM = os.path.join(TOOLS, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
 LWRAM = 0x00200000
 HWRAM = 0x06000000
 RAM_BYTES = 0x100000
@@ -104,10 +106,12 @@ class Mednafen:
         # full level (the speakers get none); fast: no wait for real time
         # (without sound only)
         exe = None
-        for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
-            path = os.path.join(ROOT, 'tools/mednafen', rel)
-            if not exe and os.path.exists(path):
-                exe = path
+        # (a worktree has no Mednafen of its own: the main checkout's beside it)
+        for root in (ROOT, os.path.join(ROOT, '..', 'TombRaiderSaturn')):
+            for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
+                path = os.path.join(root, 'tools/mednafen', rel)
+                if not exe and os.path.exists(path):
+                    exe = path
         if not exe:
             sys.exit('no Mednafen in tools/mednafen')
         self.ipc = os.path.join(ROOT, f'build/{name}_ipc')

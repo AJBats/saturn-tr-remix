@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "pose.h"
 #include "rooms.h"
+#include "roomstream.h"
 #include "textures.h"
 #include "vertices.h"
 
@@ -36,6 +37,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
+#define FACE_GRID       (1u << 27)  // ... a push block's, sorted as the room's faces around it (renderer/hints.h HintFaces.grid)
 #define FACE_TYPE_FILL_S    7       // render::facesOther's 2D faces
 #define FACE_TYPE_LINE_H    8
 #define FACE_TYPE_LINE_V    9
@@ -123,6 +125,9 @@ void renderModel(const ItemObj* item)
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
+    if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
+        c->flags |= FACE_GRID;
+    }
 }
 
 void renderModelUnder(const ItemObj* item)
@@ -556,6 +561,16 @@ static uint32 gModelNodes[MAX_MODELS];
 static uint32 gModelDrawn[MAX_MODELS];
 
 static render::Vertex gVertices[MAX_VERTICES] __attribute__((aligned(16)));
+
+#ifdef TICK_REPLAY
+render::StreamStats gStreamPast[24];
+int32 gStreamPastCount;
+#endif
+
+// High work RAM for the rooms' vertices and faces a view wants (renderer/roomstream.h)
+#ifndef ROOM_STREAM_BYTES
+#define ROOM_STREAM_BYTES   (48 * 1024)
+#endif
 static render::FrameLevel gFrameLevel;
 
 // The shadows' material in the level's mesh store (tools/facepack.py packs it a black polygon drawn
@@ -677,11 +692,44 @@ static void roomTables()
     render::roomsPortalsPrepare(gPortals, portals);
 }
 
+// A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
+// high work RAM while a view wants them (renderer/roomstream.h).
+static void roomSource(uint32_t i, render::StreamSource &s)
+{
+    const Room &room = rooms[i];
+    const RoomInfo* info = room.info;
+    s.points = room.data.vertices;
+    s.quads = room.data.quads;
+    s.triangles = room.data.triangles;
+    s.pointCount = info->verticesCount;
+    s.quadCount = info->quadsCount;
+    s.triangleCount = info->trianglesCount;
+    s.yBottom = info->yBottom;
+    s.xSectors = info->xSectors;
+    s.zSectors = info->zSectors;
+    s.pair = room.alternateRoom != NO_ROOM;
+}
+
+#if defined(HW_LOG) || defined(TICK_REPLAY)
+void renderStreamStats(uint32 out[6])
+{
+    const render::StreamStats &s = *uncached(&render::gStreamStats);
+    out[0] = s.held;
+    out[1] = s.most;
+    out[2] = s.copied;
+    out[3] = s.waits;
+    out[4] = s.over;
+    out[5] = s.gaps;
+}
+#endif
+
 // (before the level's tables are made, they are made flipped)
 void renderRoomsFlipped()
 {
-    if (gRoomLevel) {
+    if (gRoomLevel)
+    {
         roomTables();
+        render::streamChanged();
     }
 }
 
@@ -934,13 +982,20 @@ void renderLevelInit()
     f.roomTextures = roomTextures;
     f.clear = clearCommand();
     f.vertices = gVertices;
+    extern bool isCutsceneLevel();      // level.h
+    f.meshesByDepth = isCutsceneLevel();
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
-    // the rooms' faces in what high work RAM is left, then where they are
-    osPlaceRoomFaces();
-    roomTables();
+#ifdef TICK_REPLAY
+    // a replay through several levels: each level's numbers kept as the next begins (read from a save state)
+    if (gStreamPastCount < int32(sizeof(gStreamPast) / sizeof(gStreamPast[0]))) {
+        gStreamPast[gStreamPastCount++] = *uncached(&render::gStreamStats);
+    }
+#endif
+    // the rooms' vertices and faces come to high work RAM as views want them
+    render::streamInit((uint8_t*)highAlloc(ROOM_STREAM_BYTES), ROOM_STREAM_BYTES, gGeometry, level.roomsCount, roomSource);
 }
 
 void renderLevelFree()
@@ -972,16 +1027,28 @@ static int32_t gBias;           // the frame plan's, from the frames before (fra
 // picking a texel of the screen it is drawing (u = 128 + x, v = 128 + y, the
 // normal 127 long), tinted blue. VDP1 reads no framebuffer and takes no texel
 // per vertex: each face has a texture of its own here, filled every frame
-// from the level's picture of its rooms (tools/crystalart.py) through its
-// vertices' normals as the PS1 takes the screen through them, and drawn
-// unlit. The first crystal drawn sets the faces (all the crystals share them).
+// from a ring of the rooms seen from the crystal (tools/crystalart.py)
+// through its vertices' normals as the PS1 takes the screen through them, the
+// ring turned to the way the camera looks, and drawn unlit: from each side the
+// faces show what lies beyond the crystal from there. Each crystal has its
+// ring, kept two texels a byte with the level in low work RAM (or in the
+// mesh store where the level needs that for changeable sectors); the nearest
+// crystal drawn sets the faces (all the crystals share them), from its ring
+// unpacked to high work RAM as it becomes the nearest.
 #define CRYSTAL_FACES_MAX   8       // tools/pack_level.py's
 #define CRYSTAL_VERTICES_MAX 16
 #define CRYSTAL_SIDE        16      // a face texture's texels a side
-#define CRYSTAL_PICTURE     64      // the picture's
+#define CRYSTAL_RING_W      128     // the ring's texels: a turn round (a power of 2: it wraps)
+#define CRYSTAL_RING_H      32      // ... and a quarter turn up and down
+#define CRYSTAL_SPREAD      ((CRYSTAL_RING_H / 2 << 16) / 127)  // a normal's x or y of 127: an eighth of a turn
 #define CRYSTAL_CLIP_PLANE  0x20    // a vertex behind the near plane (faces.cpp CLIP_PLANE)
 
 static const render::CrystalArt* gCrystal;
+static const render::CrystalPlace* gCrystalPlaces;
+static const uint8* gCrystalRings;      // in the level's file
+static uint8 gCrystalRing[CRYSTAL_RING_W * CRYSTAL_RING_H];  // the nearest's, a byte a texel
+static int32 gCrystalNearest;           // its, -1: none yet
+static bool gCrystalColours;            // its colours to VDP1 with the faces
 static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
 static bool gCrystalStaged;
 
@@ -989,21 +1056,43 @@ static void crystalLevel(const uint8* store, uint32 offset)
 {
     const render::CrystalArt* c = offset ? (const render::CrystalArt*)(store + offset) : nullptr;
     gCrystal = c && c->faces <= CRYSTAL_FACES_MAX && c->vertices <= CRYSTAL_VERTICES_MAX && c->side == CRYSTAL_SIDE &&
-               c->picture == CRYSTAL_PICTURE ? c : nullptr;
+               c->crystals > 0 && c->width == CRYSTAL_RING_W && c->height == CRYSTAL_RING_H ? c : nullptr;
+    if (gCrystal)
+    {
+        gCrystalPlaces = (const render::CrystalPlace*)((const uint8*)(c + 1) + 4 * c->faces + 4 * c->vertices);
+        gCrystalRings = c->rings & CRYSTAL_RINGS_IN_STORE ? (const uint8*)c + (c->rings & ~CRYSTAL_RINGS_IN_STORE)
+                                                          : osLevelFile() + c->rings;
+    }
+    gCrystalNearest = -1;
+    gCrystalColours = false;
     gCrystalStaged = false;
 }
 
-// The picture's texel at u, v (texels << 16).
-static inline uint32 crystalTexel(const uint8* picture, uint32 u, uint32 v)
+// A row's texels, two a byte (crystal.s); uv and duv: v 9.7 high, u 7.9 low.
+extern "C" void crystalRowAsm(uint8* out, const uint8* ring, uint32 uv, int32 duv, int32 count);
+
+// The ring's texel at uv (crystalRowAsm's packing).
+static inline uint32 crystalTexel(const uint8* ring, uint32 uv)
 {
-    return picture[((v >> 10) & ((CRYSTAL_PICTURE - 1) * CRYSTAL_PICTURE)) + (u >> 16)];
+    return ring[((uv >> 16) & 0xFF80) | ((uv >> 9) & (CRYSTAL_RING_W - 1))];
 }
 
-// A face's texture: its texel (s, t) at A (1 - s)(1 - t) + B s (1 - t) + C t in
-// the picture, as VDP1 lays it on the quad A B C C, from a sample every
-// 1 << shift texels each way. Corners: picture texels << 16.
+// A ring place (texels << 16) packed as crystalRowAsm takes it, and a step.
+static inline uint32 crystalUv(int32 u, int32 v)
+{
+    return uint32(v >> 9) << 16 | (uint32(u >> 7) & 0xFFFF);
+}
+
+static inline int32 crystalStep(int32 du, int32 dv)
+{
+    return (dv >> 9) * 0x10000 + (du >> 7);
+}
+
+// A face's texture: its texel (s, t) at A (1 - s)(1 - t) + B s (1 - t) + C t in the ring (ring
+// texels << 16), as VDP1 lays it on the quad A B C C, its edges the triangle's own; from a sample
+// every 1 << shift texels each way.
 template <int32 shift>
-static void crystalFace(uint32* out, const uint8* picture, const int32 (&a)[2], const int32 (&b)[2],
+static void crystalFace(uint8* out, const uint8* ring, const int32 (&a)[2], const int32 (&b)[2],
                         const int32 (&c)[2])
 {
     const int32 n = CRYSTAL_SIDE >> shift;      // samples a side
@@ -1016,39 +1105,64 @@ static void crystalFace(uint32* out, const uint8* picture, const int32 (&a)[2], 
     const int32 tu = cu >> (4 - shift), tv = cv >> (4 - shift);
     for (int32 j = 0; j < n; j++, du -= ddu, dv -= ddv, u0 += tu, v0 += tv)
     {
-        uint32 u = u0 + (du >> 1), v = v0 + (dv >> 1);
-        uint8* row = (uint8*)out;
+        uint32 uv = crystalUv(u0 + (du >> 1), v0 + (dv >> 1));
+        const int32 duv = crystalStep(du, dv);
         if (shift == 0)
         {
-            for (int32 i = 0; i < CRYSTAL_SIDE / 2; i++)
-            {
-                const uint32 hi = crystalTexel(picture, u, v);
-                u += du;
-                v += dv;
-                *row++ = uint8(hi << 4 | crystalTexel(picture, u, v));
-                u += du;
-                v += dv;
-            }
-            out += CRYSTAL_SIDE / 8;
+            crystalRowAsm(out, ring, uv, duv, CRYSTAL_SIDE / 2);
+            out += CRYSTAL_SIDE / 2;
             continue;
         }
-        for (int32 i = 0; i < n; i++, u += du, v += dv)
+        uint8* row = out;
+        for (int32 i = 0; i < n; i++, uv += duv)
         {
-            const uint8 pair = uint8(crystalTexel(picture, u, v) * 0x11);
+            const uint8 pair = uint8(crystalTexel(ring, uv) * 0x11);
             for (int32 k = 0; k < (1 << shift) / 2; k++) {
                 *row++ = pair;
             }
         }
-        for (int32 k = 1; k < (1 << shift); k++)
-        {
-            out[2 * k] = out[0];
-            out[2 * k + 1] = out[1];
+        for (int32 k = 1; k < (1 << shift); k++) {
+            memcpy(out + k * (CRYSTAL_SIDE / 2), out, CRYSTAL_SIDE / 2);
         }
-        out += (CRYSTAL_SIDE / 8) << shift;
+        out += (CRYSTAL_SIDE / 2) << shift;
     }
 }
 
-// The frame's crystal faces, from the first crystal drawn: those it shows, from a sample
+// The crystal at a draw's place (m: its transform, the view's rows r, d, f): the one nearest in
+// the world, its ring unpacked if it wasn't the last.
+static void crystalNearest(const int32_t* m, const int32_t* view)
+{
+    const int32 tx = m[3] >> FIXED_SHIFT, ty = m[7] >> FIXED_SHIFT, tz = m[11] >> FIXED_SHIFT;
+    const int32 x = gSceneCamera[0] + ((view[0] * tx + view[4] * ty + view[8] * tz) >> FIXED_SHIFT);
+    const int32 y = gSceneCamera[1] + ((view[1] * tx + view[5] * ty + view[9] * tz) >> FIXED_SHIFT);
+    const int32 z = gSceneCamera[2] + ((view[2] * tx + view[6] * ty + view[10] * tz) >> FIXED_SHIFT);
+    int32 nearest = 0;
+    uint32 best = ~0u;
+    for (int32 k = 0; k < gCrystal->crystals; k++)
+    {
+        const render::CrystalPlace &p = gCrystalPlaces[k];
+        const int32 dx = (p.x - x) >> 6, dy = (p.y - y) >> 6, dz = (p.z - z) >> 6;     // a level's span squared fits
+        const uint32 d = uint32(dx * dx + dy * dy + dz * dz);
+        if (d < best) {
+            best = d;
+            nearest = k;
+        }
+    }
+    if (nearest == gCrystalNearest)
+        return;
+    gCrystalNearest = nearest;
+    gCrystalColours = true;
+    const uint8* in = gCrystalRings + nearest * (CRYSTAL_RING_W * CRYSTAL_RING_H / 2);
+    uint8* out = gCrystalRing;
+    for (int32 k = 0; k < CRYSTAL_RING_W * CRYSTAL_RING_H / 2; k++, out += 2)
+    {
+        const uint32 b = in[k];
+        out[0] = uint8(b >> 4);
+        out[1] = uint8(b & 15);
+    }
+}
+
+// The frame's crystal faces, from the nearest crystal drawn: those it shows, from a sample
 // every texel, 2 or 4 as they cover more or fewer pixels; staged for the list's upload.
 static void crystalShine()
 {
@@ -1056,27 +1170,48 @@ static void crystalShine()
     if (!gCrystal || gInventoryFrame)
         return;
     const render::DrawList &list = render::drawsList();
-    uint32 i = 0;
-    while (i < list.drawCount && (list.draws[i].type != render::DRAW_MESH || list.draws[i].mesh != gCrystal->record)) {
-        i++;
+    const render::DrawXform* xforms = render::poseXforms();
+    const render::Vertex* drawn = nullptr;
+    const int32_t* m = nullptr;
+    int32 near = 0x7FFFFFFF;
+    for (uint32 i = 0; i < list.drawCount; i++)
+    {
+        if (list.draws[i].type != render::DRAW_MESH || list.draws[i].mesh != gCrystal->record)
+            continue;
+        const render::Vertex* v = render::verticesOfDraw(i);
+        const int32_t* t = uncached(&xforms[i])->m;
+        const int32 d = abs(t[3] >> FIXED_SHIFT) + abs(t[7] >> FIXED_SHIFT) + abs(t[11] >> FIXED_SHIFT);
+        if (v && d < near) {
+            near = d;
+            drawn = v;
+            m = t;
+        }
     }
-    const render::Vertex* drawn = i < list.drawCount ? render::verticesOfDraw(i) : nullptr;
     if (!drawn)
         return;
-    const int32_t* m = uncached(&render::poseXforms()[i])->m;
+    crystalNearest(m, gSceneView);
+
+    // the ring's column straight ahead of the camera, which way its columns run across the view, and its
+    // row: the view's rows are the camera's right, down and forward in the world
+    const int32_t* r = gSceneView;
+    const int32_t* f = gSceneView + 8;
+    const int32 ahead = (CRYSTAL_RING_W << 16) + (int32(uint16(phd_atan(f[2], f[0]))) << 7);
+    const int32 spread = (r[0] * f[2] - r[2] * f[0]) > 0 ? CRYSTAL_SPREAD : -CRYSTAL_SPREAD;
+    const int32 level = (CRYSTAL_RING_H / 2 << 16) + f[1] * ((CRYSTAL_RING_H / 2 << 16) / 11585);  // f[1] / sin 45
 
     const render::CrystalArt &c = *gCrystal;
     const uint8* faces = (const uint8*)(&c + 1);
     const int8* normals = (const int8*)(faces + 4 * c.faces);
-    const uint8* picture = (const uint8*)(normals + 4 * c.vertices);
-    int32 at[CRYSTAL_VERTICES_MAX][2];       // each vertex's place in the picture, texels << 16
+    const uint8* picture = gCrystalRing;
+    int32 at[CRYSTAL_VERTICES_MAX][2];       // each vertex's place in the ring, texels << 16
     for (int32 k = 0; k < c.vertices; k++)
     {
         const int32 x = normals[4 * k], y = normals[4 * k + 1], w = normals[4 * k + 2];
         const int32 nx = X_CLAMP((m[0] * x + m[1] * y + m[2] * w) >> FIXED_SHIFT, -127, 127);
         const int32 ny = X_CLAMP((m[4] * x + m[5] * y + m[6] * w) >> FIXED_SHIFT, -127, 127);
-        at[k][0] = (128 + nx) << 14;            // u / 4: the picture is a quarter of the screen's 256
-        at[k][1] = (128 + ny) << 14;
+        at[k][0] = ahead + nx * spread;
+        // half a row within the ring: crystal.s's wraps of u carry into v a little
+        at[k][1] = X_CLAMP(level + ny * CRYSTAL_SPREAD, 1 << 15, (CRYSTAL_RING_H << 16) - (1 << 15));
     }
     uint32* out = gCrystalFaces;
     for (int32 f = 0; f < c.faces; f++, out += CRYSTAL_SIDE * CRYSTAL_SIDE / 8)
@@ -1090,11 +1225,11 @@ static void crystalShine()
         const int32 across = X_MAX(X_MAX(X_MAX(p.x, q.x), r.x) - X_MIN(X_MIN(p.x, q.x), r.x),
                                    X_MAX(X_MAX(p.y, q.y), r.y) - X_MIN(X_MIN(p.y, q.y), r.y));
         if (across > CRYSTAL_SIDE * 3 / 4) {
-            crystalFace<0>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+            crystalFace<0>((uint8*)out, picture, at[v[0]], at[v[1]], at[v[2]]);
         } else if (across > CRYSTAL_SIDE * 3 / 8) {
-            crystalFace<1>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+            crystalFace<1>((uint8*)out, picture, at[v[0]], at[v[1]], at[v[2]]);
         } else {
-            crystalFace<2>(out, picture, at[v[0]], at[v[1]], at[v[2]]);
+            crystalFace<2>((uint8*)out, picture, at[v[0]], at[v[1]], at[v[2]]);
         }
     }
     gCrystalStaged = true;
@@ -1102,6 +1237,11 @@ static void crystalShine()
 
 static void crystalUpload()
 {
+    if (gCrystalColours)
+    {
+        dmaToVdp1(gCrystalPlaces[gCrystalNearest].colours, gCrystal->vram - 32, 32);
+        gCrystalColours = false;
+    }
     if (gCrystalStaged) {
         dmaToVdp1(gCrystalFaces, gCrystal->vram, gCrystal->faces * CRYSTAL_SIDE * CRYSTAL_SIDE / 2);
     }
@@ -1312,7 +1452,9 @@ void flush_c()
     shadesFade();
     render::FrameTimes s = render::frameRun(calls, gBias);
     gBias = X_MAX(X_MIN(gBias + s.late / 2, BIAS_MAX), -BIAS_MAX);
+    traceBegin(TRACE_MASTER, TR_CRYSTAL);
     crystalShine();
+    traceEnd(TRACE_MASTER, TR_CRYSTAL);
     gStats.detailUploads = render::gFrameTextures.count;
 #ifdef HW_LOG
     // the DSP's two runs on the trace, on the slave's clock (it started the

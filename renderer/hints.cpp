@@ -78,6 +78,7 @@ static bool sameFaces(const DepthHint &a, const DepthHint &b)
 bool hintsOf(const DrawThing &thing, HintFaces &out)
 {
     out.buckets = 0;
+    out.grid = 0;
     out.count = 0;
     if (thing.kind == NO_THING)
         return false;

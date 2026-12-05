@@ -1,6 +1,6 @@
 // Debug overlay (see overlay.h).
 
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
 
 #include "overlay.h"
 #include "font.h"

@@ -1,33 +1,18 @@
-"""The order in which a level's rooms take high work RAM for their faces
-(saturn/os.cpp osPlaceRoomFaces places them in it until it is full; the rest
-stay in low work RAM, which the CPUs read about 3 times slower and which
-holds the bus longer).
-
-The views that see the most faces cost a frame the most, so their rooms go
-first. Random views about the level (a place in a room, a heading, a pitch)
-are walked much as the renderer walks them (renderer/rooms.s: portals facing
-the camera, each room's window the union of those it is seen through, a
-portal cut by the near plane opening to the frame's edges); the fifth with
-the most faces are the heavy views. A room scores the faces of every heavy
-view it is seen in and goes before rooms that score less; rooms no heavy
-view sees follow, those seen most often first.
+"""A level's rooms walked from a view, for the tools that model what a view
+needs (tools/roomstream.py): much as the renderer walks them (renderer/rooms.s:
+portals facing the camera, each room's window the union of those it is seen
+through, a portal cut by the near plane opening to the frame's edges), and
+random views about a level (a place in a room, a heading, a pitch).
 
 Portals lead to a room, never to its alternate (flip maps swap the two's
-faces in place), so alternates are left out: a room with one takes room for
-the larger faces of the two, for whichever is in place.
-
-Where the Cistern (LEVEL7A) has room for under half its faces, held-out
-heavy views read 5% of theirs from low work RAM in this order, 72% in the
-rooms' own order.
+faces in place), so a walk never lists an alternate.
 """
 import math
-import random
 
 W, H = 352, 224
 F = 220.0               # focal length, pixels: about the game's
 VIEW_MAX = 1024 * 20    # the draw distance
 VIEWS = 2000
-HEAVY = 0.8             # views past this fraction of them by faces are heavy
 
 
 class _Walk:
@@ -113,31 +98,3 @@ def _random_view(rng, rooms, places):
     if down[1] < 0:
         down = tuple(-c for c in down)
     return index, (x, y, z), (right, down, fwd)
-
-
-def room_order(lvl):
-    """The level's rooms but alternates, the first to take high work RAM
-    first."""
-    rooms = lvl.rooms
-    size = [len(r.quads) + len(r.triangles) for r in rooms]
-    places = [i for i, r in enumerate(rooms) if r.x_sectors >= 3 and r.z_sectors >= 3 and r.portals]
-    rng = random.Random(1)
-    views = []
-    while places and len(views) < VIEWS:
-        camera_room, cam, rot = _random_view(rng, rooms, places)
-        try:
-            views.append(_Walk(rooms, cam, rot).run(camera_room))
-        except RecursionError:
-            continue
-    costs = sorted(sum(size[r] for r in v) for v in views)
-    heavy = costs[int(len(costs) * HEAVY)] if costs else 0
-    score = [0] * len(rooms)
-    seen = [0] * len(rooms)
-    for v in views:
-        cost = sum(size[r] for r in v)
-        for r in v:
-            seen[r] += 1
-            if cost >= heavy:
-                score[r] += cost
-    alternates = {r.alternate for r in rooms if 0 <= r.alternate < len(rooms)}
-    return sorted((r for r in range(len(rooms)) if r not in alternates), key=lambda r: (-score[r], -seen[r], r))

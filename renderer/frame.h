@@ -66,8 +66,11 @@ extern RoomRun gRoomRun;
 // mesh's FaceSet), the materials, the textures, palette and sprites, the
 // shades' gouraud colours and levels (0 .. 31), the CPUs' caches of shaded
 // colour tables (the master's, the slave's), the room texture cache's look
-// and pools, the room textures' count, the list's first command, and the
-// vertices the walk places the rooms' in (split corners from the top down).
+// and pools, the room textures' count, the list's first command, the
+// vertices the walk places the rooms' in (split corners from the top down),
+// and whether a bucket's mesh faces are drawn by their depths to a unit (a
+// cutscene's level, its actors close and in each other's arms) or the last
+// made first.
 struct FrameLevel
 {
     const uint8_t* faceSets;
@@ -85,6 +88,7 @@ struct FrameLevel
     uint32_t roomTextures;
     Command clear;
     Vertex* vertices;
+    uint32_t meshesByDepth;
 };
 void frameInit(const FrameLevel &level);
 
