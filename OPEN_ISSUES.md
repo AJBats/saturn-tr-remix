@@ -320,6 +320,12 @@ files (and PC TR1, which TRX plays) still have.
 - Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 
+### 400. A switch pull plays its sound twice
+*Severity: audible · Confidence: suspected · Fix: not looked at*
+
+- The user, 2026-12-05, in Mednafen at Natla's Mines, the switch in room 12 (item 10, at 55808, -5376, 31232; a test disc with Lara started beside it, built from f371f56): pulling it gives two switch sounds, not one.
+- Not looked into: whether retail plays one there, whether every switch does it, and whether it is the switch's animation, Lara's, or both being heard.
+
 ## Scene look: lighting and effects
 
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
@@ -340,6 +346,12 @@ files (and PC TR1, which TRX plays) still have.
 - On the Saturn, 2026-12-01, self-tracing discs (`HW_TRACE_AT=240 tools/hwtest.sh`, `tools/hwtrace.py`) of the old order (b0f30ba), retail's (ed73782) and the branch (0577351) from one checkout, 7 frames each, one run each, all 29.9 fps; ms a frame, old / retail's / branch. Cistern diagonal: join 1.03 / 1.89 + the slave's 1.20 / 1.17; rooms 15.21 / 15.19 / 15.34; the master's wait for the tick (its spare time) 14.43 / 7.03 / 14.21, retail's frames also waiting 4.79 on the slave. Ledge: join 1.61 / 3.69 / 1.81; rooms 14.24 / 14.24 / 14.37; wait for the tick 8.76 / 6.90 / 8.69.
 - The draw order hints against the three orders, 2026-12-01, `DEPTH_STUDY` discs of the branch built with `saturn/depth_hints.txt` as it is and emptied, 2 frames a spot. The icicle (Lara at 13@29184:4352:48640, heading 4000): without its hint 66 pixels of it show through room 13's floor in the old order, the branch's and retail's alike; with the hint none. So no order of the three does a hint's work: the thing lies behind the face's plane but nearer than the face's farthest corner, issue 299's door again. The two plank hints changed nothing at `caves-planks` or at 14@25088:4608:56832: not shown at work, their own view not found.
 - Next: capture matched frames of CUT1 (the cutscene's camera frames are the same in both: `build/cutcmp`'s method) where the user sees errors, name each wrong pair (which faces, which keys, ours and retail's), and find which difference in the ordering causes them; then the same at spots in play. Tools: `tools/depthcheck.py`, `tools/stepwise.py`.
+
+### 401. Natla's Mines: a waterfall seen from under water shows green where it should be see-through
+*Severity: visible · Confidence: suspected · Fix: not looked at*
+
+- The user, 2026-12-05, in Mednafen (a test disc from f371f56 or 75aebff, Lara swimming, her air bar up): the waterfall has upright green-teal bands in it where the texture should be see-through. Their picture is in the session's notes only; the spot was not recorded (near the level's start: they had swum from the corridor of room 12).
+- Not looked into: which faces these are (a room's or a mesh's), whether the bands are see-through texels drawn in a colour or the frame's under-water fill showing through where nothing is drawn behind, and whether the level looks so above water.
 
 ## Rendering: the new renderer's open work
 
