@@ -204,6 +204,7 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
     Two triangles that share an edge and make up a texture's square become a quad, cut into the same pieces
     the Saturn cut that square's own quads into, each with the piece of texture it already has; the new
     vertices take their place and light from the quad's corners.
+    Two of the rest that share an edge and lie as a quad become that one quad, their texture whole on it.
     A triangle left alone keeps the half of the square the PlayStation shows on it: kind 8, a parallelogram
     whose other half the texture's end codes stop, which needs that half square made as a texture.
     The meshes' triangles are the same list on both discs. Returns the object and what changed."""
@@ -233,7 +234,7 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
     def cross(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
     faces = [f for f, src in zip(o["f"], mesh.faces) if src[0] != trsat.MESH_T_TEX_WHOLE]
-    used, stats = set(), {"quads": 0, "pieces": 0, "halves": 0, "made": set()}
+    used, stats = set(), {"quads": 0, "pieces": 0, "halves": 0, "joined": 0, "made": set()}
     for i, a in enumerate(tris):
         if i in used:
             continue
@@ -242,12 +243,8 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
                      and all(a["st"][v] == b["st"][v] for v in set(a["v"]) & set(b["v"]))
                      and len(set({**a["st"], **b["st"]}.values())) == 4), None)
         if mate is None:
-            faces.append({"kind": trsat.MESH_T_TEX, "flags": a["flags"], "v": list(a["v"]), "t": images[a["square"]],
-                          "mode": "affine", "st": [list(a["st"][v]) for v in a["v"]]})
-            stats["halves"] += 1
-            stats["made"].add((a["square"], tuple(sorted(a["st"].values()))))
             continue
-        used.add(mate)
+        used.update((i, mate))
         corner = {st: v for v, st in {**a["st"], **tris[mate]["st"]}.items()}
         ring = [corner[c] for c in ((0, 0), (1, 0), (1, 1), (0, 1))]
 
@@ -268,6 +265,41 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
                           "v": [vs[1], vs[0], vs[3], vs[2]] if flip else vs, "st": [B, A, D, C] if flip else [A, B, C, D]})
             stats["pieces"] += 1
         stats["quads"] += 1
+    # Two of the triangles left that share an edge without making up the square (each shows the same half):
+    # one quad with the triangles' own texture whole, turned the way most of their corners had it
+    for i, a in enumerate(tris):
+        if i in used:
+            continue
+        for j, b in enumerate(tris):
+            shared = set(a["v"]) & set(b["v"])
+            if j <= i or j in used or b["square"] != a["square"] or b["flags"] & 0x1FFF != a["flags"] & 0x1FFF                     or len(shared) != 2:
+                continue
+            other = next(v for v in b["v"] if v not in shared)
+            apex = next(k for k, v in enumerate(a["v"]) if v not in shared)
+            ring = [a["v"][apex], a["v"][(apex + 1) % 3], other, a["v"][(apex + 2) % 3]]
+            p = [verts[v] for v in ring]
+            turns = [cross(sub(p[(k + 1) % 4], p[k]), sub(p[(k + 2) % 4], p[(k + 1) % 4])) for k in range(4)]
+            if any(sum(x * y for x, y in zip(turns[0], t)) <= 0 for t in turns[1:]):
+                continue    # not a quad: folded or with a corner pointing in
+            # the texture's corners round the ring, either way and from any corner: the one most corners agree with
+            best = max(((sum((a["st"].get(v) == c) + (b["st"].get(v) == c) for v, c in zip(ring, order)), -n, order, mirrored)
+                        for n, (order, mirrored) in enumerate(
+                            [([A, B, C, D][r:] + [A, B, C, D][:r], False) for r in range(4)]
+                            + [([B, A, D, C][r:] + [B, A, D, C][:r], True) for r in range(4)])))
+            _, _, order, mirrored = best
+            first = order.index(B if mirrored else A)
+            faces.append({"kind": trsat.MESH_R_FLIP_TEX if mirrored else trsat.MESH_R_TEX, "flags": (a["flags"] & 0x1FFF) << 4,
+                          "t": atlas.object(a["flags"] & 0x1FFF, 0, False, False), "mode": "quad",
+                          "v": ring[first:] + ring[:first], "st": [B, A, D, C] if mirrored else [A, B, C, D]})
+            used.update((i, j))
+            stats["joined"] += 1
+            break
+    for i, a in enumerate(tris):
+        if i not in used:
+            faces.append({"kind": trsat.MESH_T_TEX, "flags": a["flags"], "v": list(a["v"]), "t": images[a["square"]],
+                          "mode": "affine", "st": [list(a["st"][v]) for v in a["v"]]})
+            stats["halves"] += 1
+            stats["made"].add((a["square"], tuple(sorted(a["st"].values()))))
     out = dict(o, name=o["name"] + "_relaid", v=verts, f=faces, intensity=light,
                shade=[max(0.0, min(1.0, 1 - i / 8191)) for i in light])
     return out, dict(stats, made=len(stats["made"]), vertices=len(verts) - len(mesh.vertices),
@@ -298,8 +330,8 @@ def main():
             pst = next(s for s in psx.static_meshes if s["id"] == o["static"])
             relaid, n = relaid_json(o, meshes[o["mesh"]], pmeshes[pst["mesh"]], psx, atlas)
             ps1_objects.append(relaid)
-            print(f"{relaid['name']}: {n['quads']} pairs of triangles into {n['pieces']} quads, {n['halves']} triangles "
-                  f"as halves of {n['made']} textures to make; {n['vertices']:+d} vertices, {n['faces']:+d} faces")
+            print(f"{relaid['name']}: {n['quads']} pairs of triangles into {n['pieces']} quads, {n['joined']} pairs into one "
+                  f"quad each, {n['halves']} triangles as halves of {n['made']} textures to make; {n['vertices']:+d} vertices, {n['faces']:+d} faces")
     table, images = TextureTable(lvl), {}
     room_objects = [room_json(lvl, lvl.rooms[r], table, atlas, images) for r in rooms]
     png, aw, ah, rects = atlas.pack()
