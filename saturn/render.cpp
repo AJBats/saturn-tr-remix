@@ -927,6 +927,9 @@ static void rebaseInit(uint32 count)
         lo = X_MIN(lo, m.w1 & 0xFFFF);
         hi = X_MAX(hi, m.w1 & 0xFFFF);
     }
+#ifdef FINE_LIGHT
+    render::facesStepShades();     // near pieces' shades, whichever lighting: rebased or not
+#endif
     r.slots = 0;
 #ifdef FINE_LIGHT
     // each level's tables in high work RAM, one after another as the level has them
@@ -1029,9 +1032,6 @@ static void rebaseInit(uint32 count)
             render::gRebaseClassOf[slot + level] = uint8(cls);
         }
     }
-#ifdef FINE_LIGHT
-    render::facesStepShades();
-#endif
 #ifdef FINE_COMPACT
     render::facesCompactInit(rebaseClasses);
 #endif
