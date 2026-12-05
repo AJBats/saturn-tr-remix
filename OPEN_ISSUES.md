@@ -328,6 +328,24 @@ files (and PC TR1, which TRX plays) still have.
 - The user, 2026-12-05, in Mednafen at Natla's Mines, the switch in room 12 (item 10, at 55808, -5376, 31232; a test disc with Lara started beside it, built from f371f56): pulling it gives two switch sounds, not one.
 - Not looked into: whether retail plays one there, whether every switch does it, and whether it is the switch's animation, Lara's, or both being heard.
 
+### 423. Sounds pop in and out at the edge of hearing (retail Saturn's level curve; the PS1 fades)
+*PS1 gap · Severity: audible · Confidence: likely (the curve read; heard by the user, not measured) · Fix: small*
+
+- The user, 2026-12-05, Lost Valley on branch `psx-sounds` (its waterfall sources): walking towards a
+  waterfall its sound starts abruptly, and walking away it stops the same way; at one waterfall two
+  sounds layer and both pop. On the PS1 they fade in and out slowly.
+- Cause, read from the code: a placed sound's level falls off linearly with distance (`soundVolume`,
+  `openlara/item.h`, retail's), then `saturn/sound.cpp gVolumeTL` maps the 64 levels to the SCSP's total
+  level by retail's curve (`06046d60`), which spans only 0 to -21 dB. Level 1, the last before silence,
+  is still -21 dB, so a sound crossing the edge of hearing jumps between silence and -21 dB. The PS1's
+  SPU volume is linear amplitude, so its level 1 of 64 is about -36 dB and the fade reaches near
+  silence first.
+- Retail Saturn has the same curve, so it pops there too (inferred, not heard): the sources it plays
+  are fewer (380), which may be why it was never noticed.
+- Fix: a curve in amplitude, TL = -20 log10(v / 64) / 0.375 (v 1 about TL 96, v 32 about TL 16), so
+  levels fade as the PS1's. It changes every placed sound's falloff, not only the waterfalls; listen
+  to a few (waterfalls, the rapids, a door far off, gunfire) before keeping it.
+
 ## Scene look: lighting and effects
 
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
