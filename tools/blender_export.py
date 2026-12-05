@@ -145,13 +145,15 @@ def square_of(t, corners):
 
 
 def saturn_squares(o, mesh, pmesh, psx, atlas, size=64, grid=8):
-    """The Saturn's picture of each PlayStation texture square the mesh's quads use. The Saturn cut each such
-    quad into a grid of smaller ones, a piece of the texture on each (new vertices after the PlayStation's
-    own, on the quad's surface); a piece is placed by where its corners lie on the quad."""
+    """The Saturn's picture of each PlayStation texture square the mesh's quads use, and the pieces it is in.
+    The Saturn cut each such quad into a grid of smaller ones, a piece of the texture on each (new vertices
+    after the PlayStation's own, on the quad's surface); a piece is placed by where its corners lie on the
+    quad. Returns {square: image} and {square: [piece]}, a piece its texture (flags, t, transp) and where
+    its image's corners A B C D sit in the square (st)."""
     def at(q, s, t):
         return [(q[0][k] * (1 - s) + q[1][k] * s) * (1 - t) + (q[3][k] * (1 - s) + q[2][k] * s) * t for k in range(3)]
 
-    out = {}
+    images, pieces = {}, {}
     for idx, ptex in pmesh.quads:
         square, places = square_of(psx.object_textures[ptex], (0, 1, 3, 2))
         # the quad's corners in the square's order: top left, top right, bottom right, bottom left
@@ -163,7 +165,7 @@ def saturn_squares(o, mesh, pmesh, psx, atlas, size=64, grid=8):
             d, s, t = min((sum((a - b) ** 2 for a, b in zip(p, q)), s, t) for s, t, q in spots)
             return (s, t) if d <= 4 else None
 
-        rgba = None
+        rgba, found = None, []
         for f in o["f"]:
             if f["mode"] != "quad":
                 continue
@@ -171,10 +173,13 @@ def saturn_squares(o, mesh, pmesh, psx, atlas, size=64, grid=8):
             if None in st or len(set(st)) < 4:
                 continue
             if rgba is None:
-                rgba = bytearray(atlas.images[out[square]][2]) if square in out else bytearray(size * size * 4)
+                rgba = bytearray(atlas.images[images[square]][2]) if square in images else bytearray(size * size * 4)
             w, h, px = atlas.images[f["t"]]
+            own = [tuple(k) for k in f["st"]]
+            corners = {c: st[own.index(c)] for c in (A, B, C, D)}
+            found.append({"st": corners, "flags": f["flags"], "t": f["t"], "transp": f["kind"] in TRANSP_TYPES})
             # the piece's image over its part of the square: straight across from three of its corners
-            (s0, t0), (s1, t1), (s3, t3) = (st[[tuple(k) for k in f["st"]].index(c)] for c in (A, B, D))
+            (s0, t0), (s1, t1), (s3, t3) = corners[A], corners[B], corners[D]
             xs, ys = [c[0] for c in st], [c[1] for c in st]
             for y in range(round(min(ys) * size), round(max(ys) * size)):
                 for x in range(round(min(xs) * size), round(max(xs) * size)):
@@ -185,55 +190,88 @@ def saturn_squares(o, mesh, pmesh, psx, atlas, size=64, grid=8):
                     q = (min(h - 1, int(v * h)) * w + min(w - 1, int(u * w))) * 4
                     rgba[(y * size + x) * 4:(y * size + x) * 4 + 4] = px[q:q + 4]
         if rgba is not None:
-            if square in out:
-                atlas.images[out[square]] = (size, size, bytes(rgba))
+            if square in images:
+                atlas.images[images[square]] = (size, size, bytes(rgba))
             else:
-                out[square] = atlas.add_image(size, size, bytes(rgba))
-    return out
+                images[square] = atlas.add_image(size, size, bytes(rgba))
+            pieces.setdefault(square, found)
+    return images, pieces
 
 
-def paired_json(o, lvl, mesh, pmesh, psx, atlas):
+def relaid_json(o, mesh, pmesh, psx, atlas):
     """A static's Saturn mesh with its whole triangles (kind 2) laid out the way the PlayStation's texture
-    corners say they were meant: two that share an edge and make up a texture's square become one quad, the
-    rest keep the half of the square the PlayStation shows on them. The picture is the Saturn's own, its
-    pieces of the square put back together (saturn_squares); a square no quad uses stays as the Saturn has it.
-    The meshes' triangles are the same list on both discs."""
+    corners say they were meant, in faces the Saturn can draw.
+    Two triangles that share an edge and make up a texture's square become a quad, cut into the same pieces
+    the Saturn cut that square's own quads into, each with the piece of texture it already has; the new
+    vertices take their place and light from the quad's corners.
+    A triangle left alone keeps the half of the square the PlayStation shows on it: kind 8, a parallelogram
+    whose other half the texture's end codes stop, which needs that half square made as a texture.
+    The meshes' triangles are the same list on both discs. Returns the object and what changed."""
     whole = [f for f in mesh.faces if f[0] == trsat.MESH_T_TEX_WHOLE]
     if [f[1] for f in whole] != [tuple(t[0]) for t in pmesh.triangles]:
         raise ValueError(f"{o['name']}: the two discs' triangles differ")
-    squares = saturn_squares(o, mesh, pmesh, psx, atlas)
-    tris, missing = [], 0
+    if not mesh.intensities:
+        raise ValueError(f"{o['name']}: a mesh lit by normals, not done yet")
+    images, pieces = saturn_squares(o, mesh, pmesh, psx, atlas)
+    tris = []
     for (ftype, idx, flags), (_, ptex) in zip(whole, pmesh.triangles):
-        t = psx.object_textures[ptex]
-        square, places = square_of(t, (0, 1, 2))
-        if square not in squares:
-            missing += 1
-        tris.append({"v": idx, "uv": dict(zip(idx, t["uv"][:3])), "st": dict(zip(idx, places)), "square": square,
-                     "flags": flags, "t": squares.get(square, atlas.object(flags & 0x1FFF, 0, False, False))})
+        square, places = square_of(psx.object_textures[ptex], (0, 1, 2))
+        if square not in images:
+            raise ValueError(f"{o['name']}: a triangle on a texture square none of the mesh's quads shows")
+        tris.append({"v": idx, "st": dict(zip(idx, places)), "square": square, "flags": flags})
+    verts, light = [list(v) for v in mesh.vertices], list(mesh.intensities)
+
+    def vertex(p, i):
+        near = min(range(len(verts)), key=lambda k: sum((a - b) ** 2 for a, b in zip(verts[k], p)))
+        if sum((a - b) ** 2 for a, b in zip(verts[near], p)) <= 4:
+            return near
+        verts.append([round(c) for c in p])
+        light.append(round(i))
+        return len(verts) - 1
+
+    def sub(a, b): return [x - y for x, y in zip(a, b)]
+    def cross(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
     faces = [f for f, src in zip(o["f"], mesh.faces) if src[0] != trsat.MESH_T_TEX_WHOLE]
-    used, quads = set(), 0
+    used, stats = set(), {"quads": 0, "pieces": 0, "halves": 0, "made": set()}
     for i, a in enumerate(tris):
         if i in used:
             continue
         mate = next((j for j, b in enumerate(tris) if j > i and j not in used and b["square"] == a["square"]
                      and len(set(a["v"]) & set(b["v"])) == 2
-                     and all(a["uv"][v] == b["uv"][v] for v in set(a["v"]) & set(b["v"]))
-                     and len(set({**a["uv"], **b["uv"]}.values())) == 4), None)
+                     and all(a["st"][v] == b["st"][v] for v in set(a["v"]) & set(b["v"]))
+                     and len(set({**a["st"], **b["st"]}.values())) == 4), None)
         if mate is None:
-            faces.append({"kind": trsat.MESH_T_TEX_WHOLE, "flags": a["flags"], "v": list(a["v"]), "t": a["t"],
+            faces.append({"kind": trsat.MESH_T_TEX, "flags": a["flags"], "v": list(a["v"]), "t": images[a["square"]],
                           "mode": "affine", "st": [list(a["st"][v]) for v in a["v"]]})
+            stats["halves"] += 1
+            stats["made"].add((a["square"], tuple(sorted(a["st"].values()))))
             continue
         used.add(mate)
-        b = tris[mate]
-        st = {**a["st"], **b["st"]}
-        # round the quad: a's corners with b's own corner put in across the shared edge
-        other = next(v for v in b["v"] if v not in a["v"])
-        apex = next(k for k, v in enumerate(a["v"]) if v not in b["v"])
-        ring = [a["v"][apex], a["v"][(apex + 1) % 3], other, a["v"][(apex + 2) % 3]]
-        faces.append({"kind": trsat.MESH_R_TEX, "flags": (a["flags"] & 0x1FFF) << 4, "v": ring, "t": a["t"],
-                      "mode": "quad", "st": [list(st[v]) for v in ring]})
-        quads += 1
-    return dict(o, name=o["name"] + "_paired", f=faces), quads, len(tris) - 2 * quads, missing
+        corner = {st: v for v, st in {**a["st"], **tris[mate]["st"]}.items()}
+        ring = [corner[c] for c in ((0, 0), (1, 0), (1, 1), (0, 1))]
+
+        def on(values, s, t):
+            return [(values[0][k] * (1 - s) + values[1][k] * s) * (1 - t) + (values[3][k] * (1 - s) + values[2][k] * s) * t
+                    for k in range(len(values[0]))]
+
+        facing = cross(sub(verts[a["v"][1]], verts[a["v"][0]]), sub(verts[a["v"][2]], verts[a["v"][0]]))
+        for piece in pieces[a["square"]]:
+            vs = [vertex(on([verts[v] for v in ring], *piece["st"][c]), on([[light[v]] for v in ring], *piece["st"][c])[0])
+                  for c in (A, B, C, D)]
+            n = cross(sub(verts[vs[1]], verts[vs[0]]), sub(verts[vs[3]], verts[vs[0]]))
+            # wound against the triangles it replaces: turned over, its texture mirrored to stay as it was
+            flip = sum(x * y for x, y in zip(n, facing)) < 0
+            kind = ((trsat.MESH_R_FLIP_TRANSP if flip else trsat.MESH_R_TRANSP) if piece["transp"]
+                    else (trsat.MESH_R_FLIP_TEX if flip else trsat.MESH_R_TEX))
+            faces.append({"kind": kind, "flags": piece["flags"], "t": piece["t"], "mode": "quad",
+                          "v": [vs[1], vs[0], vs[3], vs[2]] if flip else vs, "st": [B, A, D, C] if flip else [A, B, C, D]})
+            stats["pieces"] += 1
+        stats["quads"] += 1
+    out = dict(o, name=o["name"] + "_relaid", v=verts, f=faces, intensity=light,
+               shade=[max(0.0, min(1.0, 1 - i / 8191)) for i in light])
+    return out, dict(stats, made=len(stats["made"]), vertices=len(verts) - len(mesh.vertices),
+                     faces=len(faces) - len(mesh.faces))
 
 
 def main():
@@ -258,10 +296,10 @@ def main():
             place = dict(zip(("x", "y", "z"), o["pos"]), rotation=o["rotation"], intensity=0)
             ps1_objects.append(ps1_static_json(psx, pmeshes, atlas, pimages, o["static"], place))
             pst = next(s for s in psx.static_meshes if s["id"] == o["static"])
-            paired, quads, left, missing = paired_json(o, lvl, meshes[o["mesh"]], pmeshes[pst["mesh"]], psx, atlas)
-            ps1_objects.append(paired)
-            print(f"{paired['name']}: {quads} quads from pairs of triangles, {left} triangles left as halves, "
-                  f"{missing} triangles on a square none of the mesh's quads shows")
+            relaid, n = relaid_json(o, meshes[o["mesh"]], pmeshes[pst["mesh"]], psx, atlas)
+            ps1_objects.append(relaid)
+            print(f"{relaid['name']}: {n['quads']} pairs of triangles into {n['pieces']} quads, {n['halves']} triangles "
+                  f"as halves of {n['made']} textures to make; {n['vertices']:+d} vertices, {n['faces']:+d} faces")
     table, images = TextureTable(lvl), {}
     room_objects = [room_json(lvl, lvl.rooms[r], table, atlas, images) for r in rooms]
     png, aw, ah, rects = atlas.pack()
