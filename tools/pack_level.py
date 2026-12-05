@@ -975,8 +975,9 @@ class TextureTable:
         return bytes(full + mip1 + mip2)
 
 
-# Textured mesh triangles, after the original's handlers (0x0603E6D0, one per
-# code in the top 3 bits of the face flags): each is drawn as the
+# Textured mesh triangles of kinds 8 and 16, after the original's handlers
+# (0x0603ED00, one per code in the top 3 bits of the face flags; kind 2's,
+# 0x0603EAD8, draws the quad v0 v1 v2 v2 with the whole texture): each is drawn as the
 # parallelogram v0, v1, v1 + v2 - v0, with a texture variant whose end codes
 # stop every line at the triangle's far edge. Per code: the variant
 # (n = sub[n - 1]) and the corner arrangement packed with the indices,
@@ -1166,7 +1167,9 @@ class Packer:
 
         transp = ftype in (trsat.MESH_T_TEX_TRANSP, trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP)
         attr = TEX_ATTR_AKILL if transp else 0
-        if ftype in trsat.MESH_TRIANGLES:
+        if ftype == trsat.MESH_T_TEX_WHOLE:
+            tex, variant = flags & 0x1FFF, 0
+        elif ftype in trsat.MESH_TRIANGLES:
             tex, variant = flags & 0x0FFF, TRIANGLE_VARIANT[flags >> 12]
         else:
             tex, variant = flags >> 4, 0
@@ -1201,8 +1204,8 @@ class Packer:
         """A triangle of mesh index: its face flags, corners and arrangement."""
         if ftype == trsat.MESH_T_COLOR:
             arrangement = 0
-        elif index in self.inventory_meshes:
-            arrangement = TRIANGLE_PLAIN    # item textures have no triangle variants
+        elif index in self.inventory_meshes or ftype == trsat.MESH_T_TEX_WHOLE:
+            arrangement = TRIANGLE_PLAIN    # no triangle variants: item textures, and this kind's
         else:
             arrangement = TRIANGLE_ARRANGEMENT[flags >> 12]
         return self.mesh_face_flags(index, ftype, flags), idx, arrangement

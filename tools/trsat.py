@@ -332,9 +332,11 @@ def read_sad(lvl, data):
 
 
 # Mesh face group types
-MESH_T_TEX_UNK, MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP = 2, 4, 8, 16
+# MESH_T_TEX_WHOLE: a triangle the original draws as the quad v0 v1 v2 v2 with its whole texture, texture
+# number in the flags' low 13 bits; the other textured triangles are parallelograms with end-coded variants
+MESH_T_TEX_WHOLE, MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP = 2, 4, 8, 16
 MESH_R_COLOR, MESH_R_TEX, MESH_R_TRANSP, MESH_R_FLIP_TEX, MESH_R_FLIP_TRANSP = 5, 9, 17, 49, 57
-MESH_TRIANGLES = (MESH_T_TEX_UNK, MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP)
+MESH_TRIANGLES = (MESH_T_TEX_WHOLE,MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP)
 MESH_QUADS = (MESH_R_COLOR, MESH_R_TEX, MESH_R_TRANSP, MESH_R_FLIP_TEX, MESH_R_FLIP_TRANSP)
 
 

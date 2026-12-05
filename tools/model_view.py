@@ -236,6 +236,9 @@ def mesh_json(mesh, atlas):
             f["t"] = atlas.object(flags >> 4, 0, transp, False)
             if ftype in FLIP_TYPES:
                 f["fh"] = 1
+        elif ftype == trsat.MESH_T_TEX_WHOLE:
+            f["c"] = [idx[0], idx[1], idx[2], idx[2]]
+            f["t"] = atlas.object(flags & 0x1FFF, 0, transp, False)
         else:
             code = flags >> 12
             v0, v1, v2 = idx
