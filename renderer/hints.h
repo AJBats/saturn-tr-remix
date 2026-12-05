@@ -73,6 +73,8 @@ struct HintFaces
     // faces do, which sort by their farthest corner: a wall that ends where a block's side begins
     // hides it, and goes after it.
     int32_t grid;
+    int32_t hidden;     // ... and its sides not drawn: against a wall or a ledge as tall as the block (a bit each, QUAD_SIDE's - 1),
+                        // its top under a ceiling (faces.h MESH_HIDDEN_TOP), the lower half of a side against a ledge half as tall (MESH_HIDDEN_LOW)
     int32_t count;
     uint16_t polygons[HINT_FACES];      // or HINT_EVERY
     const DepthHint* hints[HINT_FACES];
