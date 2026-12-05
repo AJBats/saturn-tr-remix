@@ -420,6 +420,14 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
                 continue;
             uint32_t* cmd = commandAt(list, made[k].link);
             unlinkCommand(list, made[k].link, made[k].depth);
+            if (hints.hidden && !(made[k].polygon & HINT_TRIANGLE))
+            {
+                const uint32_t half = faceQuads(set)[made[k].polygon].half, side = QUAD_SIDE(half);
+                if (half & QUAD_UPRIGHT ? side && ((hints.hidden >> (side - 1) & 1) ||
+                                                   ((half & QUAD_LOW) && (hints.hidden >> (MESH_HIDDEN_LOW + side - 1) & 1)))
+                                        : hints.hidden & MESH_HIDDEN_TOP)
+                    continue;       // left out of every bucket
+            }
             linkCommand(list, cmd, cmd[0] & 0xFFFF0000, made[k].link,
                         hintsBucket(hints.grid ? made[k].grid : made[k].depth + hints.buckets));
         }
