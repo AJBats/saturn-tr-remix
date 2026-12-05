@@ -48,7 +48,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 </div><div>
 <section><h2>The corner, live</h2><canvas id="view"></canvas>
 <div class="row" style="margin-top:6px"><b>Faces</b><select id="pieces"><option value="0">Split up close, as the game</option><option value="1">All whole</option><option value="2">All split in 4</option></select>
-<b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: the PS1's own steps</option></select>
+<b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: eighths of a level</option><option value="2">Finer: quarters of a level</option></select>
 <label><input type="checkbox" id="fog" checked> Distance darkness</label>
 <label><input type="checkbox" id="cut" checked> Cut at 20 blocks</label>
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option></select></div>
@@ -322,7 +322,8 @@ const mat = new THREE.ShaderMaterial({
   fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     float steps(float l) { return texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)).r; }
     float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
-    float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? l : floor(l + 0.01); }
+    float grid() { return fine > 1.5 ? 4.0 : 8.0; }
+    float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? floor(l * grid() + 0.5) / grid() : floor(l + 0.01); }
     void main() {
       vec4 t = texture2D(m, u);
       if (t.a < 0.5 || (cut > 0.5 && far > 20480.0)) discard;     // a face goes whole when any corner is past it, on both machines
@@ -333,7 +334,7 @@ const mat = new THREE.ShaderMaterial({
       if (multi > 0.5) {
         c = floor(clamp(floor(c * 8.0 * mixed(P, q) / ${B}.0) + n, 0.0, 255.0) / 8.0);
       } else {
-        vec4 v = fine > 0.5 ? L : floor(L + 0.5);
+        vec4 v = fine > 0.5 ? floor(L * grid() + 0.5) / grid() : floor(L + 0.5);
         vec2 a = vec2(0.0), b = vec2(1.0);
         if (keep < 0.5 && (pieces > 1.5 || (pieces < 0.5 && far <= 3072.0))) { a = floor(min(q, 0.999) * 2.0) / 2.0; b = a + 0.5; }
         vec4 s = vec4(steps(lightAt(v, a)), steps(lightAt(v, vec2(b.x, a.y))), steps(lightAt(v, b)), steps(lightAt(v, vec2(a.x, b.y))));
@@ -412,7 +413,7 @@ const aim = D.faces.map((f, n) => {
   return SAMPLES.map(w => { const q = w[0] * l[0] + w[1] * l[1] + w[2] * l[2] + w[3] * l[3]; return x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.min(31, v * q / B), 0) / 3, 0) * 255 / 31; });
 });
 function fitCorners() {
-  const grid = $('fine').value === '1' ? 8 : 1, moves = grid === 8 ? [-1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1] : [-3, -2, -1, 1, 2, 3];
+  const grid = { 0: 1, 1: 8, 2: 4 }[$('fine').value], moves = grid === 8 ? [-1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1] : grid === 4 ? [-1, -0.5, -0.25, 0.25, 0.5, 1] : [-3, -2, -1, 1, 2, 3];
   const now = lightOf.map(l => Math.min(31, Math.round(l * grid) / grid));
   const miss = (n, abs) => {
     const t = D.faces[n][4], b = bright[t], s = faceCorners[n].map(k => curveData[t * 256 + Math.round(now[k] * 8)]), g = aim[n];
