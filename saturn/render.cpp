@@ -1020,6 +1020,9 @@ static void rebaseInit(uint32 count)
 #ifdef FINE_LIGHT
     render::facesStepShades();
 #endif
+#ifdef FINE_COMPACT
+    render::facesCompactInit(rebaseClasses);
+#endif
     crashLog("REBASE", (rebaseClasses << 16) | slots);
     r.slots = slots;
 }

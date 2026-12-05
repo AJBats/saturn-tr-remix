@@ -110,6 +110,9 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
+ifeq ($(FINE_COMPACT),1)
+CFLAGS  += -DFINE_COMPACT -Wa,--defsym,FINE_COMPACT=1  # trial (issue 398), with FINE_LIGHT: the room shades the face stage reads a byte of steps an entry, the dark half only
+endif
 ifeq ($(FINE_LIGHT),1)
 CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1  # trial (issue 398): room corners' lights in eighths, near faces' pieces shaded as the whole face; pack with FINE_LIGHT=1 too
 endif

@@ -49,7 +49,7 @@ struct Material
 #ifdef FINE_LIGHT
 #define ROOM_SHADES         256     // a room corner's shade is in eighths
 #define SHADE_FINE          3
-#define REBASE_CLASSES      40
+#define REBASE_CLASSES      160
 #else
 #define ROOM_SHADES         32
 #define SHADE_FINE          0
@@ -67,6 +67,13 @@ struct ShadeRebase
 
 extern ShadeRebase gShadeRebase;
 extern uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
+#ifdef FINE_COMPACT
+// The face stage's room shades: by class, a byte of steps off for each shade from 128 (light 15 and
+// darker, in eighths); a brighter shade s takes (s >> 3) - 18, the same for every texture. Class 0 the
+// level's (CommandList.shadeGouraud).
+extern int8_t gRebaseCompact[REBASE_CLASSES][128];
+void facesCompactInit(int32_t classes);
+#endif
 extern uint8_t gRebaseClassOf[REBASE_SLOTS];
 // The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
 // and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
@@ -477,6 +484,10 @@ struct RoomRun
     const RoomBox* boxes;       // +348 ... roomBoxes
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
+#ifdef FINE_COMPACT
+    const int8_t* compact;      // +360 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +364 a gouraud entry by steps off (-18 .. 47), at 0
+#endif
 #ifdef DEPTH_STUDY
     uintptr_t study;            // +360 the list's
 #endif

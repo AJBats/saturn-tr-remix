@@ -225,6 +225,28 @@ ShadeRebase gShadeRebase;
 extern "C" { volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; volatile uint32_t gDeepOver[2][32]; volatile uint32_t gDeepLog[2][129][6]; }
 #endif
 uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
+#ifdef FINE_COMPACT
+int8_t gRebaseCompact[REBASE_CLASSES][128];
+static uint16_t gConv[66];      // steps off -18 .. 47
+
+static inline int8_t stepsOf(uint32_t e)
+{
+    return int8_t((e & SHADE_DEEP) ? int32_t(e & 31) : 16 - int32_t(e & 31));
+}
+
+void facesCompactInit(int32_t classes)
+{
+    for (int32_t d = -18; d <= 47; d++) {
+        gConv[d + 18] = d > 16 ? SHADE_DEEP | min(d, 31) : uint32_t(16 - max(d, -15)) * 1057;
+    }
+    for (int32_t c = 0; c < classes; c++)
+    {
+        for (int32_t s = 0; s < 128; s++) {
+            gRebaseCompact[c][s] = stepsOf(gRebaseClasses[c][128 + s]);
+        }
+    }
+}
+#endif
 #ifdef FINE_LIGHT
 // A near face's corners and the middles between them by the steps they take off, + 16, in quarters: the
 // pieces draw what the whole face would.
@@ -2319,9 +2341,20 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
 #ifdef FINE_LIGHT
     if (gShadeRebase.global[0] != list.shadeGouraud[32] || gShadeRebase.global[160] != list.shadeGouraud[52])
 #endif
-    for (int32_t g = 0; g < ROOM_SHADES; g++) {
-        gShadeRebase.global[g] = list.shadeGouraud[32 + (g >> SHADE_FINE)];
+    {
+        for (int32_t g = 0; g < ROOM_SHADES; g++) {
+            gShadeRebase.global[g] = list.shadeGouraud[32 + (g >> SHADE_FINE)];
+        }
+#ifdef FINE_COMPACT
+        for (int32_t s = 0; s < 128; s++) {
+            gRebaseCompact[0][s] = stepsOf(gShadeRebase.global[128 + s]);
+        }
+#endif
     }
+#ifdef FINE_COMPACT
+    run.compact = &gRebaseCompact[0][0];
+    run.conv = gConv + 18;
+#endif
     run.shadeGouraud = (const uint16_t*)&gShadeRebase;
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;

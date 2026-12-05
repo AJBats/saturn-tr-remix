@@ -61,7 +61,14 @@
     .equ    RUN_BOXES,      348
     .equ    RUN_POINTS,     352
     .equ    RUN_FULL_OUT,   356
-    .equ    RUN_STUDY,      360     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
+    .ifdef FINE_COMPACT
+    .equ    RUN_COMPACT,    360
+    .equ    RUN_CONV,       364
+    .equ    RUN_STUDY,      368
+    .else
+    .equ    RUN_STUDY,      360
+    .endif
+    .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
     .equ    VOIDS_NONE,     2
     .equ    CLIP_LEFT,      2
@@ -359,7 +366,29 @@
     .endm
 
 ! corner v's shade to its gouraud colour in place, r6 shadeGouraud; r0
+    .ifdef FINE_COMPACT
+    ! (FINE_COMPACT: r6 the class's steps off - 128, r14 RUN_CONV)
     .macro  SHADE v
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    tst     #0x80, r0
+    bt      1f
+    bra     2f
+    mov.b   @(r0, r6), r0       ! light 15 and darker: the texture's
+1:  add     #3, r0              ! (light rounded as render.cpp's tables)
+    shlr2   r0
+    shlr    r0
+    add     #-18, r0            ! brighter: alike for all
+2:  add     r0, r0
+    mov.w   @(r0, r14), \v
+    .endm
+    .else
+    .macro  SHADE v
+    SHADE_TABLE \v
+    .endm
+    .endif
+! the same by a table of entries, r6
+    .macro  SHADE_TABLE v
     mov.b   @(6, \v), r0
     extu.b  r0, r0
     add     r0, r0
@@ -392,9 +421,22 @@
     shll2   r0
     shll2   r0
     .endif
+    .ifdef FINE_COMPACT
+    shlr2   r0                  ! 128 bytes a class
+    mov     r0, r6
+    bra     3f
+    nop
+1:  mov     #0, r6              ! the level's: class 0
+3:  mov.l   @(RUN_COMPACT, gbr), r0
+    add     r0, r6
+    add     #-128, r6
+    mov.l   @(RUN_CONV, gbr), r0
+    mov     r0, r14
+    .else
     mov.l   @(8, r6), r6
     add     r0, r6
 1:
+    .endif
     .endm
 
 ! T clear when a corner of r1, r2, r3, r7 takes more than gouraud's 16 steps
@@ -883,8 +925,13 @@
     mov     r13, r0
     cmp/eq  #SHADING_PLAIN, r0
     bf      3f
+    .ifdef FINE_COMPACT
+    mov.l   @(RUN_COMPACT, gbr), r0
+    add     #-128, r0
+    .else
     mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
     add     #16, r0
+    .endif
     mov     r0, r6              ! a plain face: the level's
 3:  SHADE   r1
     SHADE   r2
@@ -1121,8 +1168,11 @@ _facesRoomAsm:
     tst     r5, r5
     bt      .Ldone
     mov.l   @(ROOM_TRIANGLES, r1), r4
-    bra     .LfaceTri
+    mov.l   .LfaceTriAt, r0
+    jmp     @r0
     nop
+    .align 2
+.LfaceTriAt:    .long   .LfaceTri
 
 .Ldone:
     mov.l   @(RUN_LIST, gbr), r0
@@ -1598,10 +1648,12 @@ _facesRoomAsm:
 
     .align 2
 .LdoneNear:                     ! .Ldone in reach of all three
-    bra     .Ldone
+    mov.l   .LdoneAt, r0
+    jmp     @r0
     nop
     .align 2
-    FACES   Tri, 1, 0, .Ldone
+.LdoneAt:       .long   .Ldone
+    FACES   Tri, 1, 0, .LdoneNear
 
 ! --- near the camera, as the original (faces.cpp, issue 263) --------------------
 
@@ -1665,6 +1717,22 @@ _facesRoomAsm:
     mov.l   r0, @(4, r5)
     mov.b   @(6, \v), r0
     extu.b  r0, r0
+    .ifdef FINE_COMPACT
+    tst     #0x80, r0
+    bt      1f
+    bra     2f
+    mov.b   @(r0, r6), r0
+1:  add     #3, r0              ! (light rounded as render.cpp's tables)
+    shlr2   r0
+    shlr    r0
+    add     #-18, r0
+2:  add     #16, r0
+    shll2   r0
+    cmp/pz  r0
+    bt      3f
+    mov     #0, r0
+3:  mov.b   r0, @(6, r5)
+    .else
     add     r0, r0
     mov.w   @(r0, r6), r0
     mov     r0, r8
@@ -1678,6 +1746,7 @@ _facesRoomAsm:
     add     #64, r0
     add     #64, r0
 2:  mov.b   r0, @(6, r5)
+    .endif
     .endm
 
 ! v's place held near the frame, its last word kept, to the stack at 'at'; r0, r6
@@ -2506,13 +2575,17 @@ _facesRoomNear:
     bf      8f
     .ifdef FINE_LIGHT
     mov.l   .LnearStepShades, r6
+    SHADE_TABLE r1
+    SHADE_TABLE r2
+    SHADE_TABLE r3
+    SHADE_TABLE r7
     .else
     TEXTURE_SHADES
-    .endif
     SHADE   r1
     SHADE   r2
     SHADE   r3
     SHADE   r7
+    .endif
     DEEP_TEST
     bt      3f
     mov.l   .LnearDeep, r0
