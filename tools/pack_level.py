@@ -1009,6 +1009,52 @@ def flush_doors(lvl, meshes):
                 mesh.vertices = [(x, y, max(z, 0)) for x, y, z in mesh.vertices]
 
 
+def box_inside(lvl, mesh):
+    """The faces of a box drawn from both sides that show its inside, when nothing can see them: every face
+    lies on a side of the mesh's bounding box and has one twin on its corners wound the other way, and no face
+    looking out has a see-through texel. (Atlantis' push block; with both kept, the far side's inside sorts
+    over the near side at a slant.)"""
+    lo = [min(v[i] for v in mesh.vertices) for i in range(3)]
+    hi = [max(v[i] for v in mesh.vertices) for i in range(3)]
+    if not mesh.faces or min(h - l for h, l in zip(hi, lo)) == 0:
+        return []
+    twins, inside = {}, []
+    for k, (ftype, idx, flags) in enumerate(mesh.faces):
+        corners = [mesh.vertices[i] for i in idx]
+        side = [(axis, corners[0][axis] == hi[axis]) for axis in range(3)
+                if len({c[axis] for c in corners}) == 1 and corners[0][axis] in (lo[axis], hi[axis])]
+        if len(side) != 1:
+            return []
+        axis, top = side[0]
+        u = [corners[1][i] - corners[0][i] for i in range(3)]
+        v = [corners[2][i] - corners[0][i] for i in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])[axis]
+        if n == 0:
+            return []
+        looks_in = (n > 0) == top       # the level's faces wind so that this cross product points away from the viewer
+        twins.setdefault(frozenset(corners), []).append(looks_in)
+        if looks_in:
+            inside.append(k)
+            continue
+        if ftype in (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR):
+            continue
+        if ftype in (trsat.MESH_T_TEX_TRANSP, trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP):
+            t = lvl.object_textures[flags >> 4 if ftype in trsat.MESH_QUADS else flags & 0x0FFF]
+            texels = lvl.object_tex_data[t["tile"] * 8:t["tile"] * 8 + t["w"] * t["h"] // 2]
+            if any(b >> 4 == 0 or b & 15 == 0 for b in texels):
+                return []
+    if any(sorted(pair) != [False, True] for pair in twins.values()):
+        return []
+    return inside
+
+
+def solid_boxes(lvl, meshes, skip):
+    for index, mesh in enumerate(meshes):
+        if index not in skip:
+            inside = set(box_inside(lvl, mesh))
+            mesh.faces = [f for k, f in enumerate(mesh.faces) if k not in inside]
+
+
 class Packer:
     def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
@@ -1029,6 +1075,7 @@ class Packer:
             name = next((n for n, v in ITEM.items() if v == m["type"]), "")
             if name.startswith("INV_") and lvl.item_textures:
                 self.inventory_meshes.update(range(m["start"], m["start"] + m["count"]))
+        solid_boxes(lvl, self.meshes, self.inventory_meshes)
 
     def color_index(self, color):
         if self.ps1_art or BASE_LIGHT is not None:
