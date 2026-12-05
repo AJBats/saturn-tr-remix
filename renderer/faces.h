@@ -49,7 +49,7 @@ struct Material
 #ifdef FINE_LIGHT
 #define ROOM_SHADES         256     // a room corner's shade is in eighths
 #define SHADE_FINE          3
-#define REBASE_CLASSES      160
+#define REBASE_CLASSES      80
 #else
 #define ROOM_SHADES         32
 #define SHADE_FINE          0
