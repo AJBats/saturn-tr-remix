@@ -38,7 +38,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SIZE = os.path.join(ROOT, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
+MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+SIZE = os.path.join(MAIN, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
 KB = 1024
 HWRAM_TOP = 0x06100000
 SECTOR_SIZE = 8             # openlara Sector
@@ -90,7 +91,11 @@ def main():
         if name not in LEVEL_IDS:
             sys.exit(f'{name}: not a level ({", ".join(LEVELS)})')
 
-    made = subprocess.run(['make', f'BUILD={args.build}', 'START_LEVEL=LVL_TR1_GYM', 'disc', '-j8'], cwd=ROOT,
+    # (in a worktree, the main checkout's toolchain and discs: worktree builds take them by name)
+    there = [] if MAIN == ROOT else [f'ER={MAIN}/external_resources'.replace(os.sep, '/'),
+                                     f'TOOLCHAIN={MAIN}/toolchain/gcc-14.2.0'.replace(os.sep, '/'),
+                                     f'M68K_PREFIX={MAIN}/toolchain/m68k/m68k-apple-macos-'.replace(os.sep, '/')]
+    made = subprocess.run(['make', f'BUILD={args.build}', 'START_LEVEL=LVL_TR1_GYM', 'disc', '-j8'] + there, cwd=ROOT,
                           stdout=subprocess.DEVNULL)
     if made.returncode:
         sys.exit(f'make: exit {made.returncode}')
