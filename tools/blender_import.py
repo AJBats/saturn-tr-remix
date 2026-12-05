@@ -14,7 +14,8 @@ What each mesh carries, for the preview and for the way back:
   corners   tr_uvq: where the Saturn samples the atlas, as (u * q, v, q); q is 0 at a whole triangle's
             pinched corner, 1 elsewhere, and the material divides by it
             tr_light: the vertex's shade times a colour face's colour
-The material shows texture times light with no lamp, back faces hidden.
+The material shows texture times light with no lamp, back faces hidden. Saturn objects get the modifier
+"VDP1 rows" (vdp1_rows): quads drawn with VDP1's row by row mapping.
 """
 import json
 import math
@@ -64,6 +65,28 @@ def trs_material(folder):
     L(tex.outputs["Alpha"], mix.inputs["Fac"]); L(clear.outputs[0], mix.inputs[1]); L(emit.outputs[0], mix.inputs[2])
     L(mix.outputs[0], out.inputs["Surface"])
     return mat
+
+
+def vdp1_rows(obj, level=4):
+    """Draws the object's quads the way VDP1 fills them: each texture row a straight line from the edge A D to
+    the edge B C, so a quad that tapers squeezes its rows at the narrow end. Blender alone would map each half
+    of the quad straight across. A modifier cuts every face into a fine grid for drawing only: the faces to
+    select and edit stay the mesh's own. (VDP1 does this on the screen, so on the Saturn the picture also
+    shifts with the view; here it is fixed to the face.)"""
+    group = bpy.data.node_groups.get("TRS VDP1 rows")
+    if not group:
+        group = bpy.data.node_groups.new("TRS VDP1 rows", "GeometryNodeTree")
+        group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        gin, cut, gout = (group.nodes.new(t) for t in ("NodeGroupInput", "GeometryNodeSubdivideMesh", "NodeGroupOutput"))
+        cut.inputs["Level"].default_value = level
+        cut.location, gout.location = (200, 0), (400, 0)
+        group.links.new(gin.outputs[0], cut.inputs["Mesh"])
+        group.links.new(cut.outputs["Mesh"], gout.inputs[0])
+    if "VDP1 rows" not in obj.modifiers:
+        mod = obj.modifiers.new("VDP1 rows", "NODES")
+        mod.node_group = group
+        mod.show_in_editmode, mod.show_on_cage = True, False
 
 
 def signed_volume(o):
@@ -137,6 +160,8 @@ def run(folder):
             bpy.context.scene.collection.children.link(coll)
         for o in group:
             (made if build(o, scene, mat, coll, reverse) else kept).append(o["name"])
+            if not o["name"].startswith("PS1_"):
+                vdp1_rows(bpy.data.objects[o["name"]])    # one imported before this existed gets it too
     return {"made": made, "left alone": kept, "reversed winding": reverse}
 
 
