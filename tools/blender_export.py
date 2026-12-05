@@ -17,6 +17,7 @@ usage: python tools/blender_export.py <DATA dir> <LEVEL> <out dir> --static ID[,
 import argparse
 import base64
 import json
+import math
 import os
 import sys
 
@@ -69,6 +70,9 @@ def static_json(lvl, meshes, atlas, static_id, place):
     out = {"name": f"{lvl.name}_static{static_id}_mesh{st['mesh']}", "level": lvl.name, "static": static_id,
            "mesh": st["mesh"], "pos": [place["x"], place["y"], place["z"]], "rotation": place["rotation"],
            "v": [list(v) for v in mesh.vertices], "f": mesh_faces(mesh, atlas)}
+    # the mesh as the disc has it: what tools/blender_sync.py's save works out an edit against
+    out["disc"] = {"v": out["v"], "intensity": list(mesh.intensities or ()),
+                   "f": [[kind, flags, list(idx)] for kind, idx, flags in mesh.faces]}
     if mesh.normals:
         out["normals"] = [list(n) for n in mesh.normals]
         out["shade"] = [max(0.0, min(1.0, 1 - place["intensity"] / 8191))] * len(mesh.vertices)
@@ -198,15 +202,42 @@ def saturn_squares(o, mesh, pmesh, psx, atlas, size=64, grid=8):
     return images, pieces
 
 
+LARA_HEIGHT = 762   # game units, standing
+LONG = 2.0          # a face this many times longer than it is wide is cut across its length (relaid_json)
+BANDS = 3           # ... a triangle into this many
+
+
+def scale_json(o, images, at):
+    """Something to judge a face's texels by, beside the static: each texture square its quads use on a tile
+    one sector (1024 units) a side, 16 units a texel, as a wall carries a 64 texel texture; and a card of
+    Lara's height. Seen from both sides. at: where, in the level."""
+    verts, faces = [], []
+
+    def card(x, w, h, **face):
+        n = len(verts)
+        verts.extend([[x, -h, 0], [x + w, -h, 0], [x + w, 0, 0], [x, 0, 0]])
+        for ring in ([n, n + 1, n + 2, n + 3], [n + 1, n, n + 3, n + 2]):
+            faces.append(dict(face, kind=0, flags=0, v=ring, st=[A, B, C, D] if ring[0] == n else [B, A, D, C]))
+
+    for k, image in enumerate(images.values()):
+        card(k * 1100, 1024, 1024, t=image, mode="quad")
+    card(len(images) * 1100 + 100, 256, LARA_HEIGHT, t=0, mode="colour", col=[70, 150, 255])
+    for f in faces:
+        if f["mode"] == "colour":
+            f["st"] = None
+    return {"name": o["name"] + "_scale", "level": o["level"], "pos": list(at), "rotation": 0, "v": verts, "f": faces,
+            "shade": [1.0] * len(verts)}
+
+
 def relaid_json(o, mesh, pmesh, psx, atlas):
     """A static's Saturn mesh with its whole triangles (kind 2) laid out the way the PlayStation's texture
     corners say they were meant, in faces the Saturn can draw.
     Two triangles that share an edge and make up a texture's square become a quad, cut into the same pieces
     the Saturn cut that square's own quads into, each with the piece of texture it already has; the new
     vertices take their place and light from the quad's corners.
-    Two of the rest that share an edge and lie as a quad become that one quad, their texture whole on it.
-    A triangle left alone keeps the half of the square the PlayStation shows on it: kind 8, a parallelogram
-    whose other half the texture's end codes stop, which needs that half square made as a texture.
+    Two of the rest that share an edge and lie as a quad become that one quad, their texture whole on it:
+    in two halves if it is long. A long triangle with no partner goes in BANDS bands, quads and a triangle
+    at its tip; a short one stays as it is. The object is the mesh as the game then draws it.
     The meshes' triangles are the same list on both discs. Returns the object and what changed."""
     whole = [f for f in mesh.faces if f[0] == trsat.MESH_T_TEX_WHOLE]
     if [f[1] for f in whole] != [tuple(t[0]) for t in pmesh.triangles]:
@@ -230,13 +261,14 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
         light.append(round(i))
         return len(verts) - 1
 
+    def dist(a, b): return math.dist(a, b)
     def sub(a, b): return [x - y for x, y in zip(a, b)]
     def cross(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
     faces = [f for f, src in zip(o["f"], mesh.faces) if src[0] != trsat.MESH_T_TEX_WHOLE]
     kept = len(faces)
     number = [k for k, f in enumerate(mesh.faces) if f[0] == trsat.MESH_T_TEX_WHOLE]    # a triangle's face number
-    used, stats = set(), {"quads": 0, "pieces": 0, "halves": 0, "joined": 0, "made": set()}
+    used, stats = set(), {"quads": 0, "pieces": 0, "left": 0, "joined": 0, "banded": 0}
     for i, a in enumerate(tris):
         if i in used:
             continue
@@ -290,27 +322,73 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
                             + [([B, A, D, C][r:] + [B, A, D, C][:r], True) for r in range(4)])))
             _, _, order, mirrored = best
             first = order.index(B if mirrored else A)
-            faces.append({"kind": trsat.MESH_R_FLIP_TEX if mirrored else trsat.MESH_R_TEX, "flags": (a["flags"] & 0x1FFF) << 4,
-                          "t": atlas.object(a["flags"] & 0x1FFF, 0, False, False), "mode": "quad",
-                          "v": ring[first:] + ring[:first], "st": [B, A, D, C] if mirrored else [A, B, C, D]})
+            ring = ring[first:] + ring[:first]
+            at = dict(zip([B, A, D, C] if mirrored else [A, B, C, D], ring))    # the vertex at each texture corner
+            tex = a["flags"] & 0x1FFF
+
+            def quad(corners):
+                faces.append({"kind": trsat.MESH_R_FLIP_TEX if mirrored else trsat.MESH_R_TEX, "flags": tex << 4,
+                              "t": atlas.object(tex, 0, False, False), "mode": "quad",
+                              "v": [corners[c] for c in ([B, A, D, C] if mirrored else [A, B, C, D])],
+                              "st": [B, A, D, C] if mirrored else [A, B, C, D]})
+
+            def middle(c, d):
+                return vertex([(x + y) / 2 for x, y in zip(verts[at[c]], verts[at[d]])], (light[at[c]] + light[at[d]]) / 2)
+
+            across = max(dist(verts[at[A]], verts[at[B]]), dist(verts[at[D]], verts[at[C]]))
+            down = max(dist(verts[at[A]], verts[at[D]]), dist(verts[at[B]], verts[at[C]]))
+            # a long quad goes in two across its length, the texture whole on each half
+            if down >= LONG * across:
+                left, right = middle(A, D), middle(B, C)
+                quad({A: at[A], B: at[B], C: right, D: left})
+                quad({A: left, B: right, C: at[C], D: at[D]})
+            elif across >= LONG * down:
+                top, bottom = middle(A, B), middle(D, C)
+                quad({A: at[A], B: top, C: bottom, D: at[D]})
+                quad({A: top, B: at[B], C: at[C], D: bottom})
+            else:
+                quad(at)
             used.update((i, j))
             stats["joined"] += 1
             break
+    # a triangle with no partner stays as the disc has it and as the game draws it
+    as_stored = [f for f, src in zip(o["f"], mesh.faces) if src[0] == trsat.MESH_T_TEX_WHOLE]
+    left = []
     for i, a in enumerate(tris):
-        if i not in used:
-            faces.append({"kind": trsat.MESH_T_TEX, "flags": a["flags"], "v": list(a["v"]), "t": images[a["square"]],
-                          "mode": "affine", "st": [list(a["st"][v]) for v in a["v"]]})
-            stats["halves"] += 1
-            stats["made"].add((a["square"], tuple(sorted(a["st"].values()))))
-    # the edit for the game (trsat.meshes): the triangles gone and the quads in their place. The halves need
-    # textures the packer does not make yet, so those triangles stay as the disc has them.
+        if i in used:
+            continue
+        # A long triangle with no partner goes in bands across its length: quads, and a triangle at its tip.
+        # Its texture whole on each, so the rows that pinch to a point are only the tip's.
+        p = [verts[v] for v in a["v"]]
+        k = min(range(3), key=lambda e: dist(p[e], p[(e + 1) % 3]))
+        base, tip = [a["v"][k], a["v"][(k + 1) % 3]], a["v"][(k + 2) % 3]
+        foot = [(x + y) / 2 for x, y in zip(verts[base[0]], verts[base[1]])]
+        if dist(foot, verts[tip]) < LONG * dist(verts[base[0]], verts[base[1]]):
+            left.append(as_stored[i])
+            stats["left"] += 1
+            continue
+        tex = a["flags"] & 0x1FFF
+        image = atlas.object(tex, 0, False, False)
+        rungs = [[c if n == 0 else vertex([x + (y - x) * n / BANDS for x, y in zip(verts[c], verts[tip])],
+                                          light[c] + (light[tip] - light[c]) * n / BANDS) for c in base]
+                 for n in range(BANDS)]
+        for n in range(BANDS - 1):
+            faces.append({"kind": trsat.MESH_R_TEX, "flags": tex << 4, "t": image, "mode": "quad",
+                          "v": rungs[n] + rungs[n + 1][::-1], "st": [A, B, C, D]})
+        faces.append({"kind": trsat.MESH_T_TEX_WHOLE, "flags": a["flags"], "t": image, "mode": "whole",
+                      "v": rungs[-1] + [tip], "st": [A, B, C]})
+        used.add(i)
+        stats["banded"] += 1
+    # the edit for the game (trsat.meshes): the triangles gone and the quads in their place
     edit = {"mesh": o["mesh"], "expect": [len(mesh.vertices), len(mesh.faces)],
             "vertices": [v + [i] for v, i in zip(verts[len(mesh.vertices):], light[len(mesh.vertices):])],
             "remove": sorted(number[i] for i in used),
-            "faces": [[f["kind"], f["flags"], f["v"]] for f in faces[kept:] if f["mode"] == "quad"]}
+            "faces": [[f["kind"], f["flags"], f["v"]] for f in faces[kept:]]}
+    faces += left
     out = dict(o, name=o["name"] + "_relaid", v=verts, f=faces, intensity=light,
                shade=[max(0.0, min(1.0, 1 - i / 8191)) for i in light])
-    return out, dict(stats, made=len(stats["made"]), vertices=len(verts) - len(mesh.vertices),
+    out["squares"] = images
+    return out, dict(stats, vertices=len(verts) - len(mesh.vertices),
                      faces=len(faces) - len(mesh.faces)), edit
 
 
@@ -318,8 +396,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data"), ap.add_argument("level"), ap.add_argument("out")
     ap.add_argument("--static", default=""), ap.add_argument("--rooms", default="")
-    ap.add_argument("--edits", action="store_true",
-                    help="with --ps1: write each static's re-laid triangles as an edit for the game (tools/mesh_edits)")
+    ap.add_argument("--edits", nargs="?", const=trsat.MESH_EDITS, metavar="DIR",
+                    help="with --ps1: write each static's re-laid triangles as an edit for the game (tools/mesh_edits, or DIR)")
+    ap.add_argument("--scale", help="with --ps1, x:y:z in the level: tiles at a wall's texel size and Lara's height there")
     ap.add_argument("--ps1", help="the PlayStation disc's PSXDATA folder: the same statics from it, as a reference")
     args = ap.parse_args()
     lvl = trsat.load(args.data, args.level)
@@ -339,14 +418,17 @@ def main():
             ps1_objects.append(ps1_static_json(psx, pmeshes, atlas, pimages, o["static"], place))
             pst = next(s for s in psx.static_meshes if s["id"] == o["static"])
             relaid, n, edit = relaid_json(o, meshes[o["mesh"]], pmeshes[pst["mesh"]], psx, atlas)
+            squares = relaid.pop("squares")
             ps1_objects.append(relaid)
+            if squares and args.scale:
+                ps1_objects.append(scale_json(o, squares, [int(c) for c in args.scale.split(":")]))
             if args.edits:
-                folder = os.path.join(trsat.MESH_EDITS, lvl.name)
+                folder = os.path.join(args.edits, lvl.name)
                 os.makedirs(folder, exist_ok=True)
                 with open(os.path.join(folder, f"{o['mesh']}.json"), "w", newline="\n") as f:
                     f.write("{\n" + ",\n".join(f' "{k}": {json.dumps(v)}' for k, v in edit.items()) + "\n}\n")
             print(f"{relaid['name']}: {n['quads']} pairs of triangles into {n['pieces']} quads, {n['joined']} pairs into one "
-                  f"quad each, {n['halves']} triangles as halves of {n['made']} textures to make; {n['vertices']:+d} vertices, {n['faces']:+d} faces")
+                  f"quad each, {n['banded']} long triangles in bands, {n['left']} left as they are; {n['vertices']:+d} vertices, {n['faces']:+d} faces")
     table, images = TextureTable(lvl), {}
     room_objects = [room_json(lvl, lvl.rooms[r], table, atlas, images) for r in rooms]
     png, aw, ah, rects = atlas.pack()
@@ -354,7 +436,9 @@ def main():
     with open(os.path.join(args.out, "atlas.png"), "wb") as f:
         f.write(base64.b64decode(png))
     with open(os.path.join(args.out, "scene.json"), "w") as f:
-        json.dump({"atlas": [aw, ah], "rects": rects, "statics": objects, "rooms": room_objects,
+        # each object texture's whole image in the atlas, for a face given another texture in Blender
+        textures = {tex: i for (tex, variant, akill, ecd), i in atlas.keys.items() if not (variant or akill or ecd)}
+        json.dump({"atlas": [aw, ah], "rects": rects, "textures": textures, "statics": objects, "rooms": room_objects,
                    "ps1": ps1_objects}, f)
     print(f"{args.out}: {len(objects)} statics, {len(room_objects)} rooms, atlas {aw}x{ah}, {len(atlas.images)} images")
 

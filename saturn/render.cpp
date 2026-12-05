@@ -37,6 +37,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
+#define FACE_GRID       (1u << 27)  // ... a push block's, sorted as the room's faces around it (renderer/hints.h HintFaces.grid)
 #define FACE_TYPE_FILL_S    7       // render::facesOther's 2D faces
 #define FACE_TYPE_LINE_H    8
 #define FACE_TYPE_LINE_V    9
@@ -124,6 +125,9 @@ void renderModel(const ItemObj* item)
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
+    if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
+        c->flags |= FACE_GRID;
+    }
 }
 
 void renderModelUnder(const ItemObj* item)

@@ -318,6 +318,7 @@ def faces_of(cap, v):
             sure = [not clip[i] & CLIP_UNSURE and z[i] > 0 and abs(xy[i][0]) < COORD_UNSURE and abs(xy[i][1]) < COORD_UNSURE
                     for i in range(4)]
             face['zs'] = z
+            face['xy'] = xy
             good = [z[i] for i in range(4) if sure[i]]
             if len(good) < 3:
                 face['kind'] = 'unknown'
