@@ -36,6 +36,7 @@ MESH_LIGHT_NORMALS, MESH_LIGHT_SHADES = 1, 2
 
 MATERIAL = struct.Struct('>4I')         # faces.h Material
 QUAD = struct.Struct('>4H2H')           # faces.h FaceQuad
+QUAD_UPRIGHT = 1        # ... its half, of a quad that is no card: its plane stands upright in the mesh
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
 SET = struct.Struct('>4H')              # faces.h FaceSet
 
@@ -111,11 +112,18 @@ def mesh_faces(mesh, materials):
         at += 4 * vcount
     elif lighting == MESH_LIGHT_SHADES:
         at += (vcount + 1) & ~1
+    def upright(a, b, c):
+        if max(a, b, c) >= vcount:
+            return 0
+        p, q, r = (struct.unpack_from('>3h', mesh, MESH_HEADER + 6 * i) for i in (a, b, c))
+        u, v = [q[k] - p[k] for k in range(3)], [r[k] - p[k] for k in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        return QUAD_UPRIGHT if 100 * n[1] * n[1] <= n[0] * n[0] + n[1] * n[1] + n[2] * n[2] else 0
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)
         at += 6
-        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), 0)
+        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), upright(a, b, c))
     card_at = at + 6 * triangles
     first = vcount - 4 * cards
     for k in range(cards):
