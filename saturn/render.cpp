@@ -706,7 +706,7 @@ static void roomSource(uint32_t i, render::StreamSource &s)
     s.pair = room.alternateRoom != NO_ROOM;
 }
 
-#ifdef HW_LOG
+#if defined(HW_LOG) || defined(TICK_REPLAY)
 void renderStreamStats(uint32 out[6])
 {
     const render::StreamStats &s = *uncached(&render::gStreamStats);
