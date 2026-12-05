@@ -110,11 +110,19 @@ endif
 ifdef RETAIL_CONTROLS
 CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
 endif
+# Remix's room light (issue 398): each room corner's light in quarters of a level (FINE_EIGHTHS=1: eighths),
+# moved where shadows fall across a face so it lies nearest the PlayStation's picture; near faces' pieces
+# shaded as the whole face. FINE_LIGHT=0: whole levels, as before.
+FINE_LIGHT ?= 1
+FINE_STEPS := $(if $(FINE_EIGHTHS),8,4)
+ifeq ($(FINE_EIGHTHS),1)
+CFLAGS  += -DFINE_EIGHTHS -Wa,--defsym,FINE_EIGHTHS=1
+endif
 ifeq ($(FINE_COMPACT),1)
 CFLAGS  += -DFINE_COMPACT -Wa,--defsym,FINE_COMPACT=1  # trial (issue 398), with FINE_LIGHT: the room shades the face stage reads a byte of steps an entry, the dark half only
 endif
 ifeq ($(FINE_LIGHT),1)
-CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1  # trial (issue 398): room corners' lights in eighths, near faces' pieces shaded as the whole face; pack with FINE_LIGHT=1 too
+CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1
 endif
 ifeq ($(SPLIT_TOGGLE),1)
 CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
@@ -332,8 +340,8 @@ OBJECT_ART ?= 0
 $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_art || echo $(OBJECT_ART) > build/data/object_art))
 # Each set of levels keeps the switches it was packed with (the file switches in its folder) and
 # is packed again when they change.
-$(shell (echo $(CRUNCH_LAB) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) > build/data/switches))
-$(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) > build/data_ps1/switches))
+$(shell (echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) > build/data/switches))
+$(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_ps1/switches))
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
@@ -346,7 +354,7 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
-	OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
 
 # The levels a second time with the PlayStation's palette and light (PS1_PALETTE, PS1_LIGHTING),
 # where its levels are there: all but their sound, which is the same. The game's Lighting choice,
@@ -356,7 +364,7 @@ build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.
 		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
-	CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the

@@ -93,9 +93,13 @@
     mov     r0, r1
     mov.l   @(R_COUNT, gbr), r0
     .ifdef FINE_LIGHT
+    shll2   r3                  ! shade in quarters << 6, eighths << 5: shade << 8
     shll2   r3
-    shll2   r3
+    .ifdef FINE_EIGHTHS
     shll    r3
+    .else
+    shll2   r3
+    .endif
     .else
     shll8   r3
     .endif
@@ -203,7 +207,11 @@
     .ifdef FINE_LIGHT
     shlr2   r3
     shlr2   r3
+    .ifdef FINE_EIGHTHS
     shlr    r3
+    .else
+    shlr2   r3
+    .endif
     .else
     shlr8   r3
     .endif
@@ -244,10 +252,16 @@
     .ifdef FINE_LIGHT
     shlr2   r1
     shlr2   r1
+    .ifdef FINE_EIGHTHS
     shlr    r1
     add     r1, r3
     mov     #-8, r1
     extu.b  r1, r1              ! 31 in eighths
+    .else
+    shlr2   r1
+    add     r1, r3
+    mov     #124, r1            ! 31 in quarters
+    .endif
     .else
     shlr8   r1
     add     r1, r3

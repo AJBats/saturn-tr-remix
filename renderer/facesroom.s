@@ -414,8 +414,10 @@
     mov.b   @(r0, r8), r0
     extu.b  r0, r0              ! its texture's table
     .ifdef FINE_LIGHT
-    shll8   r0
-    shll    r0
+    shll8   r0                  ! 256 bytes a table
+    .ifdef FINE_EIGHTHS
+    shll    r0                  ! ... 512
+    .endif
     .else
     shll2   r0
     shll2   r0
@@ -512,7 +514,9 @@
     extu.b  r0, r0
     .ifdef FINE_LIGHT
     shlr2   r0
+    .ifdef FINE_EIGHTHS
     shlr    r0
+    .endif
     .endif
     mov.b   @(r0, r6), r8       ! the level
     mov.w   @(4, \v), r0
@@ -726,8 +730,10 @@
     extu.b  r0, r0
     .ifdef FINE_LIGHT
     shlr2   r0
-    shll2   r0
-    add     r0, r0              ! in eighths
+    shll2   r0                  ! in quarters
+    .ifdef FINE_EIGHTHS
+    add     r0, r0              ! ... eighths
+    .endif
     .else
     shlr2   r0
     .endif

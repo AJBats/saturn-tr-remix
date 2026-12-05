@@ -928,7 +928,15 @@ static void rebaseInit(uint32 count)
         hi = X_MAX(hi, m.w1 & 0xFFFF);
     }
     r.slots = 0;
+#ifdef FINE_LIGHT
+    // each level's tables in high work RAM, one after another as the level has them
+    uint16* tables = (uint16*)osHighAlloc(ROOM_SHADES * 2);
+    r.classes = tables;
+#define CLASS(c) (tables + (c) * ROOM_SHADES)
+#else
     r.classes = &render::gRebaseClasses[0][0];
+#define CLASS(c) (render::gRebaseClasses[c])
+#endif
     r.classOf = render::gRebaseClassOf;
     rebaseClasses = 0;
 #ifdef NO_REBASE
@@ -948,7 +956,7 @@ static void rebaseInit(uint32 count)
     memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
     // class 0: the level's shades, for a slot no texture has
     for (int32 s = 0; s < ROOM_SHADES; s++) {
-        render::gRebaseClasses[0][s] = gShadeGouraud[32 + (s >> SHADE_FINE)];
+        CLASS(0)[s] = gShadeGouraud[32 + (s >> SHADE_FINE)];
     }
     rebaseClasses = 1;
     for (uint32 i = 0; i < count; i++)
@@ -988,9 +996,9 @@ static void rebaseInit(uint32 count)
         for (int32 s = 0; s < ROOM_SHADES; s++)
         {
 #ifdef FINE_LIGHT
-            const int32 fine = X_MAX(248 - s, 0), light = fine >> 3, part = fine & 7;
-            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * 8 + 4) >> 3, 15)
-                                              : (curve[light] * (8 - part) + curve[light + 1] * part + 4) >> 3;
+            const int32 q = 1 << SHADE_FINE, fine = X_MAX(31 * q - s, 0), light = fine >> SHADE_FINE, part = fine & (q - 1);
+            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
+                                              : (curve[light] * (q - part) + curve[light + 1] * part + q / 2) >> SHADE_FINE;
 #else
             const int32 light = 31 - s;
             const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
@@ -1000,7 +1008,7 @@ static void rebaseInit(uint32 count)
         int32 cls = 0;
         uint8 picks[REBASE_PICKS];
         rebasePicks(channels, picks);
-        while (cls < rebaseClasses && (memcmp(render::gRebaseClasses[cls], shades, sizeof(shades)) ||
+        while (cls < rebaseClasses && (memcmp(CLASS(cls), shades, sizeof(shades)) ||
                                        memcmp(render::gRebasePicks[cls], picks, sizeof(picks)))) {
             cls++;
         }
@@ -1008,7 +1016,11 @@ static void rebaseInit(uint32 count)
         {
             if (rebaseClasses == REBASE_CLASSES)
                 continue;       // out of tables: the level's shades
-            memcpy(render::gRebaseClasses[cls], shades, sizeof(shades));
+#ifdef FINE_LIGHT
+            if (!osHighAlloc(sizeof(shades)))
+                continue;       // out of high work RAM: the level's shades
+#endif
+            memcpy(CLASS(cls), shades, sizeof(shades));
             memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
             rebaseClasses++;
         }
@@ -1024,6 +1036,7 @@ static void rebaseInit(uint32 count)
     render::facesCompactInit(rebaseClasses);
 #endif
     crashLog("REBASE", (rebaseClasses << 16) | slots);
+#undef CLASS
     r.slots = slots;
 }
 

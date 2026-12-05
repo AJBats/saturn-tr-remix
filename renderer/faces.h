@@ -47,9 +47,14 @@ struct Material
 #define SHADE_DEEP          0x8000
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
 #ifdef FINE_LIGHT
-#define ROOM_SHADES         256     // a room corner's shade is in eighths
+#ifdef FINE_EIGHTHS
+#define ROOM_SHADES         256     // a room corner's shade is in eighths of a level
 #define SHADE_FINE          3
-#define REBASE_CLASSES      80
+#else
+#define ROOM_SHADES         128     // ... in quarters
+#define SHADE_FINE          2
+#endif
+#define REBASE_CLASSES      192     // each level's tables in high work RAM, as many as it has
 #else
 #define ROOM_SHADES         32
 #define SHADE_FINE          0
@@ -66,7 +71,12 @@ struct ShadeRebase
 };
 
 extern ShadeRebase gShadeRebase;
+#ifndef FINE_LIGHT
 extern uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
+#endif
+#if defined(FINE_COMPACT) && !defined(FINE_EIGHTHS)
+#error FINE_COMPACT needs FINE_EIGHTHS
+#endif
 #ifdef FINE_COMPACT
 // The face stage's room shades: by class, a byte of steps off for each shade from 128 (light 15 and
 // darker, in eighths); a brighter shade s takes (s >> 3) - 18, the same for every texture. Class 0 the

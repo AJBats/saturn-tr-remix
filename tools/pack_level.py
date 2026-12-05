@@ -1087,8 +1087,9 @@ class Packer:
                 if not (0 <= px < 256 and 0 <= py < 256 and 0 <= pz < 256):
                     raise ValueError(f"room {room.index}: vertex {x},{y},{z} out of packed range")
                 shade = shade_from_color16(color)
-                if os.environ.get("FINE_LIGHT") == "1":     # in eighths
-                    shade = max(0, min(248, round((31 - fine.get((x, y, z, color), 31 - shade)) * 8)))
+                if os.environ.get("FINE_LIGHT") == "1":     # in quarters or eighths (cornerfit.STEPS_A_LEVEL)
+                    q = int(os.environ.get("FINE_STEPS", "4"))
+                    shade = max(0, min(31 * q, round((31 - fine.get((x, y, z, color), 31 - shade)) * q)))
                 out.pack("4B", px, py, pz, shade)
 
             sprites = out.align4()

@@ -1,10 +1,11 @@
-"""Room corners' lights in eighths of a level (FINE_LIGHT=1, OPEN_ISSUES 398): the PlayStation's own 8-bit
+"""Room corners' lights in quarters or eighths of a level (FINE_LIGHT=1, FINE_STEPS=4 or 8, OPEN_ISSUES 398): the PlayStation's own 8-bit
 light, and round shadow edges moved so that a face drawn whole, its steps off falling evenly between its
 corners as VDP1's gouraud does, lies nearest the PlayStation's picture, whose light falls evenly.
 
-fit(lvl, psx, name) -> per room {(x, y, z, color16): light 0 .. 31 in eighths}, after pack_level.ps1_light.
+fit(lvl, psx, name) -> per room {(x, y, z, color16): light 0 .. 31 in steps of a level}, after pack_level.ps1_light.
 """
 import collections
+import os
 
 import numpy as np
 import pack_level
@@ -17,7 +18,8 @@ SIDE = np.linspace(0, 1, 5)
 U, V = [a.ravel() for a in np.meshgrid(SIDE, SIDE)]
 WEIGHTS = np.array([(1 - U) * (1 - V), U * (1 - V), U * V, (1 - U) * V])
 STEPS = np.arange(-18, 40.01, .25)
-MOVES = np.array([0, -8, -4, -2, -1, 1, 2, 4, 8]) / 8
+STEPS_A_LEVEL = int(os.environ.get("FINE_STEPS", "4"))
+MOVES = np.array([0, -8, -4, -2, -1, 1, 2, 4, 8]) / 8 if STEPS_A_LEVEL == 8 else np.array([0, -4, -2, -1, 1, 2, 4]) / 4
 
 
 def fit(lvl, psx, name):
@@ -76,7 +78,7 @@ def fit(lvl, psx, name):
     for n in range(len(faces)):
         for k in set(faces[n][1]):
             of[k].append(n)
-    now = np.round(light * 8) / 8
+    now = np.round(light * STEPS_A_LEVEL) / STEPS_A_LEVEL
     moving = sorted({k for n in shadow for k in faces[n][1]})
     before = np.mean([miss(n, now, True) for n in shadow]) if shadow else 0
     for _ in range(6):
