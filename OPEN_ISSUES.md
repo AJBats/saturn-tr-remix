@@ -46,6 +46,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 205-218, 389, 392, 395 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
+| 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
 
 The section at the very end lists the issues that need a decision first.
 
@@ -321,6 +322,7 @@ files (and PC TR1, which TRX plays) still have.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 
 ### 400. A switch pull plays its sound twice
+*PS1 gap (2026-12-05): the Saturn data plays the switch's own sounds at frame 0 of its animations, the PS1 at 20 and 17; Lara's play at 22 and 14. Both use a mode that ignores a repeat only from the same spot, so the Saturn's land about 22 frames (0.7 s) apart and the PS1's about 2. Inferred from the data: retail Saturn plays it twice too. `psx-sounds` keeps the Saturn's frames.*
 *Severity: audible · Confidence: suspected · Fix: not looked at*
 
 - The user, 2026-12-05, in Mednafen at Natla's Mines, the switch in room 12 (item 10, at 55808, -5376, 31232; a test disc with Lara started beside it, built from f371f56): pulling it gives two switch sounds, not one.
@@ -1034,6 +1036,219 @@ word. Of the same kind and already open: 264, 265, 266.
   16, interrupted, so 0x00010030. `dmaWait` (`saturn/system.cpp:615`) can return while a transfer is held up by a higher
   level, and the next `dmaCopy` writes its registers over it. The lab found it (`docs/vdp2-production.md`, branch `vdp2-lab`).
 
+## PS1 gaps
+
+Found 2026-12-05 by comparing retail PlayStation Tomb Raider (USA Rev 1,
+SLUS_001.52) with retail Saturn: the code of both (`build/ghidra/decomp.c`
+against `build/ghidra_ps1/decomp.c`; a fuller PS1 decompile with 72 more
+functions, those reached only through pointers, is
+`build/ps1audit/systems/gh/out/decomp.c`), and every level file
+(`DATA/*.SAT` against `PSXDATA/*.PSX`). Scripts, outputs and the matched
+function pairs are in `build/ps1audit/` (gitignored): `SUMMARY.md` first,
+then `systems/pairtable.md` (Lara, collision, triggers, camera, sound,
+inventory: Saturn and PS1 addresses), `objects/objtable.txt` (every object's
+routines on both; PS1 object table 0x8008f77c, same 0x34-byte layout as the
+Saturn's), `data/out/` (per level diffs).
+
+What it showed: the two programs are the same source built twice. Lara's 112
+states, collision, triggers, camera, weapons, every creature, trap and AI
+routine match in constants, branches and random draws. No PS1-only bug fix
+hides in the creature or collision code. The differences are mostly in the
+level data, and a few small ones in code.
+
+Every issue tagged **PS1 gap** (here, and the older issues tagged with a line
+under their title) is a place where the PlayStation release plays, looks or
+sounds different from retail Saturn, which our build copies. Taking the PS1's
+way moves us off retail Saturn, so each is the user's call; TRX's side is
+given where it is known. The sound data the Saturn lost (380, 381) is fixed on
+branch `psx-sounds`.
+
+### 402. Pickups and traps only the PS1 has
+*PS1 gap · Severity: gameplay · Confidence: confirmed (both files read) · Fix: small (packer)*
+
+- PS1 only: save crystals in St Francis' Folly (LEVEL6) room 41, the Obelisk
+  of Khamoon (LEVEL8B) room 41, the Sanctuary of the Scion (LEVEL8C) rooms 9
+  and 44; a large medipack in the Folly room 45; two spike traps and a small
+  medipack in the Cistern (LEVEL7A) room 61.
+- Saturn only: a keyhole in the Obelisk room 24 that no trigger names.
+- Fix: the packer appends the PS1's items at the end of the item list, so no
+  trigger's item number moves (none names them). `build/ps1audit/data/out/crystals.txt`.
+
+### 403. City of Khamoon: secret 2 can't be collected once the map is flipped
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data both files) · Fix: small (packer)*
+
+- Room 60 is room 54's flipped version. The PS1 has the secret's trigger in
+  both; the Saturn only in room 54, so with the map flipped stepping there
+  gives nothing.
+- Fix: copy the PS1 sector's floor data. Check retail Saturn (and the bot's
+  route, which collects it unflipped) before calling the level 100% either way.
+
+### 404. Palace Midas: the second gorilla wakes with the first
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+
+- Saturn: room 3's trigger wakes both gorillas at once. PS1: the second wakes
+  from rooms 4 and 16.
+
+### 405. Natla's Mines: triggers the PS1 redid
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+
+- The PS1 adds a second trigger that wakes the cowboy, in lava room 23, with
+  music track 52.
+- Mr T's music trigger (rooms 67 and 68) also works a door on the PS1.
+- The hidden pistols' trigger (rooms 96-98) fires once on the PS1, every
+  time on the Saturn.
+
+### 406. Atlantis: flip and Uzi-room triggers the PS1 redid
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+
+- Rooms 88 and 89: the Saturn's triggers don't need the switch; walking onto
+  the square flips the map and the switches there do nothing. The PS1 needs
+  the switch.
+- The Uzi room (12, flipped 85): the Saturn's Uzis start hidden and appear
+  when Lara steps on a square, which also flips the map back. The PS1's are
+  visible from the start, and its flip adds a flicker and music track 5. In
+  the flipped room the mutant eggs hatch on the PS1 but not on the Saturn.
+
+### 407. Sanctuary of the Scion: room 44's doors and centaur wait for the puzzle piece on the PS1
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+
+- PS1: two doors and a centaur trigger when Lara picks up the puzzle piece.
+  Saturn: when she steps on the square.
+
+### 408. Obelisk of Khamoon: room 83's mutants wake with Lara in the air
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data) · Fix: small (packer)*
+
+- The Saturn's trigger fires with Lara in the air; the PS1's needs her on the
+  floor.
+
+### 409. Room shapes the PS1 changed
+*PS1 gap · Severity: visible / gameplay · Confidence: confirmed (both files) · Fix: medium (packer: that level's rooms, floor data, boxes, overlaps and zones from the PS1, re-textured)*
+
+- Sanctuary room 53: the Saturn has an open shaft 15,360 tall over 5 squares
+  with no room above; the PS1 gives it a ceiling.
+- Sanctuary rooms 13 and 14: the Saturn has a vertical opening between them;
+  the PS1 seals it with a slope and adds a pathfinding box (844 against 843).
+- Natla's Mines rooms 45 and 90 (90 the flipped 45): the PS1 reworked a
+  corner: 25 faces for 22, ceilings in 10 squares, a box for a square that has
+  none on the Saturn, a static's collision box about 1,000 longer.
+- Obelisk rooms 75 and 76: the doorway is 1,024 tall on the Saturn, 2,048 on
+  the PS1.
+- Smaller: Midas rooms 45 and 78 (ceilings, a floor slope, one box); an
+  Atlantis room 43 floor dip; CUT1.
+- Matched faces give a one-to-one texture lookup PS1 to Saturn in 5 of the 6
+  levels (the Sanctuary has one ambiguous texture); in the Obelisk 3 of the 4
+  PS1-only faces have no Saturn match. `build/ps1audit/data/out/geometry.txt`, `texmap.txt`.
+
+### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
+*PS1 gap · Severity: visible · Confidence: confirmed (keyframes both files) · Fix: small (packer)*
+
+- The first 21 keyframes match; after them the Saturn's runs 15 frames
+  longer, ends with a sideways move of 111 where the PS1's moves 0, frees her
+  hands 3 frames later, and lacks the climb sound 26 (that sound is added on
+  `psx-sounds`). Inferred, not tested: the Saturn's Lara ends the climb about
+  111 to the side of the PS1's.
+- Only reachable if 40's handstand comes back (retail Saturn never does it).
+
+### 411. Sound settings the PS1 has otherwise
+*PS1 gap · Severity: audible · Confidence: confirmed (sound infos both files) · Fix: small (packer)*
+
+| Sound | Saturn | PS1 | Levels |
+|---|---|---|---|
+| Lara landing | full volume | 40% | all 15 |
+| Uzi fire | waits for the last shot | restarts | all 15 |
+| Mummy growl | 5% of the time | 50% | 3A, 3B, 8A, 8B, 8C, 10B, 10C |
+| Thunder | waits | restarts | 4, 10C |
+| Lava fountain | full volume | 30% | 10A-C |
+| Fire | ambient mode | waits | 6, 10B, 10C |
+
+- `psx-sounds` (381) left these as the Saturn has them, reading them as the
+  Saturn's own mix. The user's ears decide.
+
+### 412. Lara doesn't gasp as she surfaces
+*PS1 gap · Severity: audible · Confidence: confirmed (both decompiles) · Fix: small*
+
+- PS1 LaraControl (`80033aac`), the underwater-to-surface branch, plays sound
+  36 at Lara (`FUN_8003a198(0x24, lara+0x30, 2)`, always). The Saturn's
+  (`06020144`) has no sound there. TRX: `Sound_Effect(SFX_LARA_BREATH, ...,
+  SPM_ALWAYS)` (laramisc.c:122). Check the sound map has 36 in every level.
+
+### 413. Retail Saturn opens the ring while Lara is dying (ours doesn't)
+*PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: none (ours is the PS1's)*
+
+- Saturn ControlPhase (`0600f66c`) reads death_count only for the GAME OVER
+  test (literal at `0600f798`), so START in the 2 s before GAME OVER opens the
+  ring over a dying Lara. The PS1's (`8001ec30`) test adds `death_count == 0`,
+  as TRX does. Ours behaves as the PS1 (lara.h, `health > 0`): a retail
+  difference we already don't copy, recorded here.
+
+### 414. The attract demo ends only on START
+*PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
+
+- Saturn ControlPhase checks only `input & 0x100` and shows "Press START
+  button" over the demo, so it's deliberate. The PS1 (`8001ec30`) and TRX end
+  it on any input.
+
+### 415. Natla's Mines: the stats screen comes after CUT3 on the Saturn, before it on the PS1
+*PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
+
+- Saturn `060163d8` / PS1 `80028090`.
+
+### 416. CUT4: actor 4 and its length
+*PS1 gap · Severity: visible · Confidence: likely (code read, not watched) · Fix: none in code (ours is the PS1's); data left*
+
+- The Saturn gives actor 4 (object 80) the control of actors 1-3
+  (`0600d96c`), which copies the camera's position and target angle every
+  frame; the PS1 only animates it (`8001c154`), as TRX (cinema.c:174). Ours
+  moves only actors 1-3 (object.h), the PS1's way. Inferred: the Saturn's
+  actor 4 faces 0x4000 and the PS1's 0. One look at CUT4 settles it.
+- The Saturn's CUT4 runs 110 camera frames longer (2,000 against 1,890) and
+  one actor stands about 2,000 units elsewhere: probably fitted to the
+  Saturn's audio track; leave it.
+
+### 417. A save crystal makes Restart Level load that save on the PS1
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (both decompiles) · Fix: small*
+
+- PS1 crystal collision (`80043b7c`) sets `DAT_8008766c = 0x15` after the
+  save, so the passport's Restart Level loads the crystal save. The Saturn's
+  (`0602b940`) restarts the level from its start; ours too.
+
+### 418. The T-rex's stomp shake differs from retail Saturn far from the camera (ours is the PS1's)
+*PS1 gap · Severity: subtle · Confidence: confirmed (SH-2 listing) · Fix: none, or copy the Saturn's wrap*
+
+- Saturn DinoStomp (`060159b8`) goes through a shift helper (`060459ce`)
+  ending `shlr2; rts; exts.b`, so a result below -128 wraps: for a stomp about
+  24,700-28,400 from the camera its bounce comes out positive where the PS1's
+  (`800277d0`) is negative (+105 against -151 at 26,000). Ours (level.h) uses
+  the PS1/TRX formula. The shake draws a random number, so a retail run can
+  part here (see the earthquake note in the retail checks). The user's call.
+
+### 419. Evil Lara's pit drop keeps her fall speed on the Saturn (ours zeroes it, as the PS1)
+*PS1 gap · Severity: subtle · Confidence: confirmed (both, SH-2 listing 06020fae-06020fe0) · Fix: none*
+
+- PS1 `80034c14` zeroes fall_speed as well as speed; the Saturn (`06020e84`)
+  only speed. Shows only after loading a save made mid-fall (inferred). TRX
+  and ours zero it.
+
+### 420. Some rooms' object lights sit elsewhere on the PS1
+*PS1 gap · Severity: visible (items only) · Confidence: confirmed (both files) · Fix: small (packer)*
+
+- GYM room 12, the Cistern's twin LEVEL7B room 59, Khamoon (8A) rooms 8 and
+  28, the Sanctuary room 1. These lights light items only; the room
+  geometry's own light is the same data on both.
+
+### 421. The Saturn splits big faces the PS1 keeps whole: 158 door, bridge and static meshes
+*PS1 gap · Severity: none (speed lever) · Confidence: confirmed (both files) · Fix: medium*
+
+- Same size and shape; the PS1's vertices are a subset of the Saturn's (a
+  door is 6 faces on the PS1, 24 on the Saturn). Using the PS1's would draw
+  fewer, bigger faces. Mind why the Saturn split them (texture size per
+  face, near faces) before taking it. `build/ps1audit/data/out/geometry.txt`.
+
+### 422. Obelisk of Khamoon: 7 models and 3 statics nothing places
+*PS1 gap · Severity: none (memory) · Confidence: confirmed · Fix: small*
+
+- Saturn-only data in LEVEL8B that no item uses: RAM the packer could drop.
+
 ---
 
 ## Decisions needed before fixing
@@ -1236,6 +1451,7 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 - With the fix its whole fight matches retail's, 14,000 ticks. The chains before the Pyramid are unchanged.
 
 ### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*PS1 gap (2026-12-05): the PS1's Atlantis has the dart puff's sprite (type 160, 7 frames); the Saturn's file lacks it. The packer could take it.*
 *Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
 
 *Severity: subtle · Confidence: confirmed (retail run in Mednafen with no bubbles and a 400-slot host; retail's object table read from a state) · Fix: small · Decision: copy retail's stale count?*
@@ -1928,6 +2144,7 @@ Audit: SND-8*
   - Spheres and joints turn with a creature's head and neck (GetSpheres, GetJointAbsPosition), and an item's floor is set as it's created (item->floor) - 19c82ab.
 
 ### 139. The Gym ending waits 90 trigger hits; retail waits 150
+*PS1 gap (2026-12-05): the PS1 (`800217dc`) and TRX end the Gym after 120 hits and reset the count.*
 *Closed 2026-11-18: the Saturn's 150 trigger hits (5 s), counted from 0 each visit as TRX's (retail never resets its count, so a second visit would end at once); the user's call.*
 
 *Severity: subtle · Confidence: confirmed · Fix: trivial · Audit: LVL-29,
@@ -1966,6 +2183,7 @@ SND-C8*
   loop.
 
 ### 186. Exploding deaths play a sound in ours; retail is silent
+*PS1 gap (2026-12-05): the PS1 plays 0xab at the burst where the Saturn calls 0xac (no sample): confirms the Saturn's is a slip; ours (171) is right.*
 *Closed 2026-11-18: ours keeps sound 171 at the burst, the user's call (retail's silence is a missing sample). TRX plays its death sound there too (SFX_ATLANTEAN_DEATH, torso.c and centaur.c).*
 
 *Severity: audible · Confidence: confirmed · Fix: small · Audit: SND-13*
@@ -2094,6 +2312,7 @@ SND-3*
   front of the face it should sit behind.
 
 ### 216. The flickering-lights effect is off by 1–3 frames
+*PS1 gap (2026-12-05): the PS1 has flip effect 16, Flicker (`80027d60`, table `8007180c`, 17 entries); no Saturn level uses it.*
 *Closed 2026-11-18 (see git log): the Saturn has no flicker effect (its table ends at 15, no level uses 16): removed.*
 
 *Severity: subtle · Confidence: confirmed against TR1X (Saturn not checked) ·
@@ -2273,6 +2492,7 @@ INV-36*
 - **Ours:** there's no Gamma item; see issue 145.
 
 ### 171. The medipack sound plays at the wrong moment and place
+*PS1 gap (2026-12-05): the PS1 and TRX play the medipack sound only after a real heal (UseItem), not on choosing it at full health.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
 *Severity: subtle · Confidence: confirmed · Fix: small · Audit: INV-34,
@@ -2285,6 +2505,7 @@ SND-B5*
   (`openlara/lara.h:3906`).
 
 ### 170. Retail's level-skip code is missing
+*PS1 gap (2026-12-05): the PS1 (`8002b070`) has a second hidden ring cheat: all weapons, 999 rounds.*
 *Closed 2026-11-18 (see git log): the code, SFX 116, and Exit to Title finishing the level.*
 
 *Severity: subtle · Confidence: likely (decoded) · Fix: small · Audit: INV-33*
@@ -2485,6 +2706,7 @@ checked) · Fix: small · Audit: GUN-16*
 - **Ours:** `openlara/enemy.h:449` uses speed 0 and angle 0.
 
 ### 60. Selecting the current, holstered weapon in the ring draws it
+*PS1 gap (2026-12-05): the PS1 (`800343a4`) and TRX draw the gun: `if (gun_status == 0 && gun_type == req) gun_type = 0`.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
 *Severity: gameplay (minor) · Confidence: likely (the decomp is unambiguous;
@@ -2699,6 +2921,7 @@ LARA-15*
 - **Fix:** always 61.
 
 ### 40. Walk+Up while hanging does a handstand retail Saturn never does
+*PS1 gap (2026-12-05): the PS1 (`800301f8`) and TRX do the handstand on Walk+Up; the Saturn never does. Its climb-out animation also differs on the Saturn: 410.*
 *Closed 2026-11-18 (see git log): always the plain pull-up.*
 
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: LARA-12*
@@ -5558,6 +5781,7 @@ decision) · Audit: CAM-1, MATH-1, GFX near plane*
   original so far measured our narrower view.
 
 ### 9. The chase camera catches up 1/8 per tick; retail's catches up 1/12
+*PS1 gap (2026-12-05): the PS1 passes 10 to MoveCamera here (`8001a894`), the Saturn and TRX 12: a PS1 retune, not a Saturn bug.*
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: CAM-2*
 
 - **Retail:** ChaseCamera (`0600ca08`) passes CHASE_SPEED 12 to MoveCamera
@@ -5732,6 +5956,7 @@ CAM-9*
 - Now as retail: he leaves after he's animated.
 
 ### 91. Pierre: no one-at-a-time rule, and he survives water
+*PS1 gap (2026-12-05): neither console checks water for Pierre (PS1 `80040210` as Saturn `06028ef0`); the water rule is only TRX's. The one-at-a-time half stands.*
 *Severity: gameplay · Confidence: confirmed · Fix: small · Audit: AI-19*
 
 - **Retail:** PierreControl (`06028ef0`) tracks g_PierreItemNum
