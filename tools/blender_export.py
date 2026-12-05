@@ -234,6 +234,8 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
     def cross(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
     faces = [f for f, src in zip(o["f"], mesh.faces) if src[0] != trsat.MESH_T_TEX_WHOLE]
+    kept = len(faces)
+    number = [k for k, f in enumerate(mesh.faces) if f[0] == trsat.MESH_T_TEX_WHOLE]    # a triangle's face number
     used, stats = set(), {"quads": 0, "pieces": 0, "halves": 0, "joined": 0, "made": set()}
     for i, a in enumerate(tris):
         if i in used:
@@ -300,20 +302,28 @@ def relaid_json(o, mesh, pmesh, psx, atlas):
                           "mode": "affine", "st": [list(a["st"][v]) for v in a["v"]]})
             stats["halves"] += 1
             stats["made"].add((a["square"], tuple(sorted(a["st"].values()))))
+    # the edit for the game (trsat.meshes): the triangles gone and the quads in their place. The halves need
+    # textures the packer does not make yet, so those triangles stay as the disc has them.
+    edit = {"mesh": o["mesh"], "expect": [len(mesh.vertices), len(mesh.faces)],
+            "vertices": [v + [i] for v, i in zip(verts[len(mesh.vertices):], light[len(mesh.vertices):])],
+            "remove": sorted(number[i] for i in used),
+            "faces": [[f["kind"], f["flags"], f["v"]] for f in faces[kept:] if f["mode"] == "quad"]}
     out = dict(o, name=o["name"] + "_relaid", v=verts, f=faces, intensity=light,
                shade=[max(0.0, min(1.0, 1 - i / 8191)) for i in light])
     return out, dict(stats, made=len(stats["made"]), vertices=len(verts) - len(mesh.vertices),
-                     faces=len(faces) - len(mesh.faces))
+                     faces=len(faces) - len(mesh.faces)), edit
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data"), ap.add_argument("level"), ap.add_argument("out")
     ap.add_argument("--static", default=""), ap.add_argument("--rooms", default="")
+    ap.add_argument("--edits", action="store_true",
+                    help="with --ps1: write each static's re-laid triangles as an edit for the game (tools/mesh_edits)")
     ap.add_argument("--ps1", help="the PlayStation disc's PSXDATA folder: the same statics from it, as a reference")
     args = ap.parse_args()
     lvl = trsat.load(args.data, args.level)
-    meshes = trsat.meshes(lvl)
+    meshes = trsat.meshes(lvl, edited=False)
     rooms = [int(r) for r in args.rooms.split(",") if r]
     atlas = Atlas(lvl)
     objects = []
@@ -328,8 +338,13 @@ def main():
             place = dict(zip(("x", "y", "z"), o["pos"]), rotation=o["rotation"], intensity=0)
             ps1_objects.append(ps1_static_json(psx, pmeshes, atlas, pimages, o["static"], place))
             pst = next(s for s in psx.static_meshes if s["id"] == o["static"])
-            relaid, n = relaid_json(o, meshes[o["mesh"]], pmeshes[pst["mesh"]], psx, atlas)
+            relaid, n, edit = relaid_json(o, meshes[o["mesh"]], pmeshes[pst["mesh"]], psx, atlas)
             ps1_objects.append(relaid)
+            if args.edits:
+                folder = os.path.join(trsat.MESH_EDITS, lvl.name)
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, f"{o['mesh']}.json"), "w", newline="\n") as f:
+                    f.write("{\n" + ",\n".join(f' "{k}": {json.dumps(v)}' for k, v in edit.items()) + "\n}\n")
             print(f"{relaid['name']}: {n['quads']} pairs of triangles into {n['pieces']} quads, {n['joined']} pairs into one "
                   f"quad each, {n['halves']} triangles as halves of {n['made']} textures to make; {n['vertices']:+d} vertices, {n['faces']:+d} faces")
     table, images = TextureTable(lvl), {}
