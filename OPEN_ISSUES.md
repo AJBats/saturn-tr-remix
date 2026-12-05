@@ -44,7 +44,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
 | 205-218, 389, 392, 395 | Scene look: lighting and effects |
-| 219-247, 251-255, 342, 379 | Rendering: the new renderer's open work |
+| 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 
 The section at the very end lists the issues that need a decision first.
@@ -550,41 +550,6 @@ Fix: small*
   ~0.2 ms there). Both could be asm: the bit test inside the model and
   static handlers, the holding beside `facesmesh.s`.
 
-### 244. Some rooms' faces stay in low work RAM at four levels
-*Kind: speed · Size: LEVEL6 17 rooms of 79, LEVEL7A 44 of 139, LEVEL7B 10 of
-114, LEVEL10B 18 of 101 (tools/ramaudit.py) · Fix: medium*
-
-- The level's arena takes the rooms' faces last, room by room as they fit
-  (`os.cpp osPlaceRoomFaces`); the rest stay where the level file has them,
-  in low work RAM, which the slave reads more slowly every frame it draws
-  those rooms.
-- **Measured 2026-11-03 (Mednafen, room 103, Near Ours, Texels 1):** 41 cycles a face read. The same
-  frame's `facesRoomAsm` is 17.30 ms with every room's faces low and 16.84 ms as it ships (326 of 1357
-  faces read from high), so about 15.4 ms with all of them high: 1.5 ms to win at that view.
-- **It has grown:** LEVEL7A's faces got 37,296 bytes of high work RAM at 33102ae (48 rooms) and get
-  6,832 now (11 rooms), on an HW_LOG build at both: the program grew 30,448 bytes between them, which
-  is all of the loss. That view's rooms need 22 KB. Any more growth takes the rest.
-- **What grew:** 17.9 KB of code (near faces 7.7, retail's camera 3.8, debug 2.5, FMV 1.0, the rest
-  2.9) and 12.5 KB of buffers and tables (3,328 room vertices 7.7, the stamps page 1.3, sort keys 1.1).
-- **Against retail:** the code isn't the problem: retail's is 380 KB and ours 212 KB, and our port of
-  its camera 3.8 KB against its 5.4 KB. Buffers are: about 270 KB of data in retail, 570 KB of bss in
-  ours. Retail's one room vertex buffer is 48,000 bytes (1,500 of 32 bytes at `06094564`), overwritten
-  room by room; ours hold the frame's rooms, 88 KB. Its near faces are 4.9 KB against our 9.0, of which
-  2.6 is the old path behind the menu's Near Ours, which a build without the menu can't reach.
-- **Test discs read worse than the game:** a build without HW_LOG ends 19,632 bytes lower, which would
-  leave LEVEL7A's faces about 26.5 KB (by subtraction, not run).
-- **After 2026-11-03** (`gSaveBuffer` gone, the old near path gone, no vertices kept for split corners:
-  15 KB; room 103, Near 4096, Texels 1): a test disc gives LEVEL7A's faces 21.8 KB (23 rooms), 16 of the
-  view's 26 rooms high, `facesRoomAsm` 16.82 -> 15.89 ms; a build without HW_LOG 41.4 KB (53 rooms), all
-  26 high, 15.41 ms. HW_LOG costs a test disc 19.6 KB of this and 0.48 ms at that view.
-- **Candidates:** issues 264, 265 and 266.
-- **Levers:** 242's reserve (face sets in low work RAM instead, 8-byte room
-  faces, the meshes' parts folded into their headers, the draws' limit
-  measured in play, the rooms projected in place over the DSP's rotated
-  vertices), and the program's biggest buffers (ramaudit lists them:
-  OpenLara's `enemiesExtra` 64.5 KB, the frame's commands 56, the vertices
-  40, the rooms' rotated vertices 38).
-
 ### 245. Levels load about a second slower than with the old renderer
 *Kind: speed · Size: Mednafen, from gNextLevel to the first frame drawn:
 LEVEL1 10.8 s (old 10.2), LEVEL2 12.7 (11.8), LEVEL4 13.3 (11.8), LEVEL10B
@@ -966,6 +931,37 @@ over 14.6, at most 188 · Fix: medium, parked*
 - Reported in play, 2026-11-29: in the room where the gorillas ambush Lara (their items 67, 68, 69 are in room 36), climbing a ledge and looking down drops the frame rate, where the user doesn't think the view should cost that much.
 - Not reproduced yet. Next: a save state at the view from the user, then the trace (`tools/trace.py capture`) to see which of VDP1, master or slave is over, and an `hwtest.sh` spot for it.
 
+### 399. Room streaming: what is left after the first version
+*Kind: memory, speed · Size: a 48 KB block replaces 60-150 KB of rooms in high work RAM · Fix: small each*
+
+- **What it is (branch `stream`, 2026-12-04):** a room's vertices and faces are copied from the level
+  file in low work RAM to a 48 KB block in high work RAM when the walk first lists the room
+  (`renderer/roomstream.cpp streamStep`, between the walk's two stages), 4 KB a walk, and kept 30 walks
+  after the walk stops listing it. Listed rooms are held nearest the camera first; one that does not fit,
+  or is not copied yet, is not drawn that walk (a black fill in its window). `make STREAM=bytes,step,keep`
+  sets the three for a test build.
+- **Whole game, the bot's replay in Mednafen (1,130,339 ticks, every tick as the logic build):** most
+  held 46.6 KB (City of Khamoon), then Colosseum 42.6, Palace Midas 40.4, Obelisk 40.3, Lost Valley
+  40.1; no walk left a room out for the limit; walks with a room waiting for its copy at most 0.9% of a
+  level (Khamoon, 601); 72 times a room fitted no gap though the space was there (all Khamoon), an
+  out-of-view room thrown out early for it.
+- **Saturn 2026-12-04:** the bot's Khamoon replay (11,470 ticks) took 22,949 vertical blanks on main and
+  on the branch, 11 frames of 3 on both, the same game at its end. Standing traces, all 29.9 fps: the
+  slave's walk 0.60 -> 0.71 ms at the Caves ledge, 4.30 -> 4.93 ms at the Cistern diagonal (room 99),
+  where the slave has 0.3-0.4 ms idle.
+- **Open, the walk's own cost:** the 0.6 ms at the Cistern is `streamStep` sorting the listed rooms every
+  walk; nothing is copied standing still. A walk whose list is the last walk's could skip it.
+- **Open, the list asks for more than is seen:** a room is listed by its window's rectangle; the model
+  (`tools/roomstream.py`) lists 27 rooms in a closed Khamoon corridor. Which listed rooms put pixels on
+  screen is not measured.
+- **Parked (the user, 2026-12-04: only if seen in play testing):** a quad keeps its turn and mip level in
+  its flags' top byte; a room thrown out and copied again has lost them, so single faces near their
+  tipping point differ from main's (27 of 155 sampled ticks, 17 to 1,251 pixels; a build that throws
+  nothing out matches main to the pixel, `tools/replaypics.py`). The fix would write that byte back to
+  the level file's copy when a room is let go.
+- **Not built:** a fade-in for a late room (none seen needed), settings in the debug menu, a block
+  smaller than 48 KB where a level never needs it.
+
 ## Production code: clean-up
 
 Not differences from retail, and not open work on the picture: what a shipping build still
@@ -1038,6 +1034,43 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 244. Some rooms' faces stay in low work RAM at four levels
+*Closed 2026-12-04: the rooms a view draws are always read from high work RAM (room streaming, issue 399); the ranking is gone.*
+
+*Kind: speed · Size: LEVEL6 17 rooms of 79, LEVEL7A 44 of 139, LEVEL7B 10 of
+114, LEVEL10B 18 of 101 (tools/ramaudit.py) · Fix: medium*
+
+- The level's arena takes the rooms' faces last, room by room as they fit
+  (`os.cpp osPlaceRoomFaces`); the rest stay where the level file has them,
+  in low work RAM, which the slave reads more slowly every frame it draws
+  those rooms.
+- **Measured 2026-11-03 (Mednafen, room 103, Near Ours, Texels 1):** 41 cycles a face read. The same
+  frame's `facesRoomAsm` is 17.30 ms with every room's faces low and 16.84 ms as it ships (326 of 1357
+  faces read from high), so about 15.4 ms with all of them high: 1.5 ms to win at that view.
+- **It has grown:** LEVEL7A's faces got 37,296 bytes of high work RAM at 33102ae (48 rooms) and get
+  6,832 now (11 rooms), on an HW_LOG build at both: the program grew 30,448 bytes between them, which
+  is all of the loss. That view's rooms need 22 KB. Any more growth takes the rest.
+- **What grew:** 17.9 KB of code (near faces 7.7, retail's camera 3.8, debug 2.5, FMV 1.0, the rest
+  2.9) and 12.5 KB of buffers and tables (3,328 room vertices 7.7, the stamps page 1.3, sort keys 1.1).
+- **Against retail:** the code isn't the problem: retail's is 380 KB and ours 212 KB, and our port of
+  its camera 3.8 KB against its 5.4 KB. Buffers are: about 270 KB of data in retail, 570 KB of bss in
+  ours. Retail's one room vertex buffer is 48,000 bytes (1,500 of 32 bytes at `06094564`), overwritten
+  room by room; ours hold the frame's rooms, 88 KB. Its near faces are 4.9 KB against our 9.0, of which
+  2.6 is the old path behind the menu's Near Ours, which a build without the menu can't reach.
+- **Test discs read worse than the game:** a build without HW_LOG ends 19,632 bytes lower, which would
+  leave LEVEL7A's faces about 26.5 KB (by subtraction, not run).
+- **After 2026-11-03** (`gSaveBuffer` gone, the old near path gone, no vertices kept for split corners:
+  15 KB; room 103, Near 4096, Texels 1): a test disc gives LEVEL7A's faces 21.8 KB (23 rooms), 16 of the
+  view's 26 rooms high, `facesRoomAsm` 16.82 -> 15.89 ms; a build without HW_LOG 41.4 KB (53 rooms), all
+  26 high, 15.41 ms. HW_LOG costs a test disc 19.6 KB of this and 0.48 ms at that view.
+- **Candidates:** issues 264, 265 and 266.
+- **Levers:** 242's reserve (face sets in low work RAM instead, 8-byte room
+  faces, the meshes' parts folded into their headers, the draws' limit
+  measured in play, the rooms projected in place over the DSP's rotated
+  vertices), and the program's biggest buffers (ramaudit lists them:
+  OpenLara's `enemiesExtra` 64.5 KB, the frame's commands 56, the vertices
+  40, the rooms' rotated vertices 38).
 
 ### 395. The Colosseum doesn't fade to black at its farthest (to check against retail)
 *Closed 2026-12-01: matches retail. The user compared ours, retail Saturn and retail PS1 on the arena floor (room 63, looking along the long side) in Mednafen: retail Saturn shows the same far end, a limit of fogging by VDP1's additive gouraud (bright texels keep their colour to the cut). Tabled.*

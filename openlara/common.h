@@ -2288,7 +2288,6 @@ struct Level
     const SoundInfo* soundsInfo;
     const uint8* soundData;
     const int32* soundOffsets;
-    const uint8* roomsHigh;     // the rooms in the order their faces take high work RAM, NO_ROOM after (os.cpp)
 };
 
 // used by enemies
