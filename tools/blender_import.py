@@ -7,7 +7,8 @@ A unit is a sector (1024 game units); game x y z is Blender x z -y, the game's y
 
 What each mesh carries, for the preview and for the way back:
   faces     tr_kind, tr_flags: the face as the level stores it (kind 0: a room face, flags its texture)
-            tr_mode: 0 colour, 1 quad, 2 whole (kind 2 triangle), 3 para (kinds 8, 16 triangle)
+            tr_mode: 0 colour, 1 quad, 2 whole (kind 2 triangle), 3 para (kinds 8, 16 triangle), 4 affine
+            (a PlayStation face, kind -1: its texture straight across each triangle)
   vertices  tr_vertex: the vertex's number in the level's mesh; tr_intensity: its light as stored (0 bright,
             8191 black), -1 where the mesh has normals
   corners   tr_uvq: where the Saturn samples the atlas, as (u * q, v, q); q is 0 at a whole triangle's
@@ -22,7 +23,7 @@ import os
 import bpy
 
 UNIT = 1 / 1024
-MODES = {"colour": 0, "quad": 1, "whole": 2, "para": 3}
+MODES = {"colour": 0, "quad": 1, "whole": 2, "para": 3, "affine": 4}
 
 
 def trs_material(folder):
@@ -128,7 +129,8 @@ def run(folder):
     # the level's faces are wound the other way from Blender's if a closed mesh comes out inside out
     reverse = signed_volume(scene["statics"][0]) < 0 if scene["statics"] else False
     made, kept = [], []
-    for group, name in ((scene["statics"], "TRS statics"), (scene["rooms"], "TRS rooms")):
+    for group, name in ((scene["statics"], "TRS statics"), (scene["rooms"], "TRS rooms"),
+                        (scene.get("ps1", []), "PS1 reference")):
         coll = bpy.data.collections.get(name)
         if not coll:
             coll = bpy.data.collections.new(name)
