@@ -1254,6 +1254,18 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 424. The Cistern's water rats show through the grate, still, before they wake
+*Closed 2026-12-05: won't fix. The same in retail Saturn and retail PS1, the user's look at both at the spot.*
+
+*Severity: visible · Confidence: confirmed (all three versions seen at one spot) · Fix: none*
+
+- The user, 2026-12-05: from the upper grate in room 9 (Lara at 27867, -6656, 56937, heading 0x926F),
+  the water rat below (item 13, at the water surface under the lower grate) looks like a rat standing on
+  the water. It hasn't been triggered: it sits in the first frame of its swim animation where the level
+  places it, and swims once woken.
+- Rat and water rat code is the same on PS1, Saturn and TRX, and both discs' models and animations are
+  byte-identical. Spot discs: tools/ps1spot.py (PS1), build/retail_spots/retail_spot.py (Saturn).
+
 ### 423. Sounds pop in and out at the edge of hearing (retail Saturn's level curve; the PS1 fades)
 *Closed 2026-12-05: sound levels in amplitude as the PlayStation's (saturn/sound.cpp gVolumeTL, 3ee5224); the user heard Lost Valley's waterfalls fade in and out in Mednafen, and the mix at a distance judged fine.*
 
