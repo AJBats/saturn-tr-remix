@@ -523,7 +523,10 @@ static uint16 objectShade(int32 g, int32 now)
     if (gPs1Colours && PS1_LIGHTING)
     {
         const int32 light = 31 - g;
-        const int32 down = (light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light])) - now;
+        int32 down = (light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light])) - now;
+#ifdef OBJECT_CAP16
+        down = X_MIN(down, 16);
+#endif
         return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
     }
 #endif

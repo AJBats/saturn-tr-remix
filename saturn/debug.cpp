@@ -213,6 +213,15 @@ void debugUpdate()
         gFrozen = true;
     }
 #endif
+#ifdef HW_BENCH_AT
+    // a test disc for tools/hw.py: the overlay away, then after this many frames the bench page, its
+    // table and the master's sampling profile on show
+    static int32 benchFrames;
+    if (benchFrames < HW_BENCH_AT + 1)
+    {
+        gPage = ++benchFrames > HW_BENCH_AT ? PAGE_BENCH : PAGE_NONE;
+    }
+#endif
 #ifdef HW_TRACE_AT
     // a test disc for tools/hw.py: the overlay away, then after this many frames the trace on show
     static int32 tracedFrames;

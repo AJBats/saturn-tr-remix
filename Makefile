@@ -101,6 +101,12 @@ endif
 ifdef HW_LOOK
 CFLAGS  += -DHW_LOOK=$(HW_LOOK) -DHW_LOOK_FOR=$(HW_LOOK_FOR)    # testing, with HW_LOG: look held with these keys for so many frames, then frozen
 endif
+ifdef HW_BENCH_AT
+CFLAGS  += -DHW_BENCH_AT=$(HW_BENCH_AT)    # testing, with HW_LOG: the bench page (its table and the master's profile) by itself after this many frames
+endif
+ifeq ($(OBJECT_CAP16),1)
+CFLAGS  += -DOBJECT_CAP16    # testing (issue 398): objects' shades no more than 16 steps down, no darkened tables
+endif
 ifdef HW_TRACE_AT
 CFLAGS  += -DHW_TRACE_AT=$(HW_TRACE_AT)    # testing, with HW_LOG: the trace's playback by itself after this many frames
 endif
