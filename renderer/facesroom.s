@@ -1418,25 +1418,21 @@ _facesRoomAsm:
     .align 2
 
     ! corners r1, r2, r3, r7 whose shades take more than gouraud's 16 steps:
-    ! faces.cpp rebaseDeep(command, gouraud table, the four, the cache) writes
-    ! the command's colour table and its gouraud table. r0, r6 (r1 .. r5, r7 kept)
+    ! facesmesh.s facesDeep writes the command's colour table and its gouraud
+    ! table. r0, r6 (r1 .. r5, r7 kept)
 .LdeepStub:
     sts.l   pr, @-r15
     mov.l   r7, @-r15
     mov.l   r3, @-r15
     mov.l   r2, @-r15
     mov.l   r1, @-r15
-    mov     r15, r6             ! A B C D
-    mov.l   r4, @-r15
     mov.l   r5, @-r15
     mov.l   @(RUN_SHADE, gbr), r0
-    mov     r0, r7
-    mov     r9, r4
-    mov.l   .LrebaseDeep, r0
+    mov     r0, r6              ! the cache
+    mov.l   .LfacesDeep, r0
     jsr     @r0
-    mov     r10, r5
+    nop
     mov.l   @r15+, r5
-    mov.l   @r15+, r4
     mov.l   @r15+, r1
     mov.l   @r15+, r2
     mov.l   @r15+, r3
@@ -1446,7 +1442,7 @@ _facesRoomAsm:
     nop
 
     .align 2
-.LrebaseDeep:   .long   _rebaseDeep
+.LfacesDeep:    .long   _facesDeep
 
     ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r6, r8,
     ! r14

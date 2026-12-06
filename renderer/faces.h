@@ -70,7 +70,7 @@ struct ShadeRebase
     uint16_t global[ROOM_SHADES];        // +16 the level's shades (CommandList.shadeGouraud)
 };
 
-extern ShadeRebase gShadeRebase;
+extern ShadeRebase gShadeRebase asm("_gShadeRebase");            // facesmesh.s reads it
 #ifndef FINE_LIGHT
 extern uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
 #endif
@@ -88,7 +88,7 @@ extern uint8_t gRebaseClassOf[REBASE_SLOTS];
 // The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
 // and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
 #define REBASE_PICKS        15
-extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS];
+extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)

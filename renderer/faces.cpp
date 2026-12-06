@@ -219,7 +219,7 @@ static uint32_t shadedCopy(ShadeCache* cache, uint32_t w1, uint32_t g)
     return cache->copies + slot * (SHADE_TABLE_SIZE >> 3);
 }
 
-ShadeRebase gShadeRebase;
+ShadeRebase gShadeRebase asm("_gShadeRebase");
 #ifdef DEEP_STATS
 // [cache master 0, slave 1][deep faces, one shade, a copy for k, gouraud alone, spare x 4]
 extern "C" { volatile uint32_t gDeepModes[2][4]; volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; volatile uint32_t gDeepOver[2][32]; volatile uint32_t gDeepLog[2][129][6]; }
@@ -269,7 +269,7 @@ void facesStepShades()
 }
 #endif
 uint8_t gRebaseClassOf[REBASE_SLOTS];
-uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS];
+uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A room face's table past 16 steps of span, by its texture.
 static int32_t pickedSteps(uint32_t w1, int32_t lo, int32_t hi, int32_t k)

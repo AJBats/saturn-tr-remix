@@ -33,7 +33,7 @@ DEFAULT = [
     "darken=render::darkenedCopy,shadeTableMiss",
     "left=render::shadeLeft",
     "onecopy=label:prof_copy",
-    "meshrest=facesMeshAsm",
+    "meshrest=facesMeshAsm,facesDeep",
     "hinted=render::facesMeshHinted",
     "rooms=facesRoomAsm,facesRoomNear",
 ]
