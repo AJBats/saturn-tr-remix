@@ -1254,6 +1254,21 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 
 ## Closed
 
+### 425. Lost Valley: a palm by Lara blinks out for a frame at some views
+*Closed 2026-12-05: the draw list counts what it shows (0ae0800, branch draws-room). On that build the user found
+one more blink while hunting and couldn't find its spot again: not confirmed, not looked into.*
+
+*Severity: visible · Confidence: confirmed (the user's save state, the frame's VDP1 list) · Fix: small*
+
+- The user, 2026-12-05, a recording and a save state (room 60, Lara at 49310, 3584, 12623, heading 0xD837,
+  looking a little up and left): the palm in room 60 (static 2, mesh 25) gone for a frame as the view moves.
+- Cause: `drawsFitting` cut the frame's calls at the first past the draw list's room (256 meshes), counting
+  every model's meshes before the draws' own tests. The walk lists rooms far to near, so the cut fell on the
+  nearest: six raptors (29 meshes each) listed in rooms beyond made 338, and everything in rooms 58, 51, 57,
+  33 and the camera's room 60 went. Shown, that frame takes 100 draws and 21 statics.
+- Fix: `renderer/draws.s` leaves a thing out only when the list is full as it is added (ROOM), after the tests
+  that hide it. Found with `tools/stepwise.py capture --state`.
+
 ### 424. The Cistern's water rats show through the grate, still, before they wake
 *Closed 2026-12-05: won't fix. The same in retail Saturn and retail PS1, the user's look at both at the spot.*
 
