@@ -366,7 +366,6 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
     {
         uint32_t link;
         int32_t depth;
-        int32_t grid;   // HintFaces.grid's bucket
         uint32_t polygon;
         bool taken;     // held, or a fill (which stays behind everything)
     };
@@ -390,11 +389,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
             continue;
         bool fill = fate == MESH_FACE_VOID;
         int32_t mean = int32_t(uint32_t(a->z + b->z + c->z + d->z) >> 2);
-        int32_t far = a->z > b->z ? a->z : b->z;
-        far = far > c->z ? far : c->z;
-        far = far > d->z ? far : d->z;
-        int32_t grid = far - ((far - mean) >> 3) + (q->half & QUAD_UPRIGHT ? 1 << OT_SHIFT : 0);
-        made[n] = { first + n * step, fill ? FAR_BUCKET : mean >> OT_SHIFT, grid >> OT_SHIFT, uint32_t(i), fill };
+        made[n] = { first + n * step, fill ? FAR_BUCKET : mean >> OT_SHIFT, uint32_t(i), fill };
         n++;
     }
     const FaceTriangle* t = faceTriangles(set);
@@ -408,11 +403,11 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
             continue;
         bool fill = fate == MESH_FACE_VOID;
         int32_t depth = fill ? FAR_BUCKET : int32_t(uint32_t(a->z + b->z + c->z + c->z) >> (2 + OT_SHIFT));
-        made[n] = { first + n * step, depth, depth, uint32_t(i) | HINT_TRIANGLE, fill };
+        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill };
         n++;
     }
 
-    if (hints.buckets || hints.grid)
+    if (hints.buckets || hints.hidden)
     {
         for (uint32_t k = 0; k < n; k++)
         {
@@ -429,7 +424,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
                     continue;       // left out of every bucket
             }
             linkCommand(list, cmd, cmd[0] & 0xFFFF0000, made[k].link,
-                        hintsBucket(hints.grid ? made[k].grid : made[k].depth + hints.buckets));
+                        hintsBucket(made[k].depth + hints.buckets));
         }
         return;
     }

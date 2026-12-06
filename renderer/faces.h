@@ -181,7 +181,7 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // the frame or past a plane, so no face is culled for that; MESH_WATER: under
 // water, its shades fading to teal with distance; MESH_ON_TOP: its faces sorted
 // MESH_ON_TOP_BUCKETS nearer than they lie (frame.cpp frameMesh), the compass's needle
-// over its dial; MESH_GRID: a push block's, sorted as HintFaces.grid says, the sides in
+// over its dial; MESH_GRID: a push block's, the sides in
 // MESH_HIDDEN (a bit each, QUAD_SIDE's - 1; MESH_HIDDEN_TOP: its quads that don't stand upright; from
 // MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn.
 #define MESH_INSIDE     1

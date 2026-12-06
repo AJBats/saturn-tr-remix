@@ -300,15 +300,14 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
     const uint32_t plain = mode & (MESH_GRID - 1);
     if (frameMeshHinted(i, set, vertices, plain))
         return;
-    if (mode & MESH_GRID)
+    if (mode >> MESH_HIDDEN_SHIFT)
     {
         HintFaces block = {};
-        block.grid = 1;
         block.hidden = mode >> MESH_HIDDEN_SHIFT;
         facesMeshHinted(set, vertices, plain, gMeshList, block, gHeld, gHeldCount, MAX_HELD);
         return;
     }
-    facesMeshAsm(set, vertices, mode, &gMeshList);
+    facesMeshAsm(set, vertices, plain, &gMeshList);
 }
 
 // --- the frame ---------------------------------------------------------------
