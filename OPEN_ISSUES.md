@@ -1235,6 +1235,14 @@ branch `psx-sounds`.
 
 ---
 
+### 424. City of Khamoon, Original lighting: a wall band drawn as one flat green
+*Kind: visible · Confidence: confirmed (seen) · Fix: unknown*
+
+- Seen by the user 2026-12-05 in Mednafen, Original lighting, near room 55 (Lara start 55@57856:7424:39424): a band of the green wall texture above the carvings drawn as a single solid colour, the texture gone.
+- Not from issue 398's lighting: the same in a build with FINE_LIGHT=0 (fog-rebase 0d5eb37, Original, the user's check). Not seen with Remix lighting.
+- A flat face of a texture's own colour is what the room faces draw when the texture cache has no room for the texture (faces.cpp wholeTexture falls back to the mean colour); Original and Remix pack different texture sets, which would explain only one showing it. That is a guess, not checked.
+- To look at it: fly there in Original (FLY=1 build at the start above), note which room and face, and count the frame's room texture cache misses.
+
 ## Decisions needed before fixing
 
 | Issue | The question | TRX |
