@@ -686,8 +686,43 @@ _facesMeshAsm:
 1:  rts
     nop
 
-    ! a face whose shades r1, r2, r3, r7 take more than gouraud's 16 steps
-    ! (faces.cpp rebaseDeep); r0 .. r3, r5 .. r7
+! shade entry v (faces.cpp rebaseDeep) to the steps it takes off; r0
+    .macro  STEPS_OFF v
+    mov     \v, r0
+    and     #31, r0
+    cmp/pz  \v
+    bf      1f
+    neg     r0, r0
+    add     #16, r0             ! a gouraud entry: 16 - its level
+1:  mov     r0, \v              ! SHADE_DEEP | steps: the steps
+    .endm
+
+! the gouraud value for corner v's steps off a table k steps darker (r4), r6 31; r0
+    .macro  GOURAUD_LEFT v
+    mov     #16, r0
+    sub     \v, r0
+    add     r4, r0
+    cmp/pz  r0
+    bt      1f
+    mov     #0, r0
+1:  cmp/gt  r6, r0
+    bf      2f
+    mov     r6, r0
+2:  mov     r0, \v
+    shll2   r0
+    shll2   r0
+    shll    r0
+    add     r0, \v              ! x 33
+    shll2   r0
+    shll2   r0
+    shll    r0
+    add     r0, \v              ! x 1057
+    .endm
+
+    ! a face whose shades r1, r2, r3, r7 take more than gouraud's 16 steps, as faces.cpp
+    ! rebaseDeep: a textured face's table k steps darker from the list's cache, the corners'
+    ! gouraud on it; what this can't do (no cache, a colour, a copy not there) by rebaseDeep.
+    ! r0 .. r3, r5 .. r7
     .align 2
 .Ldeep:
     sts.l   pr, @-r15
@@ -696,19 +731,180 @@ _facesMeshAsm:
     mov.l   r3, @-r15
     mov.l   r2, @-r15
     mov.l   r1, @-r15
+    mov.l   @(4, r9), r5        ! w1
+    mov     r5, r0
+    shlr16  r0
+    and     #0x3F, r0
+    cmp/eq  #0x0C, r0           ! PMOD_LUT16 | PMOD_GOURAUD
+    bf      .LdeepC
+    mov.l   @(36, r13), r6      ! the cache
+    tst     r6, r6
+    bt      .LdeepC
+    STEPS_OFF r1
+    STEPS_OFF r2
+    STEPS_OFF r3
+    STEPS_OFF r7
+    mov     r1, r4              ! lo
+    mov     r1, r0              ! hi
+    .irp    v, r2, r3, r7
+    cmp/gt  \v, r4
+    bf      1f
+    mov     \v, r4
+1:  cmp/gt  r0, \v
+    bf      2f
+    mov     \v, r0
+2:
+    .endr
+    cmp/eq  r4, r0
+    bt      .LdeepOne
+    ! the table's steps (faces.cpp tableSteps): any from hi - 16 to lo draws alike
+    add     #-16, r0
+    cmp/pz  r0
+    bt      3f
+    mov     #0, r0              ! least
+3:  cmp/gt  r4, r0
+    bf      4f
+    cmp/pz  r4                  ! wider than a table: the lightest corner's
+    bt      9f
+    mov     #0, r4
+9:  bra     .LdeepTable
+    nop
+4:  mov     #8, r2
+    cmp/gt  r2, r0
+    bt      5f                  ! least past 8
+    cmp/ge  r2, r4
+    bf      5f
+    bra     .LdeepTable
+    mov     #8, r4
+5:  mov     #15, r2
+    cmp/gt  r2, r0
+    bt      6f
+    cmp/ge  r2, r4
+    bf      6f
+    bra     .LdeepTable
+    mov     #15, r4
+6:  mov     r0, r4              ! least
+.LdeepTable:                    ! r4 the steps
+    tst     r4, r4
+    bt      .LdeepLeft
+    bsr     .LdeepCopy
+    nop
+    tst     r0, r0
+    bt      .LdeepC             ! no copy for k: rebaseDeep tries others
+    mov.l   @(4, r9), r5
+    shlr16  r5
+    shll16  r5
+    or      r0, r5
+    mov.l   r5, @(4, r9)        ! w1 through the darkened copy
+.LdeepLeft:
+    mov.l   @r15, r1            ! the entries again
+    mov.l   @(4, r15), r2
+    mov.l   @(8, r15), r3
+    mov.l   @(12, r15), r7
+    STEPS_OFF r1
+    STEPS_OFF r2
+    STEPS_OFF r3
+    STEPS_OFF r7
+    mov     #31, r6
+    GOURAUD_LEFT r1
+    GOURAUD_LEFT r2
+    GOURAUD_LEFT r3
+    GOURAUD_LEFT r7
+    shll16  r1
+    or      r2, r1
+    mov.l   r1, @r10
+    shll16  r3
+    or      r7, r3
+    bra     .LdeepOut
+    mov.l   r3, @(4, r10)
+.LdeepOne:                      ! every corner alike: the copy alone, no gouraud
+    bsr     .LdeepCopy
+    nop
+    tst     r0, r0
+    bt      .LdeepC
+    mov.l   @(4, r9), r5
+    mov.l   .LdeepNoGouraud, r2
+    and     r2, r5
+    or      r0, r5
+    bra     .LdeepOut
+    mov.l   r5, @(4, r9)
+.LdeepC:
     mov     r9, r4
     mov     r10, r5
     mov     r15, r6
     mov.l   .LrebaseDeep, r0
     jsr     @r0
     mov.l   @(36, r13), r7
+.LdeepOut:
     add     #16, r15
     mov.l   @r15+, r4
     lds.l   @r15+, pr
     rts
     nop
+
+    ! the copy of w1's table r4 steps darker in the cache, if it's there (faces.cpp darkenedCopy):
+    ! r0 its address / 8, marked drawn, or 0; r0, r2, r3, r5, r6
+.LdeepCopy:
+    mov.l   @(36, r13), r6
+    mov.l   @(4, r9), r5
+    extu.w  r5, r5              ! the table / 8
+    mov     #16, r0
+    cmp/gt  r0, r4
+    bt      1f
+    sub     r4, r0              ! up to 16: the shaded copy of grey 16 - k
+    mov     r0, r2
+    shll2   r0
+    shll2   r0
+    shll    r0
+    add     r0, r2
+    shll2   r0
+    shll2   r0
+    shll    r0
+    add     r0, r2              ! g = (16 - k) x 1057
+    mov     r5, r3
+    shll16  r3
+    shlr    r3
+    or      r2, r3              ! key: table << 15 | g
+    bra     2f
+    mov     r2, r0              ! low: g
+1:  mov     r5, r3
+    shll16  r3
+    shlr    r3
+    or      r4, r3
+    mov.l   .LdeepKeyBit, r0
+    or      r0, r3              ! key: 1 << 31 | table << 15 | k
+    mov     r4, r0
+    or      #0x40, r0           ! low: k | 0x40
+2:  shll2   r0
+    shll2   r0
+    shll    r0
+    xor     r5, r0
+    mov.w   .LdeepPair, r2
+    and     r2, r0
+    add     r6, r0              ! the pair of slots, keys at +16
+    mov.l   @(16, r0), r2
+    cmp/eq  r3, r2
+    bt      5f
+    mov.l   @(20, r0), r2
+    cmp/eq  r3, r2
+    bf      7f
+    add     #4, r0
+5:  mov.l   @r6, r2             ! drawn this frame
+    mov.w   .LdeepFrames, r3
+    mov.l   r2, @(r0, r3)
+    sub     r6, r0
+    mov.l   @(4, r6), r2
+    rts
+    add     r2, r0              ! the copy / 8
+7:  rts
+    mov     #0, r0
+
     .align 2
 .LrebaseDeep:   .long   _rebaseDeep
+.LdeepNoGouraud: .long  0xFFF80000
+.LdeepKeyBit:   .long   0x80000000
+.LdeepFrames:   .short  1040
+.LdeepPair:     .short  0x3F8
 
     ! a shaded copy of the material's colour table for gouraud value r1 in
     ! the list's cache (flush.s .LshadeTable): w1 written through it, r0 not
