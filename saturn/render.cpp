@@ -1482,7 +1482,7 @@ void flush_c()
 
     render::FrameCalls calls;
     calls.calls = gCalls;
-    calls.count = render::drawsFitting(gCalls, gCallCount, gItems);
+    calls.count = gCallCount;
     calls.items = gItems;
     calls.base = fills;
     calls.walked = true;

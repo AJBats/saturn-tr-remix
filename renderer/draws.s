@@ -126,6 +126,12 @@
     .equ    DRAW_MESH,      1
     .equ    DRAW_SHADOW,    2
     .equ    DRAW_COPY,      3
+    ! the list's arrays (draws.h, types.h; draws.cpp asserts them)
+    .equ    MAX_DRAWS,          256
+    .equ    MAX_DRAW_ITEMS,     64
+    .equ    MAX_DRAW_STATICS,   128
+    .equ    MAX_DRAW_SHADOWS,   32
+    .equ    MAX_DRAW_FACES,     256
 
     .text
     .align  2
@@ -134,6 +140,28 @@
     .macro  SAR v, k
     dmuls.l \v, \k
     sts     mach, \v
+    .endm
+
+! a handler's return, before it saves PR, when the count at off has reached
+! max: the list has no room for what it would add. Things are counted as they
+! are added, after the tests that leave them out, so what is out of sight
+! takes no room; r0 r1
+    .macro  ROOM off, max
+    mov.l   @(\off,gbr), r0
+    .if \max == 256
+    mov     #1, r1
+    shll8   r1
+    .elseif \max == 128
+    mov     #64, r1
+    shll    r1
+    .else
+    mov     #\max, r1
+    .endif
+    cmp/hs  r1, r0
+    bf      77f
+    rts
+    nop
+77:
     .endm
 
 ! a row of the view (at r3, from its entry at off) times r4 r5 r6 into r;
@@ -700,7 +728,30 @@
 .LitemSeen: .long   _roomsItemSeen
 .LsinCos:   .long   _gSinCosTable
 
+    ! no room in the list for it: a pose, and a draw for each node and two
+    ! flashes (Lara's)
+.Lnoroom:
+    mov     #0, r0
+    bra     .Lhidden
+    mov.l   r0, @(D_BARE,gbr)
+
 .Lshown:
+    mov.l   @(D_ITEM_COUNT,gbr), r0
+    mov     #MAX_DRAW_ITEMS, r1
+    cmp/hs  r1, r0
+    bt      .Lnoroom
+    mov.b   @(1,r9), r0             ! its nodes
+    cmp/pz  r0
+    bt      1f
+    mov     #0, r0
+1:  add     #2, r0
+    mov     r0, r2
+    mov.l   @(D_DRAW_COUNT,gbr), r0
+    add     r2, r0
+    mov     #1, r1
+    shll8   r1                      ! MAX_DRAWS
+    cmp/hi  r1, r0
+    bt      .Lnoroom
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r0
     mov.l   r0, @(D_SHOWN,gbr)
@@ -1072,7 +1123,9 @@
     bf      1f
     rts
     nop
-1:  sts.l   pr, @-r15
+1:  ROOM    D_SHADOW_COUNT, MAX_DRAW_SHADOWS
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
+    sts.l   pr, @-r15
     mov.l   @(D_SHADOW_COUNT,gbr), r0
     mov     r0, r2
     add     #1, r0
@@ -1101,6 +1154,8 @@
 
 ! drawRoomStatic: the call at r14 (its RoomMesh, place from the camera)
 .Lstatic:
+    ROOM    D_STATIC_COUNT, MAX_DRAW_STATICS
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.l   @(C_ARGS+4,r14), r1     ! zf
     mov     r1, r0
@@ -1225,6 +1280,7 @@
 ! by its index): its draw, placed by pose.cpp poseGiven; none for a mesh
 ! not in the store (a joint held still) or past the list's room
 .Lgiven:
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     mov.l   @(C_ARGS,r14), r0
     add     r0, r0
     mov     r0, r5
@@ -1261,6 +1317,8 @@
 
 ! renderSprite: the call at r14 (its place, shade, sprite)
 .Lsprite:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.l   @(C_ARGS,r14), r4
     mov.l   @(D_CAMERA,gbr), r0
@@ -1489,6 +1547,8 @@
 
 ! renderRect: the call at r14 (x y width height, colour, bucket; its type)
 .Lrect:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r5
@@ -1516,6 +1576,8 @@
 ! its colour, its bucket): a copy's face, FACE_TYPE_QUAD, its four corners
 ! in its two vertices' room, its colour in the face's second longword
 .Lquad:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov     #12, r5
     shll8   r5
@@ -1549,6 +1611,8 @@
 ! renderGlyph: the call at r14 (left top right bottom on the frame; its
 ! sprite), in the nearest bucket, its colours as they are (gouraud 16)
 .Lglyph:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r5
