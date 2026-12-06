@@ -302,13 +302,44 @@ static uint32_t darkenedCopy(ShadeCache* cache, uint32_t w1, int32_t k)
 // The steps a colour table takes for corners lo .. hi steps down: any from hi - 16 to lo draws the
 // same, so 8 or 15 where one of them will do, for few copies of a table; a face that spans more than
 // 16 takes its lightest corner's.
-static inline int32_t tableSteps(int32_t lo, int32_t hi)
+static constexpr int32_t tableSteps(int32_t lo, int32_t hi)
 {
-    int32_t least = max(0, hi - 16);
+    int32_t least = hi > 16 ? hi - 16 : 0;
     if (least > lo)
-        return max(0, lo);
+        return lo > 0 ? lo : 0;
     return least <= 8 && lo >= 8 ? 8 : least <= 15 && lo >= 15 ? 15 : least;
 }
+
+// facesmesh.s facesDeep's tables. k: by a dark face's lightest corner's steps lo and its darkest's hi
+// (each -15 .. 31), at (lo + 15) x 64 + hi + 15, the steps its table takes + 16 (tableSteps; lo where all
+// are alike), | 0x40 all alike, | 0x80 wider than a table (then its lightest corner's, from 0, before
+// the texture's picks). keys: by the steps + 16, darkenedCopy's key without the table and its share of
+// the pair, * 4.
+struct DeepTables
+{
+    int8_t k[47 * 64];
+    uint32_t keys[48][2];
+
+    constexpr DeepTables() : k(), keys()
+    {
+        for (int32_t lo = -15; lo <= 31; lo++)
+        {
+            for (int32_t hi = lo; hi <= 31; hi++)
+            {
+                const int32_t least = hi > 16 ? hi - 16 : 0;
+                const int32_t e = lo == hi ? 0x40 | (lo + 16) : least > lo ? 0x80 | ((lo > 0 ? lo : 0) + 16) : tableSteps(lo, hi) + 16;
+                k[(lo + 15) * 64 + hi + 15] = int8_t(e > 127 ? e - 256 : e);
+            }
+        }
+        for (int32_t s = -16; s < 32; s++)
+        {
+            const uint32_t g = s <= 16 ? uint32_t(16 - s) * 1057 : 0;
+            keys[s + 16][0] = s <= 16 ? g : 0x80000000 | uint32_t(s);
+            keys[s + 16][1] = ((s <= 16 ? g : uint32_t(s) | 0x40) << 5) & 0x3F8;
+        }
+    }
+};
+extern const DeepTables gDeepTables asm("_gDeepTables") __attribute__((used)) = DeepTables();
 
 // The gouraud table of corners d steps down, k of them taken already.
 static void shadeLeft(uint32_t* grd, const int32_t* d, int32_t k)
