@@ -94,6 +94,7 @@ extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS];
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
 // the rest (facesroom.s .LdeepStub).
 extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache);
+extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* steps, ShadeCache* cache);
 
 // A mesh's faces: its quads, then its triangles, as the game adds them. The
 // last 'cards' of its quads are cards (tools/diet.py): a quad down the line on

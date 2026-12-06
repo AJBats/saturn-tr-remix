@@ -222,7 +222,7 @@ static uint32_t shadedCopy(ShadeCache* cache, uint32_t w1, uint32_t g)
 ShadeRebase gShadeRebase;
 #ifdef DEEP_STATS
 // [cache master 0, slave 1][deep faces, one shade, a copy for k, gouraud alone, spare x 4]
-extern "C" { volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; volatile uint32_t gDeepOver[2][32]; volatile uint32_t gDeepLog[2][129][6]; }
+extern "C" { volatile uint32_t gDeepModes[2][4]; volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; volatile uint32_t gDeepOver[2][32]; volatile uint32_t gDeepLog[2][129][6]; }
 #endif
 #ifndef FINE_LIGHT
 uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
@@ -324,12 +324,14 @@ static void shadeLeft(uint32_t* grd, const int32_t* d, int32_t k)
     grd[1] = (g[2] << 16) | g[3];
 }
 
-extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
+// A face whose corners d take more than gouraud's 16 steps down, as rebaseDeep's (facesmesh.s
+// .Ldeep for what it can't do itself).
+extern "C" __attribute__((optimize("O2"))) void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* steps, ShadeCache* cache)
 {
     int32_t d[4], lo = 99, hi = -99;
     for (int32_t i = 0; i < 4; i++)
     {
-        d[i] = (e[i] & SHADE_DEEP) ? int32_t(e[i] & 31) : 16 - int32_t(e[i] & 31);
+        d[i] = steps[i];
         lo = min(lo, d[i]);
         hi = max(hi, d[i]);
     }
@@ -352,6 +354,9 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32
         log[4] = cmd[5];
         log[5] = cmd[2];
     }
+#endif
+#ifdef DEEP_STATS
+    gDeepModes[cache == gStatMaster ? 0 : 1][!(mode & PMOD_GOURAUD) ? 0 : !(mode & 0x38) ? 1 : mode != (PMOD_LUT16 | PMOD_GOURAUD) ? 2 : 3]++;
 #endif
     if (!(mode & PMOD_GOURAUD))
         return;                     // its colours as they are
@@ -407,6 +412,15 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeep(uint32_t* cmd, uint32
         k = 0;
     }
     shadeLeft(grd, d, k);
+}
+
+extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
+{
+    int32_t d[4];
+    for (int32_t i = 0; i < 4; i++) {
+        d[i] = (e[i] & SHADE_DEEP) ? int32_t(e[i] & 31) : 16 - int32_t(e[i] & 31);
+    }
+    rebaseDeepSteps(cmd, grd, d, cache);
 }
 
 // A room face's shades by its colour table (w1's): its texture's, or the level's.
