@@ -37,6 +37,8 @@ MESH_LIGHT_NORMALS, MESH_LIGHT_SHADES = 1, 2
 MATERIAL = struct.Struct('>4I')         # faces.h Material
 QUAD = struct.Struct('>4H2H')           # faces.h FaceQuad
 QUAD_UPRIGHT = 1        # ... its half, of a quad that is no card: its plane stands upright in the mesh
+QUAD_SIDE_SHIFT = 1     # ... and, << this, the side of the mesh's bounds it lies on: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
+QUAD_LOW = 16           # ... such a quad wholly in the lower half of the mesh's height
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
 SET = struct.Struct('>4H')              # faces.h FaceSet
 
@@ -112,18 +114,33 @@ def mesh_faces(mesh, materials):
         at += 4 * vcount
     elif lighting == MESH_LIGHT_SHADES:
         at += (vcount + 1) & ~1
-    def upright(a, b, c):
-        if max(a, b, c) >= vcount:
+    own = [struct.unpack_from('>3h', mesh, MESH_HEADER + 6 * i) for i in range(vcount)]
+
+    def upright(a, b, c, d):
+        if max(a, b, c, d) >= vcount:
             return 0
-        p, q, r = (struct.unpack_from('>3h', mesh, MESH_HEADER + 6 * i) for i in (a, b, c))
+        p, q, r = own[a], own[b], own[c]
         u, v = [q[k] - p[k] for k in range(3)], [r[k] - p[k] for k in range(3)]
         n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-        return QUAD_UPRIGHT if 100 * n[1] * n[1] <= n[0] * n[0] + n[1] * n[1] + n[2] * n[2] else 0
+        if 100 * n[1] * n[1] > n[0] * n[0] + n[1] * n[1] + n[2] * n[2]:
+            return 0
+        side = 0
+        for axis, first in ((0, 1), (2, 3)):
+            at = {own[i][axis] for i in (a, b, c, d)}
+            if len(at) == 1:
+                at = at.pop()
+                if at == min(w[axis] for w in own):
+                    side = first
+                elif at == max(w[axis] for w in own):
+                    side = first + 1
+        middle = (min(w[1] for w in own) + max(w[1] for w in own)) // 2     # y runs down
+        low = QUAD_LOW if side and min(own[i][1] for i in (a, b, c, d)) >= middle else 0
+        return QUAD_UPRIGHT | side << QUAD_SIDE_SHIFT | low
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)
         at += 6
-        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), upright(a, b, c))
+        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), upright(a, b, c, d))
     card_at = at + 6 * triangles
     first = vcount - 4 * cards
     for k in range(cards):

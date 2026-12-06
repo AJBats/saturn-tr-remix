@@ -116,3 +116,7 @@ Only the random numbers, a frame of an animation, or a creature's inner state di
 - **376** (as TRX): a door never shuts on the tile Lara stands on (retail shuts her inside the wall).
 
 The retail check patches the first two into retail too, so they don't show as differences.
+
+## Retail data we don't copy
+
+- **380, 381**: the retail Saturn's level files lost sound data the PlayStation's keep. The packer takes it from the PlayStation's level: every level's sound sources (Lost Valley's rapids along the whole river and its waterfalls, the same in Natla's Mines, Atlantis and the Great Pyramid, where the Saturn's are all copies of the first), the animation sounds (the boulders' rumble, the doors', the falling floors', Lara's handstand climb) and the sounds the Saturn's sound maps left out. Sounds take no part in the game's logic.

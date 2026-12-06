@@ -28,7 +28,10 @@
 ! vertices; r9 its command, r10 its gouraud table, r11 its link, r12 its
 ! last word; r13 the list; r14 its material. The stack: +0 the quads' or
 ! triangles' end, +4 the mode (MESH_*), +8 the triangles, +12 a triangle's
-! flags, +16 a parallelogram's fourth corner for its fill (a Vertex).
+! flags, +16 a parallelogram's fourth corner for its fill (a Vertex), +24
+! the first card. A card is never left for its winding: one under half a
+! pixel wide has its corners on its line, a quad of no area that VDP1 still
+! draws as the line.
 
     .equ    CLIP_FRAME,     0x01
     .equ    CLIP_LEFT,      0x02
@@ -397,7 +400,7 @@ _facesMeshAsm:
     mov.l   r13, @-r15
     mov.l   r14, @-r15
     sts.l   pr, @-r15
-    add     #-24, r15
+    add     #-28, r15
     mov.l   r6, @(4, r15)       ! mode
     mov     r5, r8
     mov     r7, r13
@@ -414,6 +417,12 @@ _facesMeshAsm:
     mov.w   @(2, r4), r0
     extu.w  r0, r0
     mov.l   r0, @(8, r15)       ! the triangles
+    mov.w   @(4, r4), r0
+    extu.w  r0, r0
+    mov     r0, r2
+    add     r2, r2
+    add     r0, r2
+    shll2   r2                  ! the cards' bytes
     mov.w   @r4, r0
     extu.w  r0, r0
     add     #8, r4              ! the first quad
@@ -423,6 +432,8 @@ _facesMeshAsm:
     shll2   r1                  ! the quads' bytes
     add     r4, r1
     mov.l   r1, @r15            ! their end
+    sub     r2, r1
+    mov.l   r1, @(24, r15)      ! the first card
     mov.l   @(4, r15), r0
     tst     #MESH_WATER, r0
     bt      .LquadTest
@@ -433,6 +444,13 @@ _facesMeshAsm:
 ! sfx
     .macro  FACES sfx, water
     .align 2
+.LquadBack\sfx:                 ! wound away: left, unless a card (one too thin to have a side, its corners on its line)
+    mov.l   @(24, r15), r0
+    cmp/hs  r0, r4
+    bf      .LquadNext\sfx
+    bra     .LQuadCull\sfx
+    nop
+    nop
     nop                         ! the loops placed as measured fastest (Mednafen, the ledge: 1%)
 .LquadNext\sfx:
     add     #12, r4
@@ -447,7 +465,7 @@ _facesMeshAsm:
     mov.l   @(4, r4), r7
     CORNERS 0
 .LQuadBack\sfx:
-    BACKFACE .LquadNext\sfx
+    BACKFACE .LquadBack\sfx
 .LQuadCull\sfx:
     CULL    .LquadNext\sfx, .LquadVoid\sfx
 .LQuadMirror\sfx:
@@ -636,7 +654,7 @@ _facesMeshAsm:
     mov.l   r10, @(8, r13)
     mov.l   r11, @(12, r13)
     mov.l   r12, @(16, r13)
-    add     #24, r15
+    add     #28, r15
     lds.l   @r15+, pr
     mov.l   @r15+, r14
     mov.l   @r15+, r13

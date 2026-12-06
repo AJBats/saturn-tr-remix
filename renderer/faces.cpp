@@ -591,7 +591,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         const Vertex* c = corner(vertices, q->corners[2]);
         const Vertex* d = corner(vertices, q->corners[3]);
         MeshFace fate = inside ? MESH_FACE_DRAWN : meshFace(a, b, c, d);
-        if (backface(a, b, c) || fate == MESH_FACE_LEFT)
+        if ((i < set->quads - set->cards && backface(a, b, c)) || fate == MESH_FACE_LEFT)
             continue;
         bool fill = fate == MESH_FACE_VOID;
         int32_t mean = int32_t(uint32_t(a->z + b->z + c->z + d->z) >> 2);
@@ -625,6 +625,14 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
                 continue;
             uint32_t* cmd = commandAt(list, made[k].link);
             unlinkCommand(list, made[k].link, made[k].depth);
+            if (hints.hidden && !(made[k].polygon & HINT_TRIANGLE))
+            {
+                const uint32_t half = faceQuads(set)[made[k].polygon].half, side = QUAD_SIDE(half);
+                if (half & QUAD_UPRIGHT ? side && ((hints.hidden >> (side - 1) & 1) ||
+                                                   ((half & QUAD_LOW) && (hints.hidden >> (MESH_HIDDEN_LOW + side - 1) & 1)))
+                                        : hints.hidden & MESH_HIDDEN_TOP)
+                    continue;       // left out of every bucket
+            }
             linkCommand(list, cmd, cmd[0] & 0xFFFF0000, made[k].link,
                         hintsBucket(hints.grid ? made[k].grid : made[k].depth + hints.buckets));
         }

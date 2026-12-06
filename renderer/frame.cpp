@@ -15,6 +15,7 @@ namespace render {
 #define FACE_WATER  (1u << 30)
 #define FACE_ON_TOP (1u << 28)  // render.cpp's: a mesh drawn over what it lies on
 #define FACE_GRID   (1u << 27)  // ... a push block's (faces.h MESH_GRID)
+#define FACE_HIDDEN_SHIFT   18  // ... and what of it isn't drawn (faces.h MESH_HIDDEN_SHIFT's bits)
 #define FACE_LINE_H (8u << 14)  // FaceType FACE_TYPE_LINE_H: renderRect's line, a fill's
 #define X_MAX(a, b) ((a) > (b) ? (a) : (b))
 
@@ -296,13 +297,15 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
         facesMeshHinted(set, vertices, mode & ~MESH_ON_TOP, gMeshList, nearer, gHeld, gHeldCount, MAX_HELD);
         return;
     }
-    if (frameMeshHinted(i, set, vertices, mode & ~MESH_GRID))
+    const uint32_t plain = mode & (MESH_GRID - 1);
+    if (frameMeshHinted(i, set, vertices, plain))
         return;
     if (mode & MESH_GRID)
     {
         HintFaces block = {};
         block.grid = 1;
-        facesMeshHinted(set, vertices, mode & ~MESH_GRID, gMeshList, block, gHeld, gHeldCount, MAX_HELD);
+        block.hidden = mode >> MESH_HIDDEN_SHIFT;
+        facesMeshHinted(set, vertices, plain, gMeshList, block, gHeld, gHeldCount, MAX_HELD);
         return;
     }
     facesMeshAsm(set, vertices, mode, &gMeshList);
@@ -868,7 +871,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                                                    : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
         int32_t inside = posed ? verticesInsideOf(i) : d.inside;
         uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
-                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) | (d.flags & FACE_GRID ? MESH_GRID : 0);
+                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
+                        (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
         frameMesh(i, set, vertices, mode);
     }
     frameHintsPlace(true, s.masterWait);

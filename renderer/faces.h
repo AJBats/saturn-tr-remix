@@ -123,6 +123,8 @@ struct FaceSet
 #define CARD_HALF(half)     ((half) & 0xFF)
 #define CARD_LENGTH(half)   ((half) >> 8)
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
+#define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
+#define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
 
 struct FaceQuad
 {
@@ -240,12 +242,18 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // the frame or past a plane, so no face is culled for that; MESH_WATER: under
 // water, its shades fading to teal with distance; MESH_ON_TOP: its faces sorted
 // MESH_ON_TOP_BUCKETS nearer than they lie (frame.cpp frameMesh), the compass's needle
-// over its dial; MESH_GRID: a push block's, sorted as HintFaces.grid says.
+// over its dial; MESH_GRID: a push block's, sorted as HintFaces.grid says, the sides in
+// MESH_HIDDEN (a bit each, QUAD_SIDE's - 1; MESH_HIDDEN_TOP: its quads that don't stand upright; from
+// MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn.
 #define MESH_INSIDE     1
 #define MESH_WATER      2
 #define MESH_ON_TOP     4
 #define MESH_ON_TOP_BUCKETS 1
 #define MESH_GRID       8
+#define MESH_HIDDEN_SHIFT   4
+#define MESH_HIDDEN_TOP     16
+#define MESH_HIDDEN_LOW     5
+#define MESH_HIDDEN_BITS    9
 extern "C" void facesMeshAsm(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list);
 
 // A mesh's cards' corners placed in its projected vertices: each corner its
