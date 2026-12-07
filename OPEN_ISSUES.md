@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-427 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -338,6 +338,23 @@ files (and PC TR1, which TRX plays) still have.
 
 - The user, 2026-12-05, in Mednafen (a test disc from f371f56 or 75aebff, Lara swimming, her air bar up): the waterfall has upright green-teal bands in it where the texture should be see-through. Their picture is in the session's notes only; the spot was not recorded (near the level's start: they had swum from the corridor of room 12).
 - Not looked into: which faces these are (a room's or a mesh's), whether the bands are see-through texels drawn in a colour or the frame's under-water fill showing through where nothing is drawn behind, and whether the level looks so above water.
+
+### 426. Recording builds draw no shadow under Lara
+*Severity: visible, test builds only · Confidence: confirmed (two frames' draw lists) · Fix: not looked at*
+
+- The user, 2026-12-06, in Mednafen on a recording build (`DEPTH_STUDY=1 FLY=1 HW_LOG=1`, the ledge disc of branch `sort-distance` at 8f67537): no shadow under Lara anywhere, a VDP2 plane floor included, where no face can cover it.
+- Their save state (`build/depth_cases/distance/vines_noshadow.mc0`, the Caves): the frame's draw list holds no shadow command at all. It is not drawn; nothing hides it.
+- Not the new sort: a frame saved the same day from a recording build of the old sort (`build/depthsee/one_s1`, branch `lara-one`, Lara on a block at Khamoon) has no shadow command either, and none in its picture. A plain build that morning (the wall rule's window) showed the shadow.
+- Not looked into: which of the three switches drops it (`DEPTH_STUDY` with its `STEPWISE`, `FLY`, `HW_LOG`), and where (`renderShadowCall` in `saturn/render.cpp`, `DRAW_SHADOW` in `renderer/draws.s`). Until then no recording build's frame can be used to judge a shadow, the stand-on rule's shadow case included.
+
+### 427. Distance sort trial: vines flicker in depth as the camera turns on the spot
+*Severity: visible, branch `sort-distance` only · Confidence: suspected (the cause is reasoned, not measured) · Fix: small to medium, the per-face code timed again*
+
+- The user, 2026-12-06, Mednafen, branch `sort-distance` at 8f67537 (a face's distance = its mean depth times the factor of the 8 x 8 pixel cell of the frame its middle lies in): in the Caves the vines just ahead of the spot of `build/depth_cases/distance/vines_noshadow.mc0` (static 8, 65 faces) flicker against what is behind them, only while looking around; still, they hold.
+- Not reproduced: `tools/depthsee.py state` on that state finds 14 wrong pixels a frame standing still (room 26 over static 6, 12 of them), and 14 to 17 a frame over 40 frames with LEFT held and 50 with Y and LEFT held. The frames' lists do change, so the camera moved; the vines never came out wrong in them.
+- The suspected cause: the factor changes in steps from cell to cell, up to about 2.6% at the frame's edge. At a distance of 2,000 that is about 50 units, three buckets. A face whose middle crosses a cell line as the view turns jumps that far at once, past faces a bucket or two from it. True straight-line distance does not change at all when the camera turns on the spot.
+- To settle it: a state saved with the vines in the wrong order (the user stops turning mid-flicker), then the two faces' numbers read in `tools/depth3d.py --trial factor`: a cell line between them or not.
+- If it is the steps: a factor that changes smoothly, from a finer table, or worked out from how far the face's middle is from the frame's centre (two multiplies and a short table). Either changes the per-face code of `facesmesh.s` and `facesroom.s`.
 
 ## Rendering: the new renderer's open work
 
