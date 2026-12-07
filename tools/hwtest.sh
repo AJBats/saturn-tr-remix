@@ -42,6 +42,8 @@
 #               of the camera's sight, for his running off
 #   cistern-flat LEVEL7A, room 105: a wall drawn flat at 1.5 texels a pixel, the
 #               room texture cache full
+#   caves-bridge LEVEL1, room 14, below the rope bridge: look held and swept
+#               left and right, the bridge gone for a frame (issue 428)
 #   caves-planks LEVEL1, room 14, on the rope bridge's ledge: planks drawn over
 #               Lara's feet
 #   caves-mirror LEVEL1, room 24: hall of mirrors at the top of the frame, with
@@ -122,6 +124,7 @@ case "${1:-ledge}" in
     cistern-mirror) level=LEVEL7A id=LVL_TR1_7A start=91@40465:-5632:65637 yaw=0x73D4 ;;
     cistern-pierre) level=LEVEL7A id=LVL_TR1_7A start=91@40465:-5632:65637 yaw=0x73D4 trigger=29 ;;
     cistern-flat) level=LEVEL7A id=LVL_TR1_7A start=105@47569:0:59202 yaw=0x9D98 ;;
+    caves-bridge) level=LEVEL1 id=LVL_TR1_1 start=14@16315:6656:49848 yaw=0x10CB ;;
     caves-planks) level=LEVEL1 id=LVL_TR1_1 start=14@25024:5120:52823 yaw=0xCD2D ;;
     caves-mirror) level=LEVEL1 id=LVL_TR1_1 start=24@44659:7168:76311 yaw=0xC631 ;;
     cistern-warp) level=LEVEL7A id=LVL_TR1_7A start=31@58826:-3584:53511 yaw=0xC207 ;;
