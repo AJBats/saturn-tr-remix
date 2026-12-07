@@ -1272,7 +1272,7 @@ Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each):
 ## Closed
 
 ### 428. Caves: the rope bridge gone for a frame when a turn or a look reverses
-*Closed 2026-12-07: a draw that won't fit the draws' guessed share now goes on in the slots the rooms left, once they are done (frame.cpp meshRoom), 3682739. Mednafen: the bridge drawn at every frame of the sweep; every frame forced to spill pixel-identical to unforced, at the bridge and the Cistern.*
+*Closed 2026-12-07: the split between the rooms' and the draws' commands is set as the slave lays out the rooms' jobs (frame.cpp listShare): the rooms get their faces' count, the draws the rest, when both fit; nothing waits. Mednafen: the bridge drawn at every frame of a 300-frame sweep, the draws' share never full (least 436 slots); Cistern neither share full. (A first fix that spilled the draws after the rooms, 3682739, made the master wait up to 8 ms: replaced.)*
 
 *Severity: visible · Confidence: confirmed on main (Mednafen, a scripted sweep) · Fix: not looked at*
 
