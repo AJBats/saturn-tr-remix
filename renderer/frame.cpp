@@ -376,45 +376,13 @@ void frameNextWait()
 }
 
 static int32_t gMeshesUsed = MAX_CMDS / 2;  // the draws' commands, the last frame's
+static int32_t gRoomsUsed = MAX_CMDS / 2;   // the rooms' commands, the last scene frame's
 static volatile int32_t gSlaveShimmers;     // the shimmers the slave made last frame: this frame's may be the master's
 
 // The list built, as frameUpload takes it: the rooms' slots, the draws'
 // first and the end's (the next frame's rooms may start before it goes).
 static int32_t gListRooms, gListMeshFirst, gListEnd;
 enum { WALK_NONE, WALK_SLAVE, WALK_MASTER };   // SlaveStages.walks
-
-// The draws' commands past their share (frameRoomsStart guesses it before the
-// draws are known): they go on in the slots the rooms left, once the rooms are
-// done, from gSpillFirst (0: none this frame); the share's own end, where the
-// list's end goes. The rooms' list keeps UNDER_FLOOR_LEFT of those slots for
-// what facesUnderFloor adds after the join.
-#define UNDER_FLOOR_LEFT    32
-static int32_t gSpillFirst, gShareEnd;
-
-// Room in the draws' list for n more commands: the rest of the draws go after
-// the rooms' if their share has less left and there is more there.
-static void meshRoom(int32_t n, uint32_t &waited)
-{
-    if (gSpillFirst || int32_t(gMeshList.end - gMeshList.cmd) >= n * int32_t(sizeof(Command) / 4))
-        return;
-    uint32_t w0 = ticks();
-    while (!*uncached(&gSlaveStages.roomsDone)) {
-        busPause();
-    }
-    waited += ticksCycles(w0, ticks());
-    cachePurge();       // the slave's room list
-    const int32_t first = facesSlot(gRoomList.link) + UNDER_FLOOR_LEFT;
-    if (gMeshFirst - first <= int32_t(gMeshList.end - gMeshList.cmd) / int32_t(sizeof(Command) / 4))
-        return;
-    gShareEnd = facesSlot(gMeshList.link);
-    gSpillFirst = first;
-    gRoomList.end = gFrameCmds[first].w;
-    gMeshList.cmd = gFrameCmds[first].w;
-    gMeshList.end = gFrameCmds[gMeshFirst].w;
-    gMeshList.grd = gFrameGrd[first];
-    gMeshList.link = facesLink(first);
-    gMeshList.grdLink = ((VRAM_GOURAUD_BASE >> 3) + first) << 16;
-}
 
 // The frame's split between the CPUs, beside the rooms' chunks: the items the
 // slave poses.
@@ -463,6 +431,27 @@ void frameNextDrop()
     *uncached(&gNextRooms) = 0;
 }
 
+// The list's slots between the rooms and the draws (the draws' from gMeshFirst), for a frame whose rooms
+// start before its draws are known, from the rooms' jobs and the last frame's draws: the rooms as many as
+// their faces (and the shimmers the slave made last frame, and what facesUnderFloor adds), the draws the
+// rest, if both fit so; else each as many as last frame's and a quarter more, and half what's spare.
+#define UNDER_FLOOR_LEFT    32      // faces.cpp SHIMMER_ROOM_LEFT
+static void listShare()
+{
+    const int32_t slots = MAX_CMDS - 2, shimmers = *uncached(&gSlaveShimmers);
+    const int32_t usedMeshes = *uncached(&gMeshesUsed), usedRooms = *uncached(&gRoomsUsed);
+    const int32_t meshes = usedMeshes + usedMeshes / 4 + 32 + shimmers;
+    int32_t rooms = verticesRoomFaces() + shimmers + UNDER_FLOOR_LEFT;
+    if (rooms + meshes > slots)
+    {
+        const int32_t guess = usedRooms + usedRooms / 4 + 32 + shimmers;
+        rooms = guess < rooms ? guess : rooms;
+        const int32_t spare = slots - rooms - meshes;
+        rooms = spare >= 0 ? rooms + spare / 2 : int32_t(int64_t(slots) * rooms / (rooms + meshes));
+    }
+    gMeshFirst = 1 + rooms;
+}
+
 static void slaveRooms(void*)
 {
     uint32_t t0 = ticks(), wait = 0;
@@ -496,7 +485,9 @@ static void slaveRooms(void*)
             verticesRoomsSet(gFrameRooms, gFrameRoomCount);
             verticesRoomsStart();
         }
-        if (shared->early) {
+        if (shared->early)
+        {
+            listShare();
             roomListStart();
         }
         shared->walked = 1;
@@ -871,7 +862,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             v[1].x = fill[k][2] - fill[k][0];
             v[1].y = fill[k][3] - fill[k][1];
             const Face face = { FACE_LINE_H, nullptr, { 0 } };
-            meshRoom(1, s.masterWait);
 #ifdef STEPWISE
             stepMark(1, gMeshList, STEP_FILL);
 #endif
@@ -884,12 +874,11 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             slaveEnd = ticksCycles(t0, ticks());
         }
         const DrawScene &d = draws[i];
+#ifdef STEPWISE
+        stepMark(1, gMeshList, STEP_DRAW | d.type << 16 | d.mesh);
+#endif
         if (d.type == DRAW_COPY)
         {
-            meshRoom(1, s.masterWait);
-#ifdef STEPWISE
-            stepMark(1, gMeshList, STEP_DRAW | d.type << 16 | d.mesh);
-#endif
             // a sprite's or rectangle's face: the draw list's made, or given
             if (posed) {
                 facesOtherAsm(list.faces + d.first, list.vertices + 2 * d.first, d.bucket, &gMeshList);
@@ -903,10 +892,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         const Vertex* vertices = verticesDraw(i, s.masterWait);
         const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
                                                    : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
-        meshRoom(set->quads + set->triangles, s.masterWait);
-#ifdef STEPWISE
-        stepMark(1, gMeshList, STEP_DRAW | d.type << 16 | d.mesh);
-#endif
         int32_t inside = posed ? verticesInsideOf(i) : d.inside;
         uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
                         (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
@@ -918,9 +903,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
 #ifndef RENDER_LAB
     if (posed)
     {
-        // the shimmers stop that far short of the list's end (faces.cpp SHIMMER_ROOM_LEFT); as many as the
-        // slave's last frame made
-        meshRoom(UNDER_FLOOR_LEFT + *uncached(&gSlaveShimmers), s.masterWait);
         stageBegin(STAGE_SHIMMERS);
         facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(), gMeshList,
                            gRoomTextures.frame);
@@ -989,10 +971,12 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     paintRoom();
 #endif
     verticesEnd(uncached(&gNextRooms));
-    gListRooms = gSpillFirst ? facesSlot(gMeshList.link) : facesSlot(gRoomList.link);
+    gListRooms = facesSlot(gRoomList.link);
+    if (early) {
+        gRoomsUsed = gListRooms - 1;
+    }
     gListMeshFirst = gMeshFirst;
     gListEnd = gFrameEnd;
-    gSpillFirst = 0;
     // the slave's next-frame work after its rooms (the last time it ran) ends
     // the slave's part of the frame: the master's draws may end that much
     // later than the slave's rooms, less what the master does after them
@@ -1026,11 +1010,6 @@ void frameFar(int32_t far)
 
 void frameRoomsStart(bool listFree)
 {
-    int32_t meshes = gMeshesUsed + gMeshesUsed / 4 + 32 + *uncached(&gSlaveShimmers);
-    if (meshes > MAX_CMDS - 3) {
-        meshes = MAX_CMDS - 3;
-    }
-    gMeshFirst = MAX_CMDS - 1 - meshes;
     SlaveStages* shared = uncached(&gSlaveStages);
     shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
     shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
@@ -1091,12 +1070,12 @@ FrameVoids frameVoids()
 
 void frameEnds(bool scene)
 {
-    gFrameEnd = gSpillFirst ? gShareEnd : facesSlot(gMeshList.link);
+    gFrameEnd = facesSlot(gMeshList.link);
     // what the next scene frame keeps for its draws, from a frame of the
     // scene's: the inventory's few would leave the first frame after it
     // too little room, its objects cut off (issue 286)
     if (scene) {
-        gMeshesUsed = gFrameEnd + 1 - gMeshFirst + (gSpillFirst ? facesSlot(gMeshList.link) - gSpillFirst : 0);
+        gMeshesUsed = gFrameEnd + 1 - gMeshFirst;
     }
     gFrameCmds[0] = gClear;
     gFrameCmds[gFrameEnd].w[0] = CMD_END << 16;
