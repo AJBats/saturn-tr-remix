@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-427 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -355,6 +355,15 @@ files (and PC TR1, which TRX plays) still have.
 - The suspected cause: the factor changes in steps from cell to cell, by up to 12 parts in 512 between neighbours at the frame's edge, about 1.8% of the distance. At a distance of 2,000 that is about 36 units, two buckets. A face whose middle crosses a cell line as the view turns jumps that far at once, past faces a bucket or two from it. True straight-line distance does not change at all when the camera turns on the spot.
 - To settle it: a state saved with the vines in the wrong order (the user stops turning mid-flicker), then the two faces' numbers read in `tools/depth3d.py --trial factor`: a cell line between them or not.
 - If it is the steps: a factor that changes smoothly, from a finer table, or worked out from how far the face's middle is from the frame's centre (two multiplies and a short table). Either changes the per-face code of `facesmesh.s` and `facesroom.s`.
+
+### 428. Caves: the rope bridge gone for a frame when a turn or a look reverses
+*Severity: visible · Confidence: confirmed on main (Mednafen, a scripted sweep) · Fix: not looked at*
+
+- The user, 2026-12-07, Mednafen, branch `sort-distance` (4324583): in the Caves' room 14 (Lara at 16315, 6656, 49848, heading 0x10CB), looking up at the rope bridge with look held and sweeping left and right, the bridge blinks. Their recording (`bridge_flicker.mp4`, frames in `build/depth_cases/distance/bridge_video`): at 7 of 325 distinct frames the planks, ropes and the two posts are gone for one frame, and the debug overlay's last two lines with them.
+- Reproduced from a state saved there (`build/depth_cases/distance/bridge_flicker.mc0`, look held, left and right 22 frames each by `build/tmp_pack/sweepshot.py`): the bridge gone at every right-to-left reversal, 6 times in 300 frames (`build/depth_cases/distance/sweep_D2`). The frame's VDP1 list at those frames reaches about 33 commands fewer than its neighbours (`build/tmp_pack/sweepcount.py`: 472, 439, 453): the faces are not made, so no draw order is involved. The view also sits a little to one side in that frame.
+- Main does it too (c5f2c41, a disc of the same spot, `build/bridge_main`, Lara turning left and right without look): `build/depth_cases/distance/sweep_main2/pop_0225.png`, the bridge at the frame's top gone for one frame.
+- Not looked into: why. A guess only: at the reversal the camera the draw list judges what is in view by and the camera the frame is drawn with differ for a frame (pipelining draws frame N while N + 1 is worked out).
+- The vines of issue 427 were seen to flicker "only when looking around" too: check them with the same sweep before blaming 427's table.
 
 ## Rendering: the new renderer's open work
 
