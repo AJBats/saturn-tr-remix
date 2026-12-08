@@ -627,6 +627,7 @@ void verticesDspStarts(uint32_t &rooms, uint32_t &meshes)
 
 #ifdef PROJECT_CHECK
 volatile uint32_t gProjectCheck[5];
+volatile uint32_t gProjectCpu;      // poked: the CPU's x and y kept over the DSP's, for a picture of each
 #endif
 
 // A mesh's shades by its normals, the game's arithmetic (meshxform.s
@@ -684,6 +685,11 @@ static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, i
                 c[2]++;
             } else {
                 c[3]++;
+            }
+            if (*uncached(&gProjectCpu))
+            {
+                job.out[k].x = v.x;
+                job.out[k].y = v.y;
             }
         }
     }
