@@ -62,6 +62,17 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <span id="greysw" class="sw" style="width:28px;height:16px"></span><span id="greyrgb" style="font-family:ui-monospace,monospace;color:var(--dim)"></span>
   <label class="flex"><input type="checkbox" id="blackrow" checked> To-black row under each</label>
 </header>
+<header>
+  <label class="flex" title="One pre-shaded copy of each texture's 16 colours, used over the whole strip from light 16: each colour blended toward this colour by the strength (with black, a multiply). The curve or the tint's gouraud then shades it as usual."><input type="checkbox" id="pal"> Pre-shaded palette: blend toward</label>
+  <span class="flex">
+    red <input type="range" class="pchan" id="pr" min="0" max="31" value="0" style="width:90px"><input type="number" class="pchann" data-for="pr" min="0" max="31" value="0" style="width:52px">
+    green <input type="range" class="pchan" id="pg" min="0" max="31" value="0" style="width:90px"><input type="number" class="pchann" data-for="pg" min="0" max="31" value="0" style="width:52px">
+    blue <input type="range" class="pchan" id="pb" min="0" max="31" value="0" style="width:90px"><input type="number" class="pchann" data-for="pb" min="0" max="31" value="0" style="width:52px">
+  </span>
+  <span class="flex">pick <input type="color" id="ppick" value="#000000"></span>
+  <span id="palsw" class="sw" style="width:28px;height:16px"></span>
+  <span class="flex">strength <input type="range" id="pstr" min="0" max="100" value="25" style="width:200px"> <span id="pstrv" style="min-width:40px"></span></span>
+</header>
 <main>
   <div>
     <section>
@@ -227,8 +238,22 @@ function greyLevel() { return CHANS.map(id => +document.getElementById(id).value
 // each channel's share of the curve: 1 for all three when the tint is off
 function chanShare() { return greyMode() ? greyLevel().map(t => (31 - t) / 31) : [1, 1, 1]; }
 
-function drawStrip(img, W, i, oy, ps1, share = [1, 1, 1]) {
-  const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
+// --- the pre-shaded palette ---------------------------------------------------------
+// One copy of the texture's 16 colours, each blended toward the chosen colour by the strength and
+// rounded to the Saturn's 32 steps; with black that is a multiply by (1 - strength). Used for the
+// whole strip; the darkened copies below a rebase are made from it.
+function palOn() { return document.getElementById('pal').checked; }
+const PCHANS = ['pr', 'pg', 'pb'];
+function palColour() { return PCHANS.map(id => +document.getElementById(id).value); }
+function palStrength() { return +document.getElementById('pstr').value / 100; }
+function coloursOf(row, preshaded) {
+  if (!preshaded || !palOn()) return row.colors;
+  const t = palColour(), s = palStrength();
+  return row.colors.map(c => c.map((v, ch) => Math.round(v + (t[ch] - v) * s)));
+}
+
+function drawStrip(img, W, i, oy, ps1, share = [1, 1, 1], preshaded = false) {
+  const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d), colours = coloursOf(row, preshaded);
   const dc = share.map(f => d.map(v => Math.round(v * f)));        // each channel's steps off by light
   const bad = [];
   for (let q = 0; q < QUADS; q++) {
@@ -241,7 +266,7 @@ function drawStrip(img, W, i, oy, ps1, share = [1, 1, 1]) {
       const g = gl.map((a, ch) => Math.max(0, Math.min(31, Math.round(a + (gr[ch] - a) * f))));
       const light = L - f;
       for (let py = 0; py < QH; py++) {
-        const c = row.colors[texel(row, (q & 3) * 16 + px, BAND + py)];
+        const c = colours[texel(row, (q & 3) * 16 + px, BAND + py)];
         const out = c.map((v, ch) => ps1 ? Math.round(v * light / 16) : Math.max(0, Math.min(31, Math.max(v - k[ch], 0) + g[ch] - 16)));
         for (let sy = 0; sy < SCALE; sy++) for (let sx = 0; sx < SCALE; sx++) {
           const X = LABEL + (q * QW + px) * SCALE + sx, Y = oy + py * SCALE + sy, o = (Y * W + X) * 4;
@@ -256,7 +281,7 @@ function drawStrip(img, W, i, oy, ps1, share = [1, 1, 1]) {
 function drawStrips() {
   const cv = document.getElementById('strips');
   const ps1 = document.getElementById('ps1').checked, touch = document.getElementById('touch').checked;
-  const grey = greyMode(), black = grey && document.getElementById('blackrow').checked;
+  const grey = greyMode(), black = (grey || palOn()) && document.getElementById('blackrow').checked;
   const gap = touch ? 0 : 10, rowH = QH * SCALE;
   const lines = N * (1 + (ps1 ? 1 : 0) + (black ? 1 : 0));
   const W = LABEL + QUADS * QW * SCALE + 10, H = 26 + lines * rowH + (N - 1) * gap + 10;
@@ -267,7 +292,7 @@ function drawStrips() {
   const info = [];
   let y = 26;
   for (let i = 0; i < N; i++) {
-    info.push({ y, ...drawStrip(img, W, i, y, false, chanShare()) });
+    info.push({ y, ...drawStrip(img, W, i, y, false, chanShare(), true) });
     y += rowH;
     if (black) { drawStrip(img, W, i, y, false); info[i].blacky = y; y += rowH; }
     if (ps1) { drawStrip(img, W, i, y, true); info[i].ps1y = y; y += rowH; }
@@ -279,7 +304,7 @@ function drawStrips() {
   info.forEach((r, i) => {
     ctx.fillStyle = COLOURS[i]; ctx.fillText(ROWS[i].name, 6, r.y + 22);
     ctx.fillStyle = '#8a929c';
-    if (grey) ctx.fillText('tint', 6, r.y + 40);
+    if (grey || palOn()) ctx.fillText([palOn() ? 'palette' : '', grey ? 'tint' : ''].filter(Boolean).join(' + '), 6, r.y + 40);
     if (r.blacky) ctx.fillText('to black', 6, r.blacky + 22);
     if (r.ps1y) ctx.fillText('PS1', 6, r.ps1y + 22);
     if (r.rb.light !== null) {
@@ -300,12 +325,12 @@ function drawTiles() {
   cv.width = N * T; cv.height = T;
   const ctx = cv.getContext('2d'), img = ctx.createImageData(cv.width, cv.height);
   for (let i = 0; i < N; i++) {
-    const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
+    const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d), colours = coloursOf(row, true);
     const share = chanShare();
     const k = share.map(f => rb.light !== null && light <= rb.light ? Math.round(rb.k * f) : 0);
     const g = share.map((f, ch) => Math.max(0, Math.min(31, 16 - (Math.round(d[light] * f) - k[ch]))));
     for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
-      const c = row.colors[texel(row, x, y)];
+      const c = colours[texel(row, x, y)];
       const out = c.map((v, ch) => Math.max(0, Math.min(31, Math.max(v - k[ch], 0) + g[ch] - 16)));
       for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
         const o = (((y * S + sy) * cv.width) + i * T + x * S + sx) * 4;
@@ -511,7 +536,7 @@ document.getElementById('proposal').onclick = () => {
   for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
   update(); save();
 };
-['link', 'touch', 'ps1', 'grey', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
+['link', 'touch', 'ps1', 'grey', 'blackrow', 'pal'].forEach(id => document.getElementById(id).onchange = () => update());
 function showGrey() {
   const g = greyLevel();
   g.forEach((v, ch) => { document.querySelector('.chann[data-for=' + CHANS[ch] + ']').value = v; });
@@ -538,6 +563,23 @@ document.getElementById('chpick').oninput = e => {
 };
 document.querySelectorAll('[data-col]').forEach(b => b.onclick = () => setColour(b.dataset.col.split(',').map(Number)));
 showGrey();
+function showPal() {
+  const t = palColour();
+  t.forEach((v, ch) => { document.querySelector('.pchann[data-for=' + PCHANS[ch] + ']').value = v; });
+  document.getElementById('palsw').style.background = 'rgb(' + t.map(rgb8).join(',') + ')';
+  document.getElementById('ppick').value = '#' + t.map(v => rgb8(v).toString(16).padStart(2, '0')).join('');
+  document.getElementById('pstrv').textContent = document.getElementById('pstr').value + '%';
+}
+document.querySelectorAll('.pchan, #pstr').forEach(el => el.oninput = () => { showPal(); update(); });
+document.querySelectorAll('.pchann').forEach(el => el.onchange = () => {
+  document.getElementById(el.dataset.for).value = Math.max(0, Math.min(31, +el.value)); showPal(); update();
+});
+document.getElementById('ppick').oninput = e => {
+  const h = e.target.value;
+  [1, 3, 5].forEach((k, ch) => { document.getElementById(PCHANS[ch]).value = Math.round(parseInt(h.substr(k, 2), 16) * 31 / 255); });
+  showPal(); update();
+};
+showPal();
 document.getElementById('flat').oninput = drawTiles;
 document.getElementById('copy').onclick = () => {
   const t = document.getElementById('json'); t.select();
