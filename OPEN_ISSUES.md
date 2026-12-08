@@ -44,7 +44,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
 | 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
-| 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
+| 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
 
@@ -369,6 +369,14 @@ issue says otherwise.
 - **Size**: what it is worth or costs, and whether that was measured or
   estimated.
 - **Fix**: small / medium / large.
+
+### 429. XL2's two CPU vertex ideas, not yet tried here
+*Kind: speed · Size: estimated 1 to 2 ms a frame at the flooded Cistern pose, not measured · Fix: medium each*
+
+- From XL2's SCU DSP notes (the Discord, 2026-12-07: Z-Treme/Irreel, SGL based), after our DSP check (branch `nodsp`: Saturn at the pose, DSP 27.1 fps, meshes on the CPU 26.0, everything on the CPU 25.4).
+- **The divider started as soon as z is known**, x and y worked while it runs (39 cycles, then hidden), in place of our 1/z tables (`divScaled`, 0x1000000 / z by z >> 4 past z 1024; the near table nearer). His measure: with that overlap the divide costs almost nothing, and taking it away is why his rotate-only DSP split lost. Ours: the cache study at the pose shows the tables' lines refilled again and again in `meshProjectAsm` and `roomProjectAsm`. Applies to the normal game, not only the no-DSP builds.
+- **One pass per mesh vertex** (rotate, light, project together, his 184 cycles a point on the Saturn with clip flags and shade) in place of the no-DSP build's rotation pass (`meshrotate.s`, ~113 cycles a vertex on the Saturn) then projection pass (`meshProjectAsm`, ~46 in Mednafen), which reads and writes every vertex twice. Matters for the CPU-only build; in the game the DSP does the rotation.
+- Neither is expected to beat the DSP: it wins because both CPUs are full the whole frame (XL2's own verdict: its value is a third processor). Order: after the cache-miss work on the master.
 
 ### 398. Fog can't take bright texels to black: fade them on a pre-darkened colour table
 *Kind: look · Size: not measured; a 32-byte colour table a step per texture, a table pick per fogged face · Fix: medium*
