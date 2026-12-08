@@ -60,6 +60,12 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <span class="flex" title="Pick any colour; it is rounded to the Saturn's 32 steps a channel">pick <input type="color" id="chpick" value="#525252"></span>
   <span class="flex"><button data-col="10,10,10">Grey</button><button data-col="9,10,12">Cool</button><button data-col="8,9,13">Blue grey</button><button data-col="12,11,8">Warm</button><button data-col="0,0,0">Black</button></span>
   <span id="greysw" class="sw" style="width:28px;height:16px"></span><span id="greyrgb" style="font-family:ui-monospace,monospace;color:var(--dim)"></span>
+  <span class="flex" title="Gouraud moves a whole polygon by one amount, so a colour moves the same in every texture only if every texture uses the same move">tint measured from
+    <select id="tintref">
+      <option value="shared">all four textures' average (one move for all: same colours stay equal)</option>
+      <option value="own">each texture's own average (neighbours' shared colours move apart)</option>
+    </select>
+  </span>
   <label class="flex"><input type="checkbox" id="blackrow" checked> To-black row under each</label>
 </header>
 <main>
@@ -242,7 +248,12 @@ function meanOf(row, table) {
 // three channels share rounded once and each channel's difference from it rounded on its own, so a
 // near-neutral texture doesn't flicker pink or green as the channels round apart
 function tintAt(row, d) {
-  const target = greyLevel(), mean = meanOf(row, row.colors);
+  const target = greyLevel();
+  let mean = meanOf(row, row.colors);
+  if (document.getElementById('tintref').value === 'shared') {
+    const all = ROWS.map(r => meanOf(r, r.colors));
+    mean = [0, 1, 2].map(ch => all.reduce((a, m) => a + m[ch], 0) / all.length);
+  }
   const move = mean.map((m, ch) => (target[ch] - m) * d / 31);
   const common = (move[0] + move[1] + move[2]) / 3;
   return move.map(v => Math.round(common) + Math.round(v - common));
@@ -558,7 +569,7 @@ document.getElementById('proposal').onclick = () => {
   for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
   update(); save();
 };
-['link', 'touch', 'ps1', 'grey', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
+['link', 'touch', 'ps1', 'grey', 'tintref', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
 function showGrey() {
   const g = greyLevel();
   g.forEach((v, ch) => { document.querySelector('.chann[data-for=' + CHANS[ch] + ']').value = v; });
