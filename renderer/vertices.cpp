@@ -1023,8 +1023,17 @@ void verticesRoomsBegin()
     roomsDspStart();
 }
 
+// uncached: every chunk of the frame's rooms projected (verticesRoomsProjected), till the next frame's plan
+static uint32_t gRoomsAllProjected;
+
+void verticesRoomsProjected()
+{
+    *uncached(&gRoomsAllProjected) = 1;
+}
+
 void verticesClaimMasters()
 {
+    *uncached(&gRoomsAllProjected) = 0;
     gChunkProjectRoom[0] = -1;
     for (int32_t c = 0; c < gChunkAt[gRoomCount]; c++)
     {
@@ -1131,20 +1140,23 @@ void verticesRoom(uint32_t i, uint32_t &wait, int32_t from)
     }
 }
 
-void verticesRoomWait(uint32_t i, uint32_t &wait)
+void verticesRoomWait(uint32_t i, const FaceRoom &room, uint32_t &wait)
 {
-    for (int32_t c = gChunkAt[i]; c < gChunkAt[i + 1]; c++)
+    // the chunks' marks are the next frame's once all are projected: none waited on from then
+    volatile uint32_t* all = uncached(&gRoomsAllProjected);
+    const int32_t first = gChunkAt[i], end = gChunkAt[i + 1];
+    for (int32_t c = first; c < end && !*all; c++)
     {
         volatile uint8_t* projected = uncached(gChunkProjected + c);
         if (*projected)
             continue;
         uint32_t w0 = ticks();
-        while (!*projected) {
+        while (!*projected && !*all) {
             busPause();
         }
         wait += ticksCycles(w0, ticks());
     }
-    cacheDrop(roomVertices(gRooms[i]), gRooms[i].verticesCount * sizeof(Vertex));
+    cacheDrop(roomVertices(room), room.verticesCount * sizeof(Vertex));
 }
 
 void verticesMeshesFeed(int32_t from, int32_t to)

@@ -198,8 +198,14 @@ bool verticesRoomMine(uint32_t i, uint32_t &wait, int32_t &from);
 bool verticesRoomMasters(uint32_t i);
 
 // Room i's vertices all projected, by either CPU: this CPU's cached lines of
-// them dropped (the cycles waiting added to wait).
-void verticesRoomWait(uint32_t i, uint32_t &wait);
+// them (room's) dropped (the cycles waiting added to wait). Once
+// verticesRoomsProjected has said so of every room, it waits on nothing:
+// the next frame's rooms may be laid out in their place.
+void verticesRoomWait(uint32_t i, const FaceRoom &room, uint32_t &wait);
+
+// Every chunk of the frame's rooms projected, before the next frame's are
+// laid out (till verticesClaimMasters in the next frame).
+void verticesRoomsProjected();
 // As many of the rooms' chunks as get done before *stop, first to last, on the CPU that laid them out: the rooms
 // finished, the chunks done of the next.
 void verticesAhead(const volatile uint32_t* stop, uint32_t &rooms, int32_t &from);
