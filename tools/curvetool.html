@@ -50,7 +50,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <label class="flex"><input type="checkbox" id="ps1"> PS1 multiply under each row</label>
 </header>
 <header>
-  <label class="flex" title="The curve's darkness becomes the share of the way to the grey: 0 the texture as it is, 31 flat grey"><input type="checkbox" id="grey"> Shade to a colour, not black</label>
+  <label class="flex" title="The curve's darkness becomes the share of the way to the grey: 0 the texture as it is, 31 flat grey"><input type="checkbox" id="grey"> Pre-shaded palettes toward a colour (a palette per light: gouraud alone cannot shade to a colour)</label>
   <span class="flex" title="The colour everything fades toward, in the Saturn's 0 .. 31 steps a channel">
     red <input type="range" class="chan" id="chr" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chr" min="0" max="31" value="10" style="width:52px">
     green <input type="range" class="chan" id="chg" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chg" min="0" max="31" value="10" style="width:52px">
@@ -324,7 +324,7 @@ function drawStrips() {
   info.forEach((r, i) => {
     ctx.fillStyle = COLOURS[i]; ctx.fillText(ROWS[i].name, 6, r.y + 22);
     ctx.fillStyle = '#8a929c';
-    if (grey) ctx.fillText('to colour', 6, r.y + 40);
+    if (grey) ctx.fillText('palettes', 6, r.y + 40);
     if (r.blacky) ctx.fillText('to black', 6, r.blacky + 22);
     if (r.ps1y) ctx.fillText('PS1', 6, r.ps1y + 22);
     if (r.rb.light !== null) {
