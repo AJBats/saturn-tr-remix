@@ -103,6 +103,13 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
     </section>
   </div>
 </main>
+<section style="margin:0 16px 16px">
+  <h2>Gouraud's whole range: 64 steps, two palettes</h2>
+  <div class="flex">Pre-shaded palette from step <input type="range" id="sw" min="1" max="63" value="32" style="width:420px"> <span id="swv"></span>
+    <span class="note" style="margin:0">(set its colour and strength in the pre-shaded palette row above; its checkbox doesn't matter here)</span></div>
+  <canvas id="range" style="margin-top:8px; width:100%"></canvas>
+  <div class="note">A quad a gouraud step, each flat at its one value; the strip's own colour tables only. Before the switch: the texture's own palette, gouraud from +15 (15 steps brighter) at step 0, through +0 at step 15 (light 16, where the game starts), to -16 at step 31. From the switch: the one pre-shaded palette, gouraud starting again at +15 and falling a step a quad to -16 (32 values a palette: 64 in all with the switch at 32). A red bar: past -16, gouraud can't go further (VDP1 clamps). With the universal tint on, each channel's step is scaled by its share.</div>
+</section>
 <script>
 const DATA = /*DATA*/null;
 const ROWS = DATA.rows;
@@ -520,8 +527,60 @@ function save() {
   document.getElementById('json').value = exportJson();
 }
 
+// --- gouraud's whole range ------------------------------------------------------------
+// 64 quads, one gouraud step each: the texture's own palette from +15 down, then from the switch the
+// pre-shaded palette (coloursOf, forced on) from +15 down again.
+const RQ = 64, RS = 2;
+function preshadedColours(row) {
+  const t = palColour(), s = palStrength();
+  return row.colors.map(c => c.map((v, ch) => Math.round(v + (t[ch] - v) * s)));
+}
+function drawRange() {
+  const sw = +document.getElementById('sw').value;
+  document.getElementById('swv').textContent = sw;
+  const cv = document.getElementById('range'), share = chanShare();
+  const W = LABEL + RQ * QW * RS + 10, rowH = QH * RS, H = 40 + N * rowH + 10;
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const img = ctx.getImageData(0, 0, W, H);
+  // each quad flat at one gouraud add: +15 at the start of each palette's run, a step lower each quad
+  const add = q => q < sw ? 15 - q : 15 - (q - sw);
+  const bad = [];
+  for (let q = 0; q < RQ; q++) bad.push(add(q) < -16);
+  for (let i = 0; i < N; i++) {
+    const row = ROWS[i], own = row.colors, pre = preshadedColours(row), oy = 40 + i * rowH;
+    for (let q = 0; q < RQ; q++) {
+      const colours = q < sw ? own : pre;
+      const a = share.map(sh => Math.max(-16, Math.min(15, Math.round(add(q) * sh))));
+      for (let px = 0; px < QW; px++) {
+        for (let py = 0; py < QH; py++) {
+          const c = colours[texel(row, (q & 3) * 16 + px, BAND + py)];
+          const out = c.map((v, ch) => Math.max(0, Math.min(31, v + a[ch])));
+          for (let sy = 0; sy < RS; sy++) for (let sx = 0; sx < RS; sx++) {
+            const X = LABEL + (q * QW + px) * RS + sx, Y = oy + py * RS + sy, o = (Y * W + X) * 4;
+            img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
+          }
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.font = '20px system-ui'; ctx.fillStyle = '#8a929c';
+  for (let q = 0; q <= RQ; q += 4) ctx.fillText(String(q), LABEL + q * QW * RS - 6, 18);
+  const mark = (q, text, colour) => {
+    const x = LABEL + q * QW * RS;
+    ctx.fillStyle = colour; ctx.fillRect(x - 2, 22, 4, 14); ctx.fillText(text, x + 6, 36);
+  };
+  mark(15, 'light 16 (+0)', '#8a929c');
+  mark(sw, 'pre-shaded +15', '#f0c419');
+  ROWS.forEach((row, i) => { ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 8, 40 + i * rowH + 26); });
+  ctx.fillStyle = '#e5484d';
+  for (let i = 0; i < N; i++) bad.forEach((b, q) => { if (b) ctx.fillRect(LABEL + q * QW * RS + 3, 40 + i * rowH + rowH - 5, QW * RS - 6, 4); });
+}
+
 function update() {
-  buildTabs(); buildRowCtls(); drawCurve(); drawStrips(); drawTiles();
+  buildTabs(); buildRowCtls(); drawCurve(); drawStrips(); drawTiles(); drawRange();
   document.getElementById('json').value = exportJson();
 }
 
@@ -571,6 +630,7 @@ function showPal() {
   document.getElementById('pstrv').textContent = document.getElementById('pstr').value + '%';
 }
 document.querySelectorAll('.pchan, #pstr').forEach(el => el.oninput = () => { showPal(); update(); });
+document.getElementById('sw').oninput = drawRange;
 document.querySelectorAll('.pchann').forEach(el => el.onchange = () => {
   document.getElementById(el.dataset.for).value = Math.max(0, Math.min(31, +el.value)); showPal(); update();
 });
