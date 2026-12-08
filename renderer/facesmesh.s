@@ -765,6 +765,40 @@ prof_deep_s:
     mov.l   @(36, r13), r6      ! the list's cache
     .global _facesDeep
 _facesDeep:
+    .ifdef STEP64
+    ! a corner on the pre-shaded table (SHADE_DEEP | SHADE_ALT): faces.cpp rebaseDeep
+    .irp    v, r1, r2, r3, r7
+    mov     \v, r0
+    cmp/pz  r0
+    bt      1f
+    tst     #0x40, r0
+    bf      .Lstep64
+1:
+    .endr
+    bra     .Lstep64Done
+    nop
+.Lstep64:
+    sts.l   pr, @-r15
+    mov.l   r4, @-r15
+    mov.l   r7, @-r15
+    mov.l   r3, @-r15
+    mov.l   r2, @-r15
+    mov.l   r1, @-r15
+    mov     r6, r7              ! the cache
+    mov     r9, r4
+    mov     r10, r5
+    mov.l   .Lstep64Deep, r0
+    jsr     @r0
+    mov     r15, r6             ! the corners
+    add     #16, r15
+    mov.l   @r15+, r4
+    lds.l   @r15+, pr
+    rts
+    nop
+    .align 2
+.Lstep64Deep:   .long   _rebaseDeep
+.Lstep64Done:
+    .endif
     mov.l   r4, @-r15
     mov.l   r6, @-r15
     STEPS_OFF r1

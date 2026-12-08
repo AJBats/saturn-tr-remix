@@ -580,6 +580,9 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     if (key & 0x80000000) {
         dr = dg = db = -int32(key & 31);    // faces.cpp darkenedCopy: past gouraud's 16 steps
     }
+#ifdef STEP64
+    const bool preshaded = (key & 0x80000020) == 0x80000020;   // faces.cpp preshadedCopy: x 0.68
+#endif
     const volatile uint16* src = (const volatile uint16*)(VDP1_VRAM + ((key >> 15) & 0xFFFF) * 8);
     uint32 table = cache->vram + index * SHADE_TABLE_SIZE;
     volatile uint16* dst = (volatile uint16*)(VDP1_VRAM + table);
@@ -589,6 +592,14 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
         int32 r = X_CLAMP(int32(c & 31) + dr, 0, 31);
         int32 gr = X_CLAMP(int32((c >> 5) & 31) + dg, 0, 31);
         int32 b = X_CLAMP(int32((c >> 10) & 31) + db, 0, 31);
+#ifdef STEP64
+        if (preshaded)
+        {
+            r = (int32(c & 31) * 68 + 50) / 100;
+            gr = (int32((c >> 5) & 31) * 68 + 50) / 100;
+            b = (int32((c >> 10) & 31) * 68 + 50) / 100;
+        }
+#endif
         dst[i] = (c & 0x8000) | (b << 10) | (gr << 5) | r;
     }
     return table >> 3;
@@ -956,7 +967,111 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 }
 
 #ifdef FINE_LIGHT
-namespace render { void facesStepShades(); }
+namespace render { void facesStepShades(); extern "C" { extern uint16_t gStepShades[256]; } }
+#endif
+#ifdef STEP64
+// tools/curvetool.html's 64 steps on the Caves' rooms (STEP64=1, the user's settings 2026-12-08). Light
+// PS1_BASE and above is step 0, light 0 (fog's far cut too) step 64, in a straight line. Steps 0 .. 14:
+// the texture's own colour table, gouraud 0 to -4; 14 .. 64: its pre-shaded table (colours x 0.68, the
+// cache's copy) from +1 to -16. Rock (S+R 4, S+R 21, Rock): its colours under luma 15 moved 17% of
+// the way to the snow's mean luma, x 1.19 about the rock's mean.
+static uint8 gStep64CodeTable[ROOM_SHADES];
+
+static uint16 step64Entry(int32 t4)      // step x 4
+{
+    if (t4 < 14 * 4)
+    {
+        const int32 g = -(4 * t4 + 28) / 56;                       // 0 .. -4, rounded
+        return uint16((16 + g) * 1057);
+    }
+    const int32 g = 1 - (17 * (t4 - 56) + 100) / 200;              // +1 .. -16, rounded
+    return uint16(SHADE_DEEP | SHADE_ALT | (16 + g));
+}
+
+static int32 luma1000(uint32 c)
+{
+    return 299 * int32(c & 31) + 587 * int32((c >> 5) & 31) + 114 * int32((c >> 10) & 31);
+}
+
+static void step64Rock()
+{
+    const render::Texture* textures = (const render::Texture*)level.textures;
+    static const uint8 rock[3] = { 4, 21, 18 };
+    int64_t snowSum = 0, snowN = 0, rockSum = 0, rockN = 0;
+    for (int32 k = 0; k < 4; k++)
+    {
+        const uint32 i = k < 3 ? rock[k] : 14;
+        const render::RoomMaterial &m = render::gRoomMaterials[i];
+        if (!textures[i].reserved)
+            return;
+        const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
+        const uint32 w = (textures[i].size >> 8) * 8, h = textures[i].size & 0xFF;
+        const uint8* texels = detailTexels(textures[i].reserved - 1);
+        uint32 counts[16] = {};
+        for (uint32 b = 0; b < 2 * w * h; b++)
+        {
+            counts[texels[b] >> 4]++;
+            counts[texels[b] & 15]++;
+        }
+        for (int32 c = 0; c < 16; c++)
+        {
+            const int32 l = luma1000(table[c]);
+            if (k == 3) {
+                snowSum += int64_t(l) * counts[c];
+                snowN += counts[c];
+            } else if (l < 15000) {
+                rockSum += int64_t(l) * counts[c];
+                rockN += counts[c];
+            }
+        }
+    }
+    if (!snowN || !rockN)
+        return;
+    const int32 snowMean = int32(snowSum / snowN), rockMean = int32(rockSum / rockN);     // x 1000
+    const int32 target = rockMean + (snowMean - rockMean) * 17 / 100;
+    const int32 o = target - 119 * rockMean / 100;                                       // x 1000
+    crashLog("STEP64", (rockMean << 16) | snowMean);
+    for (int32 k = 0; k < 3; k++)
+    {
+        const render::RoomMaterial &m = render::gRoomMaterials[rock[k]];
+        for (int32 level = 0; level <= m.mips; level++)
+        {
+            volatile uint16* table = (volatile uint16*)(VDP1_VRAM + ((m.w1 & 0xFFFF) + 4 * level) * 8);
+            for (int32 c = 0; c < 16; c++)
+            {
+                const uint32 colour = table[c];
+                if (!(colour & 0x8000) || luma1000(colour) >= 15000)
+                    continue;
+                uint32 out = colour & 0x8000;
+                for (int32 s = 0; s < 15; s += 5)
+                {
+                    const int32 v = (int32((colour >> s) & 31) * 1190 + o + 500) / 1000;  // x 1.19 + o, rounded
+                    out |= uint32(X_CLAMP(v, 0, 31)) << s;
+                }
+                table[c] = uint16(out);
+            }
+        }
+    }
+}
+
+static void step64Init(uint16* shades)
+{
+    const int32 q = 1 << SHADE_FINE;
+    for (int32 s = 0; s < ROOM_SHADES; s++)
+    {
+        const int32 fine = X_MAX(31 * q - s, 0);
+        const int32 t4 = X_CLAMP((PS1_BASE * q - fine) * 256 / (PS1_BASE * q), 0, 256);
+        shades[s] = step64Entry(t4);
+        gStep64CodeTable[s] = uint8(X_MIN(t4, 255));
+    }
+#ifdef FINE_LIGHT
+    for (int32 c = 0; c < 256; c++) {
+        render::gStepShades[c] = step64Entry(c);
+    }
+#endif
+    render::gStep64Codes = gStep64CodeTable;
+    step64Rock();
+}
 #endif
 static void rebaseInit(uint32 count)
 {
@@ -986,6 +1101,9 @@ static void rebaseInit(uint32 count)
 #endif
     r.classOf = render::gRebaseClassOf;
     rebaseClasses = 0;
+#ifdef STEP64
+    render::gStep64Codes = NULL;
+#endif
 #ifdef NO_REBASE
     return;
 #endif
@@ -1006,6 +1124,15 @@ static void rebaseInit(uint32 count)
         CLASS(0)[s] = gShadeGouraud[32 + (s >> SHADE_FINE)];
     }
     rebaseClasses = 1;
+#ifdef STEP64
+    if (gLevelID == LVL_TR1_1)
+    {
+        // every room texture on class 0, the 64 steps
+        step64Init(CLASS(0));
+        r.slots = slots;
+        return;
+    }
+#endif
     for (uint32 i = 0; i < count; i++)
     {
         const render::RoomMaterial &m = render::gRoomMaterials[i];
@@ -1085,13 +1212,17 @@ static void rebaseInit(uint32 count)
 }
 
 // The steps texture i's shade takes off, as the face stage will draw it.
-static int32 shadeDarkness(uint32 i, int32 shade)
+static int32 shadeDarkness(uint32 i, int32 shade, int32 brightest)
 {
     const render::ShadeRebase &r = render::gShadeRebase;
     const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - r.base8) / 4;
     if (slot >= r.slots)
         return 16 - shadeLevel(shade);
     const uint32 e = r.classes[ROOM_SHADES * r.classOf[slot] + (shade << SHADE_FINE)];
+#ifdef STEP64
+    if ((e & (SHADE_DEEP | SHADE_ALT)) == (SHADE_DEEP | SHADE_ALT))
+        return brightest - (brightest * 68 + 50) / 100 - (int32(e & 31) - 16);    // the brightest channel's, on the pre-shaded table
+#endif
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
 
@@ -1120,7 +1251,7 @@ static void roomsDarkInit(uint32 count)
             }
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
-            for (int32 shade = 31; shade >= 0 && brightest - shadeDarkness(i, shade) <= DARK_LIMIT; shade--) {
+            for (int32 shade = 31; shade >= 0 && brightest - shadeDarkness(i, shade, brightest) <= DARK_LIMIT; shade--) {
                 from = shade;
             }
         }

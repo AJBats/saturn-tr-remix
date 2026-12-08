@@ -269,6 +269,9 @@ void facesStepShades()
 }
 #endif
 uint8_t gRebaseClassOf[REBASE_SLOTS];
+#ifdef STEP64
+extern "C" { const uint8_t* gStep64Codes; }
+#endif
 uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A room face's table past 16 steps of span, by its texture.
@@ -414,8 +417,73 @@ extern "C" __attribute__((optimize("O2"))) void rebaseDeepSteps(uint32_t* cmd, u
     shadeLeft(grd, d, k);
 }
 
+#ifdef STEP64
+// The pre-shaded copy of w1's colour table (render.cpp shadeTableMiss: each colour x 0.68), in the
+// cache: its address / 8, or 0.
+static uint32_t preshadedCopy(ShadeCache* cache, uint32_t w1)
+{
+    uint32_t table = w1 & 0xFFFF;
+    uint32_t key = 0x80000020u | (table << 15);
+    uint32_t slot = ((0x60u << 3) ^ (table >> 2)) & 0xFE;
+    if (cache->keys[slot] != key)
+    {
+        slot ^= 1;
+        if (cache->keys[slot] != key)
+            return cache->miss(cache, key, slot);
+    }
+    cache->frames[slot] = cache->frame;
+    return cache->copies + slot * (SHADE_TABLE_SIZE >> 3);
+}
+
+// A face with a corner on the pre-shaded table (SHADE_ALT): as the fog rebase picks a table, the
+// lightest corner decides. Every corner there: the pre-shaded copy, each corner's own gouraud. A corner
+// on the texture's own table: the face draws on that, the other corners' gouraud less STEP64_BALANCE
+// (where the two halves meet in tools/curvetool.html). False when no corner is on it.
+static bool step64Face(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
+{
+    bool alt[4], any = false, all = true;
+    int32_t g[4];
+    for (int32_t i = 0; i < 4; i++)
+    {
+        alt[i] = (e[i] & (SHADE_DEEP | SHADE_ALT)) == (SHADE_DEEP | SHADE_ALT);
+        any |= alt[i];
+        all &= alt[i];
+        g[i] = alt[i] || !(e[i] & SHADE_DEEP) ? int32_t(e[i] & 31) - 16 : -int32_t(e[i] & 31);
+    }
+    if (!any)
+        return false;
+    const uint32_t w1 = cmd[1];
+    const uint32_t mode = (w1 >> 16) & 0x3F;
+    if (!(mode & PMOD_GOURAUD))
+        return true;                // its colours as they are
+    bool pre = all && mode == (PMOD_LUT16 | PMOD_GOURAUD) && cache;
+    if (pre)
+    {
+        const uint32_t copy = preshadedCopy(cache, w1);
+        if (copy) {
+            cmd[1] = (w1 & 0xFFFF0000) | copy;
+        } else {
+            pre = false;
+        }
+    }
+    uint32_t v[4];
+    for (int32_t i = 0; i < 4; i++)
+    {
+        const int32_t a = 16 + g[i] - (alt[i] && !pre ? STEP64_BALANCE : 0);
+        v[i] = uint32_t(a < 0 ? 0 : a > 31 ? 31 : a) * 1057;
+    }
+    grd[0] = (v[0] << 16) | v[1];
+    grd[1] = (v[2] << 16) | v[3];
+    return true;
+}
+#endif
+
 extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
 {
+#ifdef STEP64
+    if (step64Face(cmd, grd, e, cache))
+        return;
+#endif
     int32_t d[4];
     for (int32_t i = 0; i < 4; i++) {
         d[i] = (e[i] & SHADE_DEEP) ? int32_t(e[i] & 31) : 16 - int32_t(e[i] & 31);
@@ -1394,11 +1462,24 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
 #ifdef FINE_LIGHT
     if (!(flags & FACE_WATER))
     {
+#ifdef STEP64
+        if (gStep64Codes)
+        {
+            // the steps, so the pieces' middles fall between them on the 64 (gStepShades)
+            a.v.g = gStep64Codes[a.v.g];
+            b.v.g = gStep64Codes[b.v.g];
+            c.v.g = gStep64Codes[c.v.g];
+            d.v.g = gStep64Codes[d.v.g];
+        }
+        else
+#endif
+        {
         const uint16_t* shades = roomShades(w[1]);
         a.v.g = stepCode(shades[a.v.g]);
         b.v.g = stepCode(shades[b.v.g]);
         c.v.g = stepCode(shades[c.v.g]);
         d.v.g = stepCode(shades[d.v.g]);
+        }
         flags |= FACE_STEPS;
     }
 #endif
