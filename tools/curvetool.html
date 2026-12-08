@@ -50,7 +50,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <label class="flex"><input type="checkbox" id="ps1"> PS1 multiply under each row</label>
 </header>
 <header>
-  <label class="flex" title="One colour table, the texture's own; gouraud alone moves its average colour d / 31 of the way to the colour, every texel by the same amount"><input type="checkbox" id="grey"> Gouraud tint toward a colour</label>
+  <label class="flex" title="One gouraud curve a channel for every texture: where the curve takes d steps off for black, a channel takes d x (31 - its value) / 31, so white becomes this colour where the curve reaches 31. Black is today's shading exactly."><input type="checkbox" id="grey"> Universal gouraud tint: white becomes</label>
   <span class="flex" title="The colour everything fades toward, in the Saturn's 0 .. 31 steps a channel">
     red <input type="range" class="chan" id="chr" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chr" min="0" max="31" value="10" style="width:52px">
     green <input type="range" class="chan" id="chg" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chg" min="0" max="31" value="10" style="width:52px">
@@ -58,14 +58,8 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   </span>
   <span class="flex" title="Moves all three channels together, keeping the tint">all <input type="range" id="chall" min="-31" max="31" value="0" style="width:110px"></span>
   <span class="flex" title="Pick any colour; it is rounded to the Saturn's 32 steps a channel">pick <input type="color" id="chpick" value="#525252"></span>
-  <span class="flex"><button data-col="10,10,10">Grey</button><button data-col="9,10,12">Cool</button><button data-col="8,9,13">Blue grey</button><button data-col="12,11,8">Warm</button><button data-col="0,0,0">Black</button></span>
+  <span class="flex"><button data-col="0,0,0">Black</button><button data-col="10,10,10">Grey 10</button><button data-col="0,16,16">Teal</button><button data-col="8,12,20">Blue grey</button><button data-col="20,12,4">Warm</button></span>
   <span id="greysw" class="sw" style="width:28px;height:16px"></span><span id="greyrgb" style="font-family:ui-monospace,monospace;color:var(--dim)"></span>
-  <span class="flex" title="Gouraud moves a whole polygon by one amount, so a colour moves the same in every texture only if every texture uses the same move">tint measured from
-    <select id="tintref">
-      <option value="shared">all four textures' average (one move for all: same colours stay equal)</option>
-      <option value="own">each texture's own average (neighbours' shared colours move apart)</option>
-    </select>
-  </span>
   <label class="flex"><input type="checkbox" id="blackrow" checked> To-black row under each</label>
 </header>
 <main>
@@ -220,87 +214,35 @@ function rgb8(v) { return Math.round(v * 255 / 31); }
 
 function texel(row, x, y) { return parseInt(row.texels[y * 64 + x], 16); }
 
-// --- gouraud tint -------------------------------------------------------------------
-// One colour table, the texture's own, and gouraud alone: at each light the corners move the
-// texture's average colour d / 31 of the way to the chosen colour (d the curve's darkness). Every
-// texel moves by the same amount, so the detail stays; gouraud can't make a texture fade into an
-// in-between colour.
+// --- universal gouraud tint ----------------------------------------------------------
+// One curve a channel for every texture, nothing measured from the textures: where the curve takes
+// d steps off (to black), a channel takes d x (31 - its target) / 31, so white becomes the target
+// where the curve reaches 31, and black as the target is today's shading exactly. Each channel has
+// its own darkened copy depth below the rebase (k x the same share).
 function greyMode() { return document.getElementById('grey').checked; }
 // the target colour's red, green and blue (0 .. 31)
 const CHANS = ['chr', 'chg', 'chb'];
 function greyLevel() { return CHANS.map(id => +document.getElementById(id).value); }
 
-// how often each of the 16 colours appears in the texture
-function counts(row) {
-  if (!row._counts) {
-    row._counts = new Array(16).fill(0);
-    for (const ch of row.texels) row._counts[parseInt(ch, 16)]++;
-  }
-  return row._counts;
-}
-function meanOf(row, table) {
-  const n = counts(row), m = [0, 0, 0];
-  table.forEach((c, j) => { for (let ch = 0; ch < 3; ch++) m[ch] += c[ch] * n[j]; });
-  return m.map(v => v / 4096);
-}
+// each channel's share of the curve: 1 for all three when the tint is off
+function chanShare() { return greyMode() ? greyLevel().map(t => (31 - t) / 31) : [1, 1, 1]; }
 
-// the corners' gouraud at a light: the move of the texture's average, in whole steps; the part all
-// three channels share rounded once and each channel's difference from it rounded on its own, so a
-// near-neutral texture doesn't flicker pink or green as the channels round apart
-function tintAt(row, d) {
-  const target = greyLevel();
-  let mean = meanOf(row, row.colors);
-  if (document.getElementById('tintref').value === 'shared') {
-    const all = ROWS.map(r => meanOf(r, r.colors));
-    mean = [0, 1, 2].map(ch => all.reduce((a, m) => a + m[ch], 0) / all.length);
-  }
-  const move = mean.map((m, ch) => (target[ch] - m) * d / 31);
-  const common = (move[0] + move[1] + move[2]) / 3;
-  return move.map(v => Math.round(common) + Math.round(v - common));
-}
-
-// one row's gouraud tint strip: the texture's own colour table on every quad, the corners' gouraud
-// from tintAt. Bad bars where a corner needs more than gouraud's -16 .. +15.
-function drawTintStrip(img, W, i, oy) {
-  const row = ROWS[i], d = sampled(i);
-  const shift = light => tintAt(row, d[light]);
-  const bad = [];
-  for (let q = 0; q < QUADS; q++) {
-    const L = 16 - q, gl = shift(L), gr = shift(L - 1);
-    bad.push([...gl, ...gr].some(a => a < -16 || a > 15));
-    const cl = gl.map(a => Math.max(-16, Math.min(15, a))), cr = gr.map(a => Math.max(-16, Math.min(15, a)));
-    for (let px = 0; px < QW; px++) {
-      const f = px / (QW - 1);
-      const add = cl.map((a, ch) => Math.round(a + (cr[ch] - a) * f));
-      for (let py = 0; py < QH; py++) {
-        const c = row.colors[texel(row, (q & 3) * 16 + px, BAND + py)];
-        const out = c.map((v, ch) => Math.max(0, Math.min(31, v + add[ch])));
-        for (let sy = 0; sy < SCALE; sy++) for (let sx = 0; sx < SCALE; sx++) {
-          const X = LABEL + (q * QW + px) * SCALE + sx, Y = oy + py * SCALE + sy, o = (Y * W + X) * 4;
-          img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
-        }
-      }
-    }
-  }
-  return { bad, rb: { light: null, k: 0 } };
-}
-
-// one row's strip into image data at (ox, oy): table k a quad, gouraud across it; PS1: multiply
-function drawStrip(img, W, i, oy, ps1) {
+function drawStrip(img, W, i, oy, ps1, share = [1, 1, 1]) {
   const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
+  const dc = share.map(f => d.map(v => Math.round(v * f)));        // each channel's steps off by light
   const bad = [];
   for (let q = 0; q < QUADS; q++) {
     const L = 16 - q;
-    const k = rb.light !== null && L <= rb.light ? rb.k : 0;
-    const gl = 16 - (d[L] - k), gr = 16 - (d[L - 1] - k);
-    bad.push(gl < 0 || gr < 0 || gl > 31 || gr > 31);
+    const k = share.map(f => rb.light !== null && L <= rb.light ? Math.round(rb.k * f) : 0);
+    const gl = k.map((kc, ch) => 16 - (dc[ch][L] - kc)), gr = k.map((kc, ch) => 16 - (dc[ch][L - 1] - kc));
+    bad.push([...gl, ...gr].some(g => g < 0 || g > 31));
     for (let px = 0; px < QW; px++) {
       const f = px / (QW - 1);
-      const g = Math.max(0, Math.min(31, Math.round(gl + (gr - gl) * f)));
+      const g = gl.map((a, ch) => Math.max(0, Math.min(31, Math.round(a + (gr[ch] - a) * f))));
       const light = L - f;
       for (let py = 0; py < QH; py++) {
         const c = row.colors[texel(row, (q & 3) * 16 + px, BAND + py)];
-        const out = c.map(v => ps1 ? Math.round(v * light / 16) : Math.max(0, Math.min(31, Math.max(v - k, 0) + g - 16)));
+        const out = c.map((v, ch) => ps1 ? Math.round(v * light / 16) : Math.max(0, Math.min(31, Math.max(v - k[ch], 0) + g[ch] - 16)));
         for (let sy = 0; sy < SCALE; sy++) for (let sx = 0; sx < SCALE; sx++) {
           const X = LABEL + (q * QW + px) * SCALE + sx, Y = oy + py * SCALE + sy, o = (Y * W + X) * 4;
           img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
@@ -325,7 +267,7 @@ function drawStrips() {
   const info = [];
   let y = 26;
   for (let i = 0; i < N; i++) {
-    info.push({ y, ...(grey ? drawTintStrip(img, W, i, y) : drawStrip(img, W, i, y, false)) });
+    info.push({ y, ...drawStrip(img, W, i, y, false, chanShare()) });
     y += rowH;
     if (black) { drawStrip(img, W, i, y, false); info[i].blacky = y; y += rowH; }
     if (ps1) { drawStrip(img, W, i, y, true); info[i].ps1y = y; y += rowH; }
@@ -337,7 +279,7 @@ function drawStrips() {
   info.forEach((r, i) => {
     ctx.fillStyle = COLOURS[i]; ctx.fillText(ROWS[i].name, 6, r.y + 22);
     ctx.fillStyle = '#8a929c';
-    if (grey) ctx.fillText('gouraud tint', 6, r.y + 40);
+    if (grey) ctx.fillText('tint', 6, r.y + 40);
     if (r.blacky) ctx.fillText('to black', 6, r.blacky + 22);
     if (r.ps1y) ctx.fillText('PS1', 6, r.ps1y + 22);
     if (r.rb.light !== null) {
@@ -359,12 +301,12 @@ function drawTiles() {
   const ctx = cv.getContext('2d'), img = ctx.createImageData(cv.width, cv.height);
   for (let i = 0; i < N; i++) {
     const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
-    const k = rb.light !== null && light <= rb.light ? rb.k : 0;
-    const g = Math.max(0, Math.min(31, 16 - (d[light] - k)));
-    const tint = greyMode() ? tintAt(row, d[light]).map(a => Math.max(-16, Math.min(15, a))) : null;
+    const share = chanShare();
+    const k = share.map(f => rb.light !== null && light <= rb.light ? Math.round(rb.k * f) : 0);
+    const g = share.map((f, ch) => Math.max(0, Math.min(31, 16 - (Math.round(d[light] * f) - k[ch]))));
     for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
       const c = row.colors[texel(row, x, y)];
-      const out = tint ? c.map((v, ch) => Math.max(0, Math.min(31, v + tint[ch]))) : c.map(v => Math.max(0, Math.min(31, Math.max(v - k, 0) + g - 16)));
+      const out = c.map((v, ch) => Math.max(0, Math.min(31, Math.max(v - k[ch], 0) + g[ch] - 16)));
       for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
         const o = (((y * S + sy) * cv.width) + i * T + x * S + sx) * 4;
         img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
@@ -499,7 +441,7 @@ document.getElementById('strips').addEventListener('mousemove', e => {
   if (t < 0 || t > 16) { document.getElementById('readout').textContent = ''; return; }
   const light = Math.max(0, Math.min(16, Math.round(16 - t)));
   document.getElementById('readout').textContent = 'light ' + light + '   ' + ROWS.map((row, i) => {
-    if (greyMode()) return row.name + ': ' + Math.round(sampled(i)[light] / 31 * 100) + '% of the way to the colour (average)';
+    if (greyMode()) return row.name + ': R -' + chanShare().map(f => Math.round(sampled(i)[light] * f)).join(' G -').replace(/ G -(\d+)$/, ' B -$1');
     const d = sampled(i), rb = rebaseOf(i, d), k = rb.light !== null && light <= rb.light ? rb.k : 0;
     return row.name + ': -' + d[light] + (k ? ' (palette k ' + k + ' + gouraud -' + (d[light] - k) + ')' : ' (gouraud)');
   }).join('   ');
@@ -569,7 +511,7 @@ document.getElementById('proposal').onclick = () => {
   for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
   update(); save();
 };
-['link', 'touch', 'ps1', 'grey', 'tintref', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
+['link', 'touch', 'ps1', 'grey', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
 function showGrey() {
   const g = greyLevel();
   g.forEach((v, ch) => { document.querySelector('.chann[data-for=' + CHANS[ch] + ']').value = v; });
