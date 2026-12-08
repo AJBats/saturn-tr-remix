@@ -50,8 +50,16 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <label class="flex"><input type="checkbox" id="ps1"> PS1 multiply under each row</label>
 </header>
 <header>
-  <label class="flex" title="The curve's darkness becomes the share of the way to the grey: 0 the texture as it is, 31 flat grey"><input type="checkbox" id="grey"> Shade to grey, not black</label>
-  <span class="flex">grey <input type="range" id="greyv" min="0" max="31" value="10" style="width:160px"> <span id="greyvv" style="min-width:64px"></span><span id="greysw" class="sw" style="width:22px;height:14px"></span></span>
+  <label class="flex" title="The curve's darkness becomes the share of the way to the grey: 0 the texture as it is, 31 flat grey"><input type="checkbox" id="grey"> Shade to a colour, not black</label>
+  <span class="flex" title="The colour everything fades toward, in the Saturn's 0 .. 31 steps a channel">
+    red <input type="range" class="chan" id="chr" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chr" min="0" max="31" value="10" style="width:52px">
+    green <input type="range" class="chan" id="chg" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chg" min="0" max="31" value="10" style="width:52px">
+    blue <input type="range" class="chan" id="chb" min="0" max="31" value="10" style="width:90px"><input type="number" class="chann" data-for="chb" min="0" max="31" value="10" style="width:52px">
+  </span>
+  <span class="flex" title="Moves all three channels together, keeping the tint">all <input type="range" id="chall" min="-31" max="31" value="0" style="width:110px"></span>
+  <span class="flex" title="Pick any colour; it is rounded to the Saturn's 32 steps a channel">pick <input type="color" id="chpick" value="#525252"></span>
+  <span class="flex"><button data-col="10,10,10">Grey</button><button data-col="9,10,12">Cool</button><button data-col="8,9,13">Blue grey</button><button data-col="12,11,8">Warm</button><button data-col="0,0,0">Black</button></span>
+  <span id="greysw" class="sw" style="width:28px;height:16px"></span><span id="greyrgb" style="font-family:ui-monospace,monospace;color:var(--dim)"></span>
   <span class="flex">drawn as
     <select id="greyhow">
       <option value="tables">a table a light, gouraud between (VDP1)</option>
@@ -218,9 +226,11 @@ function texel(row, x, y) { return parseInt(row.texels[y * 64 + x], 16); }
 // (exact at the quad edges) and gouraud between two lights adding the change in the texture's
 // mean, channel by channel: dark texels that rise and bright ones that fall get the same add.
 function greyMode() { return document.getElementById('grey').checked; }
-function greyLevel() { return +document.getElementById('greyv').value; }
-function toGrey(v, s) { return Math.round(v + (greyLevel() - v) * s); }
-function greyTable(row, s) { return row.colors.map(c => c.map(v => toGrey(v, s))); }
+// the target colour's red, green and blue (0 .. 31)
+const CHANS = ['chr', 'chg', 'chb'];
+function greyLevel() { return CHANS.map(id => +document.getElementById(id).value); }
+function toGrey(v, s, ch) { return Math.round(v + (greyLevel()[ch] - v) * s); }
+function greyTable(row, s) { return row.colors.map(c => c.map((v, ch) => toGrey(v, s, ch))); }
 
 // how often each of the 16 colours appears in the texture
 function counts(row) {
@@ -250,7 +260,7 @@ function drawGreyStrip(img, W, i, oy) {
       for (let py = 0; py < QH; py++) {
         const j = texel(row, (q & 3) * 16 + px, BAND + py);
         const out = exact
-          ? row.colors[j].map(v => toGrey(v, sL + (sR - sL) * f))
+          ? row.colors[j].map((v, ch) => toGrey(v, sL + (sR - sL) * f, ch))
           : tL[j].map((v, ch) => Math.max(0, Math.min(31, v + Math.round(add[ch] * f))));
         for (let sy = 0; sy < SCALE; sy++) for (let sx = 0; sx < SCALE; sx++) {
           const X = LABEL + (q * QW + px) * SCALE + sx, Y = oy + py * SCALE + sy, o = (Y * W + X) * 4;
@@ -314,7 +324,7 @@ function drawStrips() {
   info.forEach((r, i) => {
     ctx.fillStyle = COLOURS[i]; ctx.fillText(ROWS[i].name, 6, r.y + 22);
     ctx.fillStyle = '#8a929c';
-    if (grey) ctx.fillText('to grey', 6, r.y + 40);
+    if (grey) ctx.fillText('to colour', 6, r.y + 40);
     if (r.blacky) ctx.fillText('to black', 6, r.blacky + 22);
     if (r.ps1y) ctx.fillText('PS1', 6, r.ps1y + 22);
     if (r.rb.light !== null) {
@@ -476,7 +486,7 @@ document.getElementById('strips').addEventListener('mousemove', e => {
   if (t < 0 || t > 16) { document.getElementById('readout').textContent = ''; return; }
   const light = Math.max(0, Math.min(16, Math.round(16 - t)));
   document.getElementById('readout').textContent = 'light ' + light + '   ' + ROWS.map((row, i) => {
-    if (greyMode()) return row.name + ': ' + Math.round(sampled(i)[light] / 31 * 100) + '% to grey';
+    if (greyMode()) return row.name + ': ' + Math.round(sampled(i)[light] / 31 * 100) + '% to the colour';
     const d = sampled(i), rb = rebaseOf(i, d), k = rb.light !== null && light <= rb.light ? rb.k : 0;
     return row.name + ': -' + d[light] + (k ? ' (palette k ' + k + ' + gouraud -' + (d[light] - k) + ')' : ' (gouraud)');
   }).join('   ');
@@ -548,11 +558,30 @@ document.getElementById('proposal').onclick = () => {
 };
 ['link', 'touch', 'ps1', 'grey', 'greyhow', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
 function showGrey() {
-  const v = greyLevel(), c = rgb8(v);
-  document.getElementById('greyvv').textContent = v + ' of 31';
-  document.getElementById('greysw').style.background = 'rgb(' + c + ',' + c + ',' + c + ')';
+  const g = greyLevel();
+  g.forEach((v, ch) => { document.querySelector('.chann[data-for=' + CHANS[ch] + ']').value = v; });
+  document.getElementById('greysw').style.background = 'rgb(' + g.map(rgb8).join(',') + ')';
+  document.getElementById('chpick').value = '#' + g.map(v => rgb8(v).toString(16).padStart(2, '0')).join('');
+  document.getElementById('greyrgb').textContent = 'R ' + g[0] + ' G ' + g[1] + ' B ' + g[2];
 }
-document.getElementById('greyv').oninput = () => { showGrey(); update(); };
+function setColour(c) {
+  c.forEach((v, ch) => { document.getElementById(CHANS[ch]).value = Math.max(0, Math.min(31, Math.round(v))); });
+  showGrey(); update();
+}
+document.querySelectorAll('.chan').forEach(el => el.oninput = () => { showGrey(); update(); });
+document.querySelectorAll('.chann').forEach(el => el.onchange = () => {
+  document.getElementById(el.dataset.for).value = Math.max(0, Math.min(31, +el.value)); showGrey(); update();
+});
+let allBase = null;
+const allSlider = document.getElementById('chall');
+allSlider.onpointerdown = () => { allBase = greyLevel(); };
+allSlider.oninput = () => { const b = allBase || greyLevel(); setColour(b.map(v => v + +allSlider.value)); };
+allSlider.onchange = () => { allSlider.value = 0; allBase = null; };
+document.getElementById('chpick').oninput = e => {
+  const h = e.target.value;
+  setColour([1, 3, 5].map(k => parseInt(h.substr(k, 2), 16) * 31 / 255));
+};
+document.querySelectorAll('[data-col]').forEach(b => b.onclick = () => setColour(b.dataset.col.split(',').map(Number)));
 showGrey();
 document.getElementById('flat').oninput = drawTiles;
 document.getElementById('copy').onclick = () => {
