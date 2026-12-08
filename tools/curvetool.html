@@ -72,6 +72,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
 </header>
 <header>
   <label class="flex" title="The rock colours (luma under 15) of S+R 4, S+R 21 and Rock moved up to the snow's mean luma by one shared rule, so a rock colour is the same in all three; the snow colours are untouched"><input type="checkbox" id="rockpal"> Rock brought up to the snow's brightness</label>
+  <span class="flex" title="How far the rock's average brightness goes: 0% as it is, 100% the snow's">brighter <input type="range" id="rockamt" min="0" max="120" value="100" style="width:200px"> <span id="rockamtv" style="min-width:150px"></span></span>
   <span class="flex" title="How the rock's own contrast is carried: 1.0 adds the same amount to every rock colour (contrast in steps kept); 2.5 multiplies them (contrast in proportion kept, the light ones clip at 31)">contrast x <input type="range" id="rockg" min="100" max="250" value="160" style="width:200px"> <span id="rockgv" style="min-width:150px"></span></span>
   <span id="rockinfo" class="note" style="margin:0"></span>
   <canvas id="rocksw" height="16"></canvas>
@@ -296,7 +297,8 @@ function counts(row) {
 function rockOn() { return document.getElementById('rockpal').checked; }
 function rockRule() {
   const st = rockStats(), g = +document.getElementById('rockg').value / 100;
-  return { g, o: st.snow - g * st.rock, st };
+  const target = st.rock + (st.snow - st.rock) * +document.getElementById('rockamt').value / 100;
+  return { g, o: target - g * st.rock, st, target };
 }
 function baseColours(row) {
   if (!rockOn() || row.name === 'Snow') return row.colors;
@@ -305,14 +307,15 @@ function baseColours(row) {
 }
 // the rule's readout and the rock colours before and after
 function showRock() {
-  const { g, o, st } = rockRule();
+  const { g, o, st, target } = rockRule();
+  document.getElementById('rockamtv').textContent = document.getElementById('rockamt').value + '% (luma ' + target.toFixed(1) + ')';
   document.getElementById('rockgv').textContent = g.toFixed(2) + (g <= 1.001 ? ' (add only)' : g >= 2.49 ? ' (multiply only)' : '');
   const rock = [];
   ROWS.forEach(row => { if (row.name !== 'Snow') row.colors.forEach((c, j) => { if (counts(row)[j] && luma(c) < ROCK_LUMA && !rock.some(r => r.join() === c.join())) rock.push(c); }); });
   rock.sort((a, b) => luma(a) - luma(b));
   const after = rock.map(c => c.map(v => Math.round(v * g + o)));
   const clipped = after.filter(c => c.some(v => v > 31 || v < 0)).length;
-  document.getElementById('rockinfo').textContent = 'rock mean luma ' + st.rock.toFixed(1) + ' -> snow ' + st.snow.toFixed(1) +
+  document.getElementById('rockinfo').textContent = 'rock mean luma ' + st.rock.toFixed(1) + ' -> ' + target.toFixed(1) + ' (snow ' + st.snow.toFixed(1) + ')' +
     ' (add ' + o.toFixed(1) + ')   rock colours clipped at 31: ' + clipped + ' of ' + rock.length + '   before / after:';
   const cv = document.getElementById('rocksw'), w = 14;
   cv.width = rock.length * w; cv.height = 28;
@@ -625,7 +628,7 @@ document.getElementById('ppick').oninput = e => {
   showPal(); update();
 };
 showPal();
-document.getElementById('rockg').oninput = () => { showRock(); update(); };
+document.querySelectorAll('#rockg, #rockamt').forEach(el => el.oninput = () => { showRock(); update(); });
 showRock();
 document.getElementById('flat').oninput = drawTiles;
 document.getElementById('copy').onclick = () => {
