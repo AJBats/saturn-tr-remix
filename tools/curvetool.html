@@ -122,6 +122,27 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
 const DATA = /*DATA*/null;
 const ROWS = DATA.rows;
 const N = ROWS.length;
+
+// every control's setting kept between visits and rebuilds of the page (the curves keep their own)
+const SETTINGS = ['link', 'grey', 'chr', 'chg', 'chb', 'pal', 'pr', 'pg', 'pb', 'pstr', 'rockpal', 'rockamt', 'rockg',
+  'sw', 'a0', 'a1', 'b0', 'b1', 'flat'];
+try {
+  const saved = JSON.parse(localStorage.getItem('curvetool-settings')) || {};
+  SETTINGS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!(id in saved) || !el) return;
+    if (el.type === 'checkbox') el.checked = saved[id]; else el.value = saved[id];
+  });
+} catch (e) { /* none saved */ }
+function saveSettings() {
+  const out = {};
+  SETTINGS.forEach(id => { const el = document.getElementById(id); out[id] = el.type === 'checkbox' ? el.checked : el.value; });
+  try { localStorage.setItem('curvetool-settings', JSON.stringify(out)); } catch (e) { /* no storage */ }
+}
+// after every handler has run: the paired number boxes and pickers write their sliders first
+document.addEventListener('input', () => setTimeout(saveSettings));
+document.addEventListener('change', () => setTimeout(saveSettings));
+document.addEventListener('click', () => setTimeout(saveSettings));
 const QUADS = 16, QW = 16, QH = 20, SCALE = 3, BAND = 22, LABEL = 90;
 const COLOURS = ['#7cc4ff', '#f0a35e', '#c58cff', '#8fd18f'];
 
@@ -617,6 +638,7 @@ document.getElementById('sw').oninput = () => { drawStrips(); drawTiles(); };
 document.querySelectorAll('.hv').forEach(el => el.oninput = () => {
   document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawStrips(); drawTiles();
 });
+document.querySelectorAll('.hvn').forEach(el => { el.value = document.getElementById(el.dataset.for).value; });
 document.querySelectorAll('.hvn').forEach(el => el.onchange = () => {
   const v = Math.max(-16, Math.min(15, Math.round(+el.value))); el.value = v;
   document.getElementById(el.dataset.for).value = v; drawStrips(); drawTiles();
