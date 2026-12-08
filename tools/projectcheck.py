@@ -3,7 +3,7 @@ python -I tools/projectcheck.py DISC [--at FRAME] [--name NAME] [--pictures]
 
 Boots DISC (a folder with tomb.cue and 0MAIN.elf, built with PROJECT_CHECK=1) in a Mednafen of its own, runs to the
 debug frame asked for, then reads gProjectCheck: the vertices checked, the same as the CPU's, x or y a pixel off,
-more, z or the clip flags different. Takes a screenshot (build/NAME.png).
+more, z or the clip flags different; and gRoomCheck, the rooms' vertices the DSP projected, the same way. Takes a screenshot (build/NAME.png).
 
 --pictures: the same moment twice from one saved state, the CPU's x and y kept (gProjectCpu poked) and the DSP's, as
 build/NAME_cpu.png and build/NAME_dsp.png, and build/NAME_sheet.png: the two, the pixels that differ in red over the
@@ -25,6 +25,7 @@ ap.add_argument('disc')
 ap.add_argument('--at', type=int, default=200)
 ap.add_argument('--name', default='projectcheck')
 ap.add_argument('--pictures', action='store_true')
+ap.add_argument('--label', default='meshes and rooms')
 args = ap.parse_args()
 S = {}
 for line in subprocess.run([NM, f'{args.disc}/0MAIN.elf'], capture_output=True, text=True).stdout.splitlines():
@@ -33,6 +34,7 @@ for line in subprocess.run([NM, f'{args.disc}/0MAIN.elf'], capture_output=True, 
         S[p[2]] = int(p[0], 16)
 check = next(a for n, a in S.items() if 'gProjectCheck' in n)
 cpu = next(a for n, a in S.items() if 'gProjectCpu' in n)
+rooms = next((a for n, a in S.items() if 'gRoomCheck' in n), None)
 traced = next((a for n, a in S.items() if 'tracedFrames' in n), None)
 m = Mednafen(f'{args.disc}/tomb.cue', args.name)
 try:
@@ -49,6 +51,7 @@ try:
     else:
         sys.exit('the game never reached the debug frame asked for')
     c = struct.unpack('>5I', m.read(check | 0x20000000, 20))
+    rc = struct.unpack('>7I', m.read(rooms | 0x20000000, 28)) if rooms else None
     m.send(f'screenshot {ROOT}/build/{args.name}.png'.replace(os.sep, '/'), 'screenshot', 30)
     if args.pictures:
         state = f'{ROOT}/build/{args.name}.mcs'.replace(os.sep, '/')
@@ -68,6 +71,11 @@ finally:
 n = max(c[0], 1)
 print(f'debug frame {args.at}: {c[0]} projected vertices checked; the same {c[1]} ({100 * c[1] / n:.2f}%), '
       f'a pixel off {c[2]} ({100 * c[2] / n:.2f}%), more {c[3]}, z or clip flags different {c[4]}')
+if rc:
+    n = max(rc[0], 1)
+    print(f'rooms: {rc[0]} vertices the DSP projected checked; the same {rc[1]} ({100 * rc[1] / n:.2f}%), '
+          f'a pixel off {rc[2]} ({100 * rc[2] / n:.2f}%), more on the frame {rc[3]}, more off it {rc[6]}; '
+          f'odd vertices placed from the DSP x y z {rc[4]}, wrong {rc[5]}')
 
 if args.pictures:
     import time
@@ -89,7 +97,7 @@ if args.pictures:
                 box = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
     print(f'{n} pixels of {w * h} differ ({100 * n / (w * h):.2f}%)')
     k = 2
-    panels = [('CPU projection (main)', a), ('DSP projection (phase 1)', b), (f'pixels that differ: {n}', diff)]
+    panels = [('CPU projection (main)', a), (f'DSP projection ({args.label})', b), (f'pixels that differ: {n}', diff)]
     rows = [panels]
     # the two biggest clusters of differing pixels (16 pixel cells with 6 or more, touching), each enlarged
     cells = {}
