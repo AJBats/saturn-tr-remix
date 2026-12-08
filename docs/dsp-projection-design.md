@@ -150,9 +150,10 @@ Both phases are built on branch `dsp-rooms` (phase 1 alone is `dsp-project`). Sa
 | main | 27.3, 27.2 | 36.7 ms |
 | phase 1 (meshes) | 27.6, 27.4, 27.3, 27.4 | 36.5 ms |
 | phases 1 and 2 | 27.6, 27.8, 27.7, 27.7 | 36.1 ms |
-| phases 1 and 2, trimmed | 27.7, 28.1 | 35.8 ms |
+| phases 1 and 2, trimmed | 27.7, 28.1, 28.0, 27.8 | 35.8 ms |
+| ... the DSP's room run started earlier | 28.2, 28.2, 28.3 | 35.4 ms |
 
-About 0.65 fps over main, a third of what this design expected. Why it came in short:
+About 0.95 fps over main (1.25 ms a frame), half of what this design expected. Why it came in short:
 
 - **Phase 1:** the master's mesh drawing fell 1.15 ms, but feeding the meshes (the per-mesh divide) took 0.2 ms more and the slave's rooms 0.6 ms more.
 - **Phase 2: projection was a smaller part of the room loop than assumed above.** The water loop went from 80 to 65 instructions a vertex, not 75 to 45, because its caustics, ripple, fog and flags stay on the CPU. All room loops together: 22% fewer instructions, about 1 ms off both CPUs in Mednafen. On the Saturn, the master's room chunks fell 1.0 ms a frame.
@@ -162,7 +163,9 @@ About 0.65 fps over main, a third of what this design expected. Why it came in s
 - **Pixels:** room vertices 88% the CPU's, 11.7% a pixel off, none further on screen; meshes 92.8% and 7.2%.
 - **RAM:** 6.1 KB less level arena (bss +4.8 KB, code +1.5 KB); `ramaudit.py`: every level loads, the Colosseum (LEVEL7B) leaves 93 KB.
 
-Left on the table: the DSP's room run could start at the end of the slave's rooms (about 4 ms sooner) if the next frame's room jobs were laid out without touching this frame's room state. That's a change to `frame.cpp`'s pipelining, not to projection.
+**The earlier start (9d75181).** The next frame's room jobs are now laid out and the DSP started as soon as the slave's rooms are done: this frame's DSP output has all been read by then. Before, it waited for the slave's shimmers and join and for the master's hints. The hints, which come later, no longer wait on chunk marks once every chunk is projected. On the Saturn the run starts at 30.0 ms instead of 32.4 and ends about 1 ms into the next frame instead of 6. The slave's ahead stage gets more done (3.8 ms against 3.0), so the master has less room projection left (5.4 ms against 6.0 to 6.5).
+
+Still left: the run could start sooner only if the slave projected its last rooms before their faces, or if the DSP's output were split between frames.
 
 ## Decisions for the user
 
