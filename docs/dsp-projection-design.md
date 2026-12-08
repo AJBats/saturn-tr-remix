@@ -151,7 +151,7 @@ Both phases are built on branch `dsp-rooms` (phase 1 alone is `dsp-project`). Sa
 | phase 1 (meshes) | 27.6, 27.4, 27.3, 27.4 | 36.5 ms |
 | phases 1 and 2 | 27.6, 27.8, 27.7, 27.7 | 36.1 ms |
 | phases 1 and 2, trimmed | 27.7, 28.1, 28.0, 27.8 | 35.8 ms |
-| ... the DSP's room run started earlier | 28.2, 28.2, 28.3 | 35.4 ms |
+| ... the DSP's room run started earlier | 28.3, 28.2 (a first version of it: 28.2, 28.2) | 35.4 ms |
 
 About 0.95 fps over main (1.25 ms a frame), half of what this design expected. Why it came in short:
 
@@ -163,9 +163,39 @@ About 0.95 fps over main (1.25 ms a frame), half of what this design expected. W
 - **Pixels:** room vertices 88% the CPU's, 11.7% a pixel off, none further on screen; meshes 92.8% and 7.2%.
 - **RAM:** 6.1 KB less level arena (bss +4.8 KB, code +1.5 KB); `ramaudit.py`: every level loads, the Colosseum (LEVEL7B) leaves 93 KB.
 
-**The earlier start (9d75181).** The next frame's room jobs are now laid out and the DSP started as soon as the slave's rooms are done: this frame's DSP output has all been read by then. Before, it waited for the slave's shimmers and join and for the master's hints. The hints, which come later, no longer wait on chunk marks once every chunk is projected. On the Saturn the run starts at 30.0 ms instead of 32.4 and ends about 1 ms into the next frame instead of 6. The slave's ahead stage gets more done (3.8 ms against 3.0), so the master has less room projection left (5.4 ms against 6.0 to 6.5).
+**The earlier start (9d75181).** The next frame's room jobs are now laid out and the DSP started as soon as the slave's rooms are done: this frame's DSP output has all been read by then. Before, it waited for the slave's shimmers and join and for the master's hints. The hints, which come later, no longer wait on chunk marks once every chunk is projected. On the Saturn (two runs of each, averaged over their frames) the run starts at 28.5 ms instead of 32.7, and runs 1.7 ms into the next frame instead of 5.7. The slave's ahead stage gets more done (3.9 ms against 3.1), so the master has less room projection left (5.6 ms against 6.2).
 
 Still left: the run could start sooner only if the slave projected its last rooms before their faces, or if the DSP's output were split between frames.
+
+## Other heavy scenes (2026-12-08)
+
+The Saturn, one run of each build at five more spots, main (b4539cc) against `dsp-rooms` (9d75181). The traces hold 7 frames, except at Khamoon (127). Work and waits are in ms a frame. The DSP column is its busy time.
+
+| Spot | Why this one | fps, main / dsp-rooms | Master work | Master waits | DSP busy | Early start |
+|---|---|---|---|---|---|---|
+| `ledge` | the main benchmark (Caves, two wolves) | 29.9 / 29.9 | 24.3 -> 22.9 | 9.2 -> 10.6 | 5.3 -> 9.0 | 0 of 6 frames |
+| `valley-ledge` | issue 285: the CPUs over on the Saturn | 29.9 / 29.9 | 31.2 -> 25.5 | 2.3 -> 7.9 | 7.2 -> 14.2 | 6 of 6 |
+| `valley-trex` | the T-rex awake and coming at her (he had reached her by the trace: a close view) | 29.9 / 29.9 | 15.8 -> 15.0 | 17.7 -> 18.5 | 4.8 -> 8.6 | 0 of 6 |
+| `cistern-balcony` | issue 255: the CPUs and VDP1 over together | 23.8 / 23.3 | 31.8 -> 30.9 | 9.8 -> 13.5 | 6.0 -> 12.5 | 3 of 5 |
+| Khamoon room 41 | the stress test for room shading lookups | 29.9 / 29.9 | 12.0 -> 11.9 | 21.5 -> 21.5 | 4.4 -> 8.4 | 8 of 126 |
+
+- **At 30 fps the gain shows as slack, not fps.** At valley-ledge the master works 5.7 ms less and waits 7 ms for the next tick (none on main). Its room chunks fall from 4.9 to 0.8 ms.
+- **The balcony is VDP1's.** Its lists take 31.8 to 34.7 ms and come out every 50 then 33 ms in both builds, so 23.8 against 23.3 is the five-frame window, not the build.
+- **Khamoon, 127 frames, every one 33.4 ms in both builds.** Two differences:
+  - in 8 frames (7 of them in the first 21, one at frame 90), the slave runs the next frame's update in the middle of its rooms (never there on main; always at the Cistern pose in both builds), and the master waits 9.5 ms for it at the join instead of 5.4. It still idles 7 ms for the tick. These are also the 8 frames where the early start fires.
+  - The master's walk at the frame's start takes 0.5 ms instead of 0.2. In 125 of the 126 frames the slave's ahead stage is still running then, because it is paced by the longer DSP room run. That this costs the walk bus time is an inference, not measured; at the pose the walk is no slower (0.56 -> 0.48).
+- **Both of the DSP's starting paths ran:** the early start (valley-ledge, every frame) and the old one after the slave's shimmers (ledge, valley-trex, nearly all of Khamoon). Neither made a frame wait.
+- **Pictures:** the Saturn's last scene picture before each trace looks the same in both builds. Mednafen `PROJECT_CHECK` at the same spots (debug frame 200):
+
+| Spot | Room vertices exact / 1 px | More on the frame | Mesh vertices exact / 1 px | Pixels of the picture changed |
+|---|---|---|---|---|
+| ledge | 95.3% / 4.7% | 0 | 92.4% / 7.7% | 3.1% |
+| valley-ledge | 85.1% / 14.4% | 0 | 93.3% / 6.7% | 2.5% |
+| valley-trex | 88.6% / 11.1% | 0 | 93.1% / 6.9% | 6.7% |
+| cistern-balcony | 86.4% / 12.7% | 0 | 94.9% / 5.1% | 2.9% |
+| Khamoon room 41 | 79.2% / 19.9% | 0 | 92.8% / 7.2% | 5.5% |
+
+Odd vertices were placed exactly everywhere, and the clip flags never differed. The changed pixels are textures sampled a pixel over on big near polygons.
 
 ## Decisions for the user
 
