@@ -46,8 +46,6 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <button id="proposal" title="All rows: the three snow textures on plain Snow's curve, Rock on its own">Proposal: snow textures share Snow's curve</button>
   <span class="flex"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button></span>
   <label class="flex"><input type="checkbox" id="link"> Link rows (one curve)</label>
-  <label class="flex"><input type="checkbox" id="touch" checked> Rows touch</label>
-  <label class="flex"><input type="checkbox" id="ps1"> PS1 multiply under each row</label>
 </header>
 <header>
   <label class="flex" title="One gouraud curve a channel for every texture: where the curve takes d steps off for black, a channel takes d x (31 - its value) / 31, so white becomes this colour where the curve reaches 31. Black is today's shading exactly."><input type="checkbox" id="grey"> Universal gouraud tint: white becomes</label>
@@ -60,7 +58,6 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <span class="flex" title="Pick any colour; it is rounded to the Saturn's 32 steps a channel">pick <input type="color" id="chpick" value="#525252"></span>
   <span class="flex"><button data-col="0,0,0">Black</button><button data-col="10,10,10">Grey 10</button><button data-col="0,16,16">Teal</button><button data-col="8,12,20">Blue grey</button><button data-col="20,12,4">Warm</button></span>
   <span id="greysw" class="sw" style="width:28px;height:16px"></span><span id="greyrgb" style="font-family:ui-monospace,monospace;color:var(--dim)"></span>
-  <label class="flex"><input type="checkbox" id="blackrow" checked> To-black row under each</label>
 </header>
 <header>
   <label class="flex" title="One pre-shaded copy of each texture's 16 colours, used over the whole strip from light 16: each colour blended toward this colour by the strength (with black, a multiply). The curve or the tint's gouraud then shades it as usual."><input type="checkbox" id="pal"> Pre-shaded palette: blend toward</label>
@@ -90,10 +87,21 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   </div>
   <div>
     <section>
-      <h2>Strips: light 16 → 0, a level a quad, as VDP1 draws them</h2>
-      <canvas id="strips"></canvas>
+      <h2>64 gouraud steps: own palette, then the pre-shaded palette</h2>
+      <div class="flex">Pre-shaded palette from step <input type="range" id="sw" min="1" max="63" value="32" style="width:300px"> <span id="swv"></span></div>
+      <div class="flex" style="margin-top:6px">
+      <span class="flex"><b>A</b> start <input type="range" class="hv" id="a0" min="-16" max="15" value="0" style="width:110px"><input type="number" class="hvn" data-for="a0" min="-16" max="15" value="0" style="width:52px">
+        stop <input type="range" class="hv" id="a1" min="-16" max="15" value="-16" style="width:110px"><input type="number" class="hvn" data-for="a1" min="-16" max="15" value="-16" style="width:52px"></span>
+        <span class="note" style="margin:0">own palette</span>
+      </div>
+      <div class="flex" style="margin-top:6px">
+      <span class="flex"><b>B</b> start <input type="range" class="hv" id="b0" min="-16" max="15" value="15" style="width:110px"><input type="number" class="hvn" data-for="b0" min="-16" max="15" value="15" style="width:52px">
+        stop <input type="range" class="hv" id="b1" min="-16" max="15" value="-16" style="width:110px"><input type="number" class="hvn" data-for="b1" min="-16" max="15" value="-16" style="width:52px"></span>
+        <span class="note" style="margin:0">pre-shaded palette (colour and strength in the row above)</span>
+      </div>
+      <canvas id="strips" style="margin-top:8px; width:100%"></canvas>
       <div id="readout"></div>
-      <div class="note">Yellow tick: the rebase, where the row switches to its darkened palette (k steps off every colour). Click a strip to put its rebase on that quad edge; shift-click to take it away. A red bar under a quad: its corners need more than gouraud can give there (more than 16 below the palette, or brighter than it), so VDP1 clamps.</div>
+      <div class="note">64 quads, the strip's own colour tables only, gouraud running smoothly across them. A: the texture's own palette over the steps before the switch, gouraud from its start to its stop (+0 is the palette as it is: light 16 in the game; below 0 darker, above brighter). B: the one pre-shaded palette from the switch to step 64, gouraud from its start to its stop. Gouraud's range is -16 .. +15. With the universal tint on, each channel's gouraud is scaled by its share.</div>
     </section>
     <section style="margin-top:16px">
       <h2>Side by side at one light</h2>
@@ -103,13 +111,6 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
     </section>
   </div>
 </main>
-<section style="margin:0 16px 16px">
-  <h2>Gouraud's whole range: 64 steps, two palettes</h2>
-  <div class="flex">Pre-shaded palette from step <input type="range" id="sw" min="1" max="63" value="32" style="width:420px"> <span id="swv"></span>
-    <span class="note" style="margin:0">(set its colour and strength in the pre-shaded palette row above; its checkbox doesn't matter here)</span></div>
-  <canvas id="range" style="margin-top:8px; width:100%"></canvas>
-  <div class="note">A quad a gouraud step, each flat at its one value; the strip's own colour tables only. Before the switch: the texture's own palette, gouraud from +15 (15 steps brighter) at step 0, through +0 at step 15 (light 16, where the game starts), to -16 at step 31. From the switch: the one pre-shaded palette, gouraud starting again at +15 and falling a step a quad to -16 (32 values a palette: 64 in all with the switch at 32). A red bar: past -16, gouraud can't go further (VDP1 clamps). With the universal tint on, each channel's step is scaled by its share.</div>
-</section>
 <script>
 const DATA = /*DATA*/null;
 const ROWS = DATA.rows;
@@ -259,70 +260,55 @@ function coloursOf(row, preshaded) {
   return row.colors.map(c => c.map((v, ch) => Math.round(v + (t[ch] - v) * s)));
 }
 
-function drawStrip(img, W, i, oy, ps1, share = [1, 1, 1], preshaded = false) {
-  const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d), colours = coloursOf(row, preshaded);
-  const dc = share.map(f => d.map(v => Math.round(v * f)));        // each channel's steps off by light
-  const bad = [];
-  for (let q = 0; q < QUADS; q++) {
-    const L = 16 - q;
-    const k = share.map(f => rb.light !== null && L <= rb.light ? Math.round(rb.k * f) : 0);
-    const gl = k.map((kc, ch) => 16 - (dc[ch][L] - kc)), gr = k.map((kc, ch) => 16 - (dc[ch][L - 1] - kc));
-    bad.push([...gl, ...gr].some(g => g < 0 || g > 31));
-    for (let px = 0; px < QW; px++) {
-      const f = px / (QW - 1);
-      const g = gl.map((a, ch) => Math.max(0, Math.min(31, Math.round(a + (gr[ch] - a) * f))));
-      const light = L - f;
-      for (let py = 0; py < QH; py++) {
-        const c = colours[texel(row, (q & 3) * 16 + px, BAND + py)];
-        const out = c.map((v, ch) => ps1 ? Math.round(v * light / 16) : Math.max(0, Math.min(31, Math.max(v - k[ch], 0) + g[ch] - 16)));
-        for (let sy = 0; sy < SCALE; sy++) for (let sx = 0; sx < SCALE; sx++) {
-          const X = LABEL + (q * QW + px) * SCALE + sx, Y = oy + py * SCALE + sy, o = (Y * W + X) * 4;
+// --- the 64-step view ----------------------------------------------------------------
+// 64 quads: half A on the texture's own palette over steps 0 .. switch, half B on the pre-shaded
+// palette over switch .. 64, each half's gouraud running in a straight line from its start to its
+// stop across its quads, smooth across each quad as VDP1 interpolates it.
+const RQ = 64, RH = 40, RBAND = 12;
+function hv(id) { return +document.getElementById(id).value; }
+function preshadedColours(row) {
+  const t = palColour(), s = palStrength();
+  return row.colors.map(c => c.map((v, ch) => Math.round(v + (t[ch] - v) * s)));
+}
+// gouraud's add at quad edge e (0 .. 64)
+function edgeAdd(e) {
+  const sw = hv('sw');
+  if (e < sw) return hv('a0') + (hv('a1') - hv('a0')) * e / sw;
+  return hv('b0') + (hv('b1') - hv('b0')) * (e - sw) / (RQ - sw);
+}
+function drawStrips() {
+  const sw = hv('sw');
+  document.getElementById('swv').textContent = sw;
+  const cv = document.getElementById('strips'), share = chanShare();
+  const L0 = 60, W = L0 + RQ * QW, H = 30 + N * RH;
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const img = ctx.getImageData(0, 0, W, H);
+  for (let i = 0; i < N; i++) {
+    const row = ROWS[i], own = row.colors, pre = preshadedColours(row), oy = 30 + i * RH;
+    for (let q = 0; q < RQ; q++) {
+      const colours = q < sw ? own : pre;
+      const al = edgeAdd(q), ar = q + 1 === sw ? hv('a1') : edgeAdd(q + 1);
+      for (let px = 0; px < QW; px++) {
+        const f = px / (QW - 1);
+        const a = share.map(sh => Math.max(-16, Math.min(15, Math.round((al + (ar - al) * f) * sh))));
+        for (let py = 0; py < RH; py++) {
+          const c = colours[texel(row, (q & 3) * 16 + px, RBAND + py)];
+          const out = c.map((v, ch) => Math.max(0, Math.min(31, v + a[ch])));
+          const o = ((oy + py) * W + L0 + q * QW + px) * 4;
           img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
         }
       }
     }
   }
-  return { bad, rb };
-}
-
-function drawStrips() {
-  const cv = document.getElementById('strips');
-  const ps1 = document.getElementById('ps1').checked, touch = document.getElementById('touch').checked;
-  const grey = greyMode(), black = (grey || palOn()) && document.getElementById('blackrow').checked;
-  const gap = touch ? 0 : 10, rowH = QH * SCALE;
-  const lines = N * (1 + (ps1 ? 1 : 0) + (black ? 1 : 0));
-  const W = LABEL + QUADS * QW * SCALE + 10, H = 26 + lines * rowH + (N - 1) * gap + 10;
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  const img = ctx.getImageData(0, 0, W, H);
-  const info = [];
-  let y = 26;
-  for (let i = 0; i < N; i++) {
-    info.push({ y, ...drawStrip(img, W, i, y, false, chanShare(), true) });
-    y += rowH;
-    if (black) { drawStrip(img, W, i, y, false); info[i].blacky = y; y += rowH; }
-    if (ps1) { drawStrip(img, W, i, y, true); info[i].ps1y = y; y += rowH; }
-    y += gap;
-  }
   ctx.putImageData(img, 0, 0);
-  ctx.font = '12px system-ui'; ctx.fillStyle = '#8a929c';
-  for (let q = 0; q <= QUADS; q += 2) ctx.fillText(String(16 - q), LABEL + q * QW * SCALE - 4, 14);
-  info.forEach((r, i) => {
-    ctx.fillStyle = COLOURS[i]; ctx.fillText(ROWS[i].name, 6, r.y + 22);
-    ctx.fillStyle = '#8a929c';
-    if (grey || palOn()) ctx.fillText([palOn() ? 'palette' : '', grey ? 'tint' : ''].filter(Boolean).join(' + '), 6, r.y + 40);
-    if (r.blacky) ctx.fillText('to black', 6, r.blacky + 22);
-    if (r.ps1y) ctx.fillText('PS1', 6, r.ps1y + 22);
-    if (r.rb.light !== null) {
-      ctx.fillText('k ' + r.rb.k, 6, r.y + 40);
-      const x = LABEL + (16 - r.rb.light) * QW * SCALE;
-      ctx.fillStyle = '#f0c419'; ctx.fillRect(x - 1, r.y - 4, 3, 16);
-    }
-    ctx.fillStyle = '#e5484d';
-    r.bad.forEach((b, q) => { if (b) ctx.fillRect(LABEL + q * QW * SCALE + 2, r.y + rowH - 4, QW * SCALE - 4, 3); });
-  });
-  cv._info = info;
+  ctx.font = '11px system-ui'; ctx.fillStyle = '#8a929c';
+  for (let q = 0; q <= RQ; q += 8) ctx.fillText(String(q), L0 + q * QW - 4, 12);
+  ctx.fillStyle = '#f0c419'; ctx.fillRect(L0 + sw * QW - 1, 16, 3, 12);
+  ctx.fillText('B', L0 + sw * QW + 5, 26);
+  ctx.fillStyle = '#8a929c'; ctx.fillText('A', L0 + 5, 26);
+  ROWS.forEach((row, i) => { ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 6, 30 + i * RH + 24); });
 }
 
 function drawTiles() {
@@ -451,32 +437,13 @@ window.addEventListener('mousemove', e => {
 });
 window.addEventListener('mouseup', () => { if (drag) { drag = null; save(); } });
 
-document.getElementById('strips').addEventListener('click', e => {
-  const cv = e.currentTarget, r = cv.getBoundingClientRect();
-  const x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height;
-  const info = cv._info || [];
-  const i = info.findIndex(f => y >= f.y - 6 && y < f.y + QH * SCALE);
-  if (i < 0) return;
-  remember();
-  if (e.shiftKey) state.rows[i].rebase = null;
-  else {
-    const q = Math.round((x - LABEL) / (QW * SCALE));
-    if (q < 1 || q > 16) return;
-    state.rows[i].rebase = 16 - q;
-  }
-  state.sel = i;
-  update();
-});
 document.getElementById('strips').addEventListener('mousemove', e => {
   const cv = e.currentTarget, r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width;
-  const t = (x - LABEL) / (QW * SCALE);
-  if (t < 0 || t > 16) { document.getElementById('readout').textContent = ''; return; }
-  const light = Math.max(0, Math.min(16, Math.round(16 - t)));
-  document.getElementById('readout').textContent = 'light ' + light + '   ' + ROWS.map((row, i) => {
-    if (greyMode()) return row.name + ': R -' + chanShare().map(f => Math.round(sampled(i)[light] * f)).join(' G -').replace(/ G -(\d+)$/, ' B -$1');
-    const d = sampled(i), rb = rebaseOf(i, d), k = rb.light !== null && light <= rb.light ? rb.k : 0;
-    return row.name + ': -' + d[light] + (k ? ' (palette k ' + k + ' + gouraud -' + (d[light] - k) + ')' : ' (gouraud)');
-  }).join('   ');
+  const q = Math.floor((x - 60) / QW);
+  if (q < 0 || q >= RQ) { document.getElementById('readout').textContent = ''; return; }
+  const sw = hv('sw'), a = (edgeAdd(q) + (q + 1 === sw ? hv('a1') : edgeAdd(q + 1))) / 2;
+  document.getElementById('readout').textContent = 'step ' + q + '   ' + (q < sw ? 'A: own palette' : 'B: pre-shaded palette') +
+    '   gouraud ' + (a >= 0 ? '+' : '') + a.toFixed(1);
 });
 
 // --- controls -----------------------------------------------------------------
@@ -527,60 +494,8 @@ function save() {
   document.getElementById('json').value = exportJson();
 }
 
-// --- gouraud's whole range ------------------------------------------------------------
-// 64 quads, one gouraud step each: the texture's own palette from +15 down, then from the switch the
-// pre-shaded palette (coloursOf, forced on) from +15 down again.
-const RQ = 64, RS = 2;
-function preshadedColours(row) {
-  const t = palColour(), s = palStrength();
-  return row.colors.map(c => c.map((v, ch) => Math.round(v + (t[ch] - v) * s)));
-}
-function drawRange() {
-  const sw = +document.getElementById('sw').value;
-  document.getElementById('swv').textContent = sw;
-  const cv = document.getElementById('range'), share = chanShare();
-  const W = LABEL + RQ * QW * RS + 10, rowH = QH * RS, H = 40 + N * rowH + 10;
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  const img = ctx.getImageData(0, 0, W, H);
-  // each quad flat at one gouraud add: +15 at the start of each palette's run, a step lower each quad
-  const add = q => q < sw ? 15 - q : 15 - (q - sw);
-  const bad = [];
-  for (let q = 0; q < RQ; q++) bad.push(add(q) < -16);
-  for (let i = 0; i < N; i++) {
-    const row = ROWS[i], own = row.colors, pre = preshadedColours(row), oy = 40 + i * rowH;
-    for (let q = 0; q < RQ; q++) {
-      const colours = q < sw ? own : pre;
-      const a = share.map(sh => Math.max(-16, Math.min(15, Math.round(add(q) * sh))));
-      for (let px = 0; px < QW; px++) {
-        for (let py = 0; py < QH; py++) {
-          const c = colours[texel(row, (q & 3) * 16 + px, BAND + py)];
-          const out = c.map((v, ch) => Math.max(0, Math.min(31, v + a[ch])));
-          for (let sy = 0; sy < RS; sy++) for (let sx = 0; sx < RS; sx++) {
-            const X = LABEL + (q * QW + px) * RS + sx, Y = oy + py * RS + sy, o = (Y * W + X) * 4;
-            img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
-          }
-        }
-      }
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  ctx.font = '20px system-ui'; ctx.fillStyle = '#8a929c';
-  for (let q = 0; q <= RQ; q += 4) ctx.fillText(String(q), LABEL + q * QW * RS - 6, 18);
-  const mark = (q, text, colour) => {
-    const x = LABEL + q * QW * RS;
-    ctx.fillStyle = colour; ctx.fillRect(x - 2, 22, 4, 14); ctx.fillText(text, x + 6, 36);
-  };
-  mark(15, 'light 16 (+0)', '#8a929c');
-  mark(sw, 'pre-shaded +15', '#f0c419');
-  ROWS.forEach((row, i) => { ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 8, 40 + i * rowH + 26); });
-  ctx.fillStyle = '#e5484d';
-  for (let i = 0; i < N; i++) bad.forEach((b, q) => { if (b) ctx.fillRect(LABEL + q * QW * RS + 3, 40 + i * rowH + rowH - 5, QW * RS - 6, 4); });
-}
-
 function update() {
-  buildTabs(); buildRowCtls(); drawCurve(); drawStrips(); drawTiles(); drawRange();
+  buildTabs(); buildRowCtls(); drawCurve(); drawStrips(); drawTiles();
   document.getElementById('json').value = exportJson();
 }
 
@@ -595,7 +510,7 @@ document.getElementById('proposal').onclick = () => {
   for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
   update(); save();
 };
-['link', 'touch', 'ps1', 'grey', 'blackrow', 'pal'].forEach(id => document.getElementById(id).onchange = () => update());
+['link', 'grey', 'pal'].forEach(id => document.getElementById(id).onchange = () => update());
 function showGrey() {
   const g = greyLevel();
   g.forEach((v, ch) => { document.querySelector('.chann[data-for=' + CHANS[ch] + ']').value = v; });
@@ -630,7 +545,14 @@ function showPal() {
   document.getElementById('pstrv').textContent = document.getElementById('pstr').value + '%';
 }
 document.querySelectorAll('.pchan, #pstr').forEach(el => el.oninput = () => { showPal(); update(); });
-document.getElementById('sw').oninput = drawRange;
+document.getElementById('sw').oninput = drawStrips;
+document.querySelectorAll('.hv').forEach(el => el.oninput = () => {
+  document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawStrips();
+});
+document.querySelectorAll('.hvn').forEach(el => el.onchange = () => {
+  const v = Math.max(-16, Math.min(15, Math.round(+el.value))); el.value = v;
+  document.getElementById(el.dataset.for).value = v; drawStrips();
+});
 document.querySelectorAll('.pchann').forEach(el => el.onchange = () => {
   document.getElementById(el.dataset.for).value = Math.max(0, Math.min(31, +el.value)); showPal(); update();
 });
