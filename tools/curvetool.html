@@ -93,6 +93,16 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
     </section>
   </div>
   <div>
+    <section style="margin-bottom:16px">
+      <h2>In game: the Caves under the fog rebase, the rebased table hand-picked</h2>
+      <div class="flex">
+        <span class="flex" title="The rebase gives each corner gouraud as if its table were this many steps darker than the texture's own (today a darkened copy is exactly k steps darker; the pre-shaded palette is tuned, not calculated)">pre-shaded palette counts as <input type="number" id="gsteps" min="0" max="16" value="5" style="width:52px"> steps darker</span>
+        <label class="flex" title="On: the rock tweak in the own palette too, as in the 64-step view. Off: only in the pre-shaded palette."><input type="checkbox" id="grockown" checked> rock tweak in the own palette too</label>
+      </div>
+      <canvas id="game" style="margin-top:8px; width:100%"></canvas>
+      <div id="gameout"></div>
+      <div class="note">The game's own numbers: light 16 (left) to 0 (right) in the game's quarter lights, darkness from the Caves curve in saturn/render.cpp (27 22 17 13 9 6 5 4 4 3 2 1 1 0 over lights 0 .. 13; above 13 brighter). Each texture twice: <b>today</b>, a darkened copy (every colour k steps less) once a face's darkest corner is past 16, gouraud the rest; <b>yours</b>, the same switch but the copy is the pre-shaded palette (colour and strength above, rock tweak), each corner's gouraud its darkness less the steps it counts as. The yellow tick is where the switch happens. Gouraud runs across each quad between its corners as VDP1 does.</div>
+    </section>
     <section>
       <h2>64 gouraud steps: own palette, then the pre-shaded palette</h2>
       <div class="flex">Pre-shaded palette from step <input type="range" id="sw" min="1" max="63" value="14" style="width:300px"> <span id="swv"></span></div>
@@ -125,7 +135,7 @@ const N = ROWS.length;
 
 // every control's setting kept between visits and rebuilds of the page (the curves keep their own)
 const SETTINGS = ['link', 'grey', 'chr', 'chg', 'chb', 'pal', 'pr', 'pg', 'pb', 'pstr', 'rockpal', 'rockamt', 'rockg',
-  'sw', 'a0', 'a1', 'b0', 'b1', 'flat'];
+  'sw', 'a0', 'a1', 'b0', 'b1', 'flat', 'gsteps', 'grockown'];
 try {
   const saved = JSON.parse(localStorage.getItem('curvetool-settings')) || {};
   SETTINGS.forEach(id => {
@@ -400,6 +410,82 @@ function drawStrips() {
   ROWS.forEach((row, i) => { ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 6, 30 + i * RH + 24); });
 }
 
+// --- in game: the fog rebase ----------------------------------------------------------
+// saturn/render.cpp rebaseInit with FINE_LIGHT: quarter lights, the Caves curve, d > 16 deep; faces.cpp
+// rebaseDeepSteps: a face with its darkest corner past 16 draws on a copy k steps down (tableSteps),
+// gouraud d - k at each corner.
+const CAVES = [27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0], PS1_BASE = 13, GQ = 64, GSH = 26;
+function fineDark(fine) {
+  const light = fine >> 2, part = fine & 3;
+  if (light >= PS1_BASE) return -Math.min((fine - PS1_BASE * 4 + 2) >> 2, 15);
+  return (CAVES[light] * (4 - part) + CAVES[light + 1] * part + 2) >> 2;
+}
+function tableSteps(lo, hi) {
+  const least = Math.max(0, hi - 16);
+  if (least > lo) return Math.max(0, lo);
+  return least <= 8 && lo >= 8 ? 8 : least <= 15 && lo >= 15 ? 15 : least;
+}
+function plainColours(row) { return row.colors; }
+function drawGame() {
+  const cv = document.getElementById('game'), share = chanShare(), steps = +document.getElementById('gsteps').value;
+  const rockOwn = document.getElementById('grockown').checked;
+  const L0 = 60, W = L0 + GQ * QW, H = 30 + N * (2 * GSH + 10);
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const img = ctx.getImageData(0, 0, W, H);
+  const dAt = e => fineDark(GQ - e);        // edge 0 light 16, edge 64 light 0
+  let switchAt = GQ;
+  for (let q = 0; q < GQ; q++) if (Math.max(dAt(q), dAt(q + 1)) > 16) { switchAt = q; break; }
+  for (let i = 0; i < N; i++) {
+    const row = ROWS[i], pre = preshadedColours(row);
+    const own = [plainColours(row), rockOwn ? baseColours(row) : plainColours(row)];
+    for (let v = 0; v < 2; v++) {
+      const oy = 30 + i * (2 * GSH + 10) + v * GSH;
+      for (let q = 0; q < GQ; q++) {
+        const dl = dAt(q), dr = dAt(q + 1), lo = Math.min(dl, dr), hi = Math.max(dl, dr);
+        let colours = own[v], k = 0, darken = 0;
+        if (hi > 16) {
+          if (v === 0) { k = tableSteps(lo, hi); darken = k; }
+          else { colours = pre; k = steps; }
+        }
+        const gl = Math.max(-16, Math.min(15, -(dl - k))), gr = Math.max(-16, Math.min(15, -(dr - k)));
+        for (let px = 0; px < QW; px++) {
+          const f = px / (QW - 1);
+          const a = share.map(sh => Math.max(-16, Math.min(15, Math.round((gl + (gr - gl) * f) * sh))));
+          for (let py = 0; py < GSH; py++) {
+            const c = colours[texel(row, (q & 3) * 16 + px, RBAND + py)];
+            const out = c.map((x, ch) => Math.max(0, Math.min(31, Math.max(0, x - darken) + a[ch])));
+            const o = ((oy + py) * W + L0 + q * QW + px) * 4;
+            img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
+          }
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.font = '11px system-ui'; ctx.fillStyle = '#8a929c';
+  for (let e = 0; e <= GQ; e += 4) ctx.fillText(String(16 - e / 4), L0 + e * QW - 4, 12);
+  ctx.fillStyle = '#f0c419'; ctx.fillRect(L0 + switchAt * QW - 1, 16, 3, H - 16);
+  ROWS.forEach((row, i) => {
+    const oy = 30 + i * (2 * GSH + 10);
+    ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 4, oy + 11);
+    ctx.fillStyle = '#8a929c'; ctx.fillText('today', 4, oy + 23); ctx.fillText('yours', 4, oy + GSH + 17);
+  });
+  cv._dAt = dAt; cv._L0 = L0;
+}
+document.getElementById('game').addEventListener('mousemove', e => {
+  const cv = e.currentTarget, r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width;
+  const q = Math.floor((x - cv._L0) / QW), out = document.getElementById('gameout');
+  if (q < 0 || q >= GQ) { out.textContent = ''; return; }
+  const dl = cv._dAt(q), dr = cv._dAt(q + 1), hi = Math.max(dl, dr), lo = Math.min(dl, dr), steps = +document.getElementById('gsteps').value;
+  const g = (d, k) => { const v = Math.max(-16, Math.min(15, k - d)); return (v >= 0 ? '+' : '') + v; };
+  const t = hi > 16 ? tableSteps(lo, hi) : 0;
+  out.textContent = 'light ' + (16 - q / 4).toFixed(2) + ' to ' + (16 - (q + 1) / 4).toFixed(2) + '   darkness ' + dl + ' to ' + dr +
+    '   today: ' + (hi > 16 ? 'copy ' + t + ' steps down, gouraud ' + g(dl, t) + ' to ' + g(dr, t) : 'own palette, gouraud ' + g(dl, 0) + ' to ' + g(dr, 0)) +
+    '   yours: ' + (hi > 16 ? 'pre-shaded palette, gouraud ' + g(dl, steps) + ' to ' + g(dr, steps) : 'own palette, gouraud ' + g(dl, 0) + ' to ' + g(dr, 0));
+});
+
 function drawTiles() {
   const step = +document.getElementById('flat').value, sw = hv('sw'), add = edgeAdd(step);
   const pre = step >= sw;
@@ -584,7 +670,7 @@ function save() {
 }
 
 function update() {
-  buildTabs(); buildRowCtls(); drawCurve(); drawStrips(); drawTiles();
+  buildTabs(); buildRowCtls(); drawCurve(); drawGame(); drawStrips(); drawTiles();
   document.getElementById('json').value = exportJson();
 }
 
@@ -634,6 +720,8 @@ function showPal() {
   document.getElementById('pstrv').textContent = document.getElementById('pstr').value + '%';
 }
 document.querySelectorAll('.pchan, #pstr').forEach(el => el.oninput = () => { showPal(); update(); });
+document.getElementById('gsteps').oninput = () => drawGame();
+document.getElementById('grockown').onchange = () => drawGame();
 document.getElementById('sw').oninput = () => { drawStrips(); drawTiles(); };
 document.querySelectorAll('.hv').forEach(el => el.oninput = () => {
   document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawStrips(); drawTiles();
