@@ -49,6 +49,17 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <label class="flex"><input type="checkbox" id="touch" checked> Rows touch</label>
   <label class="flex"><input type="checkbox" id="ps1"> PS1 multiply under each row</label>
 </header>
+<header>
+  <label class="flex" title="The curve's darkness becomes the share of the way to the grey: 0 the texture as it is, 31 flat grey"><input type="checkbox" id="grey"> Shade to grey, not black</label>
+  <span class="flex">grey <input type="range" id="greyv" min="0" max="31" value="10" style="width:160px"> <span id="greyvv" style="min-width:64px"></span><span id="greysw" class="sw" style="width:22px;height:14px"></span></span>
+  <span class="flex">drawn as
+    <select id="greyhow">
+      <option value="tables">a table a light, gouraud between (VDP1)</option>
+      <option value="exact">exact blend every pixel (reference)</option>
+    </select>
+  </span>
+  <label class="flex"><input type="checkbox" id="blackrow" checked> To-black row under each</label>
+</header>
 <main>
   <div>
     <section>
@@ -201,6 +212,56 @@ function rgb8(v) { return Math.round(v * 255 / 31); }
 
 function texel(row, x, y) { return parseInt(row.texels[y * 64 + x], 16); }
 
+// --- shading to grey --------------------------------------------------------------
+// The curve's darkness d (0 .. 31) is the share d / 31 of the way from each colour to the grey.
+// VDP1 can't blend, so the buildable form is a colour table pulled toward the grey for each light
+// (exact at the quad edges) and gouraud between two lights adding the change in the texture's
+// mean, channel by channel: dark texels that rise and bright ones that fall get the same add.
+function greyMode() { return document.getElementById('grey').checked; }
+function greyLevel() { return +document.getElementById('greyv').value; }
+function toGrey(v, s) { return Math.round(v + (greyLevel() - v) * s); }
+function greyTable(row, s) { return row.colors.map(c => c.map(v => toGrey(v, s))); }
+
+// how often each of the 16 colours appears in the texture
+function counts(row) {
+  if (!row._counts) {
+    row._counts = new Array(16).fill(0);
+    for (const ch of row.texels) row._counts[parseInt(ch, 16)]++;
+  }
+  return row._counts;
+}
+function meanOf(row, table) {
+  const n = counts(row), m = [0, 0, 0];
+  table.forEach((c, j) => { for (let ch = 0; ch < 3; ch++) m[ch] += c[ch] * n[j]; });
+  return m.map(v => v / 4096);
+}
+
+// one row's grey strip: as drawStrip, the bad bars where gouraud's -16 .. +15 can't reach
+function drawGreyStrip(img, W, i, oy) {
+  const row = ROWS[i], d = sampled(i), exact = document.getElementById('greyhow').value === 'exact';
+  const bad = [];
+  for (let q = 0; q < QUADS; q++) {
+    const L = 16 - q, sL = d[L] / 31, sR = d[L - 1] / 31;
+    const tL = greyTable(row, sL), mL = meanOf(row, tL), mR = meanOf(row, greyTable(row, sR));
+    const add = mR.map((v, ch) => v - mL[ch]);
+    bad.push(!exact && add.some(a => a < -16 || a > 15));
+    for (let px = 0; px < QW; px++) {
+      const f = px / (QW - 1);
+      for (let py = 0; py < QH; py++) {
+        const j = texel(row, (q & 3) * 16 + px, BAND + py);
+        const out = exact
+          ? row.colors[j].map(v => toGrey(v, sL + (sR - sL) * f))
+          : tL[j].map((v, ch) => Math.max(0, Math.min(31, v + Math.round(add[ch] * f))));
+        for (let sy = 0; sy < SCALE; sy++) for (let sx = 0; sx < SCALE; sx++) {
+          const X = LABEL + (q * QW + px) * SCALE + sx, Y = oy + py * SCALE + sy, o = (Y * W + X) * 4;
+          img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
+        }
+      }
+    }
+  }
+  return { bad, rb: { light: null, k: 0 } };
+}
+
 // one row's strip into image data at (ox, oy): table k a quad, gouraud across it; PS1: multiply
 function drawStrip(img, W, i, oy, ps1) {
   const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
@@ -230,8 +291,9 @@ function drawStrip(img, W, i, oy, ps1) {
 function drawStrips() {
   const cv = document.getElementById('strips');
   const ps1 = document.getElementById('ps1').checked, touch = document.getElementById('touch').checked;
+  const grey = greyMode(), black = grey && document.getElementById('blackrow').checked;
   const gap = touch ? 0 : 10, rowH = QH * SCALE;
-  const lines = ps1 ? N * 2 : N;
+  const lines = N * (1 + (ps1 ? 1 : 0) + (black ? 1 : 0));
   const W = LABEL + QUADS * QW * SCALE + 10, H = 26 + lines * rowH + (N - 1) * gap + 10;
   cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d');
@@ -240,8 +302,9 @@ function drawStrips() {
   const info = [];
   let y = 26;
   for (let i = 0; i < N; i++) {
-    info.push({ y, ...drawStrip(img, W, i, y, false) });
+    info.push({ y, ...(grey ? drawGreyStrip(img, W, i, y) : drawStrip(img, W, i, y, false)) });
     y += rowH;
+    if (black) { drawStrip(img, W, i, y, false); info[i].blacky = y; y += rowH; }
     if (ps1) { drawStrip(img, W, i, y, true); info[i].ps1y = y; y += rowH; }
     y += gap;
   }
@@ -251,6 +314,8 @@ function drawStrips() {
   info.forEach((r, i) => {
     ctx.fillStyle = COLOURS[i]; ctx.fillText(ROWS[i].name, 6, r.y + 22);
     ctx.fillStyle = '#8a929c';
+    if (grey) ctx.fillText('to grey', 6, r.y + 40);
+    if (r.blacky) ctx.fillText('to black', 6, r.blacky + 22);
     if (r.ps1y) ctx.fillText('PS1', 6, r.ps1y + 22);
     if (r.rb.light !== null) {
       ctx.fillText('k ' + r.rb.k, 6, r.y + 40);
@@ -273,9 +338,10 @@ function drawTiles() {
     const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
     const k = rb.light !== null && light <= rb.light ? rb.k : 0;
     const g = Math.max(0, Math.min(31, 16 - (d[light] - k)));
+    const greyed = greyMode() ? greyTable(row, d[light] / 31) : null;
     for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
       const c = row.colors[texel(row, x, y)];
-      const out = c.map(v => Math.max(0, Math.min(31, Math.max(v - k, 0) + g - 16)));
+      const out = greyed ? greyed[texel(row, x, y)] : c.map(v => Math.max(0, Math.min(31, Math.max(v - k, 0) + g - 16)));
       for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
         const o = (((y * S + sy) * cv.width) + i * T + x * S + sx) * 4;
         img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
@@ -410,6 +476,7 @@ document.getElementById('strips').addEventListener('mousemove', e => {
   if (t < 0 || t > 16) { document.getElementById('readout').textContent = ''; return; }
   const light = Math.max(0, Math.min(16, Math.round(16 - t)));
   document.getElementById('readout').textContent = 'light ' + light + '   ' + ROWS.map((row, i) => {
+    if (greyMode()) return row.name + ': ' + Math.round(sampled(i)[light] / 31 * 100) + '% to grey';
     const d = sampled(i), rb = rebaseOf(i, d), k = rb.light !== null && light <= rb.light ? rb.k : 0;
     return row.name + ': -' + d[light] + (k ? ' (palette k ' + k + ' + gouraud -' + (d[light] - k) + ')' : ' (gouraud)');
   }).join('   ');
@@ -479,7 +546,14 @@ document.getElementById('proposal').onclick = () => {
   for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
   update(); save();
 };
-['link', 'touch', 'ps1'].forEach(id => document.getElementById(id).onchange = () => update());
+['link', 'touch', 'ps1', 'grey', 'greyhow', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
+function showGrey() {
+  const v = greyLevel(), c = rgb8(v);
+  document.getElementById('greyvv').textContent = v + ' of 31';
+  document.getElementById('greysw').style.background = 'rgb(' + c + ',' + c + ',' + c + ')';
+}
+document.getElementById('greyv').oninput = () => { showGrey(); update(); };
+showGrey();
 document.getElementById('flat').oninput = drawTiles;
 document.getElementById('copy').onclick = () => {
   const t = document.getElementById('json'); t.select();
