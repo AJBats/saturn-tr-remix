@@ -428,6 +428,7 @@ static uint32_t roomsDspStart()
     dspWrite(3, 12, &mask, 1);
     uint32_t t0 = ticks();
     dspStart(0);
+    dspRunBegun(0);
     *uncached(&gRoomsDspAt) = t0;
     return t0;
 }
@@ -590,6 +591,7 @@ static uint32_t meshesDspStart()
     dspWrite(3, 20, md3, 2);
     uint32_t t0 = ticks();
     dspStart(MESHROT_DSP_START);
+    dspRunBegun(1);
     *uncached(&gMeshesDspAt) = t0;
     return t0;
 }

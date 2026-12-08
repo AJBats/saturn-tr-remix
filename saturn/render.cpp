@@ -1497,25 +1497,6 @@ void flush_c()
     crystalShine();
     traceEnd(TRACE_MASTER, TR_CRYSTAL);
     gStats.detailUploads = render::gFrameTextures.count;
-#ifdef HW_LOG
-    // the DSP's two runs on the trace, on the slave's clock (it started the
-    // rooms'; the master the meshes', and took the ends)
-    uint32_t ends[2], roomsAt, meshesAt;
-    if (gTraceOn && dspEnds(ends, 2) >= 2)
-    {
-        render::verticesDspStarts(roomsAt, meshesAt);
-        // a rooms' run later than the meshes' is the next frame's, started
-        // early: this frame's was the last one seen
-        static uint32_t lastRoomsAt;
-        uint32_t rooms = int16_t(roomsAt - masterTickOnSlave(meshesAt)) > 0 ? lastRoomsAt : roomsAt;
-        lastRoomsAt = roomsAt;
-        roomsAt = rooms;
-        traceBeginAt(TRACE_DSP, roomsAt, TR_DSP_RUN, 0);
-        traceEndAt(TRACE_DSP, masterTickOnSlave(ends[0]), TR_DSP_RUN, 0);
-        traceBeginAt(TRACE_DSP, masterTickOnSlave(meshesAt), TR_DSP_RUN, 1);
-        traceEndAt(TRACE_DSP, masterTickOnSlave(ends[1]), TR_DSP_RUN, 1);
-    }
-#endif
     dspEndsClear();     // read: from here the next frame's, whose rooms' run may be on already
     if (gWalked && !gSceneClear)
     {

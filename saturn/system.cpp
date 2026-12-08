@@ -6,6 +6,7 @@
 #include "hw.h"
 #include "vram.h"
 #include "trace.h"
+#include "slave.h"
 
 #define BACK_COLOR_ADDR 0x7FFFE  // last word of VDP2 VRAM
 
@@ -678,13 +679,37 @@ void dmaToVdp1(const void* src, uint32_t vram, uint32_t size)
 static volatile uint32_t gDspEnds[MAX_DSP_ENDS];
 static volatile uint32_t gDspEndCount;
 
+#ifdef HW_LOG
+// The run going: its kind, and the tick it began at on the slave's clock, as
+// the trace's DSP lane keeps time (written by the CPU that started it).
+extern "C" char gSlaveState;    // slave.cpp: GBR on the slave
+static uint32_t gDspRunKind, gDspRunAt;
+#endif
+
+#ifdef HW_LOG
+void dspRunBegun(uint32_t kind)
+{
+    uint32_t t = timerTicks();
+    uintptr_t gbr;
+    asm volatile("stc gbr, %0" : "=r"(gbr));
+    *uncached(&gDspRunAt) = gbr == uintptr_t(&gSlaveState) ? t : masterTickOnSlave(t);
+    *uncached(&gDspRunKind) = kind;
+}
+#endif
+
 extern "C" void dspEndHandler()
 {
+    uint32_t t = timerTicks();
     uint32_t n = gDspEndCount;
     if (n < MAX_DSP_ENDS) {
-        gDspEnds[n] = timerTicks();
+        gDspEnds[n] = t;
     }
     gDspEndCount = n + 1;
+#ifdef HW_LOG
+    uint32_t kind = *uncached(&gDspRunKind);
+    traceBeginAt(TRACE_DSP, *uncached(&gDspRunAt), TR_DSP_RUN, kind);
+    traceEndAt(TRACE_DSP, masterTickOnSlave(t), TR_DSP_RUN, kind);
+#endif
 }
 
 void dspEndsClear()
