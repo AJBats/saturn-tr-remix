@@ -47,8 +47,8 @@ to a longword the SH-2 names, for a CPU to follow.
 
 Data RAM (* set by the SH-2):
   MD0  0..11 a group's output   12 *256   16..63 *T << 16 by u (T = 2^18 / u)
-  MD1  0..11 a group's x y z a vertex   16 s   17 *0xFFFF   18 f   19 M
-       20 *176 << 16   21 *112 << 16   22 *65536   23 *0xFF
+  MD1  0..11 a group's x y z a vertex   16 s   17 *0xFFFF   18 M
+       19 *176 << 16   20 *112 << 16   21 *65536   22 *0xFF
   MD2  0..16 the job   17 *the next job / 4   18 *the rooms done's longword
        / 4   19 *the rooms done (0)   20..23 a group's input
   MD3  4p .. 4p + 3 a vertex's x y z (x and y projected in place) and
@@ -65,7 +65,7 @@ POINTS = 4          # vertices a group
 JOB = 17            # a job's longwords
 IN = 20             # MD2: a group's input
 C256 = 12           # MD0
-S_AT, MASK16, F_AT, M_AT, EDGE_X, EDGE_Y, ONE16, MASK8 = 16, 17, 18, 19, 20, 21, 22, 23     # MD1
+S_AT, MASK16, M_AT, EDGE_X, EDGE_Y, ONE16, MASK8 = 16, 17, 18, 19, 20, 21, 22     # MD1
 PROJECT_BASES = (0, 4, 8, 12)   # MD3: each vertex's x (then y, z, g << 8)
 
 
@@ -181,10 +181,8 @@ def projection():
             Ins().put('x', 'mov mul,p').put('y', 'clr a'),
             Ins().put('alu', 'ad2').put('y', 'mov alu,a').put('d1', 'mov alh,ct0'),     # z * s: its entry
             Ins().put('x', 'mov mc1,p').put('d1', 'mov alh,ct3'),               # 0xFFFF; the step's
-            Ins().put('alu', 'and').put('y', 'mov m0,a').put('x', 'mov m3,x').put('d1', 'mov all,mc1'),  # f, T, D
-            Ins().put('d1', f'mov #{F_AT},ct1'),
-            Ins().put('y', 'mov m1,y').put('d1', f'mov #{b},ct3'),              # f
-            Ins().put('x', 'mov mul,p').put('d1', f'mov #{M_AT},ct1'),          # D * f
+            Ins().put('alu', 'and').put('y', 'mov m3,y').put('d1', 'mov all,rx'),       # D, f
+            Ins().put('x', 'mov mul,p').put('y', 'mov m0,a').put('d1', f'mov #{b},ct3'),    # D * f, T
             Ins().put('alu', 'ad2').put('y', 'mov mc1,y').put('d1', 'mov alh,rx'),      # R; M
             Ins().put('x', 'mov mul,p').put('y', 'clr a'),
             Ins().put('alu', 'ad2').put('y', 'mov m3,y').put('d1', 'mov alh,rx'),       # r; x

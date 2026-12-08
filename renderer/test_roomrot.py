@@ -159,10 +159,10 @@ def main():
             dsp.ram[0][u] = T[u - U_FIRST]
             dsp.ram[3][u] = D[u - U_FIRST] & M32
         dsp.ram[1][17] = 0xFFFF
-        dsp.ram[1][20] = 176 << 16
-        dsp.ram[1][21] = 112 << 16
-        dsp.ram[1][22] = 65536
-        dsp.ram[1][23] = 0xFF
+        dsp.ram[1][19] = 176 << 16
+        dsp.ram[1][20] = 112 << 16
+        dsp.ram[1][21] = 65536
+        dsp.ram[1][22] = 0xFF
         dsp.ram[2][17] = JOBS >> 2
         dsp.ram[2][18] = DONE >> 2
         dsp.ram[2][19] = 0

@@ -251,38 +251,54 @@ static inline int32_t divide(int32_t n, int32_t d)
 #endif
 }
 
-// Room i's box: each row's sum over it at its least and its most (reach the largest x y z byte among its
-// vertices); then what its vertices are sure of (RoomSafe), and the DSP's scale for them: z * s >> 16 within
+// v >> 8 to the floor, without the library's call for a shift of a signed value by 8 (-Os)
+static inline int32_t floor8(int32_t v)
+{
+    return int32_t(uint32_t(v) >> 8) | (v < 0 ? int32_t(0xFF000000) : 0);
+}
+
+// A room's row over its box: its sum at its least and its most (reach the largest x y z byte among its vertices).
+static inline void roomRow(const int16_t* m, int32_t t, const uint8_t* reach, int32_t &lo, int32_t &hi)
+{
+    lo = hi = t;
+    for (int32_t k = 0; k < 3; k++)
+    {
+        const int32_t v = 4 * (int32_t(m[k]) * reach[k]);
+        if (v < 0) {
+            lo += v;
+        } else {
+            hi += v;
+        }
+    }
+}
+
+// Room i's box: what its vertices are sure of (RoomSafe), and the DSP's scale for them: z * s >> 16 within
 // [16, 64) for the z within the room's box between VIEW_EXACT and the far plane, as many as a scale holds,
 // the farthest first; and the bases its odd vertices' x y z come back from.
 static void roomScale(uint32_t i, const FaceRoom &r, const uint8_t* reach)
 {
-    int32_t lo[3], hi[3];
-    for (int32_t row = 0; row < 3; row++)
-    {
-        lo[row] = hi[row] = r.t[row];
-        for (int32_t k = 0; k < 3; k++)
-        {
-            const int32_t v = 4 * (int32_t(r.m[3 * row + k]) * reach[k]);
-            (v < 0 ? lo : hi)[row] += v;
-        }
-    }
+    int32_t xlo, xhi, ylo, yhi, zlo, zhi;
+    roomRow(r.m, r.t[0], reach, xlo, xhi);
+    roomRow(r.m + 3, r.t[1], reach, ylo, yhi);
+    roomRow(r.m + 6, r.t[2], reach, zlo, zhi);
     uint32_t safe = 0;
     const int32_t bound = 0x7FFF00;     // view x, y whose >> 8 fits in 16 bits
-    if (hi[0] <= bound && lo[0] >= -bound && hi[1] <= bound && lo[1] >= -bound) {
+    if (xhi <= bound && xlo >= -bound && yhi <= bound && ylo >= -bound) {
         safe = ROOM_SAFE_XY;
     }
-    for (int32_t row = 0; row < 3; row++)
-    {
-        lo[row] >>= 8;
-        hi[row] >>= 8;
-        gRoomBase[i][row] = lo[row];
-    }
-    if (hi[0] - lo[0] < 0x10000 && hi[1] - lo[1] < 0x10000 && hi[2] - lo[2] < 0x10000) {
+    // in world units: the bases, the least of each, and z's most
+    xlo = floor8(xlo);
+    ylo = floor8(ylo);
+    zlo = floor8(zlo);
+    zhi = floor8(zhi);
+    gRoomBase[i][0] = xlo;
+    gRoomBase[i][1] = ylo;
+    gRoomBase[i][2] = zlo;
+    if (floor8(xhi) - xlo < 0x10000 && floor8(yhi) - ylo < 0x10000 && zhi - zlo < 0x10000) {
         safe |= ROOM_SAFE_VIEW;
     }
-    const int32_t a = lo[2] > VIEW_EXACT ? lo[2] : VIEW_EXACT;
-    const int32_t b = hi[2] < gFar ? hi[2] + 1 : gFar;
+    const int32_t a = zlo > VIEW_EXACT ? zlo : VIEW_EXACT;
+    const int32_t b = zhi < gFar ? zhi + 1 : gFar;
     int32_t s = (ROOM_TABLE_FIRST << 16) / VIEW_EXACT, first = 0, end = 0;
     if (b > a && (safe & ROOM_SAFE_XY))
     {
@@ -301,11 +317,11 @@ static void roomScale(uint32_t i, const FaceRoom &r, const uint8_t* reach)
             end = b;
         }
         // the DSP's z in 16 bits: none of the room's elsewhere may look as if within
-        if (first >= end || hi[2] >= first + 0x10000 || lo[2] <= end - 0x10000) {
+        if (first >= end || zhi >= first + 0x10000 || zlo <= end - 0x10000) {
             first = end = 0;
         }
     }
-    if (end && lo[2] >= first && hi[2] < end) {
+    if (end && zlo >= first && zhi < end) {
         safe |= ROOM_SAFE_Z;
     }
     gRoomSafe[i] = safe;
@@ -537,13 +553,13 @@ static uint32_t roomsDspStart()
         }
     }
     const uint32_t c256 = 256;
-    const uint32_t md1[7] = { 0xFFFF, 0, 0, 176 << 16, 112 << 16, 1 << 16, 0xFF };
+    const uint32_t md1[6] = { 0xFFFF, 0, 176 << 16, 112 << 16, 1 << 16, 0xFF };
     const uint32_t md2[3] = { dspAddress(gRoomJobs), dspAddress(&gRoomsDone.rooms), 0 };
     *uncached(&gRoomsDone.rooms) = 0;
     dspLoad(roomrot_dsp, ROOMROT_DSP_COUNT);
     dspWrite(0, 12, &c256, 1);
     dspWrite(0, ROOM_TABLE_FIRST, gRoomTable[0], ROOM_TABLE_END - ROOM_TABLE_FIRST);
-    dspWrite(1, 17, md1, 7);
+    dspWrite(1, 17, md1, 6);
     dspWrite(2, 17, md2, 3);
     dspWrite(3, ROOM_TABLE_FIRST, gRoomTable[1], ROOM_TABLE_END - ROOM_TABLE_FIRST);
     uint32_t t0 = ticks();
