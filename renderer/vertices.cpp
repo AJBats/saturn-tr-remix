@@ -67,6 +67,8 @@ struct MeshDspJob
     uint32_t entry;             // where the DSP begins a group: at its normals, or its coordinates
     uint32_t place;             // where a group lands in the DSP's data RAM: 0, or 4 without normals
     uint32_t longwords;         // a group's: 10, or 6
+    uint32_t scale;             // its depths' s, the DSP's projection (JOB_PROJECTED), or 0: none
+    uint32_t scale32;           // ... times 32
 };
 
 // The plan's prices, SH-2 cycles a unit (Mednafen, the ledge, each stage
@@ -99,11 +101,20 @@ struct MeshJob
     Vertex* out;                // its vertices: the DSP's output, projected in place (whole groups)
     const MeshParts* parts;
     const DrawXform* xform;
-    int32_t inside;
+    int32_t inside;             // JOB_INSIDE, JOB_PROJECTED, or 0
     int32_t shading;            // MeshShading
     int32_t far;                // might reach past 1 << 29 in z: the DSP's z >> 14 would wrap, so
                                 // the vertices are worked out here (meshExact)
 };
+
+// A job's mesh lies wholly inside the frame and between the planes; and its
+// depths within 63 : 31 of each other, so the DSP projects it too: its
+// vertices come back finished (meshrot.dsp).
+enum { JOB_INSIDE = 1, JOB_PROJECTED = 2 };
+
+// meshrot.dsp's 1 / z: T << 16 for T = 2^35 / u at u = (31 + j) << 16 (MD0
+// 31 on), and the step to the next T (MD3 31 on).
+static uint32_t gProjectTable[2][32];
 
 // meshfeed.s's offsets
 static_assert(offsetof(MeshJob, parts) == 4 && offsetof(MeshJob, xform) == 8 &&
@@ -113,7 +124,8 @@ static_assert(offsetof(MeshParts, count) == 0 && offsetof(MeshParts, normals) ==
               offsetof(MeshParts, shades) == 12 && offsetof(MeshParts, intensity) == 16 &&
               offsetof(MeshParts, packed) == 20 && offsetof(MeshParts, center) == 24 &&
               offsetof(MeshParts, radius) == 28, "meshfeed.s's MeshParts");
-static_assert(offsetof(MeshDspJob, src) == 64 && sizeof(MeshDspJob) == 84, "meshfeed.s's MeshDspJob");
+static_assert(offsetof(MeshDspJob, src) == 64 && offsetof(MeshDspJob, scale) == 84 && sizeof(MeshDspJob) == 92,
+              "meshfeed.s's MeshDspJob");
 static_assert(offsetof(DrawXform, ambient) == 48 && offsetof(DrawXform, light) == 56 &&
               offsetof(DrawXform, shadow) == 62, "meshfeed.s's DrawXform");
 
@@ -582,13 +594,24 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
 // meshrot.dsp loaded and started on the jobs fed: the tick it started at.
 static uint32_t meshesDspStart()
 {
-    static const uint32_t md1[4] = { 65536, 0xFFFF, 0x1F00, 0xFF };
+    static const uint32_t md1[10] = { 65536, 0xFFFF, 0x1F00, 0xFF, 0, 0xFFFF, 0, 0, 176 << 16, 112 << 16 };
     static const uint32_t one = 1;
     const uint32_t md3[2] = { dspAddress(gDspJobs), dspAddress(gMeshVertices) - 8 };
+    if (!gProjectTable[0][0])
+    {
+        for (uint32_t j = 0; j < 32; j++)
+        {
+            uint32_t t = ((1 << 20) / (31 + j) + 1) >> 1, next = ((1 << 20) / (32 + j) + 1) >> 1;
+            gProjectTable[0][j] = t << 16;
+            gProjectTable[1][j] = next - t;
+        }
+    }
     dspLoad(meshrot_dsp, MESHROT_DSP_COUNT);
-    dspWrite(1, 24, md1, 4);
+    dspWrite(0, 31, gProjectTable[0], 32);
+    dspWrite(1, 24, md1, 10);
     dspWrite(2, 10, &one, 1);
     dspWrite(3, 20, md3, 2);
+    dspWrite(3, 31, gProjectTable[1], 32);
     uint32_t t0 = ticks();
     dspStart(MESHROT_DSP_START);
     dspRunBegun(1);
@@ -601,6 +624,10 @@ void verticesDspStarts(uint32_t &rooms, uint32_t &meshes)
     rooms = *uncached(&gRoomsDspAt);
     meshes = *uncached(&gMeshesDspAt);
 }
+
+#ifdef PROJECT_CHECK
+volatile uint32_t gProjectCheck[5];
+#endif
 
 // A mesh's shades by its normals, the game's arithmetic (meshxform.s
 // .Lnormal), where the DSP's might leave 0 .. 31.
@@ -630,10 +657,37 @@ static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, i
             meshExact(&mp, k, job.out + k);
         }
     }
-    else
+    else if (job.inside != JOB_PROJECTED)
     {
         meshProjectAsm(job.out, job.parts->count, &mp);
     }
+#ifdef PROJECT_CHECK
+    else
+    {
+        // the DSP's pixels against the CPU's arithmetic (meshExact, as meshproject.s): the vertices checked,
+        // the same, x or y a pixel off, more, z or the clip flags different
+        for (int32_t k = 0; k < job.parts->count; k++)
+        {
+            Vertex v;
+            meshExact(&mp, k, &v);
+            const Vertex &d = job.out[k];
+            int32_t dx = d.x - v.x, dy = d.y - v.y;
+            dx = dx < 0 ? -dx : dx;
+            dy = dy < 0 ? -dy : dy;
+            volatile uint32_t* c = uncached(gProjectCheck);
+            c[0]++;
+            if (d.z != v.z || d.clip != v.clip) {
+                c[4]++;
+            } else if (!dx && !dy) {
+                c[1]++;
+            } else if (dx <= 1 && dy <= 1) {
+                c[2]++;
+            } else {
+                c[3]++;
+            }
+        }
+    }
+#endif
     if (job.shading == MESH_SHADES) {
         meshShadesAsm(job.out, job.parts->count, job.parts->shades, job.xform->ambient);
     } else if (job.shading == MESH_NORMALS) {
