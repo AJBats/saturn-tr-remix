@@ -94,14 +94,10 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   </div>
   <div>
     <section style="margin-bottom:16px">
-      <h2>In game: the Caves under the fog rebase, the rebased table hand-picked</h2>
-      <div class="flex">
-        <span class="flex" title="The rebase gives each corner gouraud as if its table were this many steps darker than the texture's own (today a darkened copy is exactly k steps darker; the pre-shaded palette is tuned, not calculated)">pre-shaded palette counts as <input type="number" id="gsteps" min="0" max="16" value="5" style="width:52px"> steps darker</span>
-        <label class="flex" title="On: the rock tweak in the own palette too, as in the 64-step view. Off: only in the pre-shaded palette."><input type="checkbox" id="grockown" checked> rock tweak in the own palette too</label>
-      </div>
+      <h2>In game: the Caves, your 64-step tuning on the game's lights</h2>
       <canvas id="game" style="margin-top:8px; width:100%"></canvas>
       <div id="gameout"></div>
-      <div class="note">The game's own numbers: light 16 (left) to 0 (right) in the game's quarter lights, darkness from the Caves curve in saturn/render.cpp (27 22 17 13 9 6 5 4 4 3 2 1 1 0 over lights 0 .. 13; above 13 brighter). Each texture twice: <b>today</b>, a darkened copy (every colour k steps less) once a face's darkest corner is past 16, gouraud the rest; <b>yours</b>, the same switch but the copy is the pre-shaded palette (colour and strength above, rock tweak), each corner's gouraud its darkness less the steps it counts as. The yellow tick is where the switch happens. Gouraud runs across each quad between its corners as VDP1 does.</div>
+      <div class="note">Light 16 (left) to 0 (right) in the game's quarter lights. <b>today</b>: the fog rebase as built (Caves curve, a copy every colour k steps less once a face is past 16 dark, gouraud the rest; grey tick). <b>yours</b>: the 64 steps below laid on the game's lights, light 13 (neutral) at step 0 and light 0 at step 64; brighter than 13 as today. Own palette (rock brought up) on A's line to the switch, then the pre-shaded palette on B's line (yellow tick). Each vertex gets its line's gouraud rounded to a whole step; a face that crosses the switch draws on the pre-shaded palette, its lighter corner on B's line carried back. Gouraud runs across each quad as VDP1 does.</div>
     </section>
     <section>
       <h2>64 gouraud steps: own palette, then the pre-shaded palette</h2>
@@ -135,7 +131,7 @@ const N = ROWS.length;
 
 // every control's setting kept between visits and rebuilds of the page (the curves keep their own)
 const SETTINGS = ['link', 'grey', 'chr', 'chg', 'chb', 'pal', 'pr', 'pg', 'pb', 'pstr', 'rockpal', 'rockamt', 'rockg',
-  'sw', 'a0', 'a1', 'b0', 'b1', 'flat', 'gsteps', 'grockown'];
+  'sw', 'a0', 'a1', 'b0', 'b1', 'flat'];
 try {
   const saved = JSON.parse(localStorage.getItem('curvetool-settings')) || {};
   SETTINGS.forEach(id => {
@@ -427,29 +423,42 @@ function tableSteps(lo, hi) {
 }
 function plainColours(row) { return row.colors; }
 function drawGame() {
-  const cv = document.getElementById('game'), share = chanShare(), steps = +document.getElementById('gsteps').value;
-  const rockOwn = document.getElementById('grockown').checked;
+  const cv = document.getElementById('game'), share = chanShare(), sw = hv('sw');
   const L0 = 60, W = L0 + GQ * QW, H = 30 + N * (2 * GSH + 10);
   cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   const img = ctx.getImageData(0, 0, W, H);
   const dAt = e => fineDark(GQ - e);        // edge 0 light 16, edge 64 light 0
-  let switchAt = GQ;
-  for (let q = 0; q < GQ; q++) if (Math.max(dAt(q), dAt(q + 1)) > 16) { switchAt = q; break; }
+  // yours: the game's quarter light at edge e on the 64 steps (light 13 step 0, light 0 step 64);
+  // brighter than 13 the own palette brightened as today
+  const stepAt = e => (GQ - e) >= PS1_BASE * 4 ? null : (PS1_BASE * 4 - (GQ - e)) * RQ / (PS1_BASE * 4);
+  const lineA = st => hv('a0') + (hv('a1') - hv('a0')) * st / sw;
+  const lineB = st => hv('b0') + (hv('b1') - hv('b0')) * (st - sw) / (RQ - sw);
+  // a corner's gouraud: on the own palette A's line, on the pre-shaded B's (continued back for a
+  // lighter corner of a face that crosses), rounded to gouraud's whole steps as the vertex gets it
+  const yourAdd = (e, pre) => { const st = stepAt(e); if (st === null) return -dAt(e); return Math.round(pre ? lineB(st) : lineA(st)); };
+  let todaySwitch = GQ, yourSwitch = GQ;
+  for (let q = GQ - 1; q >= 0; q--) {
+    if (Math.max(dAt(q), dAt(q + 1)) > 16) todaySwitch = q;
+    const st = stepAt(q + 1); if (st !== null && st > sw) yourSwitch = q;
+  }
   for (let i = 0; i < N; i++) {
-    const row = ROWS[i], pre = preshadedColours(row);
-    const own = [plainColours(row), rockOwn ? baseColours(row) : plainColours(row)];
+    const row = ROWS[i], pre = preshadedColours(row), own = baseColours(row);
     for (let v = 0; v < 2; v++) {
       const oy = 30 + i * (2 * GSH + 10) + v * GSH;
       for (let q = 0; q < GQ; q++) {
-        const dl = dAt(q), dr = dAt(q + 1), lo = Math.min(dl, dr), hi = Math.max(dl, dr);
-        let colours = own[v], k = 0, darken = 0;
-        if (hi > 16) {
-          if (v === 0) { k = tableSteps(lo, hi); darken = k; }
-          else { colours = pre; k = steps; }
+        let colours, darken = 0, gl, gr;
+        if (v === 0) {
+          const dl = dAt(q), dr = dAt(q + 1), lo = Math.min(dl, dr), hi = Math.max(dl, dr);
+          const k = hi > 16 ? tableSteps(lo, hi) : 0;
+          colours = row.colors; darken = k;
+          gl = Math.max(-16, Math.min(15, k - dl)); gr = Math.max(-16, Math.min(15, k - dr));
+        } else {
+          const usePre = q >= yourSwitch;
+          colours = usePre ? pre : own;
+          gl = Math.max(-16, Math.min(15, yourAdd(q, usePre))); gr = Math.max(-16, Math.min(15, yourAdd(q + 1, usePre)));
         }
-        const gl = Math.max(-16, Math.min(15, -(dl - k))), gr = Math.max(-16, Math.min(15, -(dr - k)));
         for (let px = 0; px < QW; px++) {
           const f = px / (QW - 1);
           const a = share.map(sh => Math.max(-16, Math.min(15, Math.round((gl + (gr - gl) * f) * sh))));
@@ -466,24 +475,28 @@ function drawGame() {
   ctx.putImageData(img, 0, 0);
   ctx.font = '11px system-ui'; ctx.fillStyle = '#8a929c';
   for (let e = 0; e <= GQ; e += 4) ctx.fillText(String(16 - e / 4), L0 + e * QW - 4, 12);
-  ctx.fillStyle = '#f0c419'; ctx.fillRect(L0 + switchAt * QW - 1, 16, 3, H - 16);
+  ctx.fillStyle = '#5a6470'; ctx.fillRect(L0 + 12 * QW - 1, 16, 2, H - 16);
   ROWS.forEach((row, i) => {
     const oy = 30 + i * (2 * GSH + 10);
+    ctx.fillStyle = '#8a929c'; ctx.fillRect(L0 + todaySwitch * QW - 1, oy, 3, GSH);
+    ctx.fillStyle = '#f0c419'; ctx.fillRect(L0 + yourSwitch * QW - 1, oy + GSH, 3, GSH);
     ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 4, oy + 11);
     ctx.fillStyle = '#8a929c'; ctx.fillText('today', 4, oy + 23); ctx.fillText('yours', 4, oy + GSH + 17);
   });
-  cv._dAt = dAt; cv._L0 = L0;
+  cv._dAt = dAt; cv._L0 = L0; cv._stepAt = stepAt; cv._yourAdd = yourAdd; cv._yourSwitch = yourSwitch;
 }
 document.getElementById('game').addEventListener('mousemove', e => {
   const cv = e.currentTarget, r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width;
   const q = Math.floor((x - cv._L0) / QW), out = document.getElementById('gameout');
   if (q < 0 || q >= GQ) { out.textContent = ''; return; }
-  const dl = cv._dAt(q), dr = cv._dAt(q + 1), hi = Math.max(dl, dr), lo = Math.min(dl, dr), steps = +document.getElementById('gsteps').value;
-  const g = (d, k) => { const v = Math.max(-16, Math.min(15, k - d)); return (v >= 0 ? '+' : '') + v; };
-  const t = hi > 16 ? tableSteps(lo, hi) : 0;
-  out.textContent = 'light ' + (16 - q / 4).toFixed(2) + ' to ' + (16 - (q + 1) / 4).toFixed(2) + '   darkness ' + dl + ' to ' + dr +
-    '   today: ' + (hi > 16 ? 'copy ' + t + ' steps down, gouraud ' + g(dl, t) + ' to ' + g(dr, t) : 'own palette, gouraud ' + g(dl, 0) + ' to ' + g(dr, 0)) +
-    '   yours: ' + (hi > 16 ? 'pre-shaded palette, gouraud ' + g(dl, steps) + ' to ' + g(dr, steps) : 'own palette, gouraud ' + g(dl, 0) + ' to ' + g(dr, 0));
+  const sg = v => (v >= 0 ? '+' : '') + Math.max(-16, Math.min(15, v));
+  const dl = cv._dAt(q), dr = cv._dAt(q + 1), hi = Math.max(dl, dr), lo = Math.min(dl, dr);
+  const t = hi > 16 ? tableSteps(lo, hi) : 0, pre = q >= cv._yourSwitch;
+  const st = cv._stepAt(q + 1);
+  out.textContent = 'light ' + (16 - q / 4).toFixed(2) + ' to ' + (16 - (q + 1) / 4).toFixed(2) +
+    (st === null ? '   (brighter than neutral)' : '   step ' + st.toFixed(1) + ' of 64') +
+    '   today: ' + (hi > 16 ? 'copy ' + t + ' steps down, gouraud ' + sg(t - dl) + ' to ' + sg(t - dr) : 'own palette, gouraud ' + sg(-dl) + ' to ' + sg(-dr)) +
+    '   yours: ' + (pre ? 'pre-shaded palette' : 'own palette') + ', gouraud ' + sg(cv._yourAdd(q, pre)) + ' to ' + sg(cv._yourAdd(q + 1, pre));
 });
 
 function drawTiles() {
@@ -720,16 +733,14 @@ function showPal() {
   document.getElementById('pstrv').textContent = document.getElementById('pstr').value + '%';
 }
 document.querySelectorAll('.pchan, #pstr').forEach(el => el.oninput = () => { showPal(); update(); });
-document.getElementById('gsteps').oninput = () => drawGame();
-document.getElementById('grockown').onchange = () => drawGame();
-document.getElementById('sw').oninput = () => { drawStrips(); drawTiles(); };
+document.getElementById('sw').oninput = () => { drawGame(); drawStrips(); drawTiles(); };
 document.querySelectorAll('.hv').forEach(el => el.oninput = () => {
-  document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawStrips(); drawTiles();
+  document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawGame(); drawStrips(); drawTiles();
 });
 document.querySelectorAll('.hvn').forEach(el => { el.value = document.getElementById(el.dataset.for).value; });
 document.querySelectorAll('.hvn').forEach(el => el.onchange = () => {
   const v = Math.max(-16, Math.min(15, Math.round(+el.value))); el.value = v;
-  document.getElementById(el.dataset.for).value = v; drawStrips(); drawTiles();
+  document.getElementById(el.dataset.for).value = v; drawGame(); drawStrips(); drawTiles();
 });
 document.querySelectorAll('.pchann').forEach(el => el.onchange = () => {
   document.getElementById(el.dataset.for).value = Math.max(0, Math.min(31, +el.value)); showPal(); update();
