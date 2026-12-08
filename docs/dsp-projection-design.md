@@ -141,6 +141,29 @@ All of it measured on the Saturn.
 
 Neither phase alone reaches 30 fps at the pose. Both together come close. The rest has to come from elsewhere: the room faces' 13.6 ms, the shimmers, the draw list.
 
+## What the build found (2026-12-08)
+
+Both phases are built on branch `dsp-rooms` (phase 1 alone is `dsp-project`). Saturn, the flooded Cistern pose, two runs of each build, alternating:
+
+| Build | fps | Frame |
+|---|---|---|
+| main | 27.3, 27.2 | 36.7 ms |
+| phase 1 (meshes) | 27.6, 27.4, 27.3, 27.4 | 36.5 ms |
+| phases 1 and 2 | 27.6, 27.8, 27.7, 27.7 | 36.1 ms |
+| phases 1 and 2, trimmed | 27.7, 28.1 | 35.8 ms |
+
+About 0.65 fps over main, a third of what this design expected. Why it came in short:
+
+- **Phase 1:** the master's mesh drawing fell 1.15 ms, but feeding the meshes (the per-mesh divide) took 0.2 ms more and the slave's rooms 0.6 ms more.
+- **Phase 2: projection was a smaller part of the room loop than assumed above.** The water loop went from 80 to 65 instructions a vertex, not 75 to 45, because its caustics, ripple, fog and flags stay on the CPU. All room loops together: 22% fewer instructions, about 1 ms off both CPUs in Mednafen. On the Saturn, the master's room chunks fell 1.0 ms a frame.
+- **The DSP's room run doubles,** from 46 to 98 SH-2 cycles a vertex (rows to 48 bits, the table, three longwords out). On the Saturn it takes 8.9 ms and starts at the slave's frame end (`nextRoomsStart`, after its shimmers and join). So it runs about 6 ms into the next frame: the slave's next rooms wait for it, and its ahead stage gets less done.
+- **Mednafen called phase 2 a loss, the Saturn a gain.** In Mednafen the slave's ahead stage already did nearly all the room projection in time it would otherwise idle, and the longer DSP run took that away. On the Saturn the master projects room chunks itself (7.3 ms a frame), so cheaper projection shortens the frame.
+- **Odd vertices** (nearer than 2048, past the far plane, outside the room's depth window): 11% at the pose, 35% at the ledge. They are placed from the DSP's own x y z (a third output longword), so they cost about what they did. Rooms whose box doesn't fit 16 bits of x y z are worked out from the room's data instead: slow, but none were seen.
+- **Pixels:** room vertices 88% the CPU's, 11.7% a pixel off, none further on screen; meshes 92.8% and 7.2%.
+- **RAM:** 6.1 KB less level arena (bss +4.8 KB, code +1.5 KB); `ramaudit.py`: every level loads, the Colosseum (LEVEL7B) leaves 93 KB.
+
+Left on the table: the DSP's room run could start at the end of the slave's rooms (about 4 ms sooner) if the next frame's room jobs were laid out without touching this frame's room state. That's a change to `frame.cpp`'s pipelining, not to projection.
+
 ## Decisions for the user
 
 1. **The pixel of difference.** Accept projection that matches an exact divide rather than today's table, up to 1 pixel different from today? And with or without the Newton step: with it, the DSP is exact to the last bit almost everywhere, for 3 more DSP instructions a vertex.
