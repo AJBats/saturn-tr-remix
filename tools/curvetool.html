@@ -111,10 +111,10 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
       <div class="note">64 quads, the strip's own colour tables only, gouraud running smoothly across them. A: the texture's own palette over the steps before the switch, gouraud from its start to its stop (+0 is the palette as it is: light 16 in the game; below 0 darker, above brighter). B: the one pre-shaded palette from the switch to step 64, gouraud from its start to its stop. Gouraud's range is -16 .. +15. With the universal tint on, each channel's gouraud is scaled by its share.</div>
     </section>
     <section style="margin-top:16px">
-      <h2>Side by side at one light</h2>
-      <div class="flex">Light <input type="range" id="flat" min="0" max="16" value="8" style="width:300px"> <span id="flatv"></span></div>
+      <h2>Side by side at one step</h2>
+      <div class="flex">Step <input type="range" id="flat" min="0" max="64" value="0" style="width:520px"> <span id="flatv"></span></div>
       <canvas id="tiles" style="margin-top:8px"></canvas>
-      <div class="note">Each texture whole, flat at that light, touching: the snow in the mixed textures should match the snow tile.</div>
+      <div class="note">Each texture whole, flat at that step of the 64 (its palette and gouraud there; 64 is B's stop), touching: the snow in the mixed textures should match the snow tile. The white tick in the 64-step view marks the step.</div>
     </section>
   </div>
 </main>
@@ -374,23 +374,25 @@ function drawStrips() {
   ctx.fillStyle = '#f0c419'; ctx.fillRect(L0 + sw * QW - 1, 16, 3, 12);
   ctx.fillText('B', L0 + sw * QW + 5, 26);
   ctx.fillStyle = '#8a929c'; ctx.fillText('A', L0 + 5, 26);
+  const tick = +document.getElementById('flat').value;
+  ctx.fillStyle = '#fff'; ctx.fillRect(L0 + tick * QW - 1, 16, 2, H - 16);
   ROWS.forEach((row, i) => { ctx.fillStyle = COLOURS[i]; ctx.fillText(row.name, 6, 30 + i * RH + 24); });
 }
 
 function drawTiles() {
-  const light = +document.getElementById('flat').value;
-  document.getElementById('flatv').textContent = light;
+  const step = +document.getElementById('flat').value, sw = hv('sw'), add = edgeAdd(step);
+  const pre = step >= sw;
+  document.getElementById('flatv').textContent = step + '   ' + (pre ? 'B: pre-shaded palette' : 'A: own palette') +
+    '   gouraud ' + (add >= 0 ? '+' : '') + add.toFixed(1);
   const cv = document.getElementById('tiles'), S = 2, T = 64 * S;
   cv.width = N * T; cv.height = T;
   const ctx = cv.getContext('2d'), img = ctx.createImageData(cv.width, cv.height);
+  const a = chanShare().map(sh => Math.max(-16, Math.min(15, Math.round(add * sh))));
   for (let i = 0; i < N; i++) {
-    const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d), colours = coloursOf(row, true);
-    const share = chanShare();
-    const k = share.map(f => rb.light !== null && light <= rb.light ? Math.round(rb.k * f) : 0);
-    const g = share.map((f, ch) => Math.max(0, Math.min(31, 16 - (Math.round(d[light] * f) - k[ch]))));
+    const row = ROWS[i], colours = pre ? preshadedColours(row) : baseColours(row);
     for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
       const c = colours[texel(row, x, y)];
-      const out = c.map((v, ch) => Math.max(0, Math.min(31, Math.max(v - k[ch], 0) + g[ch] - 16)));
+      const out = c.map((v, ch) => Math.max(0, Math.min(31, v + a[ch])));
       for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
         const o = (((y * S + sy) * cv.width) + i * T + x * S + sx) * 4;
         img.data[o] = rgb8(out[0]); img.data[o + 1] = rgb8(out[1]); img.data[o + 2] = rgb8(out[2]); img.data[o + 3] = 255;
@@ -611,13 +613,13 @@ function showPal() {
   document.getElementById('pstrv').textContent = document.getElementById('pstr').value + '%';
 }
 document.querySelectorAll('.pchan, #pstr').forEach(el => el.oninput = () => { showPal(); update(); });
-document.getElementById('sw').oninput = drawStrips;
+document.getElementById('sw').oninput = () => { drawStrips(); drawTiles(); };
 document.querySelectorAll('.hv').forEach(el => el.oninput = () => {
-  document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawStrips();
+  document.querySelector('.hvn[data-for=' + el.id + ']').value = el.value; drawStrips(); drawTiles();
 });
 document.querySelectorAll('.hvn').forEach(el => el.onchange = () => {
   const v = Math.max(-16, Math.min(15, Math.round(+el.value))); el.value = v;
-  document.getElementById(el.dataset.for).value = v; drawStrips();
+  document.getElementById(el.dataset.for).value = v; drawStrips(); drawTiles();
 });
 document.querySelectorAll('.pchann').forEach(el => el.onchange = () => {
   document.getElementById(el.dataset.for).value = Math.max(0, Math.min(31, +el.value)); showPal(); update();
@@ -630,7 +632,7 @@ document.getElementById('ppick').oninput = e => {
 showPal();
 document.querySelectorAll('#rockg, #rockamt').forEach(el => el.oninput = () => { showRock(); update(); });
 showRock();
-document.getElementById('flat').oninput = drawTiles;
+document.getElementById('flat').oninput = () => { drawTiles(); drawStrips(); };
 document.getElementById('copy').onclick = () => {
   const t = document.getElementById('json'); t.select();
   try { navigator.clipboard.writeText(t.value); } catch (e) { document.execCommand('copy'); }
