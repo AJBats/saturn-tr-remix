@@ -87,7 +87,22 @@ static int32 gPage;
 static int32 gPageBack;             // the page look and START left
 static bool gFrozen;                // the view: the game has only look held
 #ifdef HW_LOOK
-static volatile bool gLooking;      // a test disc for tools/hw.py, looking about by itself (Makefile)
+// A test disc for tools/hw.py, looking about by itself (Makefile): by the game's ticks, not frames, so
+// that builds of different speeds come to the same view. Each tick's keys (gameUpdateItems), on either
+// CPU: the count cache-through.
+#define HW_LOOK_AFTER   60          // ticks of the level before the look
+uint32_t debugLookTick(uint32_t pressed)
+{
+    static uint32_t ticks;
+    volatile uint32_t* t = (volatile uint32_t*)(uintptr_t(&ticks) | 0x20000000);
+    uint32_t n = ++*t;
+    if (n <= HW_LOOK_AFTER)
+        return pressed;
+    if (n <= HW_LOOK_AFTER + HW_LOOK_FOR)
+        return IK_LOOK | HW_LOOK;
+    gFrozen = true;
+    return IK_LOOK;
+}
 #endif
 static bool gStartSwallowed;        // START opened or left the page: the game never sees it
 
@@ -154,10 +169,6 @@ uint32_t debugGameKeys(uint32_t pressed)
     if (pressed & IK_LOOK) {
         pressed &= ~IK_SELECT;      // look and START is the page's
     }
-#ifdef HW_LOOK
-    if (gLooking)
-        return IK_LOOK | HW_LOOK;
-#endif
     if (gFrozen)
         return IK_LOOK;
     if (menuShown() || gPage == PAGE_OCCLUDE)
@@ -205,14 +216,6 @@ void debugUpdate()
     } else if (pressed2 & IK_L) {
         gPage = (gPage + PAGE_COUNT - 1) % PAGE_COUNT;
     }
-#ifdef HW_LOOK
-    static int32 lookFrames;
-    lookFrames++;
-    gLooking = lookFrames >= 60 && lookFrames < 60 + HW_LOOK_FOR;
-    if (lookFrames == 60 + HW_LOOK_FOR) {
-        gFrozen = true;
-    }
-#endif
 #ifdef HW_TRACE_AT
     // a test disc for tools/hw.py: the overlay away, then after this many frames the trace on show
     static int32 tracedFrames;
