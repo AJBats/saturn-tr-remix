@@ -60,12 +60,6 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <span class="flex" title="Pick any colour; it is rounded to the Saturn's 32 steps a channel">pick <input type="color" id="chpick" value="#525252"></span>
   <span class="flex"><button data-col="10,10,10">Grey</button><button data-col="9,10,12">Cool</button><button data-col="8,9,13">Blue grey</button><button data-col="12,11,8">Warm</button><button data-col="0,0,0">Black</button></span>
   <span id="greysw" class="sw" style="width:28px;height:16px"></span><span id="greyrgb" style="font-family:ui-monospace,monospace;color:var(--dim)"></span>
-  <span class="flex">fade by
-    <select id="greyrule">
-      <option value="steps">equal steps toward it (today's shading; black = the to-black row)</option>
-      <option value="share">a share of the way (a blend, like the PS1's multiply when black)</option>
-    </select>
-  </span>
   <span class="flex">drawn as
     <select id="greyhow">
       <option value="tables">a table a light, gouraud between (VDP1)</option>
@@ -227,24 +221,16 @@ function rgb8(v) { return Math.round(v * 255 / 31); }
 function texel(row, x, y) { return parseInt(row.texels[y * 64 + x], 16); }
 
 // --- shading to grey --------------------------------------------------------------
-// The curve's darkness d (0 .. 31) moves each colour toward the target in one of two ways:
-//   steps: d steps toward it, stopping there (with black, exactly today's subtractive shading);
-//   share: d / 31 of the way there (a blend; with black, the PS1's multiply).
-// VDP1 can't do either per texel, so the buildable form is a colour table moved toward the target
-// for each light (exact at the quad edges) and gouraud between two lights, the same add for every
-// texel of a channel: steps adds the step change toward the target, share the change in the mean.
+// The curve's darkness d (0 .. 31) is the share d / 31 of the way from each colour to the grey.
+// VDP1 can't blend, so the buildable form is a colour table pulled toward the grey for each light
+// (exact at the quad edges) and gouraud between two lights adding the change in the texture's
+// mean, channel by channel: dark texels that rise and bright ones that fall get the same add.
 function greyMode() { return document.getElementById('grey').checked; }
 // the target colour's red, green and blue (0 .. 31)
 const CHANS = ['chr', 'chg', 'chb'];
 function greyLevel() { return CHANS.map(id => +document.getElementById(id).value); }
-function bySteps() { return document.getElementById('greyrule').value === 'steps'; }
-function toGrey(v, d, ch) {
-  const t = greyLevel()[ch];
-  if (!bySteps()) return Math.round(v + (t - v) * d / 31);
-  const n = Math.round(d);
-  return v > t ? Math.max(t, v - n) : Math.min(t, v + n);
-}
-function greyTable(row, d) { return row.colors.map(c => c.map((v, ch) => toGrey(v, d, ch))); }
+function toGrey(v, s, ch) { return Math.round(v + (greyLevel()[ch] - v) * s); }
+function greyTable(row, s) { return row.colors.map(c => c.map((v, ch) => toGrey(v, s, ch))); }
 
 // how often each of the 16 colours appears in the texture
 function counts(row) {
@@ -265,13 +251,9 @@ function drawGreyStrip(img, W, i, oy) {
   const row = ROWS[i], d = sampled(i), exact = document.getElementById('greyhow').value === 'exact';
   const bad = [];
   for (let q = 0; q < QUADS; q++) {
-    const L = 16 - q, sL = d[L], sR = d[L - 1];
+    const L = 16 - q, sL = d[L] / 31, sR = d[L - 1] / 31;
     const tL = greyTable(row, sL), mL = meanOf(row, tL), mR = meanOf(row, greyTable(row, sR));
-    // steps: each channel moves (sR - sL) steps toward the target, the way its texels mostly lie
-    const target = greyLevel();
-    const add = bySteps()
-      ? mL.map((m, ch) => (sR - sL) * Math.sign(target[ch] - m))
-      : mR.map((v, ch) => v - mL[ch]);
+    const add = mR.map((v, ch) => v - mL[ch]);
     bad.push(!exact && add.some(a => a < -16 || a > 15));
     for (let px = 0; px < QW; px++) {
       const f = px / (QW - 1);
@@ -366,7 +348,7 @@ function drawTiles() {
     const row = ROWS[i], d = sampled(i), rb = rebaseOf(i, d);
     const k = rb.light !== null && light <= rb.light ? rb.k : 0;
     const g = Math.max(0, Math.min(31, 16 - (d[light] - k)));
-    const greyed = greyMode() ? greyTable(row, d[light]) : null;
+    const greyed = greyMode() ? greyTable(row, d[light] / 31) : null;
     for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
       const c = row.colors[texel(row, x, y)];
       const out = greyed ? greyed[texel(row, x, y)] : c.map(v => Math.max(0, Math.min(31, Math.max(v - k, 0) + g - 16)));
@@ -504,7 +486,7 @@ document.getElementById('strips').addEventListener('mousemove', e => {
   if (t < 0 || t > 16) { document.getElementById('readout').textContent = ''; return; }
   const light = Math.max(0, Math.min(16, Math.round(16 - t)));
   document.getElementById('readout').textContent = 'light ' + light + '   ' + ROWS.map((row, i) => {
-    if (greyMode()) return row.name + ': ' + (bySteps() ? sampled(i)[light] + ' steps' : Math.round(sampled(i)[light] / 31 * 100) + '%') + ' toward the colour';
+    if (greyMode()) return row.name + ': ' + Math.round(sampled(i)[light] / 31 * 100) + '% to the colour';
     const d = sampled(i), rb = rebaseOf(i, d), k = rb.light !== null && light <= rb.light ? rb.k : 0;
     return row.name + ': -' + d[light] + (k ? ' (palette k ' + k + ' + gouraud -' + (d[light] - k) + ')' : ' (gouraud)');
   }).join('   ');
@@ -574,7 +556,7 @@ document.getElementById('proposal').onclick = () => {
   for (let i = 0; i < N; i++) { state.rows[i].pts = preset('snow', i); autoRebase(i); }
   update(); save();
 };
-['link', 'touch', 'ps1', 'grey', 'greyrule', 'greyhow', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
+['link', 'touch', 'ps1', 'grey', 'greyhow', 'blackrow'].forEach(id => document.getElementById(id).onchange = () => update());
 function showGrey() {
   const g = greyLevel();
   g.forEach((v, ch) => { document.querySelector('.chann[data-for=' + CHANS[ch] + ']').value = v; });
