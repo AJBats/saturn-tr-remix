@@ -68,12 +68,12 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   </span>
   <span class="flex">pick <input type="color" id="ppick" value="#000000"></span>
   <span id="palsw" class="sw" style="width:28px;height:16px"></span>
-  <span class="flex">strength <input type="range" id="pstr" min="0" max="100" value="25" style="width:200px"> <span id="pstrv" style="min-width:40px"></span></span>
+  <span class="flex">strength <input type="range" id="pstr" min="0" max="100" value="32" style="width:200px"> <span id="pstrv" style="min-width:40px"></span></span>
 </header>
 <header>
-  <label class="flex" title="The rock colours (luma under 15) of S+R 4, S+R 21 and Rock moved up to the snow's mean luma by one shared rule, so a rock colour is the same in all three; the snow colours are untouched"><input type="checkbox" id="rockpal"> Rock brought up to the snow's brightness</label>
-  <span class="flex" title="How far the rock's average brightness goes: 0% as it is, 100% the snow's">brighter <input type="range" id="rockamt" min="0" max="120" value="100" style="width:200px"> <span id="rockamtv" style="min-width:150px"></span></span>
-  <span class="flex" title="How the rock's own contrast is carried: 1.0 adds the same amount to every rock colour (contrast in steps kept); 2.5 multiplies them (contrast in proportion kept, the light ones clip at 31)">contrast x <input type="range" id="rockg" min="100" max="250" value="160" style="width:200px"> <span id="rockgv" style="min-width:150px"></span></span>
+  <label class="flex" title="The rock colours (luma under 15) of S+R 4, S+R 21 and Rock moved up to the snow's mean luma by one shared rule, so a rock colour is the same in all three; the snow colours are untouched"><input type="checkbox" id="rockpal" checked> Rock brought up to the snow's brightness</label>
+  <span class="flex" title="How far the rock's average brightness goes: 0% as it is, 100% the snow's">brighter <input type="range" id="rockamt" min="0" max="120" value="17" style="width:200px"> <span id="rockamtv" style="min-width:150px"></span></span>
+  <span class="flex" title="How the rock's own contrast is carried: 1.0 adds the same amount to every rock colour (contrast in steps kept); 2.5 multiplies them (contrast in proportion kept, the light ones clip at 31)">contrast x <input type="range" id="rockg" min="100" max="250" value="119" style="width:200px"> <span id="rockgv" style="min-width:150px"></span></span>
   <span id="rockinfo" class="note" style="margin:0"></span>
   <canvas id="rocksw" height="16"></canvas>
 </header>
@@ -95,14 +95,14 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
   <div>
     <section>
       <h2>64 gouraud steps: own palette, then the pre-shaded palette</h2>
-      <div class="flex">Pre-shaded palette from step <input type="range" id="sw" min="1" max="63" value="32" style="width:300px"> <span id="swv"></span></div>
+      <div class="flex">Pre-shaded palette from step <input type="range" id="sw" min="1" max="63" value="14" style="width:300px"> <span id="swv"></span></div>
       <div class="flex" style="margin-top:6px">
       <span class="flex"><b>A</b> start <input type="range" class="hv" id="a0" min="-16" max="15" value="0" style="width:110px"><input type="number" class="hvn" data-for="a0" min="-16" max="15" value="0" style="width:52px">
-        stop <input type="range" class="hv" id="a1" min="-16" max="15" value="-16" style="width:110px"><input type="number" class="hvn" data-for="a1" min="-16" max="15" value="-16" style="width:52px"></span>
+        stop <input type="range" class="hv" id="a1" min="-16" max="15" value="-4" style="width:110px"><input type="number" class="hvn" data-for="a1" min="-16" max="15" value="-4" style="width:52px"></span>
         <span class="note" style="margin:0">own palette</span>
       </div>
       <div class="flex" style="margin-top:6px">
-      <span class="flex"><b>B</b> start <input type="range" class="hv" id="b0" min="-16" max="15" value="15" style="width:110px"><input type="number" class="hvn" data-for="b0" min="-16" max="15" value="15" style="width:52px">
+      <span class="flex"><b>B</b> start <input type="range" class="hv" id="b0" min="-16" max="15" value="1" style="width:110px"><input type="number" class="hvn" data-for="b0" min="-16" max="15" value="1" style="width:52px">
         stop <input type="range" class="hv" id="b1" min="-16" max="15" value="-16" style="width:110px"><input type="number" class="hvn" data-for="b1" min="-16" max="15" value="-16" style="width:52px"></span>
         <span class="note" style="margin:0">pre-shaded palette (colour and strength in the row above)</span>
       </div>
