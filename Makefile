@@ -164,6 +164,9 @@ endif
 ifdef REPLAY
 CFLAGS  += -DTICK_REPLAY    # testing: the pad from REPLAY (tools/replay.py), a tick a frame, as the host runs
 endif
+ifdef PERF_SOAK
+CFLAGS  += -DPERF_SOAK      # testing: each frame's spare time counted for the level (saturn/main.cpp, tools/perfsoak.py)
+endif
 ifdef SOUND_BENCH
 CFLAGS  += -DSOUND_BENCH    # testing, with HW_LOG: the sound CPU's decoding speed at boot (sound.cpp)
 endif
