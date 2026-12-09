@@ -897,6 +897,15 @@ over 14.6, at most 188 · Fix: medium, parked*
   at `renderer/vertices.cpp` for all eight scenes. So 153b7d9 and everything since has no lab check, today's room-face work
   (02e919d, 8fd3df1) included; that was checked in Mednafen instead, the list's room commands kind by kind against the
   trial discs measured on the Saturn.
+- 2026-12-09: before the DSP projection merge (efc4cda), main's `make lab` stopped at `MeshProject.divTable`, which 5cee16b
+  (2026-11-18, issue 196) took out. The merge adds more to catch up. Room vertices now come from the DSP as `RoomProjected`
+  (pixels, z with shade, view x y) instead of `RoomRotated`, so three checks need rewriting:
+  - `verticesRoomsDspCheck`, against a C model of roomrot.dsp (`renderer/test_roomrot.py`'s);
+  - `roomProjectModel` and `verticesRoomsSeldomCheck`, for the new input: the DSP's pixels used as they are, odd vertices
+    worked out from x y z (by the room's bases, or from its data).
+  The DSP's pixels are also up to a pixel from the captured game's, by design; meshes have been since 8e4a3b5. So the lab's
+  exact checks against its captures need a rule: either the lab projects as the captured game did (the DSP's pixels unused,
+  as it already keeps the old near divide and no far table), or the checks allow a pixel.
 - The lab has no near split (its runs have no `facesRoomNear`), so B's Fast within 4096 isn't something it can see either way.
 
 ### 309. After loading a save, faces are missing until Lara walks near them (reported in play)
