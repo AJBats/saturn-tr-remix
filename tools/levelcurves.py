@@ -213,7 +213,8 @@ def main():
                          "texels": "".join("0123456789abcdef"[i] for i in tx.ravel()),
                          "own": earlier(cols, np.bincount(tx.ravel(), minlength=16), False),
                          "rgb": earlier(cols, np.bincount(tx.ravel(), minlength=16), True),
-                         "pixel": planepack.rebase_curve([int((use_of[t][:, None] * tx.size * (np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in cols]) == v)).sum().round()) for v in range(32)]),
+                         "luma": planepack.rebase_curve(cols, np.bincount(tx.ravel(), minlength=16).tolist()),
+                         "pixel": planepack.rebase_curve_channels([int((use_of[t][:, None] * tx.size * (np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in cols]) == v)).sum().round()) for v in range(32)]),
                          "faces": area[t], "corner": corner[t]})
 
     shared = {}
@@ -259,10 +260,9 @@ def main():
     for t, x in enumerate(textures):
         u = np.array(x["use"]) * (1 - np.array(x["clear"]))
         own[t] = (np.array(x["colors"], float)[u > 0], u[u > 0] / (u.sum() or 1))
-        x["luma"] = luma_curve([own[t]]) if x["faces"] else x["pixel"]
     one_luma = luma_curve([(own[t][0], own[t][1] * tex_area[t]) for t in range(count) if tex_area[t]])
-    methods = {"pixel": ("Each its own: every pixel (the game now, outside Caves)", [x["pixel"] for x in textures]),
-               "luma": ("Each its own: PS1 brightness", [x["luma"] for x in textures]),
+    methods = {"pixel": ("Each its own: every pixel (the rule before)", [x["pixel"] for x in textures]),
+               "luma": ("Each its own: PS1 brightness (the game now, outside Caves)", [x["luma"] for x in textures]),
                "oneLuma": ("One curve: PS1 brightness", [one_luma] * count)}
     if locked:
         methods["locked"] = ("One curve: your hand curve (the game now)", [list(locked)] * count)

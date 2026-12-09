@@ -504,10 +504,36 @@ def ps1_channel(v, light):
     return sum(max(lit + d, 0) >> 3 for d in PS1_DITHER)
 
 
-def rebase_curve(channels):
-    """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture with channels[v]
-    channels of v, the least squared difference from the PlayStation's over its texels, never lighter
-    as the light falls."""
+LUMA = (77, 150, 29)    # of 256: the brightness the eye sees in red, green, blue
+
+
+def rebase_curve(colours, counts):
+    """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture of these colours
+    (RGB 555) used counts[i] times: the least squared difference from the PlayStation's brightness as the
+    eye sees it (luma), texel by texel with its dither, never lighter as the light falls. In integers, as
+    the game works it out at level load."""
+    total = sum(counts)
+    used = [([(c >> s) & 31 for s in (0, 5, 10)], n * 256 // total) for c, n in zip(colours, counts) if n]
+    top = max((max(ch) for ch, _ in used), default=0)
+    curve, last = [0] * (PS1_BASE + 1), 0
+    for light in range(PS1_BASE - 1, -1, -1):
+        want = [sum(y * ps1_channel(v, light) for y, v in zip(LUMA, ch)) for ch, _ in used]
+        best = None
+        for d in range(last, max(top, last) + 1):
+            err = 0
+            for (ch, w), p in zip(used, want):
+                diff = (sum(y * max(v - d, 0) for y, v in zip(LUMA, ch)) * 16 - p) >> 8
+                err += w * diff * diff
+            if best is None or err < best[0]:
+                best = (err, d)
+        last = curve[light] = best[1]
+    return curve
+
+
+def rebase_curve_channels(channels):
+    """The rule before rebase_curve (to 2026-12-09): for a texture with channels[v] channels of v, the
+    least squared difference from the PlayStation's over every channel pooled. Kept for the curve tool's
+    comparison and the objects' curve (tools/objectcurve.py)."""
     top = max((v for v in range(32) if channels[v]), default=0)
     curve, last = [0] * (PS1_BASE + 1), 0
     for light in range(PS1_BASE - 1, -1, -1):
@@ -530,12 +556,11 @@ def rebase_adds(colours, rows, curve=None):
     if os.environ.get('NO_REBASE') == '1' or os.environ.get('PS1_LIGHTING') != '1':
         return [gouraud_add(level) for level in range(LEVELS)]
     if not curve:
-        channels = [0] * 32
+        counts = [0] * len(colours)
         for row in rows:
             for i in row:
-                for s in (0, 5, 10):
-                    channels[(colours[i] >> s) & 31] += 1
-        curve = rebase_curve(channels)
+                counts[i] += 1
+        curve = rebase_curve(colours, counts)
     return [-curve[level] if level < PS1_BASE else min(level - PS1_BASE, 31 - GOURAUD_NEUTRAL) for level in range(LEVELS)]
 
 

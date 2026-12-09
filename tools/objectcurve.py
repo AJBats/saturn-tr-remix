@@ -1,6 +1,6 @@
 """The one curve every object fades by (OPEN_ISSUES 398): the steps off at light 0 .. PS1_BASE nearest
 what the PlayStation draws over the texels of the levels' object textures, each weighted alike (the
-room textures' rule, planepack.rebase_curve). Remix colours.
+room textures' rule before 2026-12-09, planepack.rebase_curve_channels). Remix colours.
 
 usage: python tools/objectcurve.py <DATA dir> <PSXDATA dir> [LEVEL ...]
 """
@@ -49,8 +49,8 @@ def main():
         pack_level.ps1_objects(lvl, psx)
         one = channels(lvl)
         total += one
-        print(name, planepack.rebase_curve(one), flush=True)
-    print("all", planepack.rebase_curve(total))
+        print(name, planepack.rebase_curve_channels(one), flush=True)
+    print("all", planepack.rebase_curve_channels(total))
 
 
 if __name__ == "__main__":

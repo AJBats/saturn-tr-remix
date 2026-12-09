@@ -885,31 +885,46 @@ static int32 ps1Channel(int32 v, int32 l)
     return sum;
 }
 
-// The steps off at light 0 .. PS1_BASE for a texture with counts[v] channels of v: the least squared
-// difference from the PlayStation's over its texels, never lighter as the light falls
-// (tools/planepack.py rebase_curve, the same).
-static void rebaseCurve(const uint16 (*ps1)[32], const uint32* counts, uint8* curve)
+// The steps off at light 0 .. PS1_BASE for a texture of these colours used counts[c] times: the least
+// squared difference from the PlayStation's brightness as the eye sees it (luma, 77 150 29 of 256), texel
+// by texel with its dither, never lighter as the light falls (tools/planepack.py rebase_curve, the same).
+static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const uint32* counts, uint8* curve)
 {
-    int32 top = 0;
-    for (int32 v = 0; v < 32; v++)
+    static const int32 luma[3] = { 77, 150, 29 };
+    uint32 total = 0;
+    for (int32 c = 0; c < 16; c++) {
+        total += counts[c];
+    }
+    int32 rgb[16][3], weight[16], n = 0, top = 0;
+    for (int32 c = 0; c < 16; c++)
     {
-        if (counts[v])
-            top = v;
+        if (!counts[c])
+            continue;
+        for (int32 k = 0; k < 3; k++)
+        {
+            rgb[n][k] = (colours[c] >> (5 * k)) & 31;
+            top = X_MAX(top, rgb[n][k]);
+        }
+        weight[n++] = int32(counts[c] * 256 / total);
     }
     int32 last = 0;
     curve[PS1_BASE] = 0;
     for (int32 l = PS1_BASE - 1; l >= 0; l--)
     {
+        int32 want[16];
+        for (int32 i = 0; i < n; i++) {
+            want[i] = luma[0] * ps1[l][rgb[i][0]] + luma[1] * ps1[l][rgb[i][1]] + luma[2] * ps1[l][rgb[i][2]];
+        }
         uint32 least = 0xFFFFFFFF;
         for (int32 d = last, first = last; d <= X_MAX(top, first); d++)
         {
             uint32 err = 0;
-            for (int32 v = 1; v <= top; v++)
+            for (int32 i = 0; i < n; i++)
             {
-                if (!counts[v])
-                    continue;
-                const int32 off = X_MAX(v - d, 0) * 16 - ps1[l][v];
-                err += counts[v] * uint32(off * off);
+                const int32 sat = (luma[0] * X_MAX(rgb[i][0] - d, 0) + luma[1] * X_MAX(rgb[i][1] - d, 0) +
+                                   luma[2] * X_MAX(rgb[i][2] - d, 0)) * 16;
+                const int32 diff = (sat - want[i]) >> 8;
+                err += uint32(weight[i]) * uint32(diff * diff);
             }
             if (err < least)
             {
@@ -1040,7 +1055,7 @@ static void rebaseInit(uint32 count)
         }
         if (!curve)
         {
-            rebaseCurve(ps1, channels, own);
+            rebaseCurve(ps1, colours, counts, own);
             curve = own;
         }
         uint16 shades[ROOM_SHADES];

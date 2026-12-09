@@ -27,8 +27,8 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}#ladder tr.here td{background:#2b3442}
 </style></head><body>
 <header><select id="level" title="Another level: its page, built beside this one"></select><b id="title"></b> Start from
-<button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
-<button data-p="luma">Each its own: PS1 brightness</button><button data-p="oneLuma">One curve: PS1 brightness</button>
+<button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel (the rule before)</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
+<button data-p="luma">Each its own: PS1 brightness (the game now)</button><button data-p="oneLuma">One curve: PS1 brightness</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
 <button data-p="locked" id="plocked">In the game now</button><button data-p="cap12">Cap at 12</button><button data-p="line12">Straight to 12</button><button data-p="line27">Straight to 27</button>
 <span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
@@ -60,7 +60,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option><option value="3">Saturn: rebase off left, on right</option><option value="4">Brightness against the PS1: grey within a step, red brighter, blue darker</option></select>
 <label><input type="checkbox" id="deep"> Mark pixels the rebase darkens</label></div>
 <div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
-<label><input type="checkbox" id="fit"> <b>2. Corners adjusted to the PS1</b></label> <span id="fitted" class="note"></span></div>
+<label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label> <span id="fitted" class="note"></span></div>
 <div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
 <div class="row"><b id="clicked">Click a surface: its texture, and the light the PS1 draws it at there.</b></div>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
@@ -159,7 +159,7 @@ function fresh(name) {
   return { sel: 'A', curves: c, of: T.map((_, t) => name === 'own' ? 'own' : name === 'trial' ? (D.trialOf.includes(t) ? 'A' : 'own') : 'A') };
 }
 const KEY = 'level-curves-3' + (D.spot === 'caves' ? '' : '-2-' + D.spot);
-let S = fresh(D.locked ? 'locked' : 'pixel'), dark = [], picked = null, C;
+let S = fresh(D.locked ? 'locked' : 'luma'), dark = [], picked = null, C;
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
 const past = [], future = [], remember = () => { past.push(JSON.stringify(S)); future.length = 0; };
 function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON.parse(x.pop()); update(); }
