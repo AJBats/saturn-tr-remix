@@ -36,6 +36,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <div class="row"><b>Seen from</b><select id="dist"></select><span class="note" id="cmpnote"></span></div>
 <div class="grid"><div><table id="cmpT"></table></div><div><table id="cmpR"></table></div></div></section>
 <section id="steps"><h2>Every step: Saturn takes away, PS1 multiplies</h2>
+<div class="row"><span class="note">Every texture in the level, the nearest the live view first. Click one, or click a surface in the live view.</span><button id="resort">Sort by the view again</button></div>
 <div class="pick" id="pick"></div>
 <div id="charts"><div><canvas id="chS" width="620" height="300"></canvas></div><div><canvas id="chP" width="620" height="300"></canvas></div></div>
 <div class="note">Lines: the texture's average red, green and blue, 0 to 31, as both machines store color. Dots under the Saturn chart: the steps the level's 14 lights use, a row for each way of picking shown. Orange area: past what gouraud can do, so it needs a darkened color table. On the PS1 chart, light 104 is full brightness here (the Remix color tables hold the PS1's colors at 104 of its 128); 8 PS1 steps make one of our lights.</div>
@@ -583,14 +584,25 @@ function swatches(t, f) {
 }
 const tile = (t, f, size) => bitmap(T[t].w, T[t].h, size, size, (x, y) => f(T[t].colors[parseInt(T[t].texels[y * T[t].w + x], 16)], x, y));
 const num = m => m.map(v => v.toFixed(1)).join(' / ');
+// every texture in use, the nearest the camera first (its nearest corner), sorted when asked
+let pickOrder = null;
+function sortByView() {
+  const p = cam.position, near = new Float64Array(T.length).fill(Infinity);
+  D.faces.forEach(f => { for (let i = 0; i < 4; i++) { const v = D.verts[f[i]], d = Math.hypot(v[0] - p.x, -v[1] - p.y, -v[2] - p.z); if (d < near[f[4]]) near[f[4]] = d; } });
+  pickOrder = T.map((_, t) => t).filter(t => T[t].faces).sort((a, b) => near[a] - near[b]);
+  pickOrder.near = near;
+}
 function drawSteps() {
-  if (!T[steps] || !T[steps].faces) steps = shown()[0];
+  if (!pickOrder) sortByView();
+  if (!T[steps] || !T[steps].faces) steps = pickOrder[0];
   const t = steps, cols = Object.keys(PICKS).filter(k => $('col-' + k).checked);
   $('pick').innerHTML = '';
-  shown().sort((a, b) => T[b].corner - T[a].corner).forEach(i => {
+  pickOrder.forEach(i => {
     const d = document.createElement('div');
     d.append(tile(i, c => c, 56), document.createElement('br'), '' + i);
+    d.title = 'texture ' + i + ', ' + (pickOrder.near[i] / 1024).toFixed(1) + ' blocks from the view, on ' + T[i].faces + ' faces';
     d.className = i === t ? 'on' : ''; d.onclick = () => { steps = i; drawSteps(); }; $('pick').append(d);
+    if (i === t) requestAnimationFrame(() => d.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   });
   chart('chS', 'Saturn, texture ' + t + ': steps taken off, 0 to 31', 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
     cols.flatMap((k, n) => T[t][k].map(d => [d, PCOL[k], 6 + n * 8])));
@@ -674,8 +686,9 @@ function update() {
 document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { remember(); S = fresh(b.dataset.p); update(); });
 $('undo').onclick = () => step(past, future);
 $('redo').onclick = () => step(future, past);
-$('home').onclick = () => home();
-D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => home(g.slice(1)); $('goto').append(b, ' '); });
+$('home').onclick = () => { home(); sortByView(); drawSteps(); };
+$('resort').onclick = () => { sortByView(); drawSteps(); };
+D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => { home(g.slice(1)); sortByView(); drawSteps(); }; $('goto').append(b, ' '); });
 if (!D.locked) $('plocked').remove();
 ['fog', 'cut', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
 $('scope').onchange = () => { buildCards(); update(); };
