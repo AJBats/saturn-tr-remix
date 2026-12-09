@@ -32,7 +32,8 @@ SPOTS = {"caves": ("LEVEL1", "Caves", (27238, 6656, 50674, 0x5A16), 2048, 4608),
 GOTO = {"caves": [("Dark corridor (room 23)", 12800, 3840, 72192, 0xE000), ("Wolf ledge", 28773, 4352, 49888, 0xD08E)],
         "damocles": [("The back wall", 15872, 19968, 45000, 0x0800)],
         "colosseum": [("Arena, the far end", 42496, -768, 50000, 0x8000)],
-        "pumas": [("The pumas' room, the far end", 54784, 7424, 38500, 0x8000)],
+        "pumas": [("The pumas' room, the far end", 54784, 7424, 38500, 0x8000),
+                  ("Dark corridor (room 3): darker than the PS1", 26296, 3328, 15940, 0xBF77)],
         "cistern": [("Cistern, straight down the hall", 45157, -3328, 63405, 0x81B6)]}
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
 # seen from: the distance darkness takes a light off every 256 units past 12288 (on both machines)
