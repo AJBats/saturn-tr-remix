@@ -24,7 +24,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
 #cmp{order:2;margin:0 16px 12px}#cmp table{border-collapse:collapse;font-variant-numeric:tabular-nums}#cmp th{text-align:left;color:var(--dim);font-weight:600;padding:3px 14px 3px 0;white-space:nowrap}#cmp td{padding:2px 14px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#cmp td.n{text-align:right}#cmp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
-#ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}
+#ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}#ladder tr.here td{background:#2b3442}
 </style></head><body>
 <header><select id="level" title="Another level: its page, built beside this one"></select><b id="title"></b> Start from
 <button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
@@ -62,6 +62,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
 <label><input type="checkbox" id="fit"> <b>2. Corners adjusted to the PS1</b></label> <span id="fitted" class="note"></span></div>
 <div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
+<div class="row"><b id="clicked">Click a surface: its texture, and the light the PS1 draws it at there.</b></div>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
 <label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
 <label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label>
@@ -491,13 +492,37 @@ $('view').onpointermove = e => {
 };
 $('view').onpointerup = e => {
   if (look && look[2] < 4) {
-    const r = $('view').getBoundingClientRect(), ray = new THREE.Raycaster();
-    ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2 }, cam);
-    const h = ray.intersectObject(mesh)[0];
-    if (h) { picked = steps = D.faces[h.faceIndex / 2 | 0][4]; update(); if (cards[picked]) cards[picked].d.scrollIntoView({ block: 'nearest' }); }
+    const r = $('view').getBoundingClientRect();
+    clickAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
   }
   look = null;
 };
+// the clicked surface (px, py 0 .. 1 across the view; either half when the view is split): its texture
+// picked, and the light the PS1 draws it at there, the distance darkness taken off, on the light slider
+let clicked = null;
+function clickAt(px, py) {
+  const show = $('show').value, split = show === '0' || show === '3', ray = new THREE.Raycaster();
+  ray.setFromCamera({ x: (split ? (px * 2) % 1 : px) * 2 - 1, y: 1 - py * 2 }, cam);
+  const h = ray.intersectObject(mesh)[0];
+  if (!h) return;
+  const f = D.faces[h.faceIndex / 2 | 0], P = geo.attributes.position, S = geo.attributes.st;
+  const at = i => new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)), ids = [h.face.a, h.face.b, h.face.c];
+  const w = new THREE.Triangle(...ids.map(at)).getBarycoord(h.point, new THREE.Vector3()).toArray();
+  const st = [0, 1].map(k => ids.reduce((a, i, j) => a + w[j] * (k ? S.getY(i) : S.getX(i)), 0));
+  const corners = [0, 1, 2, 3].map(i => {
+    const v = D.verts[f[i]], z = -new THREE.Vector3(v[0], -v[1], -v[2]).applyMatrix4(cam.matrixWorldInverse).z;
+    const off = $('fog').checked ? Math.max(0, Math.min(31, (z - 12288) / 256)) : 0;
+    return { own: v[4], off, lit: Math.max(v[4] - off, 0) };
+  });
+  const lerp = (a, b, t) => a + (b - a) * t, mixed = k => lerp(lerp(corners[0][k], corners[1][k], st[0]), lerp(corners[3][k], corners[2][k], st[0]), st[1]);
+  clicked = { tex: f[4], lit: mixed('lit'), own: mixed('own'), off: mixed('off') };
+  picked = steps = f[4];
+  $('light').value = Math.round(Math.min(B, clicked.lit));
+  $('clicked').textContent = 'Texture ' + clicked.tex + ' here: the PS1 draws it at light ' + clicked.lit.toFixed(2) + ' of ' + B + ' (x' + Math.round(clicked.lit * 8) + '/' + FULL + ')' +
+    (clicked.off > 0.05 ? ', its own ' + clicked.own.toFixed(2) + ' less ' + clicked.off.toFixed(2) + ' by distance' : '') +
+    (clicked.lit > B ? ': above ' + B + ', brighter than the texture as it is' : '') + '. The light slider and the highlighted row of the steps below follow it.';
+  update();
+}
 function frame() {
   requestAnimationFrame(frame);
   const w = $('view').clientWidth, h = $('view').clientHeight, s = R.getSize(new THREE.Vector2());
@@ -616,9 +641,10 @@ function drawSteps() {
   const near = (m, list) => list.reduce((b, v, i) => miss(v, m) < miss(list[b], m) - 1e-9 ? i : b, 0);
   const mode = $('mode').value, two = mode === 'light';
   let rows = [];
-  if (two) for (let l = B; l >= 0; l--) rows.push({ name: 'light ' + l, sat: cols.map(k => T[t][k][l]), L: l * 8 });
+  const atL = +$('light').value, atL8 = clicked && Math.round(Math.min(B, clicked.lit)) === atL ? Math.round(Math.min(B, clicked.lit) * 8) : atL * 8;
+  if (two) for (let l = B; l >= 0; l--) rows.push({ name: 'light ' + l, sat: cols.map(k => T[t][k][l]), L: l * 8, here: l === atL });
   else if (mode === 'sat') for (let d = 0; d < 32; d++) rows.push({ sat: [d], L: near(ladS[d], ladP), used: cols.some(k => T[t][k].includes(d)) });
-  else for (let L = FULL; L >= 0; L--) rows.push({ sat: [near(ladP[L], ladS)], L, used: L % 8 === 0 });
+  else for (let L = FULL; L >= 0; L--) rows.push({ sat: [near(ladP[L], ladS)], L, used: L % 8 === 0, here: L === atL8 });
   if ($('onlyDark').checked) rows = rows.filter(r => r.L <= 48);
   const tab = document.createElement('table'), rest = '<th></th><th></th><th></th>';
   const satHead = (two ? cols.map(k => '<span class="sw" style="background:' + PCOL[k] + '"></span>' + PICKS[k]) : ['Saturn']).map(h => '<th>' + h + '</th>' + rest).join(''), psHead = '<th>PS1</th>' + rest;
@@ -634,7 +660,7 @@ function drawSteps() {
       cell('x' + r.L + '/' + FULL);
       cell(swatches(t, (c, x, y) => ps1C(c, r.L, x, y))); cell(tile(t, (c, x, y) => ps1C(c, r.L, x, y), 48)); cell(num(ladP[r.L]));
     };
-    if (r.used) tr.className = 'used';
+    tr.className = (r.used ? 'used' : '') + (r.here ? ' here' : '');
     if (two) cell(r.name);
     if (mode === 'ps1') { ps1(); sat(); } else { sat(); ps1(); }
     tab.append(tr);
@@ -696,7 +722,7 @@ D.goto.forEach(g => { const b = document.createElement('button'); b.textContent 
 if (!D.locked) $('plocked').remove();
 ['fog', 'cut', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
 $('scope').onchange = () => { buildCards(); update(); };
-$('light').oninput = drawCards;
+$('light').oninput = () => { drawCards(); drawSteps(); };
 $('wrong').onchange = $('multi').onchange = update;
 $('assign').onclick = () => { remember(); shown().forEach(t => S.of[t] = S.sel); update(); };
 $('copy').onclick = () => { $('json').select(); document.execCommand('copy'); $('msg').textContent = 'copied'; };
