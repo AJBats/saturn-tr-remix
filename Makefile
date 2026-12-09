@@ -101,6 +101,9 @@ endif
 ifdef HW_LOOK
 CFLAGS  += -DHW_LOOK=$(HW_LOOK) -DHW_LOOK_FOR=$(HW_LOOK_FOR)    # testing, with HW_LOG: look held with these keys for so many frames, then frozen
 endif
+ifdef PROJECT_CHECK
+CFLAGS  += -DPROJECT_CHECK    # testing: each mesh the DSP projects checked against the CPU's arithmetic (gProjectCheck)
+endif
 ifdef HW_TRACE_AT
 CFLAGS  += -DHW_TRACE_AT=$(HW_TRACE_AT)    # testing, with HW_LOG: the trace's playback by itself after this many frames
 endif
