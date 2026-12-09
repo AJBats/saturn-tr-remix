@@ -264,6 +264,51 @@ static void nextFrame()
     *uncached(&gNextRan) = 1;
 }
 
+#ifdef PERF_SOAK
+// testing (tools/perfsoak.py): for the level being played, each frame's spare time on the master (its wait for
+// the next tick, in FRT ticks of 128 cycles) counted in half milliseconds; the same with its wait on VDP1 added
+// back (the CPUs' own margin); the vertical blanks from tick to tick; and the 16 tightest frames' ticks. Another
+// level starts the counts again.
+struct PerfSoak
+{
+    uint32 level;
+    uint32 frames;
+    uint32 spare[72];       // by 112 FRT ticks (half a millisecond), the last all past
+    uint32 cpu[72];
+    uint32 vblanks[8];      // 1 .. 7, the last 8 and more
+    uint32 tightSpare[16];
+    uint32 tightTick[16];
+};
+extern PerfSoak gPerfSoak asm("_gPerfSoak");
+PerfSoak gPerfSoak;
+
+static void perfSoakFrame(uint32 spare, uint32 vdp1Wait, uint32 vblanks, uint32 tick)
+{
+    PerfSoak &p = gPerfSoak;
+    if (p.level != uint32(gLevelID))
+    {
+        memset(&p, 0, sizeof(p));
+        memset(p.tightSpare, 0xFF, sizeof(p.tightSpare));
+        p.level = gLevelID;
+    }
+    p.frames++;
+    p.spare[X_MIN(spare / 112, 71u)]++;
+    p.cpu[X_MIN((spare + vdp1Wait) / 112, 71u)]++;
+    p.vblanks[X_MIN(X_MAX(vblanks, 1u), 8u) - 1]++;
+    uint32 loosest = 0;
+    for (uint32 i = 1; i < 16; i++)
+    {
+        if (p.tightSpare[i] > p.tightSpare[loosest])
+            loosest = i;
+    }
+    if (spare < p.tightSpare[loosest])
+    {
+        p.tightSpare[loosest] = spare;
+        p.tightTick[loosest] = tick;
+    }
+}
+#endif
+
 // At the frame's top: the slave's update of this frame waited for, if it was
 // given one. Returns the wait, in ticks.
 static uint32 nextFrameWait()
@@ -384,6 +429,9 @@ int main()
         // Game logic runs in 30 Hz ticks: wait for the next one. The pads
         // are read from an interrupt, so a slow frame doesn't wait for theirs.
         uint32 tick;
+#ifdef PERF_SOAK
+        const uint32 waitFrom = timerTicks(), vdp1Wait = gStats.waitTicks;
+#endif
         traceBegin(TRACE_MASTER, TR_TICK_WAIT);
         if (renderTickSlip()) {
             tickDelay++;
@@ -396,6 +444,18 @@ int main()
         int32 delta = 1;
 #else
         int32 delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
+#endif
+#ifdef PERF_SOAK
+        {
+            static uint32 vblankLast;
+            const uint32 now = timerTicks();
+#ifdef TICK_REPLAY
+            perfSoakFrame(now - waitFrom, vdp1Wait, gVblankCount - vblankLast, gReplayTick);
+#else
+            perfSoakFrame(now - waitFrom, vdp1Wait, gVblankCount - vblankLast, tick);
+#endif
+            vblankLast = gVblankCount;
+        }
 #endif
         lastTick = tick;
 
