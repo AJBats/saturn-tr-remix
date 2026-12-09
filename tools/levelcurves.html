@@ -585,7 +585,7 @@ function swatches(t, f) {
 const tile = (t, f, size) => bitmap(T[t].w, T[t].h, size, size, (x, y) => f(T[t].colors[parseInt(T[t].texels[y * T[t].w + x], 16)], x, y));
 const num = m => m.map(v => v.toFixed(1)).join(' / ');
 // every texture in use, the nearest the camera first (its nearest corner), sorted when asked
-let pickOrder = null;
+let pickOrder = null, shownStep = null;
 function sortByView() {
   const p = cam.position, near = new Float64Array(T.length).fill(Infinity);
   D.faces.forEach(f => { for (let i = 0; i < 4; i++) { const v = D.verts[f[i]], d = Math.hypot(v[0] - p.x, -v[1] - p.y, -v[2] - p.z); if (d < near[f[4]]) near[f[4]] = d; } });
@@ -595,15 +595,19 @@ function sortByView() {
 function drawSteps() {
   if (!pickOrder) sortByView();
   if (!T[steps] || !T[steps].faces) steps = pickOrder[0];
-  const t = steps, cols = Object.keys(PICKS).filter(k => $('col-' + k).checked);
+  const t = steps, cols = Object.keys(PICKS).filter(k => $('col-' + k).checked), keepLeft = $('pick').scrollLeft;
   $('pick').innerHTML = '';
   pickOrder.forEach(i => {
     const d = document.createElement('div');
     d.append(tile(i, c => c, 56), document.createElement('br'), '' + i);
     d.title = 'texture ' + i + ', ' + (pickOrder.near[i] / 1024).toFixed(1) + ' blocks from the view, on ' + T[i].faces + ' faces';
     d.className = i === t ? 'on' : ''; d.onclick = () => { steps = i; drawSteps(); }; $('pick').append(d);
-    if (i === t) requestAnimationFrame(() => d.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    if (i === t && t !== shownStep) requestAnimationFrame(() => {     // the row scrolled to it, the page left where it is
+      const row = $('pick'), r = row.getBoundingClientRect(), b = d.getBoundingClientRect();
+      if (b.left < r.left || b.right > r.right) row.scrollLeft += b.left - r.left - (r.width - b.width) / 2;
+    });
   });
+  $('pick').scrollLeft = keepLeft; shownStep = t;
   chart('chS', 'Saturn, texture ' + t + ': steps taken off, 0 to 31', 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
     cols.flatMap((k, n) => T[t][k].map(d => [d, PCOL[k], 6 + n * 8])));
   chart('chP', 'PS1, texture ' + t + ': every light, ' + FULL + ' down to 0', FULL + 1, i => FULL - i, i => ps1Mean(t, FULL - i),
