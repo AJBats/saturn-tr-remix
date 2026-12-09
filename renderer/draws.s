@@ -1116,16 +1116,16 @@
     bt      0f
     rts
     nop
-0:  mov.l   @(C_ARGS,r14), r1       ! the floor
+0:  ROOM    D_SHADOW_COUNT, MAX_DRAW_SHADOWS
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
+    mov.l   @(C_ARGS,r14), r1       ! the floor, after ROOM (it takes r0 r1)
     mov     #-127, r0
     shll8   r0                      ! WALL
     cmp/eq  r0, r1
     bf      1f
     rts
     nop
-1:  ROOM    D_SHADOW_COUNT, MAX_DRAW_SHADOWS
-    ROOM    D_DRAW_COUNT, MAX_DRAWS
-    sts.l   pr, @-r15
+1:  sts.l   pr, @-r15
     mov.l   @(D_SHADOW_COUNT,gbr), r0
     mov     r0, r2
     add     #1, r0

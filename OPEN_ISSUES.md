@@ -339,14 +339,6 @@ files (and PC TR1, which TRX plays) still have.
 - The user, 2026-12-05, in Mednafen (a test disc from f371f56 or 75aebff, Lara swimming, her air bar up): the waterfall has upright green-teal bands in it where the texture should be see-through. Their picture is in the session's notes only; the spot was not recorded (near the level's start: they had swum from the corridor of room 12).
 - Not looked into: which faces these are (a room's or a mesh's), whether the bands are see-through texels drawn in a colour or the frame's under-water fill showing through where nothing is drawn behind, and whether the level looks so above water.
 
-### 426. Recording builds draw no shadow under Lara
-*Severity: visible, test builds only · Confidence: confirmed (two frames' draw lists) · Fix: not looked at*
-
-- The user, 2026-12-06, in Mednafen on a recording build (`DEPTH_STUDY=1 FLY=1 HW_LOG=1`, the ledge disc of branch `sort-distance` at 8f67537): no shadow under Lara anywhere, a VDP2 plane floor included, where no face can cover it.
-- Their save state (`build/depth_cases/distance/vines_noshadow.mc0`, the Caves): the frame's draw list holds no shadow command at all. It is not drawn; nothing hides it.
-- Not the new sort: a frame saved the same day from a recording build of the old sort (`build/depthsee/one_s1`, branch `lara-one`, Lara on a block at Khamoon) has no shadow command either, and none in its picture. A plain build that morning (the wall rule's window) showed the shadow.
-- Not looked into: which of the three switches drops it (`DEPTH_STUDY` with its `STEPWISE`, `FLY`, `HW_LOG`), and where (`renderShadowCall` in `saturn/render.cpp`, `DRAW_SHADOW` in `renderer/draws.s`). Until then no recording build's frame can be used to judge a shadow, the stand-on rule's shadow case included.
-
 ### 427. Distance sort trial: vines flicker in depth as the camera turns on the spot
 *Severity: visible, branch `sort-distance` only · Confidence: suspected (the cause is reasoned, not measured) · Fix: small to medium, the per-face code timed again*
 
@@ -1289,6 +1281,16 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 426. Recording builds draw no shadow under Lara
+*Closed 2026-12-09 (see git log): not the recording switches. Since 0ae0800 (merged to main in c5f2c41) every build, plain ones included, gave every shadow (Lara's and every creature's) a floor of 256: the list-room check added to draws.s .Lshadow (ROOM, which takes r0 and r1) ran after the floor was read into r1, so the floor stored was ROOM's 256. Room is now checked before the floor is read. Mednafen at hwtest zoo-crocs, frame 2200: the four shadows (Lara, three crocodiles) at floor 256 before, -1280 after (the floor they stand on), and drawn at their feet. Code size unchanged (draws.s 3532 bytes).*
+
+*Severity: visible, test builds only · Confidence: confirmed (two frames' draw lists) · Fix: not looked at*
+
+- The user, 2026-12-06, in Mednafen on a recording build (`DEPTH_STUDY=1 FLY=1 HW_LOG=1`, the ledge disc of branch `sort-distance` at 8f67537): no shadow under Lara anywhere, a VDP2 plane floor included, where no face can cover it.
+- Their save state (`build/depth_cases/distance/vines_noshadow.mc0`, the Caves): the frame's draw list holds no shadow command at all. It is not drawn; nothing hides it.
+- Not the new sort: a frame saved the same day from a recording build of the old sort (`build/depthsee/one_s1`, branch `lara-one`, Lara on a block at Khamoon) has no shadow command either, and none in its picture. A plain build that morning (the wall rule's window) showed the shadow.
+- Not looked into: which of the three switches drops it (`DEPTH_STUDY` with its `STEPWISE`, `FLY`, `HW_LOG`), and where (`renderShadowCall` in `saturn/render.cpp`, `DRAW_SHADOW` in `renderer/draws.s`). Until then no recording build's frame can be used to judge a shadow, the stand-on rule's shadow case included.
 
 ### 428. Caves: the rope bridge gone for a frame when a turn or a look reverses
 *Closed 2026-12-07: the split between the rooms' and the draws' commands is set as the slave lays out the rooms' jobs (frame.cpp listShare): the rooms get their faces' count, the draws the rest, when both fit; nothing waits. Mednafen: the bridge drawn at every frame of a 300-frame sweep, the draws' share never full (least 436 slots); Cistern neither share full. (A first fix that spilled the draws after the rooms, 3682739, made the master wait up to 8 ms: replaced.)*
