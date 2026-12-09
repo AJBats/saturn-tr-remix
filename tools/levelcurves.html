@@ -23,13 +23,18 @@ textarea{width:100%;height:70px;background:#0c0d10;color:var(--text);border:1px 
 td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
+#cmp{order:2;margin:0 16px 12px}#cmp table{border-collapse:collapse;font-variant-numeric:tabular-nums}#cmp th{text-align:left;color:var(--dim);font-weight:600;padding:3px 14px 3px 0;white-space:nowrap}#cmp td{padding:2px 14px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#cmp td.n{text-align:right}#cmp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
 #ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}
 </style></head><body>
 <header><b id="title"></b> Start from
 <button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
+<button data-p="luma">Each its own: PS1 brightness</button><button data-p="oneLuma">One curve: PS1 brightness</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
 <button data-p="locked" id="plocked">In the game now</button><button data-p="cap12">Cap at 12</button><button data-p="line12">Straight to 12</button><button data-p="line27">Straight to 27</button>
 <span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
+<section id="cmp"><h2>Against the PS1's brightness, and the faces that need the rebase (the whole level, every room face at its own corner lights)</h2>
+<div class="row"><b>Seen from</b><select id="dist"></select><span class="note" id="cmpnote"></span></div>
+<div class="grid"><div><table id="cmpT"></table></div><div><table id="cmpR"></table></div></div></section>
 <section id="steps"><h2>Every step: Saturn takes away, PS1 multiplies</h2>
 <div class="pick" id="pick"></div>
 <div id="charts"><div><canvas id="chS" width="620" height="300"></canvas></div><div><canvas id="chP" width="620" height="300"></canvas></div></div>
@@ -48,11 +53,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 </div><div>
 <section><h2>The corner, live</h2><canvas id="view"></canvas>
 <div class="row" style="margin-top:6px"><b>Faces</b><select id="pieces"><option value="0">Split up close, as the game</option><option value="1">All whole</option><option value="2">All split in 4</option></select>
-<b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: eighths of a level</option><option value="2">Finer: quarters of a level</option></select>
+<b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: eighths of a level</option><option value="2" selected>Finer: quarters of a level (the game now)</option></select>
 <label><input type="checkbox" id="fog" checked> Distance darkness</label>
 <label><input type="checkbox" id="cut" checked> Cut at 20 blocks</label>
-<b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option></select></div>
-<div class="row"><label><input type="checkbox" id="keep"> <b>1. Splits keep the whole face's shading</b></label>
+<b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option><option value="3">Saturn: rebase off left, on right</option><option value="4">Brightness against the PS1: grey within a step, red brighter, blue darker</option></select>
+<label><input type="checkbox" id="deep"> Mark pixels the rebase darkens</label></div>
+<div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
 <label><input type="checkbox" id="fit"> <b>2. Corners adjusted to the PS1</b></label> <span id="fitted" class="note"></span></div>
 <div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
@@ -68,8 +74,8 @@ Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv
 <script>
 window.addEventListener('error', e => { document.getElementById('count').textContent = 'Error: ' + e.message; });
 const D = /*DATA*/null, T = D.textures, B = D.base, $ = id => document.getElementById(id);
-const PICKS = { own: 'Now', rgb: 'First fix', pixel: 'Every pixel', bright: 'Brightest pixels' };
-const PCOL = { own: '#8a929c', rgb: '#f0c419', pixel: '#58d6c9', bright: '#ff8fc7' };
+const PICKS = { own: 'Now', rgb: 'First fix', pixel: 'Every pixel', bright: 'Brightest pixels', luma: 'PS1 brightness' };
+const PCOL = { own: '#8a929c', rgb: '#f0c419', pixel: '#58d6c9', bright: '#ff8fc7', luma: '#9be36b' };
 const GROUPS = ['A', 'B', 'C', 'D'], COL = { A: '#7cc4ff', B: '#f0a35e', C: '#c58cff', D: '#8fd18f', ...PCOL };
 
 // --- each texture's own curve, by how its steps are picked --------------------
@@ -145,6 +151,7 @@ function fresh(name) {
   if (name === 'trial') c.A = from(D.trial, ALL);
   if (name === 'gouraud') c.A = from(D.gouraud, ALL);
   if (name === 'locked') c.A = from(D.locked, ALL);
+  if (name === 'oneLuma') c.A = from(D.oneLuma, ALL);
   if (name === 'cap12') c.A = from((D.locked || FIT).map(d => Math.min(d, 12)), ALL);
   if (name === 'line12' || name === 'line27') c.A = [anchor(0, 0), anchor(B, +name.slice(4))].map((q, i, p) => smooth(p)[i]);
   return { sel: 'A', curves: c, of: T.map((_, t) => name === 'own' ? 'own' : name === 'trial' ? (D.trialOf.includes(t) ? 'A' : 'own') : 'A') };
@@ -308,7 +315,7 @@ atlas.magFilter = atlas.minFilter = THREE.NearestFilter; atlas.needsUpdate = tru
 const curveData = new Float32Array(256 * T.length), curveTex = new THREE.DataTexture(curveData, 256, T.length, THREE.RedFormat, THREE.FloatType);
 curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
-  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
+  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, multi: { value: 0 }, off: { value: 0 }, heat: { value: 0 }, deep: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
   vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted; attribute vec2 st; attribute float tex; attribute float mark;
     uniform float fog, fit, fine; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     void main() {
@@ -319,7 +326,7 @@ const mat = new THREE.ShaderMaterial({
       far = max(max(z.x, z.y), max(z.z, z.w));
       u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }`,
-  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+  fragmentShader: `uniform sampler2D m, curves; uniform float rows, multi, off, heat, deep, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     float steps(float l) { return texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)).r; }
     float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
     float grid() { return fine > 1.5 ? 4.0 : 8.0; }
@@ -331,14 +338,25 @@ const mat = new THREE.ShaderMaterial({
       float e = mod(gl_FragCoord.x, 4.0), f = mod(gl_FragCoord.y, 4.0);
       vec4 w = f < 1.0 ? vec4(-4.0, 0.0, -3.0, 1.0) : f < 2.0 ? vec4(2.0, -2.0, 3.0, -1.0) : f < 3.0 ? vec4(-3.0, 1.0, -4.0, 0.0) : vec4(3.0, -1.0, 2.0, -2.0);
       float n = e < 1.0 ? w.x : e < 2.0 ? w.y : e < 3.0 ? w.z : w.w;
+      vec3 ps = c * 8.0 * mixed(P, q) / ${B}.0;      // the PS1's, before its dither
       if (multi > 0.5) {
-        c = floor(clamp(floor(c * 8.0 * mixed(P, q) / ${B}.0) + n, 0.0, 255.0) / 8.0);
+        c = floor(clamp(floor(ps) + n, 0.0, 255.0) / 8.0);
       } else {
         vec4 v = fine > 0.5 ? floor(L * grid() + 0.5) / grid() : floor(L + 0.5);
         vec2 a = vec2(0.0), b = vec2(1.0);
         if (keep < 0.5 && (pieces > 1.5 || (pieces < 0.5 && far <= 3072.0))) { a = floor(min(q, 0.999) * 2.0) / 2.0; b = a + 0.5; }
         vec4 s = vec4(steps(lightAt(v, a)), steps(lightAt(v, vec2(b.x, a.y))), steps(lightAt(v, b)), steps(lightAt(v, vec2(a.x, b.y))));
-        c = clamp(c - floor(mixed(floor(s + 0.5), (q - a) / (b - a)) + 0.5), 0.0, 31.0);
+        float d = floor(mixed(floor(s + 0.5), (q - a) / (b - a)) + 0.5);
+        vec3 on = clamp(c - d, 0.0, 31.0), gone = clamp(c - min(d, 16.0), 0.0, 31.0);   // gone: gouraud alone, 16 steps at most
+        bool darkened = any(greaterThan(gone - on, vec3(0.5)));
+        c = off > 0.5 ? gone : on;
+        if (heat > 0.5) {
+          vec3 e = min(floor(ps), 255.0), pm = vec3(0.0);       // the PS1's mean over its dither, as the eye sees it
+          for (int i = -4; i < 4; i++) pm += floor(clamp(e + float(i), 0.0, 255.0) / 8.0);
+          float diff = dot(c - pm / 8.0, vec3(0.30, 0.59, 0.11)), w = clamp((abs(diff) - 1.0) / 4.0, 0.0, 1.0);
+          float base = dot(c, vec3(0.30, 0.59, 0.11));     // grey: within a step; full colour at 5 steps or more
+          c = mix(vec3(base), diff > 0.0 ? vec3(31.0, 4.0, 4.0) : vec3(6.0, 12.0, 31.0), w);
+        } else if (deep > 0.5 && darkened && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 4.0) < 1.0) c = vec3(31.0, 16.0, 0.0);   // a sparse orange dot, the picture left readable
       }
       c /= 31.0;
       if (k > 0.5) c = mix(c, vec3(1.0, 0.15, 0.15), 0.3);
@@ -488,20 +506,22 @@ function frame() {
   cam.position.addScaledVector(r, v * ((keys.d || 0) - (keys.a || 0)));
   cam.position.y += v * ((keys.e || 0) - (keys.q || 0));
   cam.lookAt(cam.position.clone().add(d));
-  const both = $('show').value === '0', draw = (x, wide, multi) => {
-    mat.uniforms.multi.value = multi;
+  const show = $('show').value, both = show === '0' || show === '3', draw = (x, wide, multi, off) => {
+    mat.uniforms.multi.value = multi; mat.uniforms.off.value = off || 0; mat.uniforms.heat.value = show === '4' ? 1 : 0;
+    mat.uniforms.deep.value = +$('deep').checked;
     R.setViewport(x, 0, wide, h); R.setScissor(x, 0, wide, h); R.render(scene, cam);
   };
   const aspect = w / h / (both ? 2 : 1);
   if (cam.aspect !== aspect) { cam.aspect = aspect; cam.updateProjectionMatrix(); }
   R.setScissorTest(true);
-  if (both) { draw(0, w / 2, 1); draw(w / 2, w / 2, 0); } else draw(0, w, $('show').value === '2' ? 1 : 0);
+  if (show === '3') { draw(0, w / 2, 0, 1); draw(w / 2, w / 2, 0, 0); } else if (both) { draw(0, w / 2, 1); draw(w / 2, w / 2, 0); } else draw(0, w, show === '2' ? 1 : 0);
   if (++meterAt % 30 === 1) meter();
 }
 // the view drawn both ways, small: how much darker and how far off the Saturn's is, on average
 let meterAt = 0;
 const MW = 240, MH = 160, small = new THREE.WebGLRenderTarget(MW, MH), bufs = [0, 1].map(() => new Uint8Array(MW * MH * 4));
 function meter() {
+  mat.uniforms.off.value = mat.uniforms.heat.value = mat.uniforms.deep.value = 0;
   [0, 1].forEach(i => { mat.uniforms.multi.value = i; R.setRenderTarget(small); R.setScissorTest(false); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(small, 0, 0, MW, MH, bufs[i]); });
   R.setRenderTarget(null);
   let bias = 0, off = 0, n = 0;
@@ -606,6 +626,23 @@ function drawSteps() {
   $('ladder').innerHTML = ''; $('ladder').append(tab);
 }
 
+// --- against the PS1's brightness, and where the rebase is needed (levelcurves.py compare) ---
+const CMP = D.compare;
+CMP.distances.forEach((d, i) => $('dist').insertAdjacentHTML('beforeend', '<option value="' + i + '">' + (d ? 'at least ' + (d / 1024).toFixed(0) + ' blocks: ' + (d - 12288) / 256 + ' lights off by distance' : 'up close: lights only') + '</option>'));
+function drawCompare() {
+  const i = +$('dist').value, M = CMP.methods;
+  $('cmpnote').textContent = 'A face needs the rebase when it darkens its texture\'s brightest quarter of pixels by ' + D.visible + ' steps of 31 or more. "Off": the mean brightness difference from the PS1, either way; bias: + Saturn brighter. Room score: blocks\u00b2 of face times steps darkened. Lara stands in room ' + D.room + '.';
+  $('cmpT').innerHTML = '<tr><th>Curves</th><th>Off from PS1</th><th>Bias</th><th>Faces that need it</th><th>Share of the area</th><th>Rooms</th></tr>' +
+    M.map(([k, title]) => { const r = CMP.rows[k][i]; return '<tr><td>' + title + '</td><td class="n">' + r.abs.toFixed(2) + '</td><td class="n">' + (r.bias >= 0 ? '+' : '') + r.bias.toFixed(2) + '</td><td class="n">' + r.faces + '</td><td class="n">' + r.share + '%</td><td class="n">' + r.rooms.length + '</td></tr>'; }).join('');
+  const score = {}, order = new Map();
+  M.forEach(([k]) => CMP.rows[k][i].rooms.forEach(([room, s, n]) => { (score[room] = score[room] || {})[k] = [s, n]; order.set(room, Math.max(order.get(room) || 0, s)); }));
+  const rooms = [...order.keys()].sort((a, b) => order.get(b) - order.get(a)).slice(0, 16);
+  $('cmpR').innerHTML = '<tr><th>Room</th>' + M.map(([, t]) => '<th>' + t.replace(/ \(.*\)/, '') + '</th>').join('') + '</tr>' +
+    rooms.map(r => '<tr><td>' + r + (r === D.room ? ' (Lara)' : '') + '</td>' + M.map(([k]) => { const v = score[r][k]; return '<td class="n">' + (v ? v[0] + ' (' + v[1] + ' faces)' : '-') + '</td>'; }).join('') + '</tr>').join('') +
+    (order.size > 16 ? '<tr><td colspan="9" class="note">' + (order.size - 16) + ' more rooms</td></tr>' : '');
+}
+$('dist').onchange = drawCompare;
+
 // --- everything ---------------------------------------------------------------
 function update() {
   const c = {};
@@ -662,5 +699,5 @@ if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remov
 ['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
 if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
 const at0 = +(location.hash.split(',')[1] || 0);
-home(at0 ? D.goto[at0 - 1].slice(1) : null); buildCards(); update(); frame();
+home(at0 ? D.goto[at0 - 1].slice(1) : null); buildCards(); update(); drawCompare(); frame();
 </script></body></html>

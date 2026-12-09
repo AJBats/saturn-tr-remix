@@ -22,11 +22,124 @@ from texart import texels_of  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 # level, name, where Lara stands, then the corner: how far ahead of her, and faces with a corner this near it
 SPOTS = {"caves": ("LEVEL1", "Caves", (27238, 6656, 50674, 0x5A16), 2048, 4608),
-         "damocles": ("LEVEL4", "St. Francis' Folly", (15872, 19968, 43520, 0xA000), 0, 2600)}
+         "damocles": ("LEVEL4", "St. Francis' Folly", (15872, 19968, 43520, 0xA000), 0, 2600),
+         "colosseum": ("LEVEL5", "Colosseum", (42496, -768, 38400, 0x0000), 4096, 6144),
+         "pumas": ("LEVEL8A", "City of Khamoon", (54784, 7424, 33536, 0x0000), 2048, 4608),
+         "cistern": ("LEVEL7A", "The Cistern", (45157, -3328, 63405, 0x9965), 2048, 4608)}
 # other places to stand: name, x, y, z, yaw
 GOTO = {"caves": [("Dark corridor (room 23)", 12800, 3840, 72192, 0xE000), ("Wolf ledge", 28773, 4352, 49888, 0xD08E)],
-        "damocles": [("The back wall", 15872, 19968, 45000, 0x0800)]}
+        "damocles": [("The back wall", 15872, 19968, 45000, 0x0800)],
+        "colosseum": [("Arena, the far end", 42496, -768, 50000, 0x8000)],
+        "pumas": [("The pumas' room, the far end", 54784, 7424, 38500, 0x8000)],
+        "cistern": [("Cistern, straight down the hall", 45157, -3328, 63405, 0x81B6)]}
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
+# seen from: the distance darkness takes a light off every 256 units past 12288 (on both machines)
+DISTANCES = (0, 13312, 14336, 15360)
+DITHER = np.array([-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2])
+Y = np.array([77, 150, 29]) / 256
+VISIBLE = 2.0       # a face needs the rebase when it darkens its texture's brightest quarter of pixels this much, of 31
+
+
+def ps1_mean(v, l8):
+    """What the PlayStation draws channel v (of 31) as under light l8 (eighths of a level, PS1_BASE * 8
+    the base), the mean over its dither's 16 pixels, of 31 (levelcurves.html ps1Avg, the same)."""
+    base = planepack.PS1_BASE * 8
+    e = np.minimum(255, (np.asarray(v) * 8 * np.asarray(l8)) // base)
+    return (np.clip(e[..., None] + DITHER, 0, 255) >> 3).mean(-1)
+
+
+def luma_curve(groups):
+    """The steps off at light 0 .. PS1_BASE nearest the PlayStation's brightness: for every texel the
+    brightness the eye sees (luma) against the PlayStation's at the same light, least squares over the
+    colours weighted as given, never lighter as the light falls. groups: (colours n x 3, weights n)."""
+    base = planepack.PS1_BASE
+    C = np.concatenate([g[0] for g in groups]).astype(float)
+    W = np.concatenate([g[1] for g in groups])
+    curve, last = [0] * (base + 1), 0
+    for light in range(base - 1, -1, -1):
+        want = ps1_mean(C.astype(int), light * 8) @ Y
+        err = np.array([W @ ((np.maximum(C - d, 0) @ Y - want) ** 2) for d in range(32)])
+        err[:last] = np.inf
+        last = curve[light] = int(err.argmin())
+    return curve
+
+
+def light_stats(C, u, curve):
+    """For each light in quarters (0 .. 127, as the game's FINE_LIGHT): what a texture of colours C used
+    u draws as on the Saturn by this curve against the PlayStation, by the brightness the eye sees: the
+    mean difference either way, the mean signed difference, and how much the rebase darkens its brightest
+    quarter of pixels past what gouraud alone reaches (16 steps)."""
+    base = planepack.PS1_BASE
+    q = np.arange(128)
+    light, part = q >> 2, q & 3
+    c = np.array(curve + [curve[-1]])
+    below = (c[np.minimum(light, base)] * (4 - part) + c[np.minimum(light + 1, base)] * part + 2) >> 2
+    d = np.where(light >= base, -np.minimum((q - 4 * base + 2) >> 2, 15), below)
+    sat = np.clip(C[None] - d[:, None, None], 0, 31) @ Y
+    off = np.clip(C[None] - np.minimum(d, 16)[:, None, None], 0, 31) @ Y
+    ps1 = ps1_mean(C[None].astype(int), 2 * q[:, None, None]) @ Y
+    # the brightest quarter of its pixels (the brightest colour at the least): what stays lit without it
+    order, top, used = np.argsort(-(C @ Y)), np.zeros(len(u)), 0.0
+    for i in order:
+        if used and used + u[i] > 0.25 + 1e-9:
+            break
+        top[i], used = u[i], used + u[i]
+    return np.abs(sat - ps1) @ u, (sat - ps1) @ u, (off - sat) @ (top / (used or 1))
+
+
+def lara_room(lvl, lara, spare):
+    """The room the spot stands in: its sectors and height hold the point."""
+    x, y, z = lara[:3]
+    for n, r in enumerate(lvl.rooms):
+        if n not in spare and r.x <= x < r.x + r.x_sectors * 1024 and r.z <= z < r.z + r.z_sectors * 1024 \
+                and r.y_top <= y <= r.y_bottom:
+            return n
+    return -1
+
+
+def compare(textures, verts, faces, rooms_of, curves):
+    """Each way of picking the curves against the PlayStation's brightness, over every room face at its
+    own corner lights, and where the rebase changes what is drawn: the faces that need it, room by
+    room. curves: name -> (title, a curve for each texture)."""
+    F = np.array([f[:5] for f in faces])
+    fine = np.array([v[4] for v in verts])
+    P = np.array([v[:3] for v in verts], float)
+    corner = fine[F[:, :4]]
+    real = np.ones((len(F), 4), bool)
+    real[:, 3] = F[:, 3] != F[:, 2]
+    a, b, c, d = (P[F[:, i]] for i in range(4))
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1) + 0.5 * np.linalg.norm(np.cross(c - a, d - a), axis=1) * real[:, 3]
+    room = np.array(rooms_of)
+    out = {"distances": list(DISTANCES), "methods": [], "rows": {}}
+    for key, (title, per) in curves.items():
+        stats = {}
+        for t in set(F[:, 4].tolist()):
+            x = textures[t]
+            C = np.array(x["colors"], float)
+            u = np.array(x["use"]) * (1 - np.array(x["clear"]))
+            stats[t] = light_stats(C, u / (u.sum() or 1), list(per[t]))
+        absd = np.array([stats.get(t, (np.zeros(128),) * 3)[0] for t in range(len(textures))])
+        bias = np.array([stats.get(t, (np.zeros(128),) * 3)[1] for t in range(len(textures))])
+        change = np.array([stats.get(t, (np.zeros(128),) * 3)[2] for t in range(len(textures))])
+        out["methods"].append([key, title])
+        rows = out["rows"][key] = []
+        for dist in DISTANCES:
+            fog = max(0, (dist - 12288) / 256)
+            q = np.clip(np.round(4 * np.maximum(corner - fog, 0)), 0, 127).astype(int)
+            n = real.sum(1)
+            t = F[:, 4:5]
+            f_abs = (absd[t, q] * real).sum(1) / n
+            f_bias = (bias[t, q] * real).sum(1) / n
+            f_change = np.where(real, change[t, q], 0).max(1)
+            seen = f_change >= VISIBLE
+            per_room = {}
+            for r in np.unique(room[seen]):
+                m = seen & (room == r)
+                per_room[int(r)] = [round(float((area[m] * f_change[m]).sum()) / 1048576, 1), int(m.sum())]
+            rows.append({"abs": round(float(area @ f_abs / area.sum()), 2), "bias": round(float(area @ f_bias / area.sum()), 2),
+                         "faces": int(seen.sum()), "share": round(float(area[seen].sum() / area.sum()) * 100, 1),
+                         "rooms": sorted(([r, *v] for r, v in per_room.items()), key=lambda e: -e[1])})
+    return out
 
 
 def earlier(cols, counts, rgb):
@@ -58,7 +171,7 @@ def main():
     angle = LARA[3] / 65536 * 2 * np.pi
     point = np.array([LARA[0] + AHEAD * np.sin(angle), LARA[2] + AHEAD * np.cos(angle)])
 
-    faces, verts, edges = [], [], collections.defaultdict(list)
+    faces, verts, edges, rooms_of = [], [], collections.defaultdict(list), []
     area, corner = collections.Counter(), collections.Counter()
     spare = {r.alternate for r in lvl.rooms}    # the rooms a flipped map swaps in
     for n, r in enumerate(lvl.rooms):
@@ -77,6 +190,7 @@ def main():
             pts = [verts[i] for i in ids]
             near = any(np.hypot(p[0] - point[0], p[2] - point[1]) <= REACH and abs(p[1] - LARA[1]) < 4096 for p in pts)
             faces.append(ids + [ids[-1]] * (4 - len(ids)) + [tex])
+            rooms_of.append(n)
             area[tex] += 1
             corner[tex] += near
             for k in range(len(pts)):
@@ -130,7 +244,28 @@ def main():
     base = planepack.PS1_BASE
     os.environ.pop("NO_HAND_CURVES")
     locked = planepack.level_curve(LEVEL)
+
+    # the PlayStation's brightness: each texture's own curve, and one for the level weighted by the room
+    # faces' area each texture covers
+    P = np.array([v[:3] for v in verts], float)
+    tex_area = np.zeros(count)
+    for f in faces:
+        a, b, c, d = (P[i] for i in f[:4])
+        tex_area[f[4]] += 0.5 * np.linalg.norm(np.cross(b - a, c - a)) + (0.5 * np.linalg.norm(np.cross(c - a, d - a)) if f[3] != f[2] else 0)
+    own = {}
+    for t, x in enumerate(textures):
+        u = np.array(x["use"]) * (1 - np.array(x["clear"]))
+        own[t] = (np.array(x["colors"], float)[u > 0], u[u > 0] / (u.sum() or 1))
+        x["luma"] = luma_curve([own[t]]) if x["faces"] else x["pixel"]
+    one_luma = luma_curve([(own[t][0], own[t][1] * tex_area[t]) for t in range(count) if tex_area[t]])
+    methods = {"pixel": ("Each its own: every pixel (the game now, outside Caves)", [x["pixel"] for x in textures]),
+               "luma": ("Each its own: PS1 brightness", [x["luma"] for x in textures]),
+               "oneLuma": ("One curve: PS1 brightness", [one_luma] * count)}
+    if locked:
+        methods["locked"] = ("One curve: your hand curve (the game now)", [list(locked)] * count)
+    compared = compare(textures, verts, faces, rooms_of, methods)
     data = {"goto": GOTO.get(spot, []), "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
+            "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
             "trialOf": [14, 4, 21, 18],
@@ -142,6 +277,13 @@ def main():
     print(f"{out_path}: {sum(1 for t in textures if t['faces'])} textures in use, "
           f"{sum(1 for t in textures if t['corner'])} round the corner, {sum(joints.values())} joints, "
           f"{os.path.getsize(out_path) // 1024} KB")
+    print("one curve, PS1 brightness:", one_luma, " hand:", list(locked) if locked else None)
+    print("Lara stands in room", data["room"])
+    for key, title in compared["methods"]:
+        for dist, row in zip(DISTANCES, compared["rows"][key]):
+            print(f"  {title[:44]:44} seen from {dist:5}: off {row['abs']:.2f} (bias {row['bias']:+.2f}), "
+                  f"{row['faces']} faces need it ({row['share']}% of area), {len(row['rooms'])} rooms; top "
+                  + ", ".join(f"{r}:{s}" for r, s, _ in row["rooms"][:8]))
 
 
 if __name__ == "__main__":
