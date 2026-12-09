@@ -3,7 +3,9 @@ colours and vertex light, a corner of the level drawn live as VDP1 would shade i
 the textures fade by edited by hand, and one texture's every step beside the PlayStation's
 (tools/levelcurves.html). Game data inside, so it goes to build/.
 
-usage: python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out.html> [spot: caves, damocles]
+usage: python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out.html> [spot: caves, damocles, colosseum, pumas, cistern]
+
+The level menu goes to build/levelcurves_<spot>.html beside it: build every spot that way (build/curves5.sh).
 """
 import collections
 import json
@@ -265,7 +267,7 @@ def main():
         methods["locked"] = ("One curve: your hand curve (the game now)", [list(locked)] * count)
     compared = compare(textures, verts, faces, rooms_of, methods)
     data = {"goto": GOTO.get(spot, []), "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
-            "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
+            "spots": [[k, v[1] + (" (one curve, locked)" if k == "caves" else "")] for k, v in SPOTS.items()], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
             "trialOf": [14, 4, 21, 18],

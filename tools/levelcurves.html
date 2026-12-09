@@ -26,7 +26,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #cmp{order:2;margin:0 16px 12px}#cmp table{border-collapse:collapse;font-variant-numeric:tabular-nums}#cmp th{text-align:left;color:var(--dim);font-weight:600;padding:3px 14px 3px 0;white-space:nowrap}#cmp td{padding:2px 14px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#cmp td.n{text-align:right}#cmp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
 #ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}
 </style></head><body>
-<header><b id="title"></b> Start from
+<header><select id="level" title="Another level: its page, built beside this one"></select><b id="title"></b> Start from
 <button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
 <button data-p="luma">Each its own: PS1 brightness</button><button data-p="oneLuma">One curve: PS1 brightness</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
@@ -695,6 +695,8 @@ $('load').onclick = () => {
 for (const k in PICKS) $('cols').insertAdjacentHTML('beforeend', '<label style="margin-right:10px"><input type="checkbox" id="col-' + k + '"' + (k === 'rgb' ? '' : ' checked') + '><span class="sw" style="background:' + PCOL[k] + '"></span>' + PICKS[k] + '</label>');
 for (const k in PICKS) $('col-' + k).onchange = drawSteps;
 $('title').textContent = D.name + ' curves';
+D.spots.forEach(([k, n]) => $('level').insertAdjacentHTML('beforeend', '<option value="' + k + '"' + (k === D.spot ? ' selected' : '') + '>' + n + '</option>'));
+$('level').onchange = () => { location.href = 'levelcurves_' + $('level').value + '.html'; };
 if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remove());
 ['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
 if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
