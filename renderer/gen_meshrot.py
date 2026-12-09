@@ -8,15 +8,7 @@ usage: gen_meshrot.py OUT.dsp
 
 What comes out of a mesh is meshlight3.dsp's: each vertex
     x >> 14 << 16 | y >> 14 & 0xFFFF,  z >> 14 << 16 | t & 0x1F00
-with t = ambient - ((n . l) * range >> 14). A mesh its job marks projected
-(s not 0: wholly inside the frame, its depths within 63 : 31) comes out as
-the finished vertex instead, its x and y on the frame (vertices.h Vertex,
-no clip flags): x * 256 / z + 176, y * 256 / z + 112, as meshproject.s's
-inside loop makes them, but for the 1 / z: from a table of 33 here, by
-z * s, which lands within [31 << 16, 63 << 16): its high half picks the
-entry, its low half f goes between two (R = T + D * f >> 16, R ~ 2^35 /
-(z * s)); then r = R * 32s >> 16 ~ 2^24 / z, and x * r >> 16 the pixel.
-Within a pixel of the CPU's tables (which have their own steps), not exact.
+with t = ambient - ((n . l) * range >> 14).
 
 What goes in (vertices.cpp packMesh), a group of 4 vertices:
   - lit by its normals, 10 longwords: each vertex's normal as bytes nx ny
@@ -37,32 +29,28 @@ A group, in turn, in one copy of the program (two would not fit):
     the translation (or the ambient) times 1 first, a product taken and one
     added every instruction, each row's sum >> 16 into MD3; halfway, the
     next group's transfer into MD2 (its place and length the job's)
-  - a projected job's projection, MD3's x and y to pixels (s 0: none)
   - the packing (meshlight3.dsp's) into MD2 16..23
   - BTM to the next group (LOP the groups left), else the next job
 Neither transfer shares a bank with what runs beside it.
 
-The jobs (vertices.cpp MeshDspJob), a mesh each, 23 longwords:
+The jobs (vertices.cpp MeshDspJob), a mesh each, 21 longwords:
     0..15 its coefficients, 4t 4m 4m 4m a row and ambient' l' l' l'
     16 its groups' address / 4   17 its groups (0 ends the list)
     18 where a group begins (MESHROT_DSP_NORMALS or _COORDS)
     19 where a group lands in MD2 (0, or 4 without normals)   20 its longwords
-    21 s, its depths' scale (0: not projected)   22 32 s
 The outputs follow each other from the address the SH-2 sets, whole groups
 of 4 vertices, after 8 longwords of nothing (the first group sends the
 output before it). Each job's last group fetches the group after it: the
 data must go on 10 longwords in high work RAM.
 
 Data RAM (* set by the SH-2):
-  MD0  0..22 the job  31..62 *the 1 / z table, T << 16 by z * s >> 16
+  MD0  0..20 the job
   MD1  0..23 a group's x y z nx ny nz a vertex  24 *65536  25 *0xFFFF
-       26 *0x1F00  27 *0xFF  28 s  29 *0xFFFF  30 f  31 32 s  32 *176 << 16
-       33 *112 << 16
+       26 *0x1F00  27 *0xFF
   MD2  0..9 a group's input  10 *1  16..23 a group's output
   MD3  0..6, 9..17 the rows' sums >> 16, x y z t a vertex  7 the job's
        place in MD2  8 its longwords  20 *the next job / 4
-       21 *the first output / 4 - 8  31..62 *the table's steps, the next
-       entry's T less this one's
+       21 *the first output / 4 - 8
 """
 import os
 import sys
@@ -200,39 +188,6 @@ def packing():
     return ins
 
 
-PROJECT_BASES = (0, 4, 10, 14)  # MD3: each vertex's x (then y, z)
-
-
-def projection():
-    """A projected job's 4 vertices to pixels, in MD3 over their x and y
-    (then the packing as for any job); RY 65536 and CT1 25 again after, as
-    the packing takes them, and CT0 0 for the next group's rows."""
-    ins = [Ins().put('d1', 'mov #28,ct1')]                                     # s
-    for b in PROJECT_BASES:
-        ins += [
-            Ins().put('d1', f'mov #{b + 2},ct3'),
-            Ins().put('x', 'mov m3,x').put('y', 'mov mc1,y'),                   # z, s
-            Ins().put('x', 'mov mul,p').put('y', 'clr a'),
-            Ins().put('alu', 'ad2').put('y', 'mov alu,a').put('d1', 'mov alh,ct0'),     # z * s: its entry
-            Ins().put('x', 'mov mc1,p').put('d1', 'mov alh,ct3'),               # 0xFFFF; the step's
-            Ins().put('alu', 'and').put('y', 'mov m0,a').put('x', 'mov m3,x').put('d1', 'mov all,mc1'),  # f, T, D
-            Ins().put('d1', 'mov #30,ct1'),
-            Ins().put('y', 'mov m1,y').put('d1', f'mov #{b},ct3'),              # f
-            Ins().put('x', 'mov mul,p').put('d1', 'mov #31,ct1'),               # D * f
-            Ins().put('alu', 'ad2').put('y', 'mov mc1,y').put('d1', 'mov alh,rx'),      # R; 32 s
-            Ins().put('x', 'mov mul,p').put('y', 'clr a'),
-            Ins().put('alu', 'ad2').put('y', 'mov m3,y').put('d1', 'mov alh,rx'),       # r; x
-            Ins().put('x', 'mov mul,p').put('y', 'mov mc1,a'),                  # x * r, 176 << 16
-            Ins().put('alu', 'ad2').put('d1', 'mov alh,mc3'),                   # its pixel
-            Ins().put('y', 'mov m3,y'),                                         # y
-            Ins().put('x', 'mov mul,p').put('y', 'mov m1,a').put('d1', 'mov #28,ct1'),  # y * r, 112 << 16
-            Ins().put('alu', 'ad2').put('d1', 'mov alh,mc3'),                   # its pixel
-        ]
-    ins += [Ins().put('d1', 'mov #24,ct1'),
-            Ins().put('y', 'mov mc1,y').put('d1', 'mov #0,ct0')]                # RY 65536, CT1 25; the coefficients
-    return ins
-
-
 HEADER = [line and '; ' + line for line in __doc__.split('\n')[:-1]]
 
 JOBS = f"""
@@ -240,10 +195,10 @@ JOBS = f"""
         ; groups (TOP) with LOP their count less 1; none, the list's end
 job:    mov #20,ct3
         mov m3,ra0
-        mov m3,a | mov #23,pl
+        mov m3,a | mov #21,pl
         add | mov all,mc3               ; the job after
         mov #0,ct0
-        dma d0,mc0,23
+        dma d0,mc0,21
 jw:     jmp jw,t0
         nop
         mov #16,ct0
@@ -255,11 +210,6 @@ jw:     jmp jw,t0
         mov #{GAP},ct3
         mov mc0,mc3                     ; where it lands in MD2
         mov mc0,mc3                     ; its longwords
-        mov #28,ct1
-        mov mc0,mc1                     ; s
-        mov #31,ct1
-        mov mc0,mc1                     ; 32 s
-        mov #27,ct1                     ; the mask, as a group begins
         mov #{GAP},ct3
         mov mc3,ct2
         dma d0,mc2,mc3                  ; the first group
@@ -298,13 +248,6 @@ def main():
             lines.append('        dma mc2,d0,8                    ; the previous group\'s output')
         elif i == IN_AT:
             lines.append('        dma d0,mc2,mc3                  ; the next group')
-    lines += ['        mov #28,ct1',
-              '        mov m1,a | mov #0,pl            ; s',
-              '        or',
-              '        jmp pack,z                      ; not projected',
-              '        mov #25,ct1']
-    lines += [n.text() for n in projection()]
-    lines += ['pack:']
     lines += [n.text() for n in packing()]
     lines += ['        btm                             ; the next group',
               '        mov m3,ct2                      ; where it begins in MD2']

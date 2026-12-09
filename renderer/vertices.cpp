@@ -47,26 +47,14 @@ static const int8_t kWibble[64] = {     // twice over: roomproject.s adds the ph
     0, 0, -1, -1, -1, -2, -2, -2, -2, -2, -2, -2, -1, -1, -1, 0
 };
 
-// A room's job for roomrot.dsp (renderer/gen_roomrot.py).
+// A room's job for roomrot.dsp (lab/gen_roomrot.py).
 struct RoomDspJob
 {
     uint32_t vertices;          // / 4
     uint32_t out;               // / 4
     int32_t groups;             // of 4 vertices: 0 ends the list
-    int32_t m[12];              // t m0 m1 m2 a row, m times 1024 (and t times 256 there)
-    uint32_t scale;             // s: z * s >> 16 within [16, 64) for the z it projects
-    uint32_t scaleM;            // s << 6
+    int32_t m[12];              // t m0 m1 m2 a row, m times 4
 };
-static_assert(sizeof(RoomDspJob) == 17 * 4, "roomrot.dsp's job");
-static_assert(sizeof(RoomProjected) == 12 && offsetof(RoomProject, room) == 92 && offsetof(RoomProject, zFirst) == 96 &&
-              offsetof(RoomProject, base) == 104 && offsetof(RoomProject, zTable) == 116 &&
-              offsetof(RoomProject, pointsEnd) == 120, "roomproject.s's RoomProject");
-
-// roomrot.dsp's 1 / z: T << 16 for T = 2^18 / u to the nearest, u = 16 .. 63 (MD0 16 on), and the step to
-// the next T (MD3 16 on).
-#define ROOM_TABLE_FIRST    16
-#define ROOM_TABLE_END      64
-static uint32_t gRoomTable[2][ROOM_TABLE_END - ROOM_TABLE_FIRST];
 
 // A mesh's job for meshrot.dsp (lab/gen_meshrot.py): its coefficients ready
 // to use, its groups as the level keeps them.
@@ -79,8 +67,6 @@ struct MeshDspJob
     uint32_t entry;             // where the DSP begins a group: at its normals, or its coordinates
     uint32_t place;             // where a group lands in the DSP's data RAM: 0, or 4 without normals
     uint32_t longwords;         // a group's: 10, or 6
-    uint32_t scale;             // its depths' s, the DSP's projection (JOB_PROJECTED), or 0: none
-    uint32_t scale32;           // ... times 32
 };
 
 // The plan's prices, SH-2 cycles a unit (Mednafen, the ledge, each stage
@@ -90,7 +76,7 @@ struct MeshDspJob
 #define PLAN_MESH_JOB       456     // fed
 #define PLAN_MESH_VERTEX    63      // projected
 #define PLAN_MESH_FACE      138     // a face given, to commands
-#define PLAN_DSP_VERTEX     102     // a room's, turned and projected on the DSP (test_roomrot.py)
+#define PLAN_DSP_VERTEX     46      // a room's, turned on the DSP
 
 // A mesh's parts as its jobs take them, once for the level's mesh (a
 // shadow's slot's, its groups made each frame).
@@ -113,20 +99,11 @@ struct MeshJob
     Vertex* out;                // its vertices: the DSP's output, projected in place (whole groups)
     const MeshParts* parts;
     const DrawXform* xform;
-    int32_t inside;             // JOB_INSIDE, JOB_PROJECTED, or 0
+    int32_t inside;
     int32_t shading;            // MeshShading
     int32_t far;                // might reach past 1 << 29 in z: the DSP's z >> 14 would wrap, so
                                 // the vertices are worked out here (meshExact)
 };
-
-// A job's mesh lies wholly inside the frame and between the planes; and its
-// depths within 63 : 31 of each other, so the DSP projects it too: its
-// vertices come back finished (meshrot.dsp).
-enum { JOB_INSIDE = 1, JOB_PROJECTED = 2 };
-
-// meshrot.dsp's 1 / z: T << 16 for T = 2^35 / u at u = (31 + j) << 16 (MD0
-// 31 on), and the step to the next T (MD3 31 on).
-static uint32_t gProjectTable[2][32];
 
 // meshfeed.s's offsets
 static_assert(offsetof(MeshJob, parts) == 4 && offsetof(MeshJob, xform) == 8 &&
@@ -136,8 +113,7 @@ static_assert(offsetof(MeshParts, count) == 0 && offsetof(MeshParts, normals) ==
               offsetof(MeshParts, shades) == 12 && offsetof(MeshParts, intensity) == 16 &&
               offsetof(MeshParts, packed) == 20 && offsetof(MeshParts, center) == 24 &&
               offsetof(MeshParts, radius) == 28, "meshfeed.s's MeshParts");
-static_assert(offsetof(MeshDspJob, src) == 64 && offsetof(MeshDspJob, scale) == 84 && sizeof(MeshDspJob) == 92,
-              "meshfeed.s's MeshDspJob");
+static_assert(offsetof(MeshDspJob, src) == 64 && sizeof(MeshDspJob) == 84, "meshfeed.s's MeshDspJob");
 static_assert(offsetof(DrawXform, ambient) == 48 && offsetof(DrawXform, light) == 56 &&
               offsetof(DrawXform, shadow) == 62, "meshfeed.s's DrawXform");
 
@@ -154,16 +130,11 @@ static uint32_t gDrawCount;
 static const uint8_t* gStore;       // the level's meshes (MeshStore)
 static uint32_t gMeshCount;         // ... its records
 
-// The rooms' vertices as the DSP leaves them, a room's at its own place
-// (whole groups of 4), and their jobs; each room's scale, the z << 16 the
-// DSP projects (from, how far on: 0, none), its bases (vertices.h
-// RoomProject).
-static RoomProjected gRoomProjected[MAX_ROOM_VERTICES] __attribute__((aligned(16)));
+// The rooms' rotations, the DSP's, a room's at its own place (whole groups
+// of 4), and their jobs.
+static RoomRotated gRoomRotated[MAX_ROOM_VERTICES] __attribute__((aligned(16)));
 static int32_t gRotatedAt[MAX_ROOMS];
 static uint8_t gRoomSafe[MAX_ROOMS];        // RoomSafe
-static uint32_t gRoomScale[MAX_ROOMS];
-static int32_t gRoomFirst[MAX_ROOMS], gRoomSpan[MAX_ROOMS];
-static int32_t gRoomBase[MAX_ROOMS][3];
 static uint8_t gRoomReach[MAX_LEVEL_ROOMS][3];  // the largest x y z byte among a level room's vertices
 uint16_t* gDivNear;
 int16_t* gDivScaled;
@@ -238,98 +209,6 @@ void verticesRoomReach(uint32_t room, const RoomVertex* points, int32_t count)
     }
 }
 
-// n / d, both positive
-static inline int32_t divide(int32_t n, int32_t d)
-{
-#ifdef RENDER_LAB
-    return n / d;
-#else
-    volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
-    divider[0] = d;     // DVSR
-    divider[1] = n;     // DVDNT: divides
-    return divider[1];
-#endif
-}
-
-// v >> 8 to the floor, without the library's call for a shift of a signed value by 8 (-Os)
-static inline int32_t floor8(int32_t v)
-{
-    return int32_t(uint32_t(v) >> 8) | (v < 0 ? int32_t(0xFF000000) : 0);
-}
-
-// A room's row over its box: its sum at its least and its most (reach the largest x y z byte among its vertices).
-static inline void roomRow(const int16_t* m, int32_t t, const uint8_t* reach, int32_t &lo, int32_t &hi)
-{
-    lo = hi = t;
-    for (int32_t k = 0; k < 3; k++)
-    {
-        const int32_t v = 4 * (int32_t(m[k]) * reach[k]);
-        if (v < 0) {
-            lo += v;
-        } else {
-            hi += v;
-        }
-    }
-}
-
-// Room i's box: what its vertices are sure of (RoomSafe), and the DSP's scale for them: z * s >> 16 within
-// [16, 64) for the z within the room's box between VIEW_EXACT and the far plane, as many as a scale holds,
-// the farthest first; and the bases its odd vertices' x y z come back from.
-static void roomScale(uint32_t i, const FaceRoom &r, const uint8_t* reach)
-{
-    int32_t xlo, xhi, ylo, yhi, zlo, zhi;
-    roomRow(r.m, r.t[0], reach, xlo, xhi);
-    roomRow(r.m + 3, r.t[1], reach, ylo, yhi);
-    roomRow(r.m + 6, r.t[2], reach, zlo, zhi);
-    uint32_t safe = 0;
-    const int32_t bound = 0x7FFF00;     // view x, y whose >> 8 fits in 16 bits
-    if (xhi <= bound && xlo >= -bound && yhi <= bound && ylo >= -bound) {
-        safe = ROOM_SAFE_XY;
-    }
-    // in world units: the bases, the least of each, and z's most
-    xlo = floor8(xlo);
-    ylo = floor8(ylo);
-    zlo = floor8(zlo);
-    zhi = floor8(zhi);
-    gRoomBase[i][0] = xlo;
-    gRoomBase[i][1] = ylo;
-    gRoomBase[i][2] = zlo;
-    if (floor8(xhi) - xlo < 0x10000 && floor8(yhi) - ylo < 0x10000 && zhi - zlo < 0x10000) {
-        safe |= ROOM_SAFE_VIEW;
-    }
-    const int32_t a = zlo > VIEW_EXACT ? zlo : VIEW_EXACT;
-    const int32_t b = zhi < gFar ? zhi + 1 : gFar;
-    int32_t s = (ROOM_TABLE_FIRST << 16) / VIEW_EXACT, first = 0, end = 0;
-    if (b > a && (safe & ROOM_SAFE_XY))
-    {
-        if (b <= 4 * a)
-        {
-            s = divide((ROOM_TABLE_FIRST << 16) + a - 1, a);
-            first = a;
-            end = divide((ROOM_TABLE_END << 16) + s - 1, s);
-            end = end < b ? end : b;
-        }
-        else
-        {
-            s = divide((ROOM_TABLE_END << 16) - 1, b - 1);
-            first = divide((ROOM_TABLE_FIRST << 16) + s - 1, s);
-            first = first > VIEW_EXACT ? first : VIEW_EXACT;
-            end = b;
-        }
-        // the DSP's z in 16 bits: none of the room's elsewhere may look as if within
-        if (first >= end || zhi >= first + 0x10000 || zlo <= end - 0x10000) {
-            first = end = 0;
-        }
-    }
-    if (end && zlo >= first && zhi < end) {
-        safe |= ROOM_SAFE_Z;
-    }
-    gRoomSafe[i] = safe;
-    gRoomScale[i] = s;
-    gRoomFirst[i] = first << 16;
-    gRoomSpan[i] = (end - first) << 16;
-}
-
 void verticesRoomsSet(const FaceRoom* rooms, uint32_t count)
 {
     gRooms = rooms;
@@ -339,7 +218,7 @@ void verticesRoomsSet(const FaceRoom* rooms, uint32_t count)
     {
         const FaceRoom &r = gRooms[i];
         gRotatedAt[i] = at;
-        roomScale(i, r, gRoomReach[r.room]);
+        gRoomSafe[i] = roomSafeAsm(&r, gRoomReach[r.room], gFar << 8);
         at += (r.verticesCount + 3) & ~3;
         predicted += PLAN_ROOM_VERTEX * r.verticesCount + PLAN_ROOM_FACE * (r.quadsCount + r.trianglesCount);
         faces += r.quadsCount + r.trianglesCount;
@@ -529,41 +408,26 @@ static uint32_t roomsDspStart()
         const FaceRoom &room = gRooms[i];
         RoomDspJob &job = gRoomJobs[k];
         job.vertices = dspAddress(room.points);
-        job.out = dspAddress(gRoomProjected + gRotatedAt[i]);
+        job.out = dspAddress(gRoomRotated + gRotatedAt[i]);
         job.groups = (room.verticesCount + 3) >> 2;
         for (int32_t r = 0; r < 3; r++)
         {
             job.m[4 * r] = room.t[r];
             for (int32_t k = 0; k < 3; k++) {
-                job.m[4 * r + 1 + k] = 1024 * room.m[3 * r + k];
+                job.m[4 * r + 1 + k] = 4 * room.m[3 * r + k];
             }
         }
-        job.scale = gRoomScale[i];
-        job.scaleM = gRoomScale[i] << 6;
     }
     memset(gRoomJobs + gRoomCount, 0, sizeof(RoomDspJob));
 
-    if (!gRoomTable[0][0])
-    {
-        for (uint32_t u = ROOM_TABLE_FIRST; u < ROOM_TABLE_END; u++)
-        {
-            const uint32_t t = ((1 << 19) / u + 1) >> 1, next = ((1 << 19) / (u + 1) + 1) >> 1;
-            gRoomTable[0][u - ROOM_TABLE_FIRST] = t << 16;
-            gRoomTable[1][u - ROOM_TABLE_FIRST] = next - t;
-        }
-    }
-    const uint32_t c256 = 256;
-    const uint32_t md1[6] = { 0xFFFF, 0, 176 << 16, 112 << 16, 1 << 16, 0xFF };
-    const uint32_t md2[3] = { dspAddress(gRoomJobs), dspAddress(&gRoomsDone.rooms), 0 };
+    const uint32_t md0[3] = { dspAddress(gRoomJobs), dspAddress(&gRoomsDone.rooms), 0 };
+    const uint32_t mask = 0xFF;
     *uncached(&gRoomsDone.rooms) = 0;
     dspLoad(roomrot_dsp, ROOMROT_DSP_COUNT);
-    dspWrite(0, 12, &c256, 1);
-    dspWrite(0, ROOM_TABLE_FIRST, gRoomTable[0], ROOM_TABLE_END - ROOM_TABLE_FIRST);
-    dspWrite(1, 17, md1, 6);
-    dspWrite(2, 17, md2, 3);
-    dspWrite(3, ROOM_TABLE_FIRST, gRoomTable[1], ROOM_TABLE_END - ROOM_TABLE_FIRST);
+    dspWrite(0, 16, md0, 3);
+    dspWrite(3, 12, &mask, 1);
     uint32_t t0 = ticks();
-    dspStart(ROOMROT_DSP_JOB);
+    dspStart(0);
     dspRunBegun(0);
     *uncached(&gRoomsDspAt) = t0;
     return t0;
@@ -599,12 +463,6 @@ static void roomProjectSet(RoomProject &rp, uint32_t i)
     rp.farScaled = gFarScaled;
     rp.nearTable = gDivNear;
     rp.safe = gRoomSafe[i];
-    rp.room = &room;
-    rp.zFirst = gRoomFirst[i];
-    rp.zSpan = gRoomSpan[i];
-    for (int32_t k = 0; k < 3; k++) {
-        rp.base[k] = gRoomBase[i][k];
-    }
 #ifdef RENDER_LAB
     rp.zExact = rp.zMin;    // as the captured game projected it
     rp.farTable = nullptr;
@@ -615,67 +473,13 @@ static void roomProjectSet(RoomProject &rp, uint32_t i)
     roomProjectReady(rp);
 }
 
-#ifdef PROJECT_CHECK
-volatile uint32_t gProjectCheck[5];
-volatile uint32_t gProjectCpu;      // poked: the CPU's x and y kept over the DSP's, for a picture of each
-volatile uint32_t gRoomCheck[7];    // the rooms' (projectChunkCheck)
-
-// The DSP's pixels of room i's vertices from .. to, those its scale holds, against the CPU's arithmetic (as
-// roomproject.s had it, by the divide table): the vertices checked, the same, a pixel off, more (on the frame,
-// then off it); with gProjectCpu, the CPU's in their place. The others, its odd vertices: those checked, and
-// those whose x y z as roomproject.s takes them from the DSP's 16 bits aren't the rows' sums >> 8.
-static void projectChunkCheck(const RoomProject &rp, uint32_t i, int32_t from, int32_t to)
-{
-    const FaceRoom &room = gRooms[i];
-    RoomProjected* out = gRoomProjected + gRotatedAt[i];
-    for (int32_t k = from; k < to && rp.zSpan; k++)
-    {
-        const RoomVertex &p = room.points[k];
-        int32_t sum[3];
-        for (int32_t r = 0; r < 3; r++) {
-            sum[r] = int32_t(uint32_t(room.t[r]) + uint32_t(4 * (room.m[3 * r] * p.x + room.m[3 * r + 1] * p.y +
-                                                                 room.m[3 * r + 2] * p.z)));
-        }
-        const int32_t z = sum[2] >> 8;
-        volatile uint32_t* c = uncached(gRoomCheck);
-        if (uint32_t((z << 16) - rp.zFirst) >= uint32_t(rp.zSpan))
-        {
-            if (rp.safe & ROOM_SAFE_VIEW)
-            {
-                const uint32_t view = out[k].view, zg = out[k].zg;
-                const int32_t vx = int32_t(((view >> 16) - rp.base[0]) & 0xFFFF) + rp.base[0];
-                const int32_t vy = int32_t((view - rp.base[1]) & 0xFFFF) + rp.base[1];
-                const int32_t vz = int32_t(((zg >> 16) - rp.base[2]) & 0xFFFF) + rp.base[2];
-                c[4]++;
-                c[5] += vx != sum[0] >> 8 || vy != sum[1] >> 8 || vz != z;
-            }
-            continue;
-        }
-        const int32_t d = gDivScaled[z >> 4];
-        const int32_t x = (int16_t(sum[0] >> 8) * d + (176 << 16)) >> 16;
-        const int32_t y = (int16_t(sum[1] >> 8) * d + (112 << 16)) >> 16;
-        const int32_t dx = int16_t(out[k].xy >> 16) - x, dy = int16_t(out[k].xy) - y;
-        const int32_t far = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy);
-        c[0]++;
-        c[far == 0 ? 1 : far == 1 ? 2 : uint32_t(x) <= 352 && uint32_t(y) <= 224 ? 3 : 6]++;
-        if (*uncached(&gProjectCpu)) {
-            out[k].xy = uint32_t(x) << 16 | (y & 0xFFFF);
-        }
-    }
-}
-#endif
-
-// Room i's vertices from .. to finished from what the DSP made of them.
+// Room i's vertices from .. to projected from the DSP's rotations.
 static inline void roomProjectChunk(RoomProject &rp, uint32_t i, int32_t from, int32_t to)
 {
     const FaceRoom &room = gRooms[i];
     rp.points = room.points + from;
-    rp.pointsEnd = room.points + to;
     rp.count = to;      // the caustics' index, count - vertices left: from on
-#ifdef PROJECT_CHECK
-    projectChunkCheck(rp, i, from, to);
-#endif
-    roomProjectAsm(gRoomProjected + gRotatedAt[i] + from, to - from, roomVertices(room) + from, &rp);
+    roomProjectAsm(gRoomRotated + gRotatedAt[i] + from, to - from, roomVertices(room) + from, &rp);
 }
 
 // What each CPU last set up projecting (the master's [0], the slave's [1]), and for which of the frame's rooms.
@@ -778,24 +582,13 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
 // meshrot.dsp loaded and started on the jobs fed: the tick it started at.
 static uint32_t meshesDspStart()
 {
-    static const uint32_t md1[10] = { 65536, 0xFFFF, 0x1F00, 0xFF, 0, 0xFFFF, 0, 0, 176 << 16, 112 << 16 };
+    static const uint32_t md1[4] = { 65536, 0xFFFF, 0x1F00, 0xFF };
     static const uint32_t one = 1;
     const uint32_t md3[2] = { dspAddress(gDspJobs), dspAddress(gMeshVertices) - 8 };
-    if (!gProjectTable[0][0])
-    {
-        for (uint32_t j = 0; j < 32; j++)
-        {
-            uint32_t t = ((1 << 20) / (31 + j) + 1) >> 1, next = ((1 << 20) / (32 + j) + 1) >> 1;
-            gProjectTable[0][j] = t << 16;
-            gProjectTable[1][j] = next - t;
-        }
-    }
     dspLoad(meshrot_dsp, MESHROT_DSP_COUNT);
-    dspWrite(0, 31, gProjectTable[0], 32);
-    dspWrite(1, 24, md1, 10);
+    dspWrite(1, 24, md1, 4);
     dspWrite(2, 10, &one, 1);
     dspWrite(3, 20, md3, 2);
-    dspWrite(3, 31, gProjectTable[1], 32);
     uint32_t t0 = ticks();
     dspStart(MESHROT_DSP_START);
     dspRunBegun(1);
@@ -837,42 +630,10 @@ static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, i
             meshExact(&mp, k, job.out + k);
         }
     }
-    else if (job.inside != JOB_PROJECTED)
+    else
     {
         meshProjectAsm(job.out, job.parts->count, &mp);
     }
-#ifdef PROJECT_CHECK
-    else
-    {
-        // the DSP's pixels against the CPU's arithmetic (meshExact, as meshproject.s): the vertices checked,
-        // the same, x or y a pixel off, more, z or the clip flags different
-        for (int32_t k = 0; k < job.parts->count; k++)
-        {
-            Vertex v;
-            meshExact(&mp, k, &v);
-            const Vertex &d = job.out[k];
-            int32_t dx = d.x - v.x, dy = d.y - v.y;
-            dx = dx < 0 ? -dx : dx;
-            dy = dy < 0 ? -dy : dy;
-            volatile uint32_t* c = uncached(gProjectCheck);
-            c[0]++;
-            if (d.z != v.z || d.clip != v.clip) {
-                c[4]++;
-            } else if (!dx && !dy) {
-                c[1]++;
-            } else if (dx <= 1 && dy <= 1) {
-                c[2]++;
-            } else {
-                c[3]++;
-            }
-            if (*uncached(&gProjectCpu))
-            {
-                job.out[k].x = v.x;
-                job.out[k].y = v.y;
-            }
-        }
-    }
-#endif
     if (job.shading == MESH_SHADES) {
         meshShadesAsm(job.out, job.parts->count, job.parts->shades, job.xform->ambient);
     } else if (job.shading == MESH_NORMALS) {
@@ -1023,17 +784,8 @@ void verticesRoomsBegin()
     roomsDspStart();
 }
 
-// uncached: every chunk of the frame's rooms projected (verticesRoomsProjected), till the next frame's plan
-static uint32_t gRoomsAllProjected;
-
-void verticesRoomsProjected()
-{
-    *uncached(&gRoomsAllProjected) = 1;
-}
-
 void verticesClaimMasters()
 {
-    *uncached(&gRoomsAllProjected) = 0;
     gChunkProjectRoom[0] = -1;
     for (int32_t c = 0; c < gChunkAt[gRoomCount]; c++)
     {
@@ -1140,23 +892,20 @@ void verticesRoom(uint32_t i, uint32_t &wait, int32_t from)
     }
 }
 
-void verticesRoomWait(uint32_t i, const FaceRoom &room, uint32_t &wait)
+void verticesRoomWait(uint32_t i, uint32_t &wait)
 {
-    // the chunks' marks are the next frame's once all are projected: none waited on from then
-    volatile uint32_t* all = uncached(&gRoomsAllProjected);
-    const int32_t first = gChunkAt[i], end = gChunkAt[i + 1];
-    for (int32_t c = first; c < end && !*all; c++)
+    for (int32_t c = gChunkAt[i]; c < gChunkAt[i + 1]; c++)
     {
         volatile uint8_t* projected = uncached(gChunkProjected + c);
         if (*projected)
             continue;
         uint32_t w0 = ticks();
-        while (!*projected && !*all) {
+        while (!*projected) {
             busPause();
         }
         wait += ticksCycles(w0, ticks());
     }
-    cacheDrop(roomVertices(room), room.verticesCount * sizeof(Vertex));
+    cacheDrop(roomVertices(gRooms[i]), gRooms[i].verticesCount * sizeof(Vertex));
 }
 
 void verticesMeshesFeed(int32_t from, int32_t to)

@@ -3,8 +3,7 @@
 // divide, the clamps and the clip flags, into the records the faces read
 // (Vertex).
 //
-// Rooms: roomrot.dsp (gen_roomrot.py) from the rooms' data as stored, and
-// projected there too where the room's scale holds their depth;
+// Rooms: roomrot.dsp (gen_roomrot.py) from the rooms' data as stored;
 // meshes: meshrot.dsp (gen_meshrot.py) from their int16 vertices and byte
 // normals, packed as the level would keep them.
 #ifndef RENDER_VERTICES_H
@@ -16,28 +15,24 @@
 
 namespace render {
 
-// A room vertex as the DSP hands it over (roomrot.dsp): its pixels when the
-// room's s holds its z (else nothing), its z with its shade, and where it
-// lies, each of the room's rows times the vertex (its bytes times 4) plus the
-// translation, >> 8: 16 bits each.
-struct RoomProjected
+// A room vertex as the DSP hands it over: each of the room's rows times the
+// vertex (its bytes times 4), plus the translation.
+struct RoomRotated
 {
-    uint32_t xy;                // px << 16 | py & 0xFFFF
-    uint32_t zg;                // z << 16 | g << 8
-    uint32_t view;              // x << 16 | y & 0xFFFF
+    int32_t x, y, z;
 };
 
 // What projecting a room's vertices takes (roomproject.s).
 struct RoomProject
 {
-    const RoomVertex* points;   // +0  the chunk's (an odd vertex in a room too wide for 16 bits)
+    const RoomVertex* points;   // +0  the room's, for their shades
     int32_t x0, y0, x1, y1;     // +4  its portal window
     const int16_t* divScaled;   // +20 0x1000000 / z by z >> 4 where that fits, from z 1024
     int32_t zMin, zMax;         // +24 near and far planes << 8
     const int8_t* wibble;       // +32 ripple offsets (32, twice over), or none
     int32_t phase;              // +36 the ripple's
     const int16_t* caustics;    // +40 shade offsets (32) by vertex index under water, or none
-    int32_t count;              // +44 the chunk's end in the room: the caustics' index, count - vertices left
+    int32_t count;              // +44 the room's vertices
     int32_t farScaled;          // +48 verticesFarScaled's
     int32_t zExact;             // +52 nearer than this << 8, divided: not the table
     const uint16_t* nearTable;  // +56 0x100000 / z by z, up to zExact >> 8
@@ -46,11 +41,6 @@ struct RoomProject
     const uint16_t* divide;     // +80 divTable
     const int8_t* rippleBase;   // +84 roomproject.s's own
     const int16_t* farTable;    // +88 past the far plane 0x1000000 / z by z >> 8, up to VERTICES_FAR_LAST; or none: exact
-    const struct FaceRoom* room;    // +92 its matrix, for a vertex worked out from its data
-    int32_t zFirst, zSpan;      // +96 z << 16 the DSP projects from, and how far on (0: none)
-    int32_t base[3];            // +104 x y z of the room's least, for the DSP's 16 bits of each
-    int32_t zTable;             // +116 roomproject.s's own: past this << 8, the divide table
-    const RoomVertex* pointsEnd;    // +120 the chunk's end
 };
 
 // z >> 8 from the nearest far plane there is (12 sectors) to where the table stops.
@@ -58,11 +48,15 @@ struct RoomProject
 #define VERTICES_FAR_LAST   335
 
 // What a room's vertices are sure of this frame, by its box: every view x and y within what >> 8
-// holds in 16 bits; every z within what the DSP projects (zFirst, zSpan) as well; x, y and z each
-// within 16 bits of the room's base, so that the DSP's x y z place an odd vertex.
-enum RoomSafe { ROOM_SAFE_XY = 1, ROOM_SAFE_Z = 2, ROOM_SAFE_VIEW = 4 };
+// holds in 16 bits; every z between VIEW_EXACT and the far plane as well.
+enum RoomSafe { ROOM_SAFE_XY = 1, ROOM_SAFE_Z = 2 };
 
-extern "C" void roomProjectAsm(const RoomProjected* src, int32_t count, Vertex* dst, RoomProject* rp);
+// What a room's rotations are sure of, by its box: reach the largest x y z byte among its vertices, zMax the
+// far plane << 8.
+struct FaceRoom;
+extern "C" uint32_t roomSafeAsm(const FaceRoom* room, const uint8_t* reach, int32_t zMax);
+
+extern "C" void roomProjectAsm(const RoomRotated* src, int32_t count, Vertex* dst, RoomProject* rp);
 
 // What's made of a room's window for roomProjectAsm.
 inline void roomProjectReady(RoomProject &rp)
@@ -72,7 +66,6 @@ inline void roomProjectReady(RoomProject &rp)
     rp.window[2] = (rp.x1 + 1) << 16;
     rp.window[3] = (rp.y1 + 1) << 16;
     rp.rippleBase = rp.wibble ? rp.wibble + (rp.phase & 31) : nullptr;
-    rp.zTable = rp.zExact > (1024 << 8) ? rp.zExact : 1024 << 8;
 }
 
 // A mesh vertex as the DSP leaves it: x >> 14 << 16 | y >> 14 & 0xFFFF,
@@ -198,14 +191,8 @@ bool verticesRoomMine(uint32_t i, uint32_t &wait, int32_t &from);
 bool verticesRoomMasters(uint32_t i);
 
 // Room i's vertices all projected, by either CPU: this CPU's cached lines of
-// them (room's) dropped (the cycles waiting added to wait). Once
-// verticesRoomsProjected has said so of every room, it waits on nothing:
-// the next frame's rooms may be laid out in their place.
-void verticesRoomWait(uint32_t i, const FaceRoom &room, uint32_t &wait);
-
-// Every chunk of the frame's rooms projected, before the next frame's are
-// laid out (till verticesClaimMasters in the next frame).
-void verticesRoomsProjected();
+// them dropped (the cycles waiting added to wait).
+void verticesRoomWait(uint32_t i, uint32_t &wait);
 // As many of the rooms' chunks as get done before *stop, first to last, on the CPU that laid them out: the rooms
 // finished, the chunks done of the next.
 void verticesAhead(const volatile uint32_t* stop, uint32_t &rooms, int32_t &from);
