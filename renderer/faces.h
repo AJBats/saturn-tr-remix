@@ -47,9 +47,10 @@ struct Material
 #define SHADE_DEEP          0x8000
 #ifdef STEP64
 // STEP64 (render.cpp step64Init): SHADE_DEEP | SHADE_ALT | 16 + gouraud, a corner on the texture's
-// pre-shaded table (its colours x 0.68, the cache's copy) with that gouraud
+// pre-shaded table (its colours x STEP64_PAL / 100, the cache's copy) with that gouraud
 #define SHADE_ALT           0x40
-#define STEP64_BALANCE      5       // B's start (+1) less A's stop (-4): an own-table corner's gouraud on B
+#define STEP64_PAL          62      // the user's pre-shaded palette: black at 38%
+#define STEP64_BALANCE      7       // B's start (0) less A's stop (-7): an own-table corner's gouraud on B
 extern "C" { extern const uint8_t* gStep64Codes; }  // a room shade's step x 4 (near pieces), or null
 #endif
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3

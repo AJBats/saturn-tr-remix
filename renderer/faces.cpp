@@ -424,7 +424,7 @@ static uint32_t preshadedCopy(ShadeCache* cache, uint32_t w1)
 {
     uint32_t table = w1 & 0xFFFF;
     uint32_t key = 0x80000020u | (table << 15);
-    uint32_t slot = ((0x60u << 3) ^ (table >> 2)) & 0xFE;
+    uint32_t slot = (table >> 1) & 0xFE;      // each table (4 x 8 bytes apart) a pair of its own, 128 tables round
     if (cache->keys[slot] != key)
     {
         slot ^= 1;
@@ -436,18 +436,18 @@ static uint32_t preshadedCopy(ShadeCache* cache, uint32_t w1)
 }
 
 // A face with a corner on the pre-shaded table (SHADE_ALT): as the fog rebase picks a table, the
-// lightest corner decides. Every corner there: the pre-shaded copy, each corner's own gouraud. A corner
-// on the texture's own table: the face draws on that, the other corners' gouraud less STEP64_BALANCE
-// (where the two halves meet in tools/curvetool.html). False when no corner is on it.
+// darkest corner decides, so the whole face draws on the pre-shaded copy, a corner on the texture's own
+// table with its gouraud plus STEP64_BALANCE (where the two halves meet in tools/curvetool.html). Where
+// the copy can't be had (not a table face, or the cache full) the face stays on its own table, the
+// pre-shaded corners' gouraud less STEP64_BALANCE. False when no corner is on it.
 static bool step64Face(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
 {
-    bool alt[4], any = false, all = true;
+    bool alt[4], any = false;
     int32_t g[4];
     for (int32_t i = 0; i < 4; i++)
     {
         alt[i] = (e[i] & (SHADE_DEEP | SHADE_ALT)) == (SHADE_DEEP | SHADE_ALT);
         any |= alt[i];
-        all &= alt[i];
         g[i] = alt[i] || !(e[i] & SHADE_DEEP) ? int32_t(e[i] & 31) - 16 : -int32_t(e[i] & 31);
     }
     if (!any)
@@ -456,7 +456,7 @@ static bool step64Face(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCac
     const uint32_t mode = (w1 >> 16) & 0x3F;
     if (!(mode & PMOD_GOURAUD))
         return true;                // its colours as they are
-    bool pre = all && mode == (PMOD_LUT16 | PMOD_GOURAUD) && cache;
+    bool pre = mode == (PMOD_LUT16 | PMOD_GOURAUD) && cache;
     if (pre)
     {
         const uint32_t copy = preshadedCopy(cache, w1);
@@ -469,7 +469,7 @@ static bool step64Face(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCac
     uint32_t v[4];
     for (int32_t i = 0; i < 4; i++)
     {
-        const int32_t a = 16 + g[i] - (alt[i] && !pre ? STEP64_BALANCE : 0);
+        const int32_t a = 16 + g[i] + (pre && !alt[i] ? STEP64_BALANCE : 0) - (!pre && alt[i] ? STEP64_BALANCE : 0);
         v[i] = uint32_t(a < 0 ? 0 : a > 31 ? 31 : a) * 1057;
     }
     grd[0] = (v[0] << 16) | v[1];

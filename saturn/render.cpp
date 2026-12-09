@@ -581,7 +581,7 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
         dr = dg = db = -int32(key & 31);    // faces.cpp darkenedCopy: past gouraud's 16 steps
     }
 #ifdef STEP64
-    const bool preshaded = (key & 0x80000020) == 0x80000020;   // faces.cpp preshadedCopy: x 0.68
+    const bool preshaded = (key & 0x80000020) == 0x80000020;   // faces.cpp preshadedCopy: x STEP64_PAL / 100
 #endif
     const volatile uint16* src = (const volatile uint16*)(VDP1_VRAM + ((key >> 15) & 0xFFFF) * 8);
     uint32 table = cache->vram + index * SHADE_TABLE_SIZE;
@@ -595,9 +595,9 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
 #ifdef STEP64
         if (preshaded)
         {
-            r = (int32(c & 31) * 68 + 50) / 100;
-            gr = (int32((c >> 5) & 31) * 68 + 50) / 100;
-            b = (int32((c >> 10) & 31) * 68 + 50) / 100;
+            r = (int32(c & 31) * STEP64_PAL + 50) / 100;
+            gr = (int32((c >> 5) & 31) * STEP64_PAL + 50) / 100;
+            b = (int32((c >> 10) & 31) * STEP64_PAL + 50) / 100;
         }
 #endif
         dst[i] = (c & 0x8000) | (b << 10) | (gr << 5) | r;
@@ -970,21 +970,44 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 namespace render { void facesStepShades(); extern "C" { extern uint16_t gStepShades[256]; } }
 #endif
 #ifdef STEP64
-// tools/curvetool.html's 64 steps on the Caves' rooms (STEP64=1, the user's settings 2026-12-08). Light
-// PS1_BASE and above is step 0, light 0 (fog's far cut too) step 64, in a straight line. Steps 0 .. 14:
-// the texture's own colour table, gouraud 0 to -4; 14 .. 64: its pre-shaded table (colours x 0.68, the
-// cache's copy) from +1 to -16. Rock (S+R 4, S+R 21, Rock): its colours under luma 15 moved 17% of
-// the way to the snow's mean luma, x 1.19 about the rock's mean.
+// tools/curvetool.html's 64 steps on the Caves' rooms (STEP64=1), the user's hand-tuned settings
+// (2026-12-08, second round). Light PS1_BASE is step 0, light 0 step 64, in a straight line; brighter
+// than PS1_BASE the texture's own table brightened as without it. Steps 0 .. STEP64_SWITCH: the
+// texture's own table, gouraud A0 to A1; past it the pre-shaded table (each colour x STEP64_PAL / 100,
+// the cache's copy), gouraud B0 to B1. Rock (S+R 4, S+R 21, Rock): its colours under luma 15 x 1.19 +
+// STEP64_ROCK_ADD (the tool's rule at 57% toward the snow), in VDP1 RAM.
+#define STEP64_SWITCH   24
+#define STEP64_A0       0
+#define STEP64_A1       (-7)
+#define STEP64_B0       0
+#define STEP64_B1       (-15)
+#define STEP64_ROCK_ADD 6227    // x 1000
 static uint8 gStep64CodeTable[ROOM_SHADES];
 
-static uint16 step64Entry(int32 t4)      // step x 4
+static int32 step64Round(int32 n, int32 d)      // n / d to the nearest, halves up (the tool's Math.round)
 {
-    if (t4 < 14 * 4)
+    const int32 q = 2 * n + d, dd = 2 * d;
+    return q >= 0 ? q / dd : -((-q + dd - 1) / dd);
+}
+
+// The shade of a light fine2 halves of a quarter light up from light 0.
+static uint16 step64Entry(int32 fine2)
+{
+    const int32 base = PS1_BASE * 8;
+    if (fine2 >= base)
     {
-        const int32 g = -(4 * t4 + 28) / 56;                       // 0 .. -4, rounded
+        const int32 d = -X_MIN(((fine2 >> 1) - PS1_BASE * 4 + 2) >> 2, 15);   // as rebaseInit
+        return uint16((16 - d) * 1057);
+    }
+    // the step is t x 64 / base
+    const int32 t = base - fine2;
+    if (t * 64 <= STEP64_SWITCH * base)
+    {
+        const int32 g = STEP64_A0 + step64Round((STEP64_A1 - STEP64_A0) * t * 64, STEP64_SWITCH * base);
         return uint16((16 + g) * 1057);
     }
-    const int32 g = 1 - (17 * (t4 - 56) + 100) / 200;              // +1 .. -16, rounded
+    int32 g = STEP64_B0 + step64Round((STEP64_B1 - STEP64_B0) * (t * 64 - STEP64_SWITCH * base), (64 - STEP64_SWITCH) * base);
+    g = X_CLAMP(g, -16, 15);
     return uint16(SHADE_DEEP | SHADE_ALT | (16 + g));
 }
 
@@ -1027,10 +1050,8 @@ static void step64Rock()
     }
     if (!snowN || !rockN)
         return;
-    const int32 snowMean = int32(snowSum / snowN), rockMean = int32(rockSum / rockN);     // x 1000
-    const int32 target = rockMean + (snowMean - rockMean) * 17 / 100;
-    const int32 o = target - 119 * rockMean / 100;                                       // x 1000
-    crashLog("STEP64", (rockMean << 16) | snowMean);
+    crashLog("STEP64", uint32(rockSum / rockN) << 16 | uint32(snowSum / snowN));       // the game's means, x 1000
+    const int32 o = STEP64_ROCK_ADD;
     for (int32 k = 0; k < 3; k++)
     {
         const render::RoomMaterial &m = render::gRoomMaterials[rock[k]];
@@ -1056,17 +1077,17 @@ static void step64Rock()
 
 static void step64Init(uint16* shades)
 {
+    // near pieces: code 255 - fine2, so a middle between two corners is half a quarter light
     const int32 q = 1 << SHADE_FINE;
     for (int32 s = 0; s < ROOM_SHADES; s++)
     {
         const int32 fine = X_MAX(31 * q - s, 0);
-        const int32 t4 = X_CLAMP((PS1_BASE * q - fine) * 256 / (PS1_BASE * q), 0, 256);
-        shades[s] = step64Entry(t4);
-        gStep64CodeTable[s] = uint8(X_MIN(t4, 255));
+        shades[s] = step64Entry(2 * fine);
+        gStep64CodeTable[s] = uint8(255 - 2 * fine);
     }
 #ifdef FINE_LIGHT
     for (int32 c = 0; c < 256; c++) {
-        render::gStepShades[c] = step64Entry(c);
+        render::gStepShades[c] = step64Entry(255 - c);
     }
 #endif
     render::gStep64Codes = gStep64CodeTable;
@@ -1221,7 +1242,7 @@ static int32 shadeDarkness(uint32 i, int32 shade, int32 brightest)
     const uint32 e = r.classes[ROOM_SHADES * r.classOf[slot] + (shade << SHADE_FINE)];
 #ifdef STEP64
     if ((e & (SHADE_DEEP | SHADE_ALT)) == (SHADE_DEEP | SHADE_ALT))
-        return brightest - (brightest * 68 + 50) / 100 - (int32(e & 31) - 16);    // the brightest channel's, on the pre-shaded table
+        return brightest - (brightest * STEP64_PAL + 50) / 100 - (int32(e & 31) - 16);    // the brightest channel's, on the pre-shaded table
 #endif
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
