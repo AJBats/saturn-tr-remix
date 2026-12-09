@@ -46,6 +46,7 @@ struct Material
 // takes global, the level's shades as they were.
 #define SHADE_DEEP          0x8000
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
+#define REBASE_TEXTURES     288     // frame.h MAX_ROOM_TEXTURES
 #ifdef FINE_LIGHT
 #ifdef FINE_EIGHTHS
 #define ROOM_SHADES         256     // a room corner's shade is in eighths of a level
@@ -85,6 +86,9 @@ extern int8_t gRebaseCompact[REBASE_CLASSES][128];
 void facesCompactInit(int32_t classes);
 #endif
 extern uint8_t gRebaseClassOf[REBASE_SLOTS];
+// Each room texture's shades by its material, as facesroom.s reads them: its class's table when its
+// colour table has a slot, else global. Set at level load (render.cpp rebaseInit).
+extern const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 // The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
 // and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
 #define REBASE_PICKS        15
@@ -503,12 +507,13 @@ struct RoomRun
     const RoomBox* boxes;       // +348 ... roomBoxes
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
+    const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +360 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +364 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +364 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +368 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +360 the list's
+    uintptr_t study;            // +364 the list's (+372 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;

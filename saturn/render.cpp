@@ -958,6 +958,7 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 #ifdef FINE_LIGHT
 namespace render { void facesStepShades(); }
 #endif
+static_assert(REBASE_TEXTURES == MAX_ROOM_TEXTURES, "a room texture's shades by its material");
 static void rebaseInit(uint32 count)
 {
     render::ShadeRebase &r = render::gShadeRebase;
@@ -986,6 +987,9 @@ static void rebaseInit(uint32 count)
 #endif
     r.classOf = render::gRebaseClassOf;
     rebaseClasses = 0;
+    for (uint32 i = 0; i < REBASE_TEXTURES; i++) {
+        render::gRebaseShadeOf[i] = r.global;     // the level's, as without the rebase
+    }
 #ifdef NO_REBASE
     return;
 #endif
@@ -1080,6 +1084,13 @@ static void rebaseInit(uint32 count)
     render::facesCompactInit(rebaseClasses);
 #endif
     crashLog("REBASE", (rebaseClasses << 16) | slots);
+    // each texture's shades by its material, as its colour table's slot gives them (facesroom.s)
+    for (uint32 i = 0; i < count; i++)
+    {
+        const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - lo) / 4;
+        if (slot < slots)
+            render::gRebaseShadeOf[i] = CLASS(render::gRebaseClassOf[slot]);
+    }
 #undef CLASS
     r.slots = slots;
 }

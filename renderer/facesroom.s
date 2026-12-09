@@ -61,12 +61,13 @@
     .equ    RUN_BOXES,      348
     .equ    RUN_POINTS,     352
     .equ    RUN_FULL_OUT,   356
+    .equ    RUN_SHADE_OF,   360
     .ifdef FINE_COMPACT
-    .equ    RUN_COMPACT,    360
-    .equ    RUN_CONV,       364
-    .equ    RUN_STUDY,      368
+    .equ    RUN_COMPACT,    364
+    .equ    RUN_CONV,       368
+    .equ    RUN_STUDY,      372
     .else
-    .equ    RUN_STUDY,      360
+    .equ    RUN_STUDY,      364
     .endif
     .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
@@ -395,6 +396,18 @@
     mov.w   @(r0, r6), \v
     .endm
 
+    .ifndef FINE_COMPACT
+! r6 the shades of the face's texture (at r4), set at level load (faces.h gRebaseShadeOf); r0
+    .macro  TEXTURE_SHADES
+    mov.l   @(RUN_SHADE_OF, gbr), r0
+    mov     r0, r6
+    mov.l   @r4, r0
+    shll16  r0
+    shll2   r0
+    shlr16  r0                  ! its texture * 4
+    mov.l   @(r0, r6), r6
+    .endm
+    .else
 ! r6 the shades of the command's texture (faces.h ShadeRebase: RUN_SHADE_GOURAUD points at
 ! it), by its colour table (w1, written); the level's if it has none. r0, r8
     .macro  TEXTURE_SHADES
@@ -440,6 +453,7 @@
 1:
     .endif
     .endm
+    .endif
 
 ! T clear when a corner of r1, r2, r3, r7 takes more than gouraud's 16 steps
 ! (SHADE_DEEP); r0

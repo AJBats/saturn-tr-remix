@@ -269,6 +269,7 @@ void facesStepShades()
 }
 #endif
 uint8_t gRebaseClassOf[REBASE_SLOTS];
+const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A room face's table past 16 steps of span, by its texture.
@@ -2270,7 +2271,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, voidWay) == 336 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
-              offsetof(RoomRun, fullOut) == 356 &&
+              offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2375,6 +2376,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.conv = gConv + 18;
 #endif
     run.shadeGouraud = (const uint16_t*)&gShadeRebase;
+    run.shadeOf = gRebaseShadeOf;
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;
     run.list = &list;
