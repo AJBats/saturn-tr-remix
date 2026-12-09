@@ -63,9 +63,11 @@ void drawsLabInit()
     gItems = sceneArray<ItemRecord>("OITM");
 }
 
+// draws.s leaves out what the list has no room for, so every scene's calls
+// fit; a scene past the list's room shows as unlike the game's way instead
 bool drawsLabFits()
 {
-    return drawsFitting(gCalls, gCallCount, gItems) == gCallCount;
+    return true;
 }
 
 void drawsLab(int32_t fills)

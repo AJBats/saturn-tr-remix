@@ -1,8 +1,9 @@
 ! Stage 2 the new way (vertices.h): the meshes fed to the DSP, a job each,
 ! as vertices.cpp verticesFeedC feeds them: a shadow's vertices packed; the
 ! bounding sphere's test (inside the frame and between the planes, or far);
-! meshrot.dsp's job, its rows times 4 and its light's coefficients; how the
-! mesh is shaded.
+! for a mesh inside whose depths lie within 63 : 31, the scale s that the
+! DSP projects it by (JOB_PROJECTED); meshrot.dsp's job, its rows times 4
+! and its light's coefficients; how the mesh is shaded.
 !
 ! void verticesFeedAsm(MeshJob* jobs, int32 count, MeshDspJob* dsp, const uint32* tails)
 !   tails: a job's last three longwords (entry, place, longwords), without
@@ -15,7 +16,7 @@
 ! DrawXform (scene.h): +0 m (rows m0 m1 m2 t), +48 ambient, +52 range,
 ! +56 light (int16 x3), +62 shadow (int16 x, z, half sizes x, z).
 ! MeshDspJob (vertices.cpp): +0 k (16), +64 src, +68 groups, +72 entry,
-! +76 place, +80 longwords; 84 bytes.
+! +76 place, +80 longwords, +84 scale, +88 scale * 32; 92 bytes.
 !
 ! A sum >> n is the high longword of it times 2 ^ (32 - n) (DMULS.L): the
 ! arithmetic shift C makes of it.
@@ -38,7 +39,10 @@
     .equ    X_LIGHT,        56
     .equ    X_SHADOW,       62
     .equ    D_K12,          48
-    .equ    DSP_JOB,        84
+    .equ    DSP_JOB,        92
+    .equ    D_SCALE,        84
+    .equ    JOB_INSIDE,     1
+    .equ    JOB_PROJECTED,  2
     .equ    MESH_SHADED,    0
     .equ    MESH_SHADES,    1
     .equ    MESH_NORMALS,   2
@@ -170,6 +174,10 @@ _verticesFeedAsm:
     mov.l   @(P_CENTER, r9), r9
     mov     #0, r0
     mov.l   r0, @(J_FAR, r4)
+    mov     r6, r1
+    add     #D_SCALE, r1
+    mov.l   r0, @r1             ! not projected, till the test says
+    mov.l   r0, @(4, r1)
     tst     r9, r9
     bt/s    .Lshadow
     mov.l   r0, @(J_INSIDE, r4)
@@ -225,8 +233,35 @@ _verticesFeedAsm:
     sts     macl, r1
     cmp/gt  r0, r1
     bf      .Lrows
-    mov     #1, r0
-    mov.l   r0, @(J_INSIDE, r4)
+
+    ! projected on the DSP too if s = ceil((31 << 16) / zNear') takes every
+    ! vertex's depth into [31 << 16, 63 << 16), zNear' and zFar' the sphere's
+    ! widened for a vertex's rounding
+    mov     r9, r1
+    add     #-2, r1             ! zNear'
+    mov.l   .Ldivider, r2
+    mov.l   r1, @r2             ! DVSR
+    mov.l   .LscaleRound, r0
+    add     r1, r0
+    mov.l   r0, @(4, r2)        ! DVDNT: (31 << 16) - 1 + zNear', divided
+    mov     r14, r3
+    add     #2, r3              ! zFar'
+    mov.l   @(4, r2), r0        ! s
+    mul.l   r0, r3
+    mov.l   .LscaleTop, r2
+    sts     macl, r3
+    cmp/hs  r2, r3
+    bt/s    3f                  ! deeper: the CPU projects it
+    mov     #JOB_INSIDE, r1
+    mov     r6, r2
+    add     #D_SCALE, r2
+    mov.l   r0, @r2
+    shll2   r0
+    shll2   r0
+    shll    r0
+    mov.l   r0, @(4, r2)        ! s * 32
+    mov     #JOB_PROJECTED, r1
+3:  mov.l   r1, @(J_INSIDE, r4)
 
     ! the rows times 4, each translation first
 .Lrows:
@@ -437,6 +472,9 @@ _verticesFeedAsm:
     mov.l   @r15+, r8
 
     .align 2
+.Ldivider:      .long   0xFFFFFF00  ! DVSR, then DVDNT
+.LscaleRound:   .long   (31 << 16) - 1
+.LscaleTop:     .long   63 << 16
 .LtwoTo18:      .long   1 << 18
 .LtwoTo11:      .long   1 << 11
 .Lphysical:     .long   0x07FFFFFF  ! dspAddress: physical, then in longwords

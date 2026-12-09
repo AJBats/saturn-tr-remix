@@ -107,6 +107,9 @@ endif
 ifeq ($(OBJECT_CAP16),1)
 CFLAGS  += -DOBJECT_CAP16    # testing (issue 398): objects' shades no more than 16 steps down, no darkened tables
 endif
+ifdef PROJECT_CHECK
+CFLAGS  += -DPROJECT_CHECK    # testing: each mesh the DSP projects checked against the CPU's arithmetic (gProjectCheck)
+endif
 ifdef HW_TRACE_AT
 CFLAGS  += -DHW_TRACE_AT=$(HW_TRACE_AT)    # testing, with HW_LOG: the trace's playback by itself after this many frames
 endif

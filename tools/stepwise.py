@@ -3,6 +3,7 @@ asked for it. For a study of overdraw and where it comes from.
 
     STEPWISE=1 BUILD=build/step tools/hwtest.sh SPOT
     python -I tools/stepwise.py capture NAME "TITLE" [--disc build/step] [--frame 2300] [--hold KEYS:FRAMES] [--freeze] [--boxes off]
+    python -I tools/stepwise.py capture NAME "TITLE" --state STATE --disc DIR [--hold KEYS] [--poke ADDR=BYTE ...]
     python -I tools/stepwise.py boxes OFF_NAME ON_NAME      what the solid boxes cut: into OFF_NAME's frame
     python -I tools/stepwise.py page OUT.html NAME ...
 
@@ -10,7 +11,13 @@ capture boots the disc in a private Mednafen, pages the overlay away, runs to th
 about to draw, with the marks a STEPWISE build keeps of who made which commands (renderer/faces.h). It then draws
 the list here one command at a time with the Mednafen fork's own VDP1 code (tools/crunch/vdp1lib), so pixels are
 exact; times are Mednafen's, which read 12-25% above the Saturn at today's scenes. build/stepwise/NAME/ holds the
-result: frame.json (commands and owners), writes.bin (what each command wrote). page puts frames into one HTML
+result: frame.json (commands and owners), writes.bin (what each command wrote).
+
+With --state it loads that save state instead of booting (--hold's keys pressed first, held as the
+state loads: a held look stays), runs a few frames, and takes the next list. DIR is a build (DIR/disc/tomb.cue)
+or a snapshot (DIR/tomb.cue), with the 0MAIN.elf the state was made with beside it. A state runs its own binary,
+so a build without STEPWISE gives no owners: every command is "the frame", the pixels exact all the same.
+--poke writes bytes after the load (hide a static to tell its commands from the rest). page puts frames into one HTML
 page from tools/stepwise.html. Its VDP1 library is its own, build/stepwise/vdp1lib.dll:
     wsl -d Ubuntu -- sh tools/crunch/build_vdp1lib.sh build/stepwise/vdp1lib.dll
 """
@@ -59,51 +66,37 @@ def symbol(syms, name):
     return next(a for s, a in syms.items() if s == name or s.startswith(name + '('))
 
 
-def capture(name, title, disc, frame, hold, level, boxes='on', freeze=False):
+def capture(name, title, disc, frame, hold, level, boxes='on', freeze=False, state=None, pokes=()):
     out = f'{OUT}/{name}'
     os.makedirs(out, exist_ok=True)
-    elf = f'{ROOT}/{disc}/0MAIN.elf'
+    base = os.path.join(ROOT, disc)
+    elf = f'{base}/0MAIN.elf'
     syms = symbols(elf)
     tmp = f'{out}/tmp.bin'
-    with Mednafen(f'{ROOT}/{disc}/disc/tomb.cue', f'st{name}') as m:
+    cue = f'{base}/disc/tomb.cue' if os.path.exists(f'{base}/disc/tomb.cue') else f'{base}/tomb.cue'
+    with Mednafen(cue, f'st{name}') as m:
         def dump(addr, size):
             m.send(f'dump_mem_bin {addr:08x} {size:x} {fwd(tmp)}', 'dump_mem_bin', 30)
             return open(tmp, 'rb').read()
 
-        m.send('deterministic', 'deterministic', 10)
-        m.send('run_to_frame 1800', 'done run_to_frame', 900)
-        for _ in range(4):
-            m.send('input R', 'ok input', 10)
-            m.send('frame_advance 10', 'done frame_advance', 30)
-            m.send('input_release R', 'ok input_release', 10)
-            m.send('frame_advance 10', 'done frame_advance', 30)
-        if hold:
-            keys, frames = hold.split(':')
-            # frozen, the held look's camera stays (debug.cpp) well before the frame: it's the same with the boxes off
-            until = frame - 120 if freeze else frame
-            m.send(f'run_to_frame {until - int(frames)}', 'done run_to_frame', 900)
-            keys = keys.split(',')
-            m.send(f'input {keys[0]}', 'ok input', 10)
-            if len(keys) > 1:
-                m.send('frame_advance 8', 'done frame_advance', 30)     # the look's key before its direction
-            for k in keys[1:]:
+        if state:
+            for k in filter(None, hold.split(':')[0].split(',')):
                 m.send(f'input {k}', 'ok input', 10)
-            if freeze:
-                m.send(f'run_to_frame {until}', 'done run_to_frame', 900)
-                m.send('input L', 'ok input', 10)
-                m.send('frame_advance 10', 'done frame_advance', 30)
-                m.send('input_release L', 'ok input_release', 10)
-                for k in reversed(keys):
-                    m.send(f'input_release {k}', 'ok input_release', 10)
-        if boxes == 'off':
-            m.send(f'run_to_frame {frame - 60}', 'done run_to_frame', 900)
-            m.send(f'poke {syms["render::gBoxesOn"]:08x} 00', 'poke', 10)
-        m.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
+            m.send(f'load_state {fwd(os.path.abspath(state))}', 'ok load_state', 30)
+            for p in pokes:
+                addr, byte = p.split('=')
+                m.send(f'poke {int(addr, 16):08X} {int(byte, 16):02X}', 'poke', 10)
+            m.send('frame_advance 6', 'done frame_advance', 60)
+        else:
+            boot(m, syms, frame, hold, boxes, freeze)
         m.send(f'breakpoint {symbol(syms, "plotStart"):08X}', 'ok breakpoint', 10)
         m.send('run', 'break pc=', 120)
         vram = dump(0x25c00000, 0x80000)
-        marks = dump(syms['render::gStepMarks'], STEP_MARKS * 8 * 2)
-        uploaded = struct.unpack('>II', dump(syms['render::gStepUploaded'], 8))
+        if 'render::gStepMarks' in syms:
+            marks = dump(syms['render::gStepMarks'], STEP_MARKS * 8 * 2)
+            uploaded = struct.unpack('>II', dump(syms['render::gStepUploaded'], 8))
+        else:
+            marks, uploaded = bytes(STEP_MARKS * 8 * 2), (0, 0)
         store_at = struct.unpack('>I', dump(syms['gMeshStore'], 4))[0]
         header = struct.unpack('>8I', dump(store_at, 32))
         mesh_count = header[1]
@@ -125,6 +118,43 @@ def capture(name, title, disc, frame, hold, level, boxes='on', freeze=False):
         if os.path.exists(shot):
             os.remove(shot)
         m.send(f'screenshot {fwd(shot)}', 'screenshot', 30)
+    finish(name, title, out, tmp, syms, marks, uploaded, vram, index, level, frame, rects, windows, view)
+
+
+def boot(m, syms, frame, hold, boxes, freeze):
+    """The disc from boot to the frame, the overlay paged away, the hold's keys and the boxes as asked."""
+    m.send('deterministic', 'deterministic', 10)
+    m.send('run_to_frame 1800', 'done run_to_frame', 900)
+    for _ in range(4):
+        m.send('input R', 'ok input', 10)
+        m.send('frame_advance 10', 'done frame_advance', 30)
+        m.send('input_release R', 'ok input_release', 10)
+        m.send('frame_advance 10', 'done frame_advance', 30)
+    if hold:
+        keys, frames = hold.split(':')
+        # frozen, the held look's camera stays (debug.cpp) well before the frame: it's the same with the boxes off
+        until = frame - 120 if freeze else frame
+        m.send(f'run_to_frame {until - int(frames)}', 'done run_to_frame', 900)
+        keys = keys.split(',')
+        m.send(f'input {keys[0]}', 'ok input', 10)
+        if len(keys) > 1:
+            m.send('frame_advance 8', 'done frame_advance', 30)     # the look's key before its direction
+        for k in keys[1:]:
+            m.send(f'input {k}', 'ok input', 10)
+        if freeze:
+            m.send(f'run_to_frame {until}', 'done run_to_frame', 900)
+            m.send('input L', 'ok input', 10)
+            m.send('frame_advance 10', 'done frame_advance', 30)
+            m.send('input_release L', 'ok input_release', 10)
+            for k in reversed(keys):
+                m.send(f'input_release {k}', 'ok input_release', 10)
+    if boxes == 'off':
+        m.send(f'run_to_frame {frame - 60}', 'done run_to_frame', 900)
+        m.send(f'poke {syms["render::gBoxesOn"]:08x} 00', 'poke', 10)
+    m.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
+
+
+def finish(name, title, out, tmp, syms, marks, uploaded, vram, index, level, frame, rects, windows, view):
     cmds_at = syms['render::gFrameCmds']
     lists = []
     for k in (0, 1):
@@ -469,6 +499,8 @@ def main():
     c.add_argument('--level', default='LEVEL7A')
     c.add_argument('--boxes', default='on')
     c.add_argument('--freeze', action='store_true')
+    c.add_argument('--state', help='a save state to load instead of booting')
+    c.add_argument('--poke', action='append', default=[], help='ADDR=BYTE (hex) written after the state loads')
     b = sub.add_parser('boxes')
     b.add_argument('off')
     b.add_argument('on')
@@ -479,7 +511,7 @@ def main():
     p.add_argument('names', nargs='+')
     args = ap.parse_args()
     if args.what == 'capture':
-        capture(args.name, args.title, args.disc, args.frame, args.hold, args.level, args.boxes, args.freeze)
+        capture(args.name, args.title, args.disc, args.frame, args.hold, args.level, args.boxes, args.freeze, args.state, args.poke)
     elif args.what == 'boxes':
         boxes(args.off, args.on)
     elif args.what == 'analyze':

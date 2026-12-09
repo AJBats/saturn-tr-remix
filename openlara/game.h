@@ -595,12 +595,18 @@ void soundSources()
     }
 }
 
+#ifdef HW_LOOK
+uint32_t debugLookTick(uint32_t pressed);     // saturn/debug.cpp: a tick's keys, a test disc looking by itself
+#endif
 void gameUpdateItems(int32 frames)
 {
     for (int32 i = 0; i < frames; i++)
     {
         if (gDemo && !demoTick())
             break;
+#ifdef HW_LOOK
+        keys = debugLookTick(keys);
+#endif
         updateItems();
         updateEffect();
         soundSources();

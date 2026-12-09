@@ -43,8 +43,8 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395 | Scene look: lighting and effects |
-| 219-247, 251-255, 342, 379, 399 | Rendering: the new renderer's open work |
+| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
+| 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
 
@@ -339,6 +339,23 @@ files (and PC TR1, which TRX plays) still have.
 - The user, 2026-12-05, in Mednafen (a test disc from f371f56 or 75aebff, Lara swimming, her air bar up): the waterfall has upright green-teal bands in it where the texture should be see-through. Their picture is in the session's notes only; the spot was not recorded (near the level's start: they had swum from the corridor of room 12).
 - Not looked into: which faces these are (a room's or a mesh's), whether the bands are see-through texels drawn in a colour or the frame's under-water fill showing through where nothing is drawn behind, and whether the level looks so above water.
 
+### 426. Recording builds draw no shadow under Lara
+*Severity: visible, test builds only · Confidence: confirmed (two frames' draw lists) · Fix: not looked at*
+
+- The user, 2026-12-06, in Mednafen on a recording build (`DEPTH_STUDY=1 FLY=1 HW_LOG=1`, the ledge disc of branch `sort-distance` at 8f67537): no shadow under Lara anywhere, a VDP2 plane floor included, where no face can cover it.
+- Their save state (`build/depth_cases/distance/vines_noshadow.mc0`, the Caves): the frame's draw list holds no shadow command at all. It is not drawn; nothing hides it.
+- Not the new sort: a frame saved the same day from a recording build of the old sort (`build/depthsee/one_s1`, branch `lara-one`, Lara on a block at Khamoon) has no shadow command either, and none in its picture. A plain build that morning (the wall rule's window) showed the shadow.
+- Not looked into: which of the three switches drops it (`DEPTH_STUDY` with its `STEPWISE`, `FLY`, `HW_LOG`), and where (`renderShadowCall` in `saturn/render.cpp`, `DRAW_SHADOW` in `renderer/draws.s`). Until then no recording build's frame can be used to judge a shadow, the stand-on rule's shadow case included.
+
+### 427. Distance sort trial: vines flicker in depth as the camera turns on the spot
+*Severity: visible, branch `sort-distance` only · Confidence: suspected (the cause is reasoned, not measured) · Fix: small to medium, the per-face code timed again*
+
+- The user, 2026-12-06, Mednafen, branch `sort-distance` at 8f67537 (a face's distance = its mean depth times the factor of the 8 x 8 pixel cell of the frame its middle lies in): in the Caves the vines just ahead of the spot of `build/depth_cases/distance/vines_noshadow.mc0` (static 8, 65 faces) flicker against what is behind them, only while looking around; still, they hold.
+- Not reproduced: `tools/depthsee.py state` on that state finds 14 wrong pixels a frame standing still (room 26 over static 6, 12 of them), and 14 to 17 a frame over 40 frames with LEFT held and 50 with Y and LEFT held. The frames' lists do change, so the camera moved; the vines never came out wrong in them.
+- The suspected cause: the factor changes in steps from cell to cell, by up to 12 parts in 512 between neighbours at the frame's edge, about 1.8% of the distance. At a distance of 2,000 that is about 36 units, two buckets. A face whose middle crosses a cell line as the view turns jumps that far at once, past faces a bucket or two from it. True straight-line distance does not change at all when the camera turns on the spot.
+- To settle it: a state saved with the vines in the wrong order (the user stops turning mid-flicker), then the two faces' numbers read in `tools/depth3d.py --trial factor`: a cell line between them or not.
+- If it is the steps: a factor that changes smoothly, from a finer table, or worked out from how far the face's middle is from the frame's centre (two multiplies and a short table). Either changes the per-face code of `facesmesh.s` and `facesroom.s`.
+
 ## Rendering: the new renderer's open work
 
 Not differences from retail: open work on the renderer being rebuilt in the
@@ -352,6 +369,15 @@ issue says otherwise.
 - **Size**: what it is worth or costs, and whether that was measured or
   estimated.
 - **Fix**: small / medium / large.
+
+### 429. XL2's two CPU vertex ideas, not yet tried here
+*Kind: speed · Size: estimated 1 to 2 ms a frame at the flooded Cistern pose, not measured · Fix: medium each*
+
+- From XL2's SCU DSP notes (the Discord, 2026-12-07: Z-Treme/Irreel, SGL based), after our DSP check (branch `nodsp`: Saturn at the pose, DSP 27.1 fps, meshes on the CPU 26.0, everything on the CPU 25.4).
+- **The divider started as soon as z is known**, x and y worked while it runs (39 cycles, then hidden), in place of our 1/z tables (`divScaled`, 0x1000000 / z by z >> 4 past z 1024; the near table nearer). His measure: with that overlap the divide costs almost nothing, and taking it away is why his rotate-only DSP split lost. Ours: the cache study at the pose shows the tables' lines refilled again and again in `meshProjectAsm` and `roomProjectAsm`. Applies to the normal game, not only the no-DSP builds.
+- **One pass per mesh vertex** (rotate, light, project together, his 184 cycles a point on the Saturn with clip flags and shade) in place of the no-DSP build's rotation pass (`meshrotate.s`, ~113 cycles a vertex on the Saturn) then projection pass (`meshProjectAsm`, ~46 in Mednafen), which reads and writes every vertex twice. Matters for the CPU-only build; in the game the DSP does the rotation.
+- Neither is expected to beat the DSP: it wins because both CPUs are full the whole frame (XL2's own verdict: its value is a third processor). Order: after the cache-miss work on the master.
+- Sized 2026-12-08 (branch `cache-levers`, Mednafen cache study at the pose): the 1/z tables never missing would save at most 0.75 ms a frame, both CPUs together. The divider needs starting a vertex ahead (six loops in `roomproject.s`, and `.Lodd` uses the divider too) and adds ~4-5 instructions a vertex, ~0.35 ms at the pose's 2,080 room vertices; a smaller table pays the same in its index. Not built. On the same branch a Mednafen cache gain of 0.8 ms (one copy of the mesh face loops) showed nothing on the Saturn.
 
 ### 398. Fog can't take bright texels to black: fade them on a pre-darkened colour table
 *Kind: look · Size: not measured; a 32-byte colour table a step per texture, a table pick per fogged face · Fix: medium*
@@ -871,6 +897,15 @@ over 14.6, at most 188 · Fix: medium, parked*
   at `renderer/vertices.cpp` for all eight scenes. So 153b7d9 and everything since has no lab check, today's room-face work
   (02e919d, 8fd3df1) included; that was checked in Mednafen instead, the list's room commands kind by kind against the
   trial discs measured on the Saturn.
+- 2026-12-09: before the DSP projection merge (efc4cda), main's `make lab` stopped at `MeshProject.divTable`, which 5cee16b
+  (2026-11-18, issue 196) took out. The merge adds more to catch up. Room vertices now come from the DSP as `RoomProjected`
+  (pixels, z with shade, view x y) instead of `RoomRotated`, so three checks need rewriting:
+  - `verticesRoomsDspCheck`, against a C model of roomrot.dsp (`renderer/test_roomrot.py`'s);
+  - `roomProjectModel` and `verticesRoomsSeldomCheck`, for the new input: the DSP's pixels used as they are, odd vertices
+    worked out from x y z (by the room's bases, or from its data).
+  The DSP's pixels are also up to a pixel from the captured game's, by design; meshes have been since 8e4a3b5. So the lab's
+  exact checks against its captures need a rule: either the lab projects as the captured game did (the DSP's pixels unused,
+  as it already keeps the old near divide and no far table), or the checks allow a pixel.
 - The lab has no near split (its runs have no `facesRoomNear`), so B's Fast within 4096 isn't something it can see either way.
 
 ### 309. After loading a save, faces are missing until Lara walks near them (reported in play)
@@ -1253,6 +1288,45 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 428. Caves: the rope bridge gone for a frame when a turn or a look reverses
+*Closed 2026-12-07: the split between the rooms' and the draws' commands is set as the slave lays out the rooms' jobs (frame.cpp listShare): the rooms get their faces' count, the draws the rest, when both fit; nothing waits. Mednafen: the bridge drawn at every frame of a 300-frame sweep, the draws' share never full (least 436 slots); Cistern neither share full. (A first fix that spilled the draws after the rooms, 3682739, made the master wait up to 8 ms: replaced.)*
+
+*Severity: visible · Confidence: confirmed on main (Mednafen, a scripted sweep) · Fix: not looked at*
+
+- The user, 2026-12-07, Mednafen, branch `sort-distance` (4324583): in the Caves' room 14 (Lara at 16315, 6656, 49848, heading 0x10CB), looking up at the rope bridge with look held and sweeping left and right, the bridge blinks. Their recording (`bridge_flicker.mp4`, frames in `build/depth_cases/distance/bridge_video`): at 7 of 325 distinct frames the planks, ropes and the two posts are gone for one frame, and the debug overlay's last two lines with them.
+- Reproduced from a state saved there (`build/depth_cases/distance/bridge_flicker.mc0`, look held, left and right 22 frames each by `build/tmp_pack/sweepshot.py`): the bridge gone at every right-to-left reversal, 6 times in 300 frames (`build/depth_cases/distance/sweep_D2`). The frame's VDP1 list at those frames reaches about 33 commands fewer than its neighbours (`build/tmp_pack/sweepcount.py`: 472, 439, 453): the faces are not made, so no draw order is involved. The view also sits a little to one side in that frame.
+- Main does it too (c5f2c41, a disc of the same spot, `build/bridge_main`, Lara turning left and right without look): `build/depth_cases/distance/sweep_main2/pop_0225.png`, the bridge at the frame's top gone for one frame.
+- Not looked into: why. A guess only: at the reversal the camera the draw list judges what is in view by and the camera the frame is drawn with differ for a frame (pipelining draws frame N while N + 1 is worked out).
+- The vines of issue 427 were seen to flicker "only when looking around" too: check them with the same sweep before blaming 427's table.
+- Why (2026-12-07, branch `bridge-blink`): not the camera. The draws get a share of the frame's commands guessed from the last frame's (renderer/frame.cpp frameRoomsStart: a quarter more, and 32), since the slave starts the rooms' commands before the draws are known. At the sweep's frame 18 a room of 9 statics came into view, the draws filled their share (`gFrameEnd` 1791, the list's last slot) and every draw after that point was dropped: the bridge's statics, and in the user's recording the overlay's last lines, which go in the draws' list too. The next frame's guess, taken from the full share, fits again. Spot: `hwtest.sh caves-bridge`.
+
+### 425. Lost Valley: a palm by Lara blinks out for a frame at some views
+*Closed 2026-12-05: the draw list counts what it shows (0ae0800, branch draws-room). On that build the user found
+one more blink while hunting and couldn't find its spot again: not confirmed, not looked into.*
+
+*Severity: visible · Confidence: confirmed (the user's save state, the frame's VDP1 list) · Fix: small*
+
+- The user, 2026-12-05, a recording and a save state (room 60, Lara at 49310, 3584, 12623, heading 0xD837,
+  looking a little up and left): the palm in room 60 (static 2, mesh 25) gone for a frame as the view moves.
+- Cause: `drawsFitting` cut the frame's calls at the first past the draw list's room (256 meshes), counting
+  every model's meshes before the draws' own tests. The walk lists rooms far to near, so the cut fell on the
+  nearest: six raptors (29 meshes each) listed in rooms beyond made 338, and everything in rooms 58, 51, 57,
+  33 and the camera's room 60 went. Shown, that frame takes 100 draws and 21 statics.
+- Fix: `renderer/draws.s` leaves a thing out only when the list is full as it is added (ROOM), after the tests
+  that hide it. Found with `tools/stepwise.py capture --state`.
+
+### 424. The Cistern's water rats show through the grate, still, before they wake
+*Closed 2026-12-05: won't fix. The same in retail Saturn and retail PS1, the user's look at both at the spot.*
+
+*Severity: visible · Confidence: confirmed (all three versions seen at one spot) · Fix: none*
+
+- The user, 2026-12-05: from the upper grate in room 9 (Lara at 27867, -6656, 56937, heading 0x926F),
+  the water rat below (item 13, at the water surface under the lower grate) looks like a rat standing on
+  the water. It hasn't been triggered: it sits in the first frame of its swim animation where the level
+  places it, and swims once woken.
+- Rat and water rat code is the same on PS1, Saturn and TRX, and both discs' models and animations are
+  byte-identical. Spot discs: tools/ps1spot.py (PS1), build/retail_spots/retail_spot.py (Saturn).
 
 ### 423. Sounds pop in and out at the edge of hearing (retail Saturn's level curve; the PS1 fades)
 *Closed 2026-12-05: sound levels in amplitude as the PlayStation's (saturn/sound.cpp gVolumeTL, 3ee5224); the user heard Lost Valley's waterfalls fade in and out in Mednafen, and the mix at a distance judged fine.*

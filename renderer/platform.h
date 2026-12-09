@@ -40,6 +40,13 @@ void dmaWait();
 // first first: how many there were.
 void dspEndsClear();
 uint32_t dspEnds(uint32_t* ends, uint32_t max);
+// A DSP run just started on this CPU (0 the rooms', 1 the meshes'): its end
+// interrupt puts the run on the trace (HW_LOG), the two ends together.
+#ifdef HW_LOG
+void dspRunBegun(uint32_t kind);
+#else
+inline void dspRunBegun(uint32_t) {}
+#endif
 
 // A stage of the frame (frame.h FrameStage) begun and ended, on the CPU that
 // runs it: for a timeline of the frame (the game's HW_LOG trace).

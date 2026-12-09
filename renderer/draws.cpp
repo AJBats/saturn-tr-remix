@@ -32,6 +32,8 @@ static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseL
 static DrawsContext gCtx;
 static int32_t gView[12];
 static DrawList gList;
+static_assert(MAX_DRAWS == 256 && MAX_DRAW_ITEMS == 64 && MAX_DRAW_STATICS == 128 && MAX_DRAW_SHADOWS == 32 &&
+              MAX_DRAW_FACES == 256, "draws.s's MAX_ for its ROOM checks");
 static DrawScene gDraws[MAX_DRAWS];
 static HintedCall gHinted[MAX_DRAW_ITEMS + MAX_DRAW_STATICS];
 static PoseItem gItems[MAX_DRAW_ITEMS];
@@ -133,25 +135,6 @@ void drawsJointsDrawn(uint32_t* drawn, const GameModel* models, const uint32_t* 
             if (node[(j - 1) * 4 + 3] & NODE_FLAG_STILL) drawn[m] &= ~(1u << j);
         }
     }
-}
-
-uint32_t drawsFitting(const CallRecord* calls, uint32_t count, const ItemRecord* items)
-{
-    uint32_t draws = 0, models = 0, statics = 0, shadows = 0, faces = 0;
-    for (uint32_t i = 0; i < count; i++)
-    {
-        const CallRecord &c = calls[i];
-        uint32_t meshes = c.kind == CALL_MODEL ? X_MAX(gCtx.models[items[c.index].item.type].count, 0) : 1;
-        models += c.kind == CALL_MODEL;
-        statics += c.kind == CALL_STATIC;
-        shadows += c.kind == CALL_SHADOW;
-        faces += c.kind == CALL_SPRITE || c.kind == CALL_RECT || c.kind == CALL_GLYPH;
-        draws += c.kind == CALL_VIEWPORT ? 0 : meshes;
-        if (draws > MAX_DRAWS || models > MAX_DRAW_ITEMS || statics > MAX_DRAW_STATICS ||
-            shadows > MAX_DRAW_SHADOWS || faces > MAX_DRAW_FACES)
-            return i;
-    }
-    return count;
 }
 
 void drawsHints(const uint32_t masks[2])

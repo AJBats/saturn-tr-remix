@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Top 20 depth faults</title>
+<meta name="claude:search" content="A working page of the worst depth-order faults in a whole play-through, one card per case with its picture and a magenta box round the wrong pixels. Tabs pick a run (a sort rule or build); a second picker compares it with another run to show what it fixed and what it broke. Chips flip each case's picture between runs, and a large viewer steps through them with the arrow keys.">
+<style>
+/* VOICE  quiet working sheet, looked at many times: dense, plain, no decoration
+   IDEA   a contact sheet of frames with a grease-pencil box round the fault
+   PICTURE the frames themselves, pixel-sharp, in a two-column grid
+   COLOUR and TYPE  paper #f6f4ef, ink, magenta only for the box; system sans, monospace for numbers and ids
+   LAYOUT header, run tabs + compare, top 20 grid, fixed / new pairs, judged cases */
+:root{color-scheme:light;--bg:#f6f4ef;--ink:#1c1c1c;--mute:#5d5d5d;--rule:#d9d5cb;--mag:#c2188b;--green:#2e8b57;--red:#c0392b;--card:#fffdf8;--hole:#e9e6df;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans);overflow-x:clip}
+.wrap{max-width:1500px;margin:0 auto;padding:20px max(2.5vw,12px) 60px}
+h1{font-size:30px;line-height:1.1;margin:0 0 4px}
+h2{font-size:19px;margin:34px 0 4px;padding-top:14px;border-top:1px solid var(--rule)}
+.made{color:var(--mute);font-size:13px}
+.mono,code{font-family:var(--mono)}
+.explain{margin:10px 0 0;padding:0;list-style:none;color:var(--mute);max-width:110ch}
+.explain li{margin:2px 0}.explain b{color:var(--ink);font-weight:600}
+.mag{color:var(--mag);font-weight:600}
+.sub{color:var(--mute);margin:0 0 12px;font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;margin-top:20px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px}
+.tab{font:13px var(--mono);padding:9px 12px;min-height:40px;border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:5px;cursor:pointer}
+.tab[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tab:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+label.cmp{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center}
+select{font:14px var(--mono);padding:8px;min-height:40px;border:1px solid var(--rule);border-radius:5px;background:var(--card);color:var(--ink)}
+.summary{margin:10px 0 0;font-size:14px}.summary .n{font-family:var(--mono)}
+.summary .note{display:block;color:var(--ink);font-size:15px;margin-bottom:2px}
+.summary .facts{color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.grid.pairs{grid-template-columns:repeat(auto-fill,minmax(min(100%,620px),1fr))}
+.grid.judged{grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr))}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:10px 12px 12px}
+.head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.rank{font:600 20px var(--mono);min-width:2ch}
+.cid{font:13px var(--mono);color:var(--mute)}
+.title{font-weight:600;font-size:15px;flex:1 1 260px}
+.title .w{font-family:var(--mono);font-weight:600}
+.where{color:var(--mute);font-size:13px;margin:1px 0 8px}
+.pic{position:relative;margin:0;aspect-ratio:704/448;background:var(--hole);border-radius:3px;overflow:hidden;cursor:zoom-in}
+.pic img{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;display:block}
+.pic.miss::after{content:"no picture";position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font:13px var(--mono)}
+.pic figcaption{position:absolute;left:0;bottom:0;background:rgba(28,28,28,.72);color:#fff;font:12px var(--mono);padding:2px 7px;border-top-right-radius:3px}
+.nums{display:flex;flex-wrap:wrap;gap:4px 22px;margin:8px 0 6px;font-size:13px;color:var(--mute)}
+.nums b{font:600 14px var(--mono);color:var(--ink)}
+.strip{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+.chip{font:12px var(--mono);border:2px solid transparent;border-radius:4px;padding:3px 7px;min-height:30px;cursor:pointer;line-height:1.25;text-align:left}
+.chip .r{display:block;font-size:11px;opacity:.85}
+.chip.clean{background:var(--green);color:#fff}
+.chip.low{background:var(--rule);color:var(--mute)}
+.chip.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--card) inset}
+.badge{display:inline-block;font:600 12px var(--sans);padding:1px 8px;border-radius:10px;border:1px solid}
+.badge.fine{color:var(--green);border-color:var(--green)}
+.badge.allow{color:var(--mute);border-color:var(--mute)}
+.badge.bug{color:var(--red);border-color:var(--red)}
+.vnote{font-size:13px;margin:6px 0 0}
+.cmd{display:flex;gap:6px;align-items:center;margin-top:8px}
+.cmd code{flex:1;font-size:12px;background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:5px 7px;overflow-x:auto;white-space:nowrap}
+.copy{font:12px var(--sans);padding:5px 10px;min-height:30px;border:1px solid var(--rule);background:var(--card);border-radius:4px;cursor:pointer}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.two .lab{font-size:12px;color:var(--mute);margin-bottom:3px;font-family:var(--mono)}
+.two .lab b{color:var(--ink)}
+.empty{color:var(--mute);font-size:14px}
+.box{position:fixed;inset:0;background:rgba(18,18,18,.9);display:none;align-items:center;justify-content:center;z-index:10;padding:16px}
+.box.open{display:flex}
+.box .in{width:min(96vw,1408px,calc((100vh - 110px) * 704 / 448));color:#fff}
+.box .pic{cursor:zoom-out;background:#2a2a2a}
+.box .pic.miss::after{color:#bbb}
+.box .cap{display:flex;gap:6px 18px;flex-wrap:wrap;align-items:baseline;margin-top:8px;font-size:14px}
+.box .cap .mono{font-size:14px}
+.box .cap .dim{color:#bbb;font-size:13px}
+.arrow{position:fixed;top:50%;transform:translateY(-50%);width:48px;height:72px;border:0;border-radius:6px;background:rgba(255,255,255,.14);color:#fff;font:28px var(--sans);cursor:pointer}
+.arrow:hover{background:rgba(255,255,255,.26)}.arrow[disabled]{opacity:.25;cursor:default}
+.arrow.l{left:10px}.arrow.r{right:10px}
+@media(max-width:600px){h1{font-size:24px}.two{grid-template-columns:minmax(0,1fr)}.arrow{width:40px;height:56px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Top 20 depth faults</h1>
+  <div class="made" id="made"></div>
+  <ul class="explain">
+    <li><b>Case:</b> one pair, "X painted over Y", at one place in one level. The Saturn's VDP1 paints faces one after another with no depth test, so a fault is something painted over a thing truly in front of it. Cases keep their number across runs.</li>
+    <li><b>Run:</b> one sort rule (or one build) applied to the same frames of a whole play-through. A run ranks its cases by their worst single frame; a pair counts as a fault from <span class="mono" id="least">40</span> wrong pixels in a frame.</li>
+    <li><b>Picture:</b> the case's own frame as that run paints it, with a <span class="mag">magenta box</span> round the wrong pixels of the pair. No box: none there under that run. Click a picture to see it large.</li>
+  </ul>
+</header>
+<nav class="bar">
+  <div class="tabs" id="tabs" role="tablist" aria-label="Run"></div>
+  <label class="cmp" id="cmpwrap">compared with <select id="cmp"></select></label>
+</nav>
+<div class="summary" id="summary"></div>
+<section>
+  <h2>Top 20 in this run</h2>
+  <p class="sub">Chips under a picture show that case in every run (pixels in its pictured frame). Click one to flip the picture to that run.</p>
+  <div class="grid" id="top"></div>
+</section>
+<section id="fixedsec">
+  <h2>Fixed by this run</h2>
+  <p class="sub" id="fixedsub"></p>
+  <div class="grid pairs" id="fixed"></div>
+</section>
+<section id="newsec">
+  <h2>New or worse in this run</h2>
+  <p class="sub" id="newsub"></p>
+  <div class="grid pairs" id="new"></div>
+</section>
+<section>
+  <h2>Judged fine or allowed</h2>
+  <p class="sub">Cases given the verdict fine or allow. They leave the ranks; the next worst takes the place. Newest picture shown.</p>
+  <div class="grid judged" id="judged"></div>
+</section>
+</div>
+<div class="box" id="box" role="dialog" aria-modal="true" aria-label="Picture">
+  <button class="arrow l" id="prev" aria-label="Previous run">&#8249;</button>
+  <div class="in" id="boxin"></div>
+  <button class="arrow r" id="next" aria-label="Next run">&#8250;</button>
+</div>
+<script src="data.js"></script>
+<script>
+{
+const D = window.TOP20 || {made: '', least: 40, runs: [], cases: {}};
+const LEAST = D.least || 40;
+const RUNS = D.runs || [];
+const CASES = D.cases || {};
+
+/* ---- data handling (no DOM) ---- */
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fmt = n => (n == null || isNaN(n)) ? '?' : Number(n).toLocaleString('en-US');
+const runAt = name => RUNS.findIndex(r => r.name === name);
+const hist = (cid, run) => { const c = CASES[cid]; return c && c.history ? c.history.find(h => h.run === run) || null : null; };
+const pxIn = (cid, run) => { const h = hist(cid, run); return h ? h.px : null; };
+const defaultCmp = sel => sel > 0 ? sel - 1 : -1;
+const perFrame = r => r.frames ? (r.wrong / r.frames).toFixed(1) : '?';
+/* cases in cmp's top 20 that the selected run brings under LEAST in their pictured frame */
+const fixedBy = (sel, cmp) => (cmp && sel ? (cmp.top || []).filter(t => { const p = pxIn(t.case, sel.name); return p != null && p < LEAST; }) : []);
+/* cases in the selected run's top 20 that were under LEAST under the compared run */
+const newIn = (sel, cmp) => (cmp && sel ? (sel.top || []).filter(t => { const p = pxIn(t.case, cmp.name); return p != null && p < LEAST; }) : []);
+const judged = () => Object.values(CASES).filter(c => c.verdict === 'fine' || c.verdict === 'allow').sort((a, b) => a.id < b.id ? -1 : 1);
+const newest = c => c.history && c.history.length ? c.history[c.history.length - 1] : null;
+/* chip colour: 0 clean green, under LEAST grey, else red darker with size on a log scale up to 20000 px */
+function chipLook(px) {
+  if (px == null) return {cls: 'low', style: ''};
+  if (px === 0) return {cls: 'clean', style: ''};
+  if (px < LEAST) return {cls: 'low', style: ''};
+  const t = Math.max(0, Math.min(1, Math.log(px / LEAST) / Math.log(20000 / LEAST)));
+  const L = Math.round(74 - t * 46);
+  return {cls: 'red', style: `background:hsl(6,62%,${L}%);color:${L < 56 ? '#fff' : '#1c1c1c'}`};
+}
+const where = c => [c.level, c.room != null ? 'room ' + c.room : '', c.tick != null ? 'tick ' + c.tick : ''].filter(Boolean).join(' · ');
+window.TOP20_LOGIC = {esc, fmt, runAt, hist, pxIn, defaultCmp, perFrame, fixedBy, newIn, judged, newest, chipLook, where, LEAST, RUNS, CASES};
+
+/* ---- rendering ---- */
+if (typeof document !== 'undefined' && document.getElementById('top')) {
+  const $ = id => document.getElementById(id);
+  let sel = RUNS.length - 1, cmp = defaultCmp(sel);
+
+  const picHtml = (cid, run, h, extra) => {
+    const cap = h ? `${esc(run)} · ${fmt(h.px)} px` : `${esc(run)} · not in this run's frames`;
+    return h && h.pic
+      ? `<figure class="pic" data-case="${esc(cid)}" data-run="${esc(run)}"><img src="${esc(h.pic)}" alt="${esc(cid)} under ${esc(run)}" loading="lazy" width="704" height="448"><figcaption>${cap}</figcaption></figure>`
+      : `<figure class="pic miss" data-case="${esc(cid)}" data-run="${esc(run)}"><figcaption>${cap}</figcaption></figure>`;
+  };
+  const titleHtml = c => `<span class="w">${esc(c.over)}</span> painted over <span class="w">${esc(c.under)}</span>`;
+  const verdictHtml = c => (c.verdict ? `<span class="badge ${esc(c.verdict)}">${esc(c.verdict)}</span> ` : '') + (c.note ? esc(c.note) : '');
+  const cmdHtml = cid => `<div class="cmd"><code>python -I tools/top20.py go ${esc(cid)}</code><button class="copy" type="button">Copy</button></div>`;
+  const chipsHtml = (c, shown) => `<div class="strip">${(c.history || []).map(h => {
+    const k = chipLook(h.px);
+    return `<button type="button" class="chip ${k.cls}${h.run === shown ? ' on' : ''}" style="${k.style}" data-run="${esc(h.run)}" title="${esc(h.run)}: ${fmt(h.px)} px in the pictured frame, ${fmt(h.worst)} px worst near">${esc(h.run)}<span class="r">${h.px === 0 ? 'clean' : fmt(h.px) + ' px'}</span></button>`;
+  }).join('')}</div>`;
+
+  function topCard(t, run) {
+    const c = CASES[t.case];
+    if (!c) return '';
+    const h = hist(t.case, run.name);
+    return `<article class="card" data-case="${esc(c.id)}">
+      <div class="head"><span class="rank">${esc(t.rank)}</span><span class="cid">${esc(c.id)}</span><span class="title">${titleHtml(c)}</span></div>
+      <div class="where">${esc(where(c))}</div>
+      <div class="slot">${picHtml(c.id, run.name, h)}</div>
+      <div class="nums"><span>worst frame in this run: <b>${fmt(t.px)}</b> px</span><span>in the pictured frame: <b class="shownpx">${h ? fmt(h.px) : '?'}</b> px</span><span>frames: <b>${fmt(t.frames)}</b></span></div>
+      ${chipsHtml(c, run.name)}
+      ${c.verdict || c.note ? `<p class="vnote">${verdictHtml(c)}</p>` : ''}
+      ${cmdHtml(c.id)}
+    </article>`;
+  }
+  function pairCard(cid, before, after) {
+    const c = CASES[cid];
+    if (!c) return '';
+    const side = (run, label) => { const h = hist(cid, run.name); return `<div><div class="lab">${label} <b>${esc(run.name)}</b>: ${h ? fmt(h.px) + ' px' : 'not in its frames'}</div>${picHtml(cid, run.name, h)}</div>`; };
+    return `<article class="card" data-case="${esc(c.id)}">
+      <div class="head"><span class="cid">${esc(c.id)}</span><span class="title">${titleHtml(c)}</span></div>
+      <div class="where">${esc(where(c))}</div>
+      <div class="two">${side(before, 'before')}${side(after, 'after')}</div>
+      ${c.verdict || c.note ? `<p class="vnote">${verdictHtml(c)}</p>` : ''}
+      ${cmdHtml(c.id)}
+    </article>`;
+  }
+  function judgedCard(c) {
+    const h = newest(c);
+    return `<article class="card" data-case="${esc(c.id)}">
+      <div class="head"><span class="cid">${esc(c.id)}</span><span class="title">${titleHtml(c)}</span></div>
+      <div class="where">${esc(where(c))}</div>
+      ${h ? picHtml(c.id, h.run, h) : '<figure class="pic miss"></figure>'}
+      <p class="vnote">${verdictHtml(c)}</p>
+      ${cmdHtml(c.id)}
+    </article>`;
+  }
+
+  function render() {
+    const r = RUNS[sel], o = cmp >= 0 ? RUNS[cmp] : null;
+    $('tabs').innerHTML = RUNS.map((x, i) => `<button type="button" class="tab" role="tab" aria-selected="${i === sel}" data-i="${i}">${esc(x.name)}</button>`).join('');
+    $('cmpwrap').hidden = RUNS.length < 2;
+    $('cmp').innerHTML = `<option value="-1">nothing</option>` + RUNS.map((x, i) => i === sel ? '' : `<option value="${i}"${i === cmp ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+    if (!r) { $('summary').textContent = 'No runs yet.'; $('top').innerHTML = ''; }
+    else {
+      $('summary').innerHTML = `<span class="note">${esc(r.note || '')}</span><span class="facts">rule <span class="n">${esc(r.rule)}</span> · set <span class="n">${esc(r.set)}</span> · ${esc(r.date)} · <span class="n">${fmt(r.frames)}</span> frames · <span class="n">${perFrame(r)}</span> wrong px a frame · <span class="n">${fmt(r.cases)}</span> cases</span>`;
+      $('top').innerHTML = (r.top || []).map(t => topCard(t, r)).join('') || '<p class="empty">This run lists no cases.</p>';
+    }
+    $('fixedsec').hidden = $('newsec').hidden = !(r && o);
+    if (r && o) {
+      const f = fixedBy(r, o), n = newIn(r, o);
+      $('fixedsub').textContent = `Cases in ${o.name}'s top 20 that ${r.name} brings under ${LEAST} px in their pictured frame.`;
+      $('newsub').textContent = `Cases in ${r.name}'s top 20 that were under ${LEAST} px in their pictured frame under ${o.name}.`;
+      $('fixed').innerHTML = f.map(t => pairCard(t.case, o, r)).join('') || '<p class="empty">None.</p>';
+      $('new').innerHTML = n.map(t => pairCard(t.case, o, r)).join('') || '<p class="empty">None.</p>';
+    }
+    const j = judged();
+    $('judged').innerHTML = j.map(judgedCard).join('') || '<p class="empty">No case judged fine or allowed yet.</p>';
+  }
+
+  /* a picture that fails to load becomes a plain block of the same shape */
+  document.addEventListener('error', e => {
+    const img = e.target;
+    if (img && img.tagName === 'IMG' && img.parentNode) { img.parentNode.classList.add('miss'); img.remove(); }
+  }, true);
+
+  $('tabs').addEventListener('click', e => {
+    const b = e.target.closest('.tab');
+    if (!b) return;
+    sel = +b.dataset.i; cmp = defaultCmp(sel); render();
+  });
+  $('tabs').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    sel = Math.max(0, Math.min(RUNS.length - 1, sel + (e.key === 'ArrowRight' ? 1 : -1)));
+    cmp = defaultCmp(sel); render();
+    const b = $('tabs').querySelector(`[data-i="${sel}"]`); if (b) b.focus();
+  });
+  $('cmp').addEventListener('change', e => { cmp = +e.target.value; render(); });
+
+  /* large view */
+  let lb = null;
+  function showBox() {
+    const c = CASES[lb.cid], h = c.history[lb.i];
+    $('boxin').innerHTML = picHtml(c.id, h.run, h) + `<div class="cap"><span class="mono">${esc(c.id)}</span><span>${titleHtml(c)}</span><span class="mono">${esc(h.run)}: ${h.px === 0 ? 'clean' : fmt(h.px) + ' px'}</span><span class="dim">worst near: ${fmt(h.worst)} px · ${esc(where(c))} · run ${lb.i + 1} of ${c.history.length}</span></div>`;
+    $('prev').disabled = lb.i === 0;
+    $('next').disabled = lb.i === c.history.length - 1;
+  }
+  function openBox(cid, run) {
+    const c = CASES[cid];
+    if (!c || !c.history || !c.history.length) return;
+    const i = c.history.findIndex(h => h.run === run);
+    lb = {cid, i: i < 0 ? c.history.length - 1 : i};
+    $('box').classList.add('open'); showBox();
+  }
+  const closeBox = () => { lb = null; $('box').classList.remove('open'); $('boxin').innerHTML = ''; };
+  const step = d => { if (!lb) return; const n = CASES[lb.cid].history.length; const i = lb.i + d; if (i >= 0 && i < n) { lb.i = i; showBox(); } };
+  $('prev').addEventListener('click', e => { e.stopPropagation(); step(-1); });
+  $('next').addEventListener('click', e => { e.stopPropagation(); step(1); });
+  $('box').addEventListener('click', closeBox);
+  document.addEventListener('keydown', e => {
+    if (!lb) return;
+    if (e.key === 'Escape') closeBox();
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+  });
+
+  document.querySelector('.wrap').addEventListener('click', e => {
+    const chip = e.target.closest('.chip');
+    if (chip) {
+      const card = chip.closest('.card'), cid = card.dataset.case, run = chip.dataset.run, h = hist(cid, run);
+      card.querySelector('.slot').innerHTML = picHtml(cid, run, h);
+      card.querySelector('.shownpx').textContent = h ? fmt(h.px) : '?';
+      card.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === chip));
+      return;
+    }
+    const copy = e.target.closest('.copy');
+    if (copy) {
+      const code = copy.previousElementSibling, text = code.textContent;
+      const done = ok => { copy.textContent = ok ? 'Copied' : 'Select'; setTimeout(() => { copy.textContent = 'Copy'; }, 1400); };
+      const pick = () => { const s = getSelection(), g = document.createRange(); g.selectNodeContents(code); s.removeAllRanges(); s.addRange(g); done(false); };
+      try { navigator.clipboard.writeText(text).then(() => done(true), pick); } catch (err) { pick(); }
+      return;
+    }
+    const pic = e.target.closest('.pic');
+    if (pic && pic.dataset.case) openBox(pic.dataset.case, pic.dataset.run);
+  });
+
+  $('made').textContent = 'made ' + (D.made || '?') + ' · ' + RUNS.length + ' run' + (RUNS.length === 1 ? '' : 's') + ' · ' + Object.keys(CASES).length + ' cases listed';
+  $('least').textContent = LEAST;
+  render();
+}
+}
+</script>
+</body>
+</html>

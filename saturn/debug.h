@@ -12,6 +12,9 @@ void debugUpdate();
 // The keys the game gets of the player's: none while the overlay's menu has the
 // pad, only look while the view is frozen.
 uint32_t debugGameKeys(uint32_t pressed);
+#ifdef HW_LOOK
+uint32_t debugLookTick(uint32_t pressed);    // a tick's keys, a test disc looking by itself
+#endif
 
 // Starts the measurement table's sampling profiler (debug.cpp).
 void debugProfileInit();

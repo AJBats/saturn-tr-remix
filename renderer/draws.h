@@ -132,9 +132,9 @@ void drawsDivide(const uint16_t* divNear, const int16_t* divScaled);
 
 // The frame's calls after the walk (a model's and a shadow's index its
 // item's, in items) into the draw list, after the walk's fills (their
-// vertices first). The calls must fit the list: drawsFitting, those that do.
+// vertices first). What the list has no room for is left out, counted only
+// once it is shown: out of sight, a thing takes none (draws.s ROOM).
 void draws(const CallRecord* calls, uint32_t count, ItemRecord* items, int32_t fills);
-uint32_t drawsFitting(const CallRecord* calls, uint32_t count, const ItemRecord* items);
 const DrawList& drawsList();
 
 // draws.s on a context's calls into a list (its arrays put in the context

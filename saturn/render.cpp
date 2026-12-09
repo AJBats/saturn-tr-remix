@@ -37,7 +37,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
-#define FACE_GRID       (1u << 27)  // ... a push block's, sorted as the room's faces around it (renderer/hints.h HintFaces.grid)
+#define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
 #define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
 #define FACE_TYPE_FILL_S    7       // render::facesOther's 2D faces
 #define FACE_TYPE_LINE_H    8
@@ -1767,7 +1767,7 @@ void flush_c()
 
     render::FrameCalls calls;
     calls.calls = gCalls;
-    calls.count = render::drawsFitting(gCalls, gCallCount, gItems);
+    calls.count = gCallCount;
     calls.items = gItems;
     calls.base = fills;
     calls.walked = true;
@@ -1782,25 +1782,6 @@ void flush_c()
     crystalShine();
     traceEnd(TRACE_MASTER, TR_CRYSTAL);
     gStats.detailUploads = render::gFrameTextures.count;
-#ifdef HW_LOG
-    // the DSP's two runs on the trace, on the slave's clock (it started the
-    // rooms'; the master the meshes', and took the ends)
-    uint32_t ends[2], roomsAt, meshesAt;
-    if (gTraceOn && dspEnds(ends, 2) >= 2)
-    {
-        render::verticesDspStarts(roomsAt, meshesAt);
-        // a rooms' run later than the meshes' is the next frame's, started
-        // early: this frame's was the last one seen
-        static uint32_t lastRoomsAt;
-        uint32_t rooms = int16_t(roomsAt - masterTickOnSlave(meshesAt)) > 0 ? lastRoomsAt : roomsAt;
-        lastRoomsAt = roomsAt;
-        roomsAt = rooms;
-        traceBeginAt(TRACE_DSP, roomsAt, TR_DSP_RUN, 0);
-        traceEndAt(TRACE_DSP, masterTickOnSlave(ends[0]), TR_DSP_RUN, 0);
-        traceBeginAt(TRACE_DSP, masterTickOnSlave(meshesAt), TR_DSP_RUN, 1);
-        traceEndAt(TRACE_DSP, masterTickOnSlave(ends[1]), TR_DSP_RUN, 1);
-    }
-#endif
     dspEndsClear();     // read: from here the next frame's, whose rooms' run may be on already
     if (gWalked && !gSceneClear)
     {
