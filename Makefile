@@ -142,9 +142,6 @@ endif
 ifeq ($(NO_HAND_CURVES),1)
 CFLAGS  += -DNO_HAND_CURVES  # testing (issue 398): every room texture on its own curve
 endif
-ifeq ($(STEP64),1)
-CFLAGS  += -DSTEP64 -Wa,--defsym,STEP64=1  # trial (issue 398): the Caves' rooms on tools/curvetool.html's 64 steps (render.cpp step64Init)
-endif
 ifeq ($(NO_REBASE),1)
 CFLAGS  += -DNO_REBASE  # testing (issue 398): room faces shaded the old way, for a side by side
 endif

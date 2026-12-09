@@ -1735,20 +1735,6 @@ _facesRoomAsm:
     mov     #0, r0
 3:  mov.b   r0, @(6, r5)
     .else
-    .ifdef STEP64
-    ! the 64 steps' own codes when render.cpp step64Init set them (faces.cpp nearSplit, the same)
-    mov.l   6f, r8
-    bra     5f
-    mov.l   @r8, r8
-    .align 2
-6:  .long   _gStep64Codes
-5:  tst     r8, r8
-    bt      7f
-    mov.b   @(r0, r8), r0
-    bra     2f
-    extu.b  r0, r0
-7:
-    .endif
     add     r0, r0
     mov.w   @(r0, r6), r0
     mov     r0, r8

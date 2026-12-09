@@ -97,7 +97,7 @@ textarea { width: 100%; height: 90px; background: #0c0d10; color: var(--text); b
       <h2>In game: the Caves, your 64-step tuning on the game's lights</h2>
       <canvas id="game" style="margin-top:8px; width:100%"></canvas>
       <div id="gameout"></div>
-      <div class="note">Light 16 (left) to 0 (right) in the game's quarter lights. <b>today</b>: the fog rebase as built (Caves curve, a copy every colour k steps less once a face is past 16 dark, gouraud the rest; grey tick). <b>yours</b>: the 64 steps below laid on the game's lights, light 13 (neutral) at step 0 and light 0 at step 64; brighter than 13 as today. Own palette (rock brought up) on A's line to the switch, then the pre-shaded palette on B's line (yellow tick). Each vertex gets its line's gouraud rounded to a whole step; a face that crosses the switch draws on the pre-shaded palette, its lighter corner on A's line plus the jump at the switch (B's start less A's stop). Gouraud runs across each quad as VDP1 does.</div>
+      <div class="note">Light 16 (left) to 0 (right) in the game's quarter lights. <b>today</b>: the fog rebase as built (Caves curve, a copy every colour k steps less once a face is past 16 dark, gouraud the rest; grey tick). <b>yours</b>: the 64 steps below laid on the game's lights, light 13 (neutral) at step 0 and light 0 at step 64; brighter than 13 as today. Own palette (rock brought up) on A's line to the switch, then the pre-shaded palette on B's line (yellow tick). Each vertex gets its line's gouraud rounded to a whole step; a face that crosses the switch draws on the pre-shaded palette, its lighter corner on B's line carried back. Gouraud runs across each quad as VDP1 does.</div>
     </section>
     <section>
       <h2>64 gouraud steps: own palette, then the pre-shaded palette</h2>
@@ -435,14 +435,9 @@ function drawGame() {
   const stepAt = e => (GQ - e) >= PS1_BASE * 4 ? null : (PS1_BASE * 4 - (GQ - e)) * RQ / (PS1_BASE * 4);
   const lineA = st => hv('a0') + (hv('a1') - hv('a0')) * st / sw;
   const lineB = st => hv('b0') + (hv('b1') - hv('b0')) * (st - sw) / (RQ - sw);
-  // a corner's gouraud: past the switch B's line, before it A's; a face that crosses draws on the
-  // pre-shaded palette, its own-palette corner A's plus B's start less A's stop (render.cpp STEP64)
-  const yourAdd = (e, pre) => {
-    const st = stepAt(e);
-    if (st === null) return -dAt(e) + (pre ? hv('b0') - hv('a1') : 0);
-    if (st > sw) return Math.round(lineB(st));
-    return Math.round(lineA(st)) + (pre ? hv('b0') - hv('a1') : 0);
-  };
+  // a corner's gouraud: on the own palette A's line, on the pre-shaded B's (continued back for a
+  // lighter corner of a face that crosses), rounded to gouraud's whole steps as the vertex gets it
+  const yourAdd = (e, pre) => { const st = stepAt(e); if (st === null) return -dAt(e); return Math.round(pre ? lineB(st) : lineA(st)); };
   let todaySwitch = GQ, yourSwitch = GQ;
   for (let q = GQ - 1; q >= 0; q--) {
     if (Math.max(dAt(q), dAt(q + 1)) > 16) todaySwitch = q;
