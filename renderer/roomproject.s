@@ -1,55 +1,48 @@
-! Stage 2 the new way (vertices.h): a room's vertices finished from what the
-! DSP makes of them (roomrot.dsp): their pixels where the room's scale holds
-! their depth, their z and shade, and where they lie. Here the frame and
-! window flags, the clamps, the ripple, the caustics and the fog; and the
-! vertices the DSP doesn't project (nearer than 2048, past the far plane,
-! outside the room's scale) as saturn/xform.s from its multiplies on.
+! Stage 2 the new way (vertices.h): a room's vertices projected from their
+! rotation, which the DSP makes: saturn/xform.s from its multiplies on, the
+! arithmetic unchanged.
 !
-! void roomProjectAsm(const RoomProjected* src, int32 count, Vertex* dst, RoomProject* rp)
+! void roomProjectAsm(const RoomRotated* src, int32 count, Vertex* dst, RoomProject* rp)
 !
-! RoomProjected (vertices.h): px << 16 | py, z << 16 | g << 8, x << 16 | y;
-! x y z each the room's row times the vertex (its bytes times 4) plus the
-! translation, >> 8.
+! RoomRotated: int32 x, y, z, each the room's row times the vertex (its bytes
+! times 4) plus the translation, as xform.s sums them.
 ! RoomProject (vertices.h), at GBR:
-!   +0  const RoomVertex* points    the chunk's, for a vertex worked out here
+!   +0  const RoomVertex* points    the room's, for their shades (byte 3)
 !   +4  int32 x0, y0, x1, y1        viewport (inside the frame)
-!   +20 const int16* divScaled      divTable << 4 from Z_FAST on
+!   +20 const int16* divScaled      divTable << 4 from Z_FAST on: the loops' d
 !   +24 int32 zMin, zMax            near and far planes << 8
 !   +32 const int8* wibble          ripple offsets (32), or NULL
 !   +36 int32 phase                 ripple phase
 !   +40 const int16* caustics       shade offsets (32), by vertex index, or NULL
-!   +44 int32 count                 the chunk's end in the room
+!   +44 int32 count                 the room's vertex count
 !   +48 int32 farScaled             the lab: a vertex past the far plane scaled to it
 !                                   exactly (vertices.h verticesFarScaled)
 !   +52 int32 zExact                nearer than this << 8, 0x100000 / z instead
 !                                   of the table, whose steps are wide up close
 !   +56 const uint16* nearTable     0x100000 / z by z, up to zExact >> 8
 !   +60 int32 safe                  bit 0: every x and y within the view bound;
-!                                   bit 1: every z within zFirst's span as well;
-!                                   bit 2: x y z within 16 bits of the bases
-!                                   (vertices.h RoomSafe)
+!                                   bit 1: every z between zExact (or Z_FAST) and
+!                                   zMax as well (vertices.h RoomSafe)
 !   +64 int32 left, top, right, bottom   the viewport as this file compares it:
 !                                   x0 y0 x1 + 1 y1 + 1, << 16 (vertices.h
 !                                   roomProjectReady, with the ripple's base)
 !   +80 const uint16* divide        divTable, at .Lodd
 !   +88 const int16* farTable       past the far plane 0x1000000 / z by z >> 8;
 !                                   none in the lab, which goes by farScaled
-!   +92 const FaceRoom* room        its matrix, for a vertex worked out here
-!   +96 int32 zFirst, zSpan         z << 16 the DSP projects from, and how far
-!   +104 int32 base[3]              x y z of the room's least
-!   +116 int32 zTable               past this << 8, the divide table
-!   +120 const RoomVertex* pointsEnd    the chunk's end
 !
 ! Vertex (render.h): int16 x, y; int16 z; uint8 g, clip.
 !
 ! A loop for each kind of room (caustics or not, ripple or not, whether z needs
-! its test). A pixel is in a longword's high half, the frame's near edge in it:
-! an unsigned compare shows it on the frame, signed compares place it in the
-! viewport (what's in the low half doesn't change them), and XTRCT packs the two
-! coordinates. Off the frame a side's flags follow from the side (the viewport is
-! inside the frame). A vertex whose z the DSP's scale doesn't hold goes by
-! .LoddVertex, by call, and comes back with the two coordinates as the loop has
-! them.
+! its test). A coordinate is (coordinate >> 8) * (d << 4), whose high word is
+! the 2^12-scaled projection, plus the frame's near edge in that high word: an
+! unsigned compare shows it on the frame, signed compares place it in the
+! viewport, and XTRCT packs the two coordinates. The clamp of a product to 2047
+! pixels the original makes comes to nothing once that's clamped to what VDP1
+! can address, so it's left to .Lodd, where a product can be past 16 bits' worth
+! of pixels. Off the frame a side's flags follow from the side (the viewport is
+! inside the frame). Everything d << 4 wouldn't hold, or the planes cut, or
+! beyond the view bound goes by .Lodd, by call, and comes back with the two
+! coordinates as the loop has them.
 
     .equ    CLIP_FRAME,     1
     .equ    CLIP_LEFT,      2
@@ -75,45 +68,86 @@
     .equ    R_DIV,          80
     .equ    R_RIPPLE,       84
     .equ    R_FAR_TABLE,    88
-    .equ    R_ROOM,         92
-    .equ    R_ZFIRST,       96
-    .equ    R_ZSPAN,        100
-    .equ    R_XBASE,        104
-    .equ    R_YBASE,        108
-    .equ    R_ZBASE,        112
-    .equ    R_ZTABLE,       116
-    .equ    R_POINTS_END,   120
-    .equ    SAFE_XY,        1
-    .equ    SAFE_Z,         2
-    .equ    SAFE_VIEW,      4
-    .equ    ROOM_M,         44      ! FaceRoom's int16 m[9]
-    .equ    FOG_MIN,        12288
-    .equ    VERTICES_FAR_LAST, 335  ! vertices.h's
+    .equ    Z_FAST,         1024 << 8   ! from here d << 4 fits a word (d is at most 1024)
+    .equ    FOG_MIN_8,      48          ! FOG_MIN >> 8
+    .equ    VERTICES_FAR_LAST, 335      ! vertices.h's
 
     .text
     .align 2
 
-    ! r2 the frame's x bound; r3 the shade; r4 the DSP's vertices; r5 vertices left; r6 the vertices;
-    ! r8 the frame's y bound; r10 z << 16 past which the fog starts; r11 z << 16 | g << 8; r12 x;
-    ! r13 y << 16; r14 the clip flags. z in its test: r7 zFirst, r9 zSpan. The viewport at GBR.
+    ! r2 the frame's x edge; r3 the shade; r4 the rotations; r5 vertices left; r6 the vertices;
+    ! r8 the points; r10 the divide table; r11 z; r12 x; r13 y; r14 the clip flags. z in its
+    ! test: r7 Z_FAST or so + 1, r9 what's left to the far plane, none if every vertex is
+    ! odd. z needing none: r7 and r9 the frame's bounds. The viewport at GBR.
     .macro  ROOMS c, r, z
     .align  2
 .Lrooms\c\r\z:
-1:  mov.l   @r4+, r12
+1:  mov.l   @r8+, r3
+    mov.l   @r4+, r12
+    mov.l   @r4+, r13
     mov.l   @r4+, r11
-    add     #4, r4
+    extu.b  r3, r3
+    .if \c
+    ! caustics: shade += caustics[vertex index & 31], within 0..8191
+    mov.l   @(R_CAUSTICS, gbr), r0
+    mov     r0, r1
+    mov.l   @(R_COUNT, gbr), r0
+    shll8   r3
+    sub     r5, r0
+    and     #31, r0
+    add     r0, r0
+    mov.w   @(r0, r1), r0
+    mov.l   .LshadeMax\@, r1
+    add     r0, r3
+    cmp/hi  r1, r3
+    bf      42f
+    cmp/pz  r3
+    bt/s    42f
+    mov     r1, r3
+    mov     #0, r3
+42:
+    .endif
     .if \z == 0
     mov     r11, r0
     sub     r7, r0
     cmp/hs  r9, r0
     bt/s    8f
-    .endif
     mov     #0, r14
-    mov     r12, r13
-    shll16  r13
-2:  cmp/hi  r2, r12
+    .endif
+    shlr8   r11
+    shlr8   r12
+    mov     r11, r0
+    shlr2   r0
+    shlr2   r0
+    add     r0, r0
+    mov.w   @(r0, r10), r1
+    shlr8   r13
+    muls.w  r1, r12
+    .if \z == 0
+    mov.l   .LfrX\@, r0
+    .else
+    mov     #0, r14
+    .endif
+    sts     macl, r12
+    muls.w  r1, r13
+    add     r2, r12
+2:
+    .if \z == 0
+    cmp/hi  r0, r12
+    .else
+    cmp/hi  r7, r12
+    .endif
     bt      5f
-    cmp/hi  r8, r13
+    mov.l   .LedgeY\@, r1
+    sts     macl, r13
+    .if \z == 0
+    mov.l   .LfrY\@, r0
+    add     r1, r13
+    cmp/hi  r0, r13
+    .else
+    add     r1, r13
+    cmp/hi  r9, r13
+    .endif
     bt      6f
     ! on the frame: the window's flags, bottom to left, then 0 for the frame
     mov.l   @(R_BOTTOM, gbr), r0
@@ -147,42 +181,23 @@
     .endif
 4:
     .if \c
-    ! caustics: shade += caustics[vertex index & 31], within 0..8191
-    extu.w  r11, r3
-    mov.l   @(R_CAUSTICS, gbr), r0
-    mov     r0, r1
-    mov.l   @(R_COUNT, gbr), r0
-    sub     r5, r0
-    and     #31, r0
-    add     r0, r0
-    mov.w   @(r0, r1), r0
-    mov.l   .LshadeMax\@, r1
-    add     r0, r3
-    cmp/hi  r1, r3
-    bf      42f
-    cmp/pz  r3
-    bt/s    42f
-    mov     r1, r3
-    mov     #0, r3
-42: ! fog: shade += z - FOG_MIN, at most 8191
-    cmp/hi  r10, r11
+    ! fog: shade += z - FOG_MIN, at most 8191
+    mov     #FOG_MIN_8, r0
+    shll8   r0
+    cmp/gt  r0, r11
     bf      10f
-    mov     r11, r0
-    shlr16  r0
-    mov.w   .LfogMin\@, r1
-    sub     r1, r0
-    add     r0, r3
+    mov     r11, r1
+    sub     r0, r1
+    add     r1, r3
     mov.l   .LshadeMax\@, r1
     cmp/gt  r1, r3
     bf      10f
     mov     r1, r3
-10: shlr16  r11
-    shll16  r11
-    shlr8   r3
-    shll8   r3
-    or      r3, r11
+10: shlr8   r3
     .else
-    cmp/hi  r10, r11
+    mov     #FOG_MIN_8, r0
+    shll8   r0
+    cmp/gt  r0, r11
     bt      9f
 10:
     .endif
@@ -190,6 +205,9 @@
     swap.w  r12, r12
     xtrct   r12, r13
     mov.l   r13, @r6
+    shll16  r11
+    shll8   r3
+    or      r3, r11
     or      r14, r11
     mov.l   r11, @(4, r6)
     dt      r5
@@ -199,35 +217,31 @@
     nop
 
     .if \z == 0
-8:  bsr     .LoddVertex
+8:  bsr     .Lodd
     nop
+    mov.l   .LfrX\@, r0
     bra     2b
     nop
     .endif
 
     .if \c == 0
     ! fog: shade + (z - FOG_MIN) >> 8, at most 31
-9:  mov     r11, r0
-    shlr16  r0
-    mov.w   .LfogMin\@, r1
-    sub     r1, r0
-    shlr8   r0
-    extu.w  r11, r1
+9:  mov     r11, r1
+    sub     r0, r1
     shlr8   r1
-    add     r0, r1
-    mov     #31, r0
-    cmp/gt  r0, r1
-    bf      91f
-    mov     r0, r1
-91: shll8   r1
-    shlr16  r11
-    shll16  r11
+    add     r1, r3
+    mov     #31, r1
+    cmp/ge  r1, r3
+    bf      10b
     bra     10b
-    or      r1, r11
+    mov     r1, r3
     .endif
 
-    ! x off the frame
-5:  shll2   r14                 ! the plane's flag in its place
+    ! x off the frame; y's product in MACL
+5:  mov.l   .LedgeY\@, r1
+    sts     macl, r13
+    add     r1, r13
+    shll2   r14                 ! the plane's flag in its place
     shll2   r14
     shll    r14
     cmp/pz  r12
@@ -243,7 +257,13 @@
     cmp/gt  r0, r12
     bf      52f
     mov     r0, r12
-52: cmp/hi  r8, r13
+52:
+    .if \z == 0
+    mov.l   .LfrY\@, r0
+    cmp/hi  r0, r13
+    .else
+    cmp/hi  r9, r13
+    .endif
     bt      61f
     mov.l   @(R_BOTTOM, gbr), r0
     cmp/ge  r0, r13
@@ -284,8 +304,11 @@
     mov     r0, r13
 
     .align 2
-.LfogMin\@: .word   FOG_MIN
-    .align 2
+    .if \z == 0
+.LfrX\@:    .long   (353 << 16) - 1
+.LfrY\@:    .long   (225 << 16) - 1
+    .endif
+.LedgeY\@:  .long   112 << 16
     .if \c
 .LshadeMax\@: .long  8191
     .endif
@@ -309,13 +332,11 @@ _roomProjectAsm:
     sts.l   pr, @-r15
     stc.l   gbr, @-r15
     ldc     r7, gbr
-    mov.l   .LfrX, r2
-    mov.l   .LfrY, r8
-    mov.l   .LfogBound, r10
-    mov.l   @(R_ZFIRST, gbr), r0
-    mov     r0, r7
-    mov.l   @(R_ZSPAN, gbr), r0
-    mov     r0, r9
+    mov.l   @(R_SCALED, gbr), r0
+    mov     r0, r10
+    mov.l   @(R_POINTS, gbr), r0
+    mov     r0, r8
+    mov.l   .LedgeX, r2
     ! the loop: caustics, ripple, z tested or not
     mov     #0, r1
     mov.l   @(R_CAUSTICS, gbr), r0
@@ -328,19 +349,37 @@ _roomProjectAsm:
     bra     4f                  ! with a ripple z is always tested
     add     #8, r1
 3:  mov.l   @(R_SAFE, gbr), r0
-    and     #SAFE_XY + SAFE_Z, r0
-    cmp/eq  #SAFE_XY + SAFE_Z, r0
+    cmp/eq  #3, r0
     bf      4f
     add     #16, r1
-4:  mova    .Lloops, r0
+    mov.l   .LfrXz, r7
+    mov.l   .LfrYz, r9
+    bra     6f
+    nop
+4:  mov.l   @(R_ZEXACT, gbr), r0
+    mov.l   .LzFast, r9
+    cmp/ge  r9, r0
+    bt      5f
+    mov     r9, r0
+5:  add     #1, r0
+    mov     r0, r7
+    mov.l   @(R_ZMAX, gbr), r0
+    sub     r7, r0
+    mov     r0, r9
+    mov.l   @(R_SAFE, gbr), r0
+    tst     #1, r0
+    bf      6f
+    mov     #0, r9              ! every vertex odd
+6:  mova    .Lloops, r0
     mov.l   @(r0, r1), r1
     jmp     @r1
     nop
 
     .align 2
-.LfrX:      .long   (353 << 16) - 1
-.LfrY:      .long   (225 << 16) - 1
-.LfogBound: .long   (FOG_MIN << 16) | 0xFFFF
+.LedgeX:    .long   176 << 16
+.LzFast:    .long   Z_FAST
+.LfrXz:     .long   (353 << 16) - 1
+.LfrYz:     .long   (225 << 16) - 1
 .Lloops:
     .long   .Lrooms000, .Lrooms100, .Lrooms010, .Lrooms110, .Lrooms001, .Lrooms101
 
@@ -362,105 +401,6 @@ _roomProjectAsm:
     mov.l   @r15+, r9
     rts
     mov.l   @r15+, r8
-
-    ! An odd vertex: x y z from the DSP's 16 bits of each, the room's bases placing them, or where those
-    ! can't (a room too wide) from the room's data, as the DSP made them; then .Lodd. Back with x at the
-    ! loop's scale in r12, y << 16 with the edge in r13, r11 z << 16 | g << 8 (z as .Lodd leaves it),
-    ! r14 the plane's flag; r0, r1, r3.
-.LoddVertex:
-    sts.l   pr, @-r15
-    mov.l   @(R_SAFE, gbr), r0
-    tst     #SAFE_VIEW, r0
-    bt      .Lrecompute
-    mov     r4, r0
-    add     #-4, r0
-    mov.l   @r0, r3             ! x << 16 | y
-    mov.l   @(R_XBASE, gbr), r0
-    mov     r3, r12
-    shlr16  r12
-    sub     r0, r12
-    extu.w  r12, r12
-    add     r0, r12
-    shll8   r12
-    mov.l   @(R_YBASE, gbr), r0
-    sub     r0, r3
-    extu.w  r3, r13
-    add     r0, r13
-    shll8   r13
-    mov.l   @(R_ZBASE, gbr), r0
-    mov     r11, r1
-    shlr16  r1
-    sub     r0, r1
-    extu.w  r1, r1
-    add     r0, r1
-    extu.w  r11, r3             ! g << 8, kept
-    mov     r1, r11
-    shll8   r11
-.LoddCommon:
-    bsr     .Lodd
-    mov     #0, r14
-    mov.l   .LedgeX, r0
-    add     r0, r12
-    sts     macl, r13
-    mov.l   .LedgeY, r1
-    add     r1, r13
-    shll16  r11
-    or      r3, r11
-    lds.l   @r15+, pr
-    rts
-    nop
-
-    ! the rows' sums from the vertex's bytes and the room's matrix: t + 4 (m . bytes), to 32 bits
-.Lrecompute:
-    mov     r5, r1
-    shll2   r1
-    mov.l   @(R_POINTS_END, gbr), r0
-    sub     r1, r0
-    mov.l   @r0, r3             ! x y z g
-    mov.l   @(R_ROOM, gbr), r0
-    mov     r0, r1
-    add     #ROOM_M, r1
-    mov     r3, r12
-    shlr16  r12
-    shlr8   r12
-    mov     r3, r13
-    shlr16  r13
-    extu.b  r13, r13
-    mov     r3, r11
-    shlr8   r11
-    extu.b  r11, r11
-    extu.b  r3, r3
-    shll8   r3                  ! g << 8, kept
-    .rept   3
-    mov.w   @r1+, r0
-    muls.w  r0, r12
-    sts     macl, r14
-    mov.w   @r1+, r0
-    muls.w  r0, r13
-    sts     macl, r0
-    add     r0, r14
-    mov.w   @r1+, r0
-    muls.w  r0, r11
-    sts     macl, r0
-    add     r0, r14
-    shll2   r14
-    mov.l   r14, @-r15
-    .endr
-    add     #2, r1              ! the translation, after the matrix
-    mov.l   @r15+, r11
-    mov.l   @(8, r1), r0
-    add     r0, r11
-    mov.l   @r15+, r13
-    mov.l   @(4, r1), r0
-    add     r0, r13
-    mov.l   @r15+, r12
-    mov.l   @r1, r0
-    bra     .LoddCommon
-    add     r0, r12
-
-    .align 2
-.LedgeX:    .long   176 << 16
-.LedgeY:    .long   112 << 16
 
     ! x, y (r12, r13) times zMax (r0) / z (r11), the divider's 64 / 32 at
     ! r1 (DVSR set): projected at the far plane, they land where the vertex
@@ -499,11 +439,10 @@ _roomProjectAsm:
 94:
     .endm
 
-    ! The vertex whichever way it is: x, y, z (r12, r13, r11) -> x at the loop's scale, without the
-    ! edge, in r12, y at its scale in MACL, z >> 8 in r11, r14 the plane's flag; r0, r1
+    ! The vertex whichever way it is: x, y, z (r12, r13, r11) -> x at the loop's scale and
+    ! edge in r12, y at its scale in MACL, z >> 8 in r11, r14 the plane's flag; r0, r1
 .Lodd:
-    mov.l   @(R_SAFE, gbr), r0
-    tst     #SAFE_XY, r0
+    tst     r9, r9
     bt      .LoddAll
     mov.l   .LzNearFast, r0
     cmp/gt  r0, r11
@@ -524,29 +463,28 @@ _roomProjectAsm:
     shlr8   r13
     muls.w  r1, r12
     sts     macl, r12
+    add     r2, r12
     rts
     muls.w  r1, r13
 .LoddAll:
     mov.l   @(R_ZMAX, gbr), r0
     cmp/ge  r0, r11
     bt      .Lfar
-    mov.l   @(R_ZTABLE, gbr), r0
-    cmp/gt  r0, r11
+    cmp/ge  r7, r11
     bf      1f
     ! a room with x, y perhaps past what >> 8 holds, z where the loop's table goes
     XY_BOUND
     shlr8   r11
     shlr8   r12
-    mov.l   @(R_SCALED, gbr), r0
-    mov     r0, r1
     mov     r11, r0
     shlr2   r0
     shlr2   r0
     add     r0, r0
-    mov.w   @(r0, r1), r1
+    mov.w   @(r0, r10), r1
     shlr8   r13
     muls.w  r1, r12
     sts     macl, r12
+    add     r2, r12
     rts
     muls.w  r1, r13
 1:  mov.l   .LzNearFast, r0
@@ -573,8 +511,7 @@ _roomProjectAsm:
     tst     r0, r0
     bt      .LfarExact
     .endif
-    mov.l   @(R_SAFE, gbr), r0
-    tst     #SAFE_XY, r0
+    tst     r9, r9
     bf      1f
     XY_BOUND
 1:  mov.l   @(R_FAR_TABLE, gbr), r0
@@ -595,6 +532,7 @@ _roomProjectAsm:
     shlr8   r13
     muls.w  r1, r12
     sts     macl, r12
+    add     r2, r12
     rts
     muls.w  r1, r13
 
@@ -614,8 +552,7 @@ _roomProjectAsm:
     mov     #1, r14
     .endif
     ! x, y to 16-bit view coordinates: within the bound, >> 8
-3:  mov.l   @(R_SAFE, gbr), r0
-    tst     #SAFE_XY, r0
+3:  tst     r9, r9
     bf      7f
     XY_BOUND
 7:  shlr8   r12
@@ -659,6 +596,7 @@ _roomProjectAsm:
     mov     r0, r13
 13: shll2   r12
     shll2   r12
+    add     r2, r12
     shll2   r13
     shll2   r13
     rts
@@ -670,4 +608,86 @@ _roomProjectAsm:
 .LpMax:     .long   0x007FF000  ! projected 2047 << 12
 .LfarLast:  .word   VERTICES_FAR_LAST
     .align  2
+
+    ! uint32 roomSafeAsm(const FaceRoom* room, const uint8* reach, int32 zMax): what its rotations are sure of,
+    ! each the row's translation plus each column's coefficient (m * 4) by that axis's reach, where that lies
+    ! below 0 for the least and above for the most
+    .equ    ROOM_M,         44      ! FaceRoom's int16 m[9]
+    .equ    ROOM_T,         64      ! ... and int32 t[3]
+    .equ    VIEW_EXACT_8,   2048 << 8
+
+    .macro  ROOM_ROW row
+    mov.l   @(4 * \row, r4), r1
+    mov     r1, r2
+    .irp    k, 0, 1, 2
+    mov.w   @r3+, r0
+    .if \k == 0
+    muls.w  r0, r7
+    .elseif \k == 1
+    muls.w  r0, r8
+    .else
+    muls.w  r0, r9
+    .endif
+    sts     macl, r0
+    shll2   r0
+    cmp/pz  r0
+    bt      1f
+    bra     2f
+    add     r0, r1
+1:  add     r0, r2
+2:
+    .endr
+    .endm
+
+    .align  2
+    .global _roomSafeAsm
+_roomSafeAsm:
+    mov.l   r8, @-r15
+    mov.l   r9, @-r15
+    mov     r6, r3              ! (zMax, till it's wanted)
+    mov.b   @r5+, r0
+    extu.b  r0, r7
+    mov.b   @r5+, r0
+    extu.b  r0, r8
+    mov.b   @r5, r0
+    extu.b  r0, r9
+    mov     r3, r5              ! zMax
+    mov     r4, r3
+    add     #ROOM_M, r3
+    add     #ROOM_T, r4
+    mov.l   .LsafeBound, r6
+    ROOM_ROW 0
+    cmp/gt  r6, r2
+    bt      8f
+    neg     r6, r0
+    cmp/ge  r0, r1
+    bf      8f
+    ROOM_ROW 1
+    cmp/gt  r6, r2
+    bt      8f
+    neg     r6, r0
+    cmp/ge  r0, r1
+    bf      8f
+    ROOM_ROW 2
+    mov.l   .LsafeNear, r0
+    cmp/gt  r0, r1              ! the nearest past where the divides are exact
+    bf      7f
+    cmp/ge  r5, r2              ! the farthest short of the far plane
+    bt      7f
+    mov     #3, r0              ! ROOM_SAFE_XY | ROOM_SAFE_Z
+    mov.l   @r15+, r9
+    rts
+    mov.l   @r15+, r8
+7:  mov     #1, r0              ! ROOM_SAFE_XY
+    mov.l   @r15+, r9
+    rts
+    mov.l   @r15+, r8
+8:  mov     #0, r0
+    mov.l   @r15+, r9
+    rts
+    mov.l   @r15+, r8
+
+    .align  2
+.LsafeBound:    .long   0x007FFF00  ! view x, y whose >> 8 fits in 16 bits
+.LsafeNear:     .long   VIEW_EXACT_8
 

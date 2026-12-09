@@ -469,7 +469,7 @@ void verticesRooms()
 // render.cpp meshXformSetup's test, the bounding sphere wholly in the frame
 // and between the planes; and whether the sphere might reach past 1 << 29 in
 // z, either way (by over a margin for meshes whose vertices stray past it).
-static bool meshInside(const DrawXform &d, const int16_t* center, int32_t radius, bool &far, uint32_t &scale)
+static bool meshInside(const DrawXform &d, const int16_t* center, int32_t radius, bool &far)
 {
     const int32_t* m = d.m;
     int32_t cx = row(m, m[3], center[0], center[1], center[2]) >> FIXED_SHIFT;
@@ -480,20 +480,9 @@ static bool meshInside(const DrawXform &d, const int16_t* center, int32_t radius
     far = zFar > 30000 || zNear < -30000;
     int32_t ax = int32_t((uint32_t(cx < 0 ? -uint32_t(cx) : cx) + uint32_t(radius)) << 8);
     int32_t ay = int32_t((uint32_t(cy < 0 ? -uint32_t(cy) : cy) + uint32_t(radius)) << 8);
-    bool inside = (zNear > (VIEW_MIN_F >> FIXED_SHIFT)) && (zFar < VIEW_DIST) &&
-                  (ax < int32_t(uint32_t((FRAME_WIDTH >> 1) - 4) * uint32_t(zNear))) &&
-                  (ay < int32_t(uint32_t((FRAME_HEIGHT >> 1) - 4) * uint32_t(zNear)));
-    // projected on the DSP too if its depths, widened for a vertex's rounding, fit [31 << 16, 63 << 16) by s
-    scale = 0;
-    if (inside)
-    {
-        uint32_t near = uint32_t(zNear - 2);
-        uint32_t s = ((31 << 16) - 1 + near) / near;
-        if (uint32_t(zFar + 2) * s < (63 << 16)) {
-            scale = s;
-        }
-    }
-    return inside;
+    return (zNear > (VIEW_MIN_F >> FIXED_SHIFT)) && (zFar < VIEW_DIST) &&
+           (ax < int32_t(uint32_t((FRAME_WIDTH >> 1) - 4) * uint32_t(zNear))) &&
+           (ay < int32_t(uint32_t((FRAME_HEIGHT >> 1) - 4) * uint32_t(zNear)));
 }
 
 // The feeding in C, meshfeed.s's model: the DSP's jobs to dsp.
@@ -512,12 +501,8 @@ static void verticesFeedC(MeshDspJob* jobs)
             packMesh((uint32_t*)job.parts->packed, v, nullptr, SHADOW_VERTICES);
         }
         bool far = false;
-        uint32_t scale = 0;
-        job.inside = job.parts->center && meshInside(x, job.parts->center, job.parts->radius, far, scale);
-        job.inside = scale ? JOB_PROJECTED : job.inside;
+        job.inside = job.parts->center && meshInside(x, job.parts->center, job.parts->radius, far);
         job.far = far;
-        dsp.scale = scale;
-        dsp.scale32 = scale << 5;
 
         // the rows times 4; the light: by its normals, the DSP's arithmetic
         // keeping a shade in 0 .. 31 while ambient - range .. ambient + range

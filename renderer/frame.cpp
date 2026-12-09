@@ -212,7 +212,7 @@ static bool hintRoom(uint32_t room, HintRoom &out)
         if (r.room != room)
             continue;
         if (gHintsWait) {
-            verticesRoomWait(i, r, gHintsWaited);
+            verticesRoomWait(i, gHintsWaited);
         }
         out = { r.quads, r.triangles, r.quadsCount, r.trianglesCount, r.points, r.vertices, r.camera };
         return true;
@@ -321,7 +321,7 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
 // and starts the DSP on them first, done; whether frameRoomsStart started
 // it, and the last list gone from the commands; the master's draw list made,
 // and its hints placed (or none to place); whether the slave joins the near
-// half in a frame with next-frame work, and has; the master's chunks done.
+// half in a frame with next-frame work, and has.
 #define JOIN_SPLIT  (JOIN_PAIRS / 2)    // the far half's nearest pair
 
 struct SlaveStages
@@ -339,7 +339,6 @@ struct SlaveStages
     volatile uint32_t early, listFree;
     volatile uint32_t drawListDone, hintsFree;
     volatile uint32_t slaveJoins, joined;
-    volatile uint32_t chunksDone;
 } __attribute__((aligned(16)));
 static SlaveStages gSlaveStages;
 
@@ -389,20 +388,9 @@ enum { WALK_NONE, WALK_SLAVE, WALK_MASTER };   // SlaveStages.walks
 // slave poses.
 static uint8_t gPoseSlave[MAX_DRAW_ITEMS];
 
-// The next frame's rooms (walked ahead) laid out and the DSP started on them.
-static void nextRoomsLay()
-{
-    gNextJobs = roomsJobsAhead(gNextJobCount);
-    if (gNextJobCount > MAX_FRAME_ROOMS) {
-        gNextJobCount = MAX_FRAME_ROOMS;
-    }
-    verticesRoomsSet(gNextJobs, gNextJobCount);
-    verticesRoomsStart();
-    *uncached(&gNextRooms) = 1;
-}
-
-// ... once this frame's rooms are done (every chunk projected from the DSP's
-// output) and the master's hints placed (they wait on this frame's chunks).
+// The next frame's rooms (walked ahead) laid out and the DSP started on them,
+// this frame's rooms done (every chunk projected from the DSP's rotations)
+// and the master's hints placed (they wait on this frame's chunks).
 static void nextRoomsStart()
 {
     SlaveStages* shared = uncached(&gSlaveStages);
@@ -410,7 +398,13 @@ static void nextRoomsStart()
     while (!shared->hintsFree || dspBusy()) {
         busPause();
     }
-    nextRoomsLay();
+    gNextJobs = roomsJobsAhead(gNextJobCount);
+    if (gNextJobCount > MAX_FRAME_ROOMS) {
+        gNextJobCount = MAX_FRAME_ROOMS;
+    }
+    verticesRoomsSet(gNextJobs, gNextJobCount);
+    verticesRoomsStart();
+    *uncached(&gNextRooms) = 1;
     stageEnd(STAGE_JOBS);
 }
 
@@ -635,17 +629,6 @@ static void slaveRooms(void*)
     }
 #endif
     stageEnd(STAGE_ROOMS);
-    // the next frame's rooms on the DSP as soon as this frame's are all projected, which frees its output (with
-    // the DSP idle and the master past its chunks): its run then ends by this frame's end, not into the next.
-    // The master's hints still to come wait on nothing (verticesRoomWait).
-    if (gNextWalked && shared->chunksDone && !dspBusy())
-    {
-        gNextWalked = false;
-        stageBegin(STAGE_JOBS);
-        verticesRoomsProjected();
-        nextRoomsLay();
-        stageEnd(STAGE_JOBS);
-    }
 #ifndef RENDER_LAB
     // water's shimmers all at once: room by room, between the rooms' faces, the two would turn each other
     // out of the cache
@@ -759,7 +742,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         facesShimmersReset();
 #endif
         shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
-        shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = shared->chunksDone = 0;
+        shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
         shared->roomsReady = !posed;
         shared->walks = !posed ? WALK_NONE : calls->walked ? WALK_MASTER : WALK_SLAVE;
         shared->poses = 0;
@@ -848,7 +831,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     if (!meshes) {
         verticesMeshesStart(s.masterWait);
     }
-    shared->chunksDone = 1;     // and the meshes on the DSP: the slave's early start finds it busy till they're done
     stageEnd(STAGE_CHUNKS);
     stageBegin(STAGE_DRAWS);
     const uint8_t* sets = gLevel.faceSets;
@@ -1030,7 +1012,7 @@ void frameRoomsStart(bool listFree)
 {
     SlaveStages* shared = uncached(&gSlaveStages);
     shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
-    shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = shared->chunksDone = 0;
+    shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
     shared->roomsReady = 1;
     shared->walks = WALK_MASTER;
     shared->poses = 0;
