@@ -22,6 +22,9 @@ void debugProfileInit();
 // The overlay's playback page holds the game: the main loop skips the
 // frame and gives the tick to tracePlayFrame.
 bool debugHeld();
+#if defined(HW_TRACE_AT) && defined(TICK_REPLAY)
+extern bool gReplayTraced;      // saturn/main.cpp: the replay's samples done, the trace's playback to show
+#endif
 void debugPlayFrame();
 
 // Once a frame, after it is drawn and its plot asked for: notes its CPU time

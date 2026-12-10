@@ -8,6 +8,7 @@ takes against Mednafen, to read Mednafen's whole-game soak (tools/perfsoak.py) a
     python -I tools/satsample.py med build/ss_NAME NAME
     python -I tools/satsample.py read PICTURE_OR_VIDEO
     python -I tools/satsample.py compare DIR [DIR ...]      (every LEVEL_BUILD_sat.json beside its _med.json)
+    python -I tools/satsample.py whole --soak BUILD=DIR ... --samples DIR ...
 
 A sample replay (tools/replay.py `samples` line) starts at a level of a chained run (its carry from the host,
 tools/perfsoak.py's carries file) and holds the chain's pairs to its last sample's end. The build
@@ -461,6 +462,106 @@ def compare(a):
         print(f'{build or "all"}: {len(sel)} samples: ' + ', '.join(line))
 
 
+VBLANK = 3731.3     # FRT ticks in a vertical blank (16.68 ms)
+
+
+def soak_frames(d, level):
+    """A soak's frames of a level (tools/perfsoak.py LEVEL_frames.npy) in ms: tick, master's own work, slave,
+    VDP1, the master's waits on VDP1 and on the slave, spare, vertical blanks."""
+    import numpy as np
+    path = os.path.join(d, f'{level}_frames.npy')
+    if not os.path.exists(path):
+        return None
+    f = np.load(path).astype(np.float64)
+    tick, span, spare, vwait, swait, vdp1, slave = f.T
+    master = np.maximum(span - spare - vwait - swait, 0)
+    return dict(tick=tick.astype(np.int64), master=master * MS, slave=slave * MS, vdp1=vdp1 * MS, vdp1Wait=vwait * MS,
+                slaveWait=swait * MS, spare=spare * MS, blanks=np.maximum(np.rint(span / VBLANK), 1))
+
+
+def frames_at(fr, tick, n=240):
+    import numpy as np
+    sel = (fr['tick'] >= tick) & (fr['tick'] < tick + n)
+    return {k: v[sel] for k, v in fr.items()} if sel.any() else None
+
+
+class Model:
+    """The Saturn's ms from Mednafen's, a component at a time: piecewise straight through the samples' means
+    (each build's), and a frame past two vertical blanks when the master's work and its waits on the slave,
+    or VDP1's list, pass a limit set so the samples' slow frames come out as the Saturn's."""
+
+    def __init__(self, pairs):
+        import numpy as np
+        self.maps = {}
+        for k in ('master', 'slave', 'vdp1', 'slaveWait'):
+            x = np.array([m[k] for s, m in pairs])
+            y = np.array([s[k] for s, m in pairs])
+            order = np.argsort(x)
+            x, y = x[order], y[order]
+            # the samples' ratios, smoothed over neighbours in load, as a function of Mednafen's ms
+            r = y / np.maximum(x, 0.05)
+            w = max(len(x) // 6, 1)
+            rs = np.array([np.median(r[max(i - w, 0):i + w + 1]) for i in range(len(r))])
+            self.maps[k] = (x, rs)
+        self.limit = 33.0
+
+    def ms(self, k, v):
+        import numpy as np
+        x, rs = self.maps[k]
+        return v * np.interp(v, x, rs)
+
+    def predict(self, fr):
+        """Each frame's Saturn ms and whether it runs past two vertical blanks."""
+        master = self.ms('master', fr['master']) + self.ms('slaveWait', fr['slaveWait'])
+        vdp1 = self.ms('vdp1', fr['vdp1'])
+        slave = self.ms('slave', fr['slave'])
+        return master, slave, vdp1, (master > self.limit) | (vdp1 > self.limit)
+
+
+def whole(a):
+    import numpy as np
+    soaks = dict(s.split('=', 1) for s in a.soak)
+    pairs, unsynced = load_pairs(a.samples)
+    if unsynced:
+        print(f'{len(unsynced)} samples not the same frames on both: left out')
+    # each sample's soak frames beside its Mednafen sums: the soak plays the same ticks
+    print('the soak against the sample discs in Mednafen (master / VDP1 ms, slow frames):')
+    used = []
+    for level, build, s, m in pairs:
+        fr = soak_frames(soaks[build], level) if build in soaks else None
+        at = frames_at(fr, s['tick']) if fr is not None else None
+        if at is None:
+            continue
+        soak_mean = {k: float(at[k].mean()) for k in ('master', 'slave', 'vdp1', 'slaveWait')}
+        print(f'  {level:9} {build:5} {s["tick"]:8}  soak {soak_mean["master"]:6.2f} {soak_mean["vdp1"]:6.2f} '
+              f'{int((at["blanks"] > 2).sum()):3}   disc {m["master"]:6.2f} {m["vdp1"]:6.2f} {m["slow"]:3}')
+        used.append((level, build, s, m, at))
+    for build in sorted(set(u[1] for u in used)):
+        sel = [u for u in used if u[1] == build]
+        model = Model([(s, m) for _, _, s, m, _ in sel])
+        # the limit that makes the samples' slow frames the Saturn's, all samples together
+        best = None
+        for limit in np.arange(30.0, 36.01, 0.1):
+            model.limit = limit
+            err = sum(abs(int(model.predict(at)[3].sum()) - s['slow']) for _, _, s, _, at in sel)
+            if best is None or err < best[0]:
+                best = (err, limit)
+        model.limit = best[1]
+        print(f'{build}: limit {model.limit:.1f} ms; slow frames of each sample, Saturn / predicted from the soak:')
+        for level, _, s, m, at in sel:
+            print(f'  {level:9} {s["tick"]:8} {s["slow"]:4} / {int(model.predict(at)[3].sum()):4}')
+        print(f'{build}: each level, the Saturn as the model reads the soak (frames past two vertical blanks, '
+              f'master + slave-wait ms at the 99th percentile):')
+        for level in PLAY_LEVELS:
+            fr = soak_frames(soaks[build], level)
+            if fr is None:
+                continue
+            master, slave, vdp1, slow = model.predict(fr)
+            print(f'  {level:9} {len(slow):7} frames  slow {100 * slow.mean():5.1f}%  (Mednafen '
+                  f'{100 * (fr["blanks"] > 2).mean():5.1f}%)  master p99 {np.percentile(master, 99):5.1f}  '
+                  f'vdp1 p99 {np.percentile(vdp1, 99):5.1f}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -492,11 +593,14 @@ def main():
     s.add_argument('--wait', type=int, default=1200, help='seconds from the deploy for the page to come up')
     s = sub.add_parser('compare')
     s.add_argument('dirs', nargs='+')
+    s = sub.add_parser('whole')
+    s.add_argument('--soak', nargs='+', required=True)
+    s.add_argument('--samples', nargs='+', required=True)
     s = sub.add_parser('read')
     s.add_argument('source')
     s.add_argument('--name')
     a = p.parse_args()
-    {'rpl': rpl, 'pick': pick, 'plan': plan_rpls, 'med': med, 'sat': sat, 'read': read, 'compare': compare}[a.cmd](a)
+    {'rpl': rpl, 'pick': pick, 'plan': plan_rpls, 'med': med, 'sat': sat, 'read': read, 'compare': compare, 'whole': whole}[a.cmd](a)
 
 
 if __name__ == '__main__':
