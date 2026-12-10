@@ -46,6 +46,13 @@ static uint32 replayWord(uint32 i)
 {
     return *(volatile uint16*)uncached(&kReplay[i % (REPLAY_WINDOW * 2)]);
 }
+
+// A driver that starts the run at one of its levels (tools/perfsoak.py) stops
+// here, before the game starts, and writes gReplayCarry (game.h).
+extern "C" void __attribute__((noinline)) replayCarryPoint()
+{
+    asm volatile("");
+}
 #else
 static uint32 replayWord(uint32 i)
 {
@@ -391,6 +398,18 @@ int main()
 #ifdef TICK_REPLAY
     gLevelID = replayLevel();
     gTestNewGame = REPLAY_NEW_GAME;
+#ifdef REPLAY_WINDOW
+    replayCarryPoint();
+    cachePurge();       // what the driver wrote
+    if (gReplayCarry.on)
+    {
+        gLevelID = LevelID(gReplayCarry.level);
+        gReplayTick = gReplayCarry.tick;
+        gReplayMaster.at = gReplayCarry.at;
+        gReplayMaster.first = gReplayCarry.first;
+        gReplaySlave = gReplayMaster;
+    }
+#endif
 #endif
 
     // the original's opening: publisher, developer (not to be skipped),

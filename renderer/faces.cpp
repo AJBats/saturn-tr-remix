@@ -540,8 +540,8 @@ static void linkCommand(CommandList &list, uint32_t* cmd, uint32_t w0, uint32_t 
 
 // A command back out of its bucket's chain (render.cpp faceUnlink): its
 // newer neighbour, or the head, jumping past it; its newer neighbour the
-// first when it was.
-static void unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
+// first when it was. False if the chain hasn't it: then nothing changed.
+static bool unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
 {
     uint32_t older = commandAt(list, link)[0] & 0xFFFF;
     if (list.heads[depth] == link)
@@ -550,7 +550,7 @@ static void unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
         if (!older) {
             list.tails[depth] = 0;
         }
-        return;
+        return true;
     }
     for (uint32_t p = list.heads[depth]; p;)
     {
@@ -562,18 +562,23 @@ static void unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
             if (list.tails[depth] == link) {
                 list.tails[depth] = p;
             }
-            return;
+            return true;
         }
         p = next;
     }
+    return false;
 }
 
 // render.cpp renderMeshHinted: the mesh's faces as facesMeshAsm makes them,
 // then moved by the buckets, or the faces the hints name, in their order,
 // taken back out of their buckets and held. facesMeshAsm makes a command for
-// each face its tests keep, in order: each command's face, its polygon and
-// bucket, from those tests here. The game's largest mesh has 163 faces; past
-// the limit a mesh's faces keep their own buckets.
+// each face its tests keep, in order, and a fill for each a plane cuts but on
+// a level whose fills are off (FACE_VOIDS_NONE, .Lvoid): each command's face,
+// its polygon and bucket, from those tests here. A command not in the bucket
+// worked out stays where facesMeshAsm put it, out of the hints' order but in
+// one chain alone (twice linked, VDP1 can go round a loop and never end the
+// list). The game's largest mesh has 163 faces; past the limit a mesh's faces
+// keep their own buckets.
 #ifdef RENDER_LAB
 #define MAX_MADE_FACES  512
 #else
@@ -596,6 +601,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
     uint32_t madeCount = (list.link - first) / step;
 
     bool inside = mode & MESH_INSIDE;
+    const bool fills = *uncached(&gFacesVoidWay) != FACE_VOIDS_NONE;
     uint32_t n = 0;
     const FaceQuad* q = faceQuads(set);
     for (int32_t i = 0; i < set->quads && n < madeCount && n < MAX_MADE_FACES; i++, q++)
@@ -608,6 +614,8 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         if ((i < set->quads - set->cards && backface(a, b, c)) || fate == MESH_FACE_LEFT)
             continue;
         bool fill = fate == MESH_FACE_VOID;
+        if (fill && !fills)
+            continue;
         int32_t mean = int32_t(uint32_t(a->z + b->z + c->z + d->z) >> 2);
         made[n] = { first + n * step, fill ? FAR_BUCKET : mean >> OT_SHIFT, uint32_t(i), fill };
         n++;
@@ -622,6 +630,8 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         if (backface(a, b, c) || fate == MESH_FACE_LEFT)
             continue;
         bool fill = fate == MESH_FACE_VOID;
+        if (fill && !fills)
+            continue;
         int32_t depth = fill ? FAR_BUCKET : int32_t(uint32_t(a->z + b->z + c->z + c->z) >> (2 + OT_SHIFT));
         made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill };
         n++;
@@ -634,7 +644,8 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
             if (made[k].taken)
                 continue;
             uint32_t* cmd = commandAt(list, made[k].link);
-            unlinkCommand(list, made[k].link, made[k].depth);
+            if (!unlinkCommand(list, made[k].link, made[k].depth))
+                continue;
             if (hints.hidden && !(made[k].polygon & HINT_TRIANGLE))
             {
                 const uint32_t half = faceQuads(set)[made[k].polygon].half, side = QUAD_SIDE(half);
@@ -658,7 +669,8 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
                 continue;
             f.taken = true;
             uint32_t* cmd = commandAt(list, f.link);
-            unlinkCommand(list, f.link, f.depth);
+            if (!unlinkCommand(list, f.link, f.depth))
+                continue;
             held[count++] = { cmd, cmd[0] & 0xFFFF0000, f.link, f.depth, hints.hints[e] };
         }
     }
