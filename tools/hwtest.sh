@@ -67,6 +67,8 @@
 #   valley-cave LEVEL3A, room 27: a hall of mirrors in the rock by the way in
 #   valley-plants LEVEL3A, room 51, among the plants: VDP1 at 115 on the Saturn
 #   valley-ledge LEVEL3A, room 56, high over the valley: the CPUs over on the Saturn (issue 285)
+#   arena-fog   LEVEL5, room 63, at the arena's south end looking down its long side: the far
+#               grandstand in fog to the cut (issue 398); best with look held (HW_LOOK=0)
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -145,6 +147,7 @@ case "${1:-ledge}" in
     valley-music) level=LEVEL3A id=LVL_TR1_3A start=56:5:3 yaw=0x4000 ;;
     valley-end) level=LEVEL3A id=LVL_TR1_3A start=51@41453:3584:35241 yaw=0x8143 trigger=end ;;
     vilcabamba-end) level=LEVEL2 id=LVL_TR1_2 start=15@66372:0:26074 yaw=0x1ADC trigger=end ;;
+    arena-fog)  level=LEVEL5 id=LVL_TR1_5 start=63@42496:-768:38400 yaw=0x0000 ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;
@@ -167,15 +170,15 @@ export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
 
 make levels OBJECT_ART=$art     # every level in that art, before the start's
 PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
-    external_resources/disc/files/DATA $level build/data/$level.PKD \
-    external_resources/ps1/files/files/PSXDATA
+    ${ER:-external_resources}/disc/files/DATA $level build/data/$level.PKD \
+    ${ER:-external_resources}/ps1/files/files/PSXDATA
 # PS1=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
 # it at Original, the first set (the game's own start is Remix)
 if [ "${PS1:-0}" = 1 ]; then
     make build/data_ps1/$level.PKD
     LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
-        external_resources/disc/files/DATA $level build/data_ps1/$level.PKD \
-        external_resources/ps1/files/files/PSXDATA
+        ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
+        ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
 sleep 1     # make compares seconds
 touch build/data/$level.PKD

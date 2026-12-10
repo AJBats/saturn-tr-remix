@@ -1130,11 +1130,16 @@ class Packer:
                          v0 * VERTEX_SIZE, v1 * VERTEX_SIZE, v2 * VERTEX_SIZE, 0)
 
             vertices = out.align4()
+            fine = getattr(room, "fine", {})
             for x, y, z, color in room.vertices:
                 px, py, pz = x >> 8, (y - y_top) >> 8, z >> 8
                 if not (0 <= px < 256 and 0 <= py < 256 and 0 <= pz < 256):
                     raise ValueError(f"room {room.index}: vertex {x},{y},{z} out of packed range")
-                out.pack("4B", px, py, pz, shade_from_color16(color))
+                shade = shade_from_color16(color)
+                if os.environ.get("FINE_LIGHT") == "1":     # in quarters or eighths (cornerfit.STEPS_A_LEVEL)
+                    q = int(os.environ.get("FINE_STEPS", "4"))
+                    shade = max(0, min(31 * q, round((31 - fine.get((x, y, z, color), 31 - shade)) * q)))
+                out.pack("4B", px, py, pz, shade)
 
             sprites = out.align4()
             for vertex, tex in room.sprites:
@@ -2071,6 +2076,10 @@ def main():
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
         ps1_light(lvl, trpsx.load(sys.argv[4], name))
+        if os.environ.get("FINE_LIGHT") == "1":
+            import cornerfit
+            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, trpsx.load(sys.argv[4], name), name)):
+                room.fine = lights
     fix_triggers(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)

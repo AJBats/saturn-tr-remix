@@ -52,6 +52,9 @@ extern uint32_t gDetailPoolVram[DETAIL_LEVELS];
 // Faces may take mip levels: the set has them and the cache their pools.
 bool detailMips();
 
+// A room texture's full-res texels (Texture.reserved - 1), in its four quadrants.
+const uint8_t* detailTexels(uint32_t key);
+
 // Inventory item textures (DATA/<level>.ITX, in VDP2's VRAM) use the
 // cache's first slots while the inventory is open: suspending empties those
 // (and drops the uploads queued into them) and puts the item textures there

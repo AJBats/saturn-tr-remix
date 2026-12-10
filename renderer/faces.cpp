@@ -219,11 +219,226 @@ static uint32_t shadedCopy(ShadeCache* cache, uint32_t w1, uint32_t g)
     return cache->copies + slot * (SHADE_TABLE_SIZE >> 3);
 }
 
+ShadeRebase gShadeRebase asm("_gShadeRebase");
+#ifdef DEEP_STATS
+// [cache master 0, slave 1][deep faces, one shade, a copy for k, gouraud alone, spare x 4]
+extern "C" { volatile uint32_t gDeepModes[2][4]; volatile uint32_t gDeepStats[2][8]; const ShadeCache* gStatMaster; volatile uint32_t gDeepOver[2][32]; volatile uint32_t gDeepLog[2][129][6]; }
+#endif
+#ifndef FINE_LIGHT
+uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
+#endif
+#ifdef FINE_COMPACT
+int8_t gRebaseCompact[REBASE_CLASSES][128];
+static uint16_t gConv[66];      // steps off -18 .. 47
+
+static inline int8_t stepsOf(uint32_t e)
+{
+    return int8_t((e & SHADE_DEEP) ? int32_t(e & 31) : 16 - int32_t(e & 31));
+}
+
+void facesCompactInit(int32_t classes)
+{
+    for (int32_t d = -18; d <= 47; d++) {
+        gConv[d + 18] = d > 16 ? SHADE_DEEP | min(d, 31) : uint32_t(16 - max(d, -15)) * 1057;
+    }
+    for (int32_t c = 0; c < classes; c++)
+    {
+        for (int32_t s = 0; s < 128; s++) {
+            gRebaseCompact[c][s] = stepsOf(gShadeRebase.classes[c * ROOM_SHADES + 128 + s]);
+        }
+    }
+}
+#endif
+#ifdef FINE_LIGHT
+// A near face's corners and the middles between them by the steps they take off, + 16, in quarters: the
+// pieces draw what the whole face would.
+extern "C" { uint16_t gStepShades[256]; }
+
+static inline uint32_t stepCode(uint32_t e)
+{
+    return (e & SHADE_DEEP) ? 64 + 4 * (e & 31) : 128 - 4 * (e & 31);
+}
+
+void facesStepShades()
+{
+    for (int32_t c = 0; c < 256; c++)
+    {
+        const int32_t d = ((c + 2) >> 2) - 16;
+        gStepShades[c] = d > 16 ? SHADE_DEEP | min(d, 31) : uint32_t(16 - max(d, -15)) * 1057;
+    }
+}
+#endif
+uint8_t gRebaseClassOf[REBASE_SLOTS];
+const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
+uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
+
+// A room face's table past 16 steps of span, by its texture.
+static int32_t pickedSteps(uint32_t w1, int32_t lo, int32_t hi, int32_t k)
+{
+    const uint32_t slot = ((w1 & 0xFFFF) - gShadeRebase.base8) >> 2;
+    if (hi - k <= 16 || slot >= gShadeRebase.slots)
+        return k;
+    return max(k, gRebasePicks[gShadeRebase.classOf[slot]][min(hi, 31) - 17]);
+}
+
+// A copy of w1's colour table darkened k steps (1 .. 31), in the cache: its address / 8,
+// or 0. Up to 16 it is the shaded copy a grey of 16 - k makes, shared with those.
+static uint32_t darkenedCopy(ShadeCache* cache, uint32_t w1, int32_t k)
+{
+    uint32_t table = w1 & 0xFFFF;
+    uint32_t g = k <= 16 ? uint32_t(16 - k) * 1057 : 0;
+    uint32_t key = k <= 16 ? (table << 15) | g : 0x80000000 | (table << 15) | uint32_t(k);
+    uint32_t low = k <= 16 ? g : uint32_t(k) | 0x40;
+    uint32_t slot = ((low << 3) ^ (table >> 2)) & 0xFE;
+    if (cache->keys[slot] != key)
+    {
+        slot ^= 1;
+        if (cache->keys[slot] != key)
+            return cache->miss(cache, key, slot);
+    }
+    cache->frames[slot] = cache->frame;
+    return cache->copies + slot * (SHADE_TABLE_SIZE >> 3);
+}
+
+// The steps a colour table takes for corners lo .. hi steps down: any from hi - 16 to lo draws the
+// same, so 8 or 15 where one of them will do, for few copies of a table; a face that spans more than
+// 16 takes its lightest corner's.
+static inline int32_t tableSteps(int32_t lo, int32_t hi)
+{
+    int32_t least = max(0, hi - 16);
+    if (least > lo)
+        return max(0, lo);
+    return least <= 8 && lo >= 8 ? 8 : least <= 15 && lo >= 15 ? 15 : least;
+}
+
+// The gouraud table of corners d steps down, k of them taken already.
+static void shadeLeft(uint32_t* grd, const int32_t* d, int32_t k)
+{
+    uint32_t g[4];
+    for (int32_t i = 0; i < 4; i++)
+    {
+        int32_t v = 16 - (d[i] - k);
+        v = v < 0 ? 0 : v > 31 ? 31 : v;
+        g[i] = uint32_t(v) * 1057;
+    }
+    grd[0] = (g[0] << 16) | g[1];
+    grd[1] = (g[2] << 16) | g[3];
+}
+
+// A face whose corners d take more than gouraud's 16 steps down, as rebaseDeep's (facesmesh.s
+// .Ldeep for what it can't do itself).
+extern "C" __attribute__((optimize("O2"))) void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* steps, ShadeCache* cache)
+{
+    int32_t d[4], lo = 99, hi = -99;
+    for (int32_t i = 0; i < 4; i++)
+    {
+        d[i] = steps[i];
+        lo = min(lo, d[i]);
+        hi = max(hi, d[i]);
+    }
+    uint32_t w1 = cmd[1];
+    uint32_t mode = (w1 >> 16) & 0x3F;
+#ifdef DEEP_STATS
+    volatile uint32_t* st = gDeepStats[cache == gStatMaster ? 0 : 1];
+    st[0]++;
+    st[lo == hi ? 1 : hi > 16 && lo > 0 ? 2 : 3]++;
+    // faces by the steps their darkest corner is left too bright
+    gDeepOver[cache == gStatMaster ? 0 : 1][max(0, min(hi - max(lo, 0) - 16, 31))]++;
+    if (hi - max(lo, 0) > 16)
+    {
+        const uint32_t cpu = cache == gStatMaster ? 0 : 1;
+        volatile uint32_t* log = gDeepLog[cpu][1 + gDeepLog[cpu][0][0]++ % 128];
+        log[0] = uint32_t(__builtin_return_address(0));
+        log[1] = w1;
+        log[2] = (uint32_t(d[0] & 255) << 24) | (uint32_t(d[1] & 255) << 16) | (uint32_t(d[2] & 255) << 8) | (d[3] & 255);
+        log[3] = cmd[3];
+        log[4] = cmd[5];
+        log[5] = cmd[2];
+    }
+#endif
+#ifdef DEEP_STATS
+    gDeepModes[cache == gStatMaster ? 0 : 1][!(mode & PMOD_GOURAUD) ? 0 : !(mode & 0x38) ? 1 : mode != (PMOD_LUT16 | PMOD_GOURAUD) ? 2 : 3]++;
+#endif
+    if (!(mode & PMOD_GOURAUD))
+        return;                     // its colours as they are
+    if (!(mode & 0x38))
+    {
+        // a polygon of one colour: darkened in place
+        int32_t k = lo == hi ? lo : tableSteps(lo, hi);
+        uint32_t c = w1 & 0xFFFF;
+        uint32_t dark = c & 0x8000;
+        for (int32_t s = 0; s < 15; s += 5) {
+            dark |= uint32_t(max(0, int32_t((c >> s) & 31) - k)) << s;
+        }
+        cmd[1] = (w1 & 0xFFFF0000) | dark;
+        shadeLeft(grd, d, k);
+        return;
+    }
+    if (mode != (PMOD_LUT16 | PMOD_GOURAUD)) {
+        cache = nullptr;            // half transparent: gouraud alone
+    }
+    if (lo == hi && cache)
+    {
+        uint32_t copy = darkenedCopy(cache, w1, lo);
+        if (copy)
+        {
+            cmd[1] = (w1 & NO_GOURAUD) | copy;
+            return;
+        }
+    }
+    int32_t k = tableSteps(lo, hi);
+    k = pickedSteps(w1, lo, hi, k);
+    if (k && cache)
+    {
+        uint32_t copy = darkenedCopy(cache, w1, k);
+        // its slots are taken: any other step count that draws the same
+        for (int32_t other = max(1, hi - 16); !copy && other <= lo; other++)
+        {
+            k = other;
+            copy = darkenedCopy(cache, w1, k);
+        }
+        if (copy) {
+            cmd[1] = (w1 & 0xFFFF0000) | copy;
+        } else {
+#ifdef DEEP_STATS
+            st[6]++;
+            if (hi - max(lo, 0) > 16)
+                st[7]++;
+#endif
+            k = 0;
+        }
+    }
+    else
+    {
+        k = 0;
+    }
+    shadeLeft(grd, d, k);
+}
+
+extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache)
+{
+    int32_t d[4];
+    for (int32_t i = 0; i < 4; i++) {
+        d[i] = (e[i] & SHADE_DEEP) ? int32_t(e[i] & 31) : 16 - int32_t(e[i] & 31);
+    }
+    rebaseDeepSteps(cmd, grd, d, cache);
+}
+
+// A room face's shades by its colour table (w1's): its texture's, or the level's.
+static inline const uint16_t* roomShades(uint32_t w1)
+{
+    const ShadeRebase &r = gShadeRebase;
+    uint32_t slot = ((w1 & 0xFFFF) - r.base8) >> 2;
+    if (((w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || slot >= r.slots)
+        return r.global;
+    return r.classes + ROOM_SHADES * r.classOf[slot];
+}
+
 // Under water red loses 2 steps for every 1024 units beyond the first 1024,
 // so distant things fade to teal (render.cpp waterGouraud).
 static inline uint32_t waterColour(const CommandList &list, const Vertex* v)
 {
-    int32_t c = list.shadeLevel[v->g];
+    int32_t c = list.shadeLevel[v->g >> SHADE_FINE];
     int32_t r = c;
     if (v->z > 1024)
     {
@@ -243,7 +458,7 @@ static inline uint32_t waterColour(const CommandList &list, const Vertex* v)
 // alone.
 enum Shading { SHADE_NEAR, SHADE_FAR, SHADE_WATER };
 
-static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shading,
+static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shading, const uint16_t* colour,
                   const Vertex* va, const Vertex* vb, const Vertex* vc, const Vertex* vd)
 {
     uint32_t a, b, c, d;
@@ -256,11 +471,16 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
     }
     else
     {
-        const uint16_t* colour = list.shadeGouraud;
         a = colour[va->g];
         b = colour[vb->g];
         c = colour[vc->g];
         d = colour[vd->g];
+        if ((a | b | c | d) & SHADE_DEEP)
+        {
+            const uint32_t e[4] = { a, b, c, d };
+            rebaseDeep(list.cmd, list.grd, e, list.shade);
+            return;
+        }
         bool one = a == b && a == c && a == d;
         if (shading == SHADE_FAR && list.shade)
         {
@@ -290,7 +510,7 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
 static inline void shade(CommandList &list, const Material &m, Shading shading,
                          const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
-    shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, a, b, c, d);
+    shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, list.shadeGouraud, a, b, c, d);
 }
 
 // VDP1 draws a quad as lines from edge AD to edge BC, each ending at its
@@ -475,6 +695,7 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_DETAIL_MIP     (1u << 18)
 #define FACE_DETAIL_QUAD_SHIFT  18
 #define FACE_TYPE_F         1
+#define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes
 #define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
@@ -489,6 +710,9 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 
 static int32_t gViewFar = VIEW_FAR; // facesFar's
 extern "C" { volatile int32_t gFacesVoidWay; }
+#ifdef SPLIT_TOGGLE
+extern "C" { volatile int32_t gSplitsOff; }
+#endif
 void facesFar(int32_t far)
 {
     gViewFar = far;
@@ -571,7 +795,11 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[6] = d->xy;
     const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
     Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
-    shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading, a, b, c, d);
+    shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
+#ifdef FINE_LIGHT
+          flags & FACE_STEPS ? gStepShades :
+#endif
+          roomShades(w[1]), a, b, c, d);
 #ifdef DEPTH_STUDY
     depthStudy(list, a, b, c, d);
 #endif
@@ -1168,11 +1396,21 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     } else {
         nearCorner(room, split, q.indices[3], d);
     }
-    nearMids(room, split, a, b, c, d, m);
-
-    const uint32_t flags = (q.flags & ROOM_QUAD_FLAGS) | room.flags | FACE_DETAIL;
+    uint32_t flags = (q.flags & ROOM_QUAD_FLAGS) | room.flags | FACE_DETAIL;
     uint32_t w[3];
     roomMaterial(t, flags, w);
+#ifdef FINE_LIGHT
+    if (!(flags & FACE_WATER))
+    {
+        const uint16_t* shades = roomShades(w[1]);
+        a.v.g = stepCode(shades[a.v.g]);
+        b.v.g = stepCode(shades[b.v.g]);
+        c.v.g = stepCode(shades[c.v.g]);
+        d.v.g = stepCode(shades[d.v.g]);
+        flags |= FACE_STEPS;
+    }
+#endif
+    nearMids(room, split, a, b, c, d, m);
     w[1] &= ~(uint32_t(PMOD_HSS) << 16);
     const uint32_t bytes = (tex.size >> 8) * 4 * (tex.size & 0xFF);
     uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE;
@@ -2045,7 +2283,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, voidWay) == 336 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
-              offsetof(RoomRun, fullOut) == 356 &&
+              offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2131,7 +2369,26 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.study = list.study;
 #endif
     run.tails = list.tails;
-    run.shadeGouraud = list.shadeGouraud;
+    // the level's shades as they stand (the ring's fade), beside the textures' (facesroom.s)
+#ifdef FINE_LIGHT
+    if (gShadeRebase.global[0] != list.shadeGouraud[32] || gShadeRebase.global[ROOM_SHADES * 5 / 8] != list.shadeGouraud[52])
+#endif
+    {
+        for (int32_t g = 0; g < ROOM_SHADES; g++) {
+            gShadeRebase.global[g] = list.shadeGouraud[32 + (g >> SHADE_FINE)];
+        }
+#ifdef FINE_COMPACT
+        for (int32_t s = 0; s < 128; s++) {
+            gRebaseCompact[0][s] = stepsOf(gShadeRebase.global[128 + s]);
+        }
+#endif
+    }
+#ifdef FINE_COMPACT
+    run.compact = &gRebaseCompact[0][0];
+    run.conv = gConv + 18;
+#endif
+    run.shadeGouraud = (const uint16_t*)&gShadeRebase;
+    run.shadeOf = gRebaseShadeOf;
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;
     run.list = &list;

@@ -107,11 +107,46 @@ endif
 ifdef HW_LOOK
 CFLAGS  += -DHW_LOOK=$(HW_LOOK) -DHW_LOOK_FOR=$(HW_LOOK_FOR)    # testing, with HW_LOG: look held with these keys for so many frames, then frozen
 endif
+ifdef HW_BENCH_AT
+CFLAGS  += -DHW_BENCH_AT=$(HW_BENCH_AT)    # testing, with HW_LOG: the bench page (its table and the master's profile) by itself after this many frames
+endif
+ifeq ($(OBJECT_CAP16),1)
+CFLAGS  += -DOBJECT_CAP16    # testing (issue 398): objects' shades no more than 16 steps down, no darkened tables
+endif
 ifdef HW_TRACE_AT
 CFLAGS  += -DHW_TRACE_AT=$(HW_TRACE_AT)    # testing, with HW_LOG: the trace's playback by itself after this many frames
 endif
 ifdef HW_LOG
 CFLAGS  += -DHW_LOG     # testing on hardware: the boot log, stats, measurements and frame trace on screen
+endif
+# Remix's room light (issue 398): each room corner's light in quarters of a level (FINE_EIGHTHS=1: eighths),
+# moved where shadows fall across a face so it lies nearest the PlayStation's picture; near faces' pieces
+# shaded as the whole face. FINE_LIGHT=0: whole levels, as before.
+FINE_LIGHT ?= 1
+FINE_STEPS := $(if $(FINE_EIGHTHS),8,4)
+ifeq ($(FINE_EIGHTHS),1)
+CFLAGS  += -DFINE_EIGHTHS -Wa,--defsym,FINE_EIGHTHS=1
+endif
+ifeq ($(FINE_COMPACT),1)
+CFLAGS  += -DFINE_COMPACT -Wa,--defsym,FINE_COMPACT=1  # trial (issue 398), with FINE_LIGHT: the room shades the face stage reads a byte of steps an entry, the dark half only
+endif
+ifeq ($(FINE_LIGHT),1)
+CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1
+endif
+ifeq ($(SPLIT_TOGGLE),1)
+CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
+endif
+ifeq ($(DEEP_STATS),1)
+CFLAGS  += -DDEEP_STATS
+endif
+ifeq ($(NO_OBJECT_REBASE),1)
+CFLAGS  += -DNO_OBJECT_REBASE  # testing (issue 398): objects shaded the old way, for a side by side
+endif
+ifeq ($(NO_HAND_CURVES),1)
+CFLAGS  += -DNO_HAND_CURVES  # testing (issue 398): every room texture on its own curve
+endif
+ifeq ($(NO_REBASE),1)
+CFLAGS  += -DNO_REBASE  # testing (issue 398): room faces shaded the old way, for a side by side
 endif
 ifdef SYNC_TEST
 CFLAGS  += -DSYNC_TEST  # testing, with HW_LOG: the CPUs' synchronisation test at boot (synctest.cpp)
@@ -212,7 +247,7 @@ M68K_HEADERS := $(patsubst saturn/%.68k,$(BUILD)/gen/%_m68k.h,$(wildcard saturn/
 HEADERS := $(wildcard saturn/*.h openlara/*.h openlara/*/*.h renderer/*.h) $(DSP_HEADERS) $(M68K_HEADERS) \
 	$(BUILD)/gen/depth_hints.h $(BUILD)/gen/occluders.h $(FLAGS_FILE)
 
-.PHONY: all disc levels dspbench vdp1bench copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
+.PHONY: all disc levels dspbench vdp1bench fogcard copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
 
 # keep intermediate files (0MAIN.BIN) produced through pattern rules
 .SECONDARY:
@@ -281,6 +316,7 @@ endif
 
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+	$(if $(HW_BENCH_AT),NM=$(abspath $(SH_BIN))/$(SH_PREFIX)nm $(PY) tools/profile_regions.py $@)
 
 # Levels packed from the original disc's DATA files (tools/pack_level.py),
 # with sound samples from the PlayStation version's levels where they have
@@ -324,8 +360,8 @@ OBJECT_ART ?= 0
 $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_art || echo $(OBJECT_ART) > build/data/object_art))
 # Each set of levels keeps the switches it was packed with (the file switches in its folder) and
 # is packed again when they change.
-$(shell (echo $(CRUNCH_LAB) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) > build/data/switches))
-$(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) > build/data_ps1/switches))
+$(shell (echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) > build/data/switches))
+$(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_ps1/switches))
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
@@ -338,7 +374,7 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
-	OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
 
 # The levels a second time with the PlayStation's palette and light (PS1_PALETTE, PS1_LIGHTING),
 # where its levels are there: all but their sound, which is the same. The game's Lighting choice,
@@ -348,7 +384,7 @@ build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.
 		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
-	CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the
@@ -429,6 +465,32 @@ $(V1BENCH)/0MAIN.elf: $(patsubst %,$(V1BENCH)/obj/%.o,$(V1BENCH_SRC)) saturn/sat
 
 vdp1bench: $(V1BENCH)/disc/tomb.cue
 $(eval $(call DISC_RULE,$(V1BENCH),))
+
+# The fog test card (fogcard/card.cpp, OPEN_ISSUES 398): room textures under today's fog and fog to
+# black by a darkened colour table, on VDP1. A program of its own, on a disc of its own, on the DSP
+# benchmark's start-up: make fogcard. tools/fogcard.py packs the textures (not for the repository).
+FOGCARD := build/fogcard
+FOGCARD_SRC := fogcard/card.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp
+FOGCARD_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(FOGCARD)/gen -ffunction-sections
+
+$(FOGCARD)/gen/fogtex.h: tools/fogcard.py tools/pack_level.py tools/trsat.py
+	$(PY) tools/fogcard.py $(DISC)/files/DATA $@
+
+$(FOGCARD)/obj/fogcard/card.cpp.o: $(FOGCARD)/gen/fogtex.h
+
+$(FOGCARD)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(FOGCARD_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(FOGCARD)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(FOGCARD_FLAGS) -c $< -o $@
+
+$(FOGCARD)/0MAIN.elf: $(patsubst %,$(FOGCARD)/obj/%.o,$(FOGCARD_SRC)) saturn/saturn.ld
+	$(CXX) $(FOGCARD_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+fogcard: $(FOGCARD)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(FOGCARD),))
 
 # What a copy from low to high work RAM costs (copybench/bench.cpp): a program of its own, on a disc of
 # its own, on the DSP benchmark's start-up and its DMA loop: make copybench

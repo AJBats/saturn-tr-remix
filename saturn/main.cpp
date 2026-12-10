@@ -213,6 +213,9 @@ static void replayReport()
 #if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
 // The pad as the game's keys: the master's at the frame's top, the slave's
 // before the next frame's update.
+#ifdef SPLIT_TOGGLE
+extern "C" volatile int32 gSplitsOff;
+#endif
 static void updateInput()
 {
     uint16 pad = padButtons();
@@ -232,6 +235,15 @@ static void updateInput()
             keys |= map[i].key;
         }
     }
+#ifdef SPLIT_TOGGLE
+    static uint32 held;     // uncached: either CPU reads the pad
+    const uint32 c = keys & IK_C;
+    if (c && !*(volatile uint32*)uncached(&held)) {
+        *(volatile int32*)uncached(&gSplitsOff) = !*(volatile int32*)uncached(&gSplitsOff);
+    }
+    *(volatile uint32*)uncached(&held) = c;
+    keys &= ~IK_C;
+#endif
 
     // no pad: START held, so that the game opens the ring once and waits
     // there (retail's ControlPhase, 0600f66c)
