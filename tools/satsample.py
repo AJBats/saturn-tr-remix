@@ -2,9 +2,12 @@
 takes against Mednafen, to read Mednafen's whole-game soak (tools/perfsoak.py) as the Saturn would play it.
 
     python -I tools/satsample.py rpl CHAIN CARRIES LEVEL OUT T1,T2,... [--ticks 240]
+    python -I tools/satsample.py pick CHAIN CARRIES SOAK_DIR [SOAK_DIR ...] --out PLAN.json
+    python -I tools/satsample.py plan PLAN.json CHAIN CARRIES DIR      (DIR/LEVEL.rpl for each level)
     make disc BUILD=build/ss_NAME REPLAY=OUT PERF_SOAK=1 ...
     python -I tools/satsample.py med build/ss_NAME NAME
     python -I tools/satsample.py read PICTURE_OR_VIDEO
+    python -I tools/satsample.py compare DIR [DIR ...]      (every LEVEL_BUILD_sat.json beside its _med.json)
 
 A sample replay (tools/replay.py `samples` line) starts at a level of a chained run (its carry from the host,
 tools/perfsoak.py's carries file) and holds the chain's pairs to its last sample's end. The build
@@ -45,15 +48,18 @@ def rpl(a):
         p = line.split()
         if p[0] == 'carry' and p[2] == a.level:
             carry = (int(p[1]), p[4], p[5], p[6])
-    if carry is None:
+    if carry is None and a.level != FIRST_LEVEL:
         sys.exit(f'{a.carries}: no carry for {a.level}')
     samples = sorted(int(t) for t in a.samples.split(','))
-    start, end = carry[0], samples[-1] + a.ticks + 60
+    start, end = carry[0] if carry else 0, samples[-1] + a.ticks + 60
     _, _, runs = replay.read(a.chain)
     with open(a.out, 'w', newline='\n') as f:
         f.write(f'# tools/satsample.py: {a.level} of {a.chain}\n')
-        f.write(f'start {a.level} carry\n')
-        f.write(f'carry {carry[0]} {carry[1]} {carry[2]} {carry[3]}\n')
+        if carry:
+            f.write(f'start {a.level} carry\n')
+            f.write(f'carry {carry[0]} {carry[1]} {carry[2]} {carry[3]}\n')
+        else:
+            f.write(f'start {a.level} newgame\n')
         f.write(f'samples {a.ticks} ' + ' '.join(str(t) for t in samples) + '\n')
         t = 0
         for n, names in runs:
@@ -64,6 +70,81 @@ def rpl(a):
             if t >= end:
                 break
     print(f'{a.out}: {a.level} from tick {start}, {len(samples)} samples, to {end}')
+
+
+FIRST_LEVEL = 'LEVEL1'      # the chain's start: from boot
+PLAY_LEVELS = ['LEVEL1', 'LEVEL2', 'LEVEL3A', 'LEVEL3B', 'LEVEL4', 'LEVEL5', 'LEVEL6', 'LEVEL7A', 'LEVEL7B',
+               'LEVEL8A', 'LEVEL8B', 'LEVEL8C', 'LEVEL10A', 'LEVEL10B', 'LEVEL10C']
+
+
+def level_spans(chain, carries):
+    """{level: (first tick, end tick)} of the chain's play levels."""
+    import replay
+    starts = [(0, FIRST_LEVEL)]
+    for line in open(carries):
+        p = line.split()
+        if p[0] == 'carry':
+            starts.append((int(p[1]), p[2]))
+    _, _, runs = replay.read(chain)
+    starts.append((sum(n for n, _ in runs), None))
+    return {name: (t, starts[i + 1][0]) for i, (t, name) in enumerate(starts[:-1]) if name in PLAY_LEVELS}
+
+
+def pick(a):
+    """Each level's samples from soaks' timelines (tools/perfsoak.py): the two heaviest stretches (frames with
+    under 2 ms of CPU margin, and frames past two vertical blanks counted twice, in every soak given), two with
+    none of either, two between; each sample's 240 ticks round the stretch's end, apart from each other."""
+    spans = level_spans(a.chain, a.carries)
+    plan = {}
+    for level, (first, end) in spans.items():
+        score = {}
+        for d in a.soaks:
+            path = os.path.join(d, f'{level}.json')
+            if not os.path.exists(path):
+                continue
+            for tick, frames, cpu, spare, slow in json.load(open(path))['timeline']:
+                score[tick] = score.get(tick, 0) + cpu + 2 * slow
+        ticks = sorted(t for t in score if first + 400 <= t - 120 and t + 600 <= end)
+        chosen = []
+
+        def take(candidates, n):
+            for t in candidates:
+                if len([c for c in chosen if c[1] in (kind,)]) >= n:
+                    break
+                start = t - 120
+                if all(abs(start - c[0]) >= 1200 for c in chosen):
+                    chosen.append((start, kind, score[t]))
+        kind = 'heavy'
+        take(sorted(ticks, key=lambda t: -score[t]), 2)
+        kind = 'light'
+        light = [t for t in ticks if score[t] == 0]
+        # spread over the level's first half, nearer its start for a short run alone
+        half = [t for t in light if t < first + (end - first) // 2] or light
+        take([half[int(i * len(half) / 4)] for i in (0, 1, 2, 3) if half], 2)
+        kind = 'medium'
+        mid = sorted((t for t in ticks if score[t] > 0), key=lambda t: score[t])
+        mid = mid[len(mid) // 3: 2 * len(mid) // 3] or mid
+        mid = sorted(mid)
+        take([mid[int(i * len(mid) / 4)] for i in (0, 1, 2, 3) if mid], 2)
+        chosen.sort()
+        plan[level] = [dict(tick=t, kind=k, score=sc) for t, k, sc in chosen]
+        print(f'{level:9} ' + '  '.join(f'{k[0]}{(t - first) / 1800:5.1f}m({sc})' for t, k, sc in chosen))
+    json.dump(plan, open(a.out, 'w'), indent=1)
+    run_alone = sum(max(c['tick'] for c in v) - spans[k][0] for k, v in plan.items() if v)
+    print(f'{a.out}: {sum(len(v) for v in plan.values())} samples; ticks run alone about {run_alone} '
+          f'(about {run_alone / 245 / 60:.0f} min on the Saturn at the Colosseum\'s pace)')
+
+
+def plan_rpls(a):
+    """A sample replay for each level of a plan."""
+    plan = json.load(open(a.plan))
+    os.makedirs(a.dir, exist_ok=True)
+    for level, samples in plan.items():
+        if not samples:
+            continue
+        a2 = argparse.Namespace(chain=a.chain, carries=a.carries, level=level, out=os.path.join(a.dir, f'{level}.rpl'),
+                                samples=','.join(str(s['tick']) for s in samples), ticks=a.ticks)
+        rpl(a2)
 
 
 def sample_count(build):
@@ -100,6 +181,8 @@ def med(a):
         m.send('run', 'break pc=', 7200)
         data = m.read(cap.symbol(raw, '_gReplaySamples'), SAMPLE.size * count)
         level = m.word(cap.symbol(raw, '_gLevelID'))
+        # fog's shade tables, all made (a build whose replay crowds high work RAM would lose some, silently)
+        tables = m.word(cap.symbol(raw, '__ZL13rebaseClasses')) if '__ZL13rebaseClasses' in raw else None
         if a.shot:
             m.send('breakpoint_clear', 'breakpoint', 10)
             m.send('frame_advance 30', 'done frame_advance', 600)
@@ -114,10 +197,11 @@ def med(a):
     finally:
         m.quit()
     samples = [dict(zip(FIELDS, SAMPLE.unpack_from(data, i * SAMPLE.size))) for i in range(count)]
-    rec = dict(name=a.name, build=build, level=level, source='mednafen', samples=[as_ms(s) for s in samples])
+    rec = dict(name=a.name, build=build, level=level, source='mednafen', tables=tables,
+               samples=[as_ms(s) for s in samples])
     os.makedirs(OUT, exist_ok=True)
     json.dump(rec, open(os.path.join(OUT, f'{a.name}.json'), 'w'), indent=1)
-    print(f'{a.name}: {count} samples in {time.time() - t0:.0f} s')
+    print(f'{a.name}: {count} samples in {time.time() - t0:.0f} s' + (f', {tables} shade tables' if tables else ''))
     show(rec)
 
 
@@ -330,6 +414,53 @@ def sat(a):
     show(rec)
 
 
+def load_pairs(dirs):
+    """[(level, build, saturn sample, Mednafen sample)] from DIR/LEVEL_BUILD_sat.json and _med.json, the same
+    frames on both (their seeds agree), and the samples whose seeds don't."""
+    import glob
+    pairs, unsynced = [], []
+    for d in dirs:
+        for sat_path in sorted(glob.glob(os.path.join(d, '*_sat.json'))):
+            med_path = sat_path[:-len('_sat.json')] + '_med.json'
+            if not os.path.exists(med_path):
+                continue
+            level, build = os.path.basename(sat_path)[:-len('_sat.json')].rsplit('_', 1)
+            sat_rec, med_rec = json.load(open(sat_path)), json.load(open(med_path))
+            for s, m in zip(sat_rec['samples'], med_rec['samples']):
+                (pairs if s['seed'] == m['seed'] and s['tick'] == m['tick'] else unsynced).append((level, build, s, m))
+    return pairs, unsynced
+
+
+def fit_ratio(xs, ys):
+    """y = k x through the origin, least squares; and how far the samples lie from it (the spread of y / x)."""
+    import numpy as np
+    x, y = np.array(xs), np.array(ys)
+    k = float((x * y).sum() / max((x * x).sum(), 1e-9))
+    r = y / np.maximum(x, 1e-9)
+    return k, float(r.min()), float(r.max())
+
+
+def compare(a):
+    pairs, unsynced = load_pairs(a.dirs)
+    if unsynced:
+        print(f'{len(unsynced)} samples whose seeds differ (not the same frames): ' +
+              ', '.join(f'{lv} {b} {s["tick"]}' for lv, b, s, _ in unsynced))
+    print(f'{"level":9} {"build":5} {"tick":>8} | {"master":>13} {"slave":>13} {"vdp1":>13} | {"slow":>7} '
+          f'{"spare":>11}   Saturn / Mednafen, ms a frame')
+    for level, build, s, m in pairs:
+        print(f'{level:9} {build:5} {s["tick"]:8} | {s["master"]:6.2f}/{m["master"]:6.2f} {s["slave"]:6.2f}/{m["slave"]:6.2f} '
+              f'{s["vdp1"]:6.2f}/{m["vdp1"]:6.2f} | {s["slow"]:3}/{m["slow"]:3} {s["spare"]:5.2f}/{m["spare"]:5.2f}')
+    for build in sorted(set(b for _, b, _, _ in pairs)) + [None]:
+        sel = [(s, m) for _, b, s, m in pairs if build is None or b == build]
+        if not sel:
+            continue
+        line = []
+        for k in ('master', 'slave', 'vdp1'):
+            r, lo, hi = fit_ratio([m[k] for s, m in sel], [s[k] for s, m in sel])
+            line.append(f'{k} x{r:.3f} ({lo:.2f}..{hi:.2f})')
+        print(f'{build or "all"}: {len(sel)} samples: ' + ', '.join(line))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -340,6 +471,17 @@ def main():
     s.add_argument('out')
     s.add_argument('samples')
     s.add_argument('--ticks', type=int, default=240)
+    s = sub.add_parser('pick')
+    s.add_argument('chain')
+    s.add_argument('carries')
+    s.add_argument('soaks', nargs='+')
+    s.add_argument('--out', required=True)
+    s = sub.add_parser('plan')
+    s.add_argument('plan')
+    s.add_argument('chain')
+    s.add_argument('carries')
+    s.add_argument('dir')
+    s.add_argument('--ticks', type=int, default=240)
     s = sub.add_parser('med')
     s.add_argument('build')
     s.add_argument('name')
@@ -348,11 +490,13 @@ def main():
     s.add_argument('build')
     s.add_argument('name')
     s.add_argument('--wait', type=int, default=1200, help='seconds from the deploy for the page to come up')
+    s = sub.add_parser('compare')
+    s.add_argument('dirs', nargs='+')
     s = sub.add_parser('read')
     s.add_argument('source')
     s.add_argument('--name')
     a = p.parse_args()
-    {'rpl': rpl, 'med': med, 'sat': sat, 'read': read}[a.cmd](a)
+    {'rpl': rpl, 'pick': pick, 'plan': plan_rpls, 'med': med, 'sat': sat, 'read': read, 'compare': compare}[a.cmd](a)
 
 
 if __name__ == '__main__':
