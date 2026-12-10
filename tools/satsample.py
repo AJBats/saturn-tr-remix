@@ -547,6 +547,50 @@ def whole(a):
         print(line)
 
 
+def trace(a):
+    """A sample replay built with HW_LOG and HW_TRACE_AT=1 on the Saturn: it ends on the trace's playback (the last
+    sample's frames), recorded and read by tools/trace.py video into build/satsample/NAME.json."""
+    import subprocess
+    import cv2
+    import trace as tr
+    os.makedirs(OUT, exist_ok=True)
+    out = os.path.join(OUT, a.name)
+    t0 = time.time()
+
+    def off():
+        hw('lock', LOCK, '--why', 'switching it off')
+        hw('power', 'off', '--as', LOCK)
+        hw('unlock', LOCK)
+    if hw('test', os.path.join(a.build, 'disc'), '--as', LOCK, '--why', 'a replay trace (issue 398)', '--out', out,
+          '--settle', '0', '--shots', '0', '--wait', '30'):
+        off()
+        sys.exit(1)
+    hw('lock', LOCK, '--why', "waiting for the trace's playback")
+    up, code = False, 1
+    try:
+        held = time.time()
+        while time.time() - t0 < a.wait:
+            if time.time() - held > 300:
+                hw('lock', LOCK, '--why', "waiting for the trace's playback")
+                held = time.time()
+            if hw('shot', '--out', out + '_poll.png') == 0:
+                img = cv2.imread(out + '_poll.png')
+                if img is not None and tr.find_page(img) is not None:
+                    up = True
+                    break
+            time.sleep(2)
+        print(f'playback {"up" if up else "never seen"} at {time.time() - t0:.0f} s', flush=True)
+        if up:
+            code = hw('record', str(a.seconds), '--out', out + '.mkv', '--as', LOCK)
+    finally:
+        off()
+    if code:
+        sys.exit(f'{a.name}: no recording')
+    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'trace.py'), 'video', out + '.mkv', '--out',
+                        out + '.json'], capture_output=True, text=True)
+    print(r.stdout[-4000:], r.stderr[-800:])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
