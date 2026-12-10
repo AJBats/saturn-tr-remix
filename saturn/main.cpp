@@ -154,14 +154,17 @@ static void replayReportMore()
 // After a tick's update: gReplayTick ticks have run.
 static void replayReport()
 {
+    static uint32 first;            // the replay's first tick: a carried level's own
     if (!gReplayEnd)
     {
+        first = gReplayTick;
+        gReplayEnd = first - 1;
         for (uint32 i = 0; replayWord(i * 2); i++) {
             gReplayEnd += replayWord(i * 2);
         }
     }
     uint32 now = gVblankCount;
-    if (gReplayTick == 1) {
+    if (gReplayTick == first) {
         gReplayStart = now;
     }
     else if (gReplayTick <= gReplayEnd)
@@ -778,6 +781,24 @@ int main()
         }
 #ifdef TICK_REPLAY
         gReplayTick++;
+#ifdef SAMPLE_HEARTBEAT
+        // a hang's place on the Saturn: the row stops where the loop does
+        if (gReplayTick % 10 == 0)
+        {
+            char row[48];
+            char* p = reportNumber(row, "T", int32(gReplayTick));
+            p = reportNumber(p, " F", int32(gStats.frames));
+            p = reportNumber(p, " V", int32(gVblankCount));
+#ifdef REPLAY_SAMPLES
+            p = reportNumber(p, " S", int32(gSampleAt));
+            reportNumber(p, fast ? " FAST" : " DRAW", int32(vdp1DebugState() & 0xFFFF));
+#else
+            reportNumber(p, " DRAW", int32(vdp1DebugState() & 0xFFFF));
+#endif
+            overlayRow(25, row);
+            overlayFrame();
+        }
+#endif
 #ifdef REPLAY_SAMPLES
         if (gSampleAt >= REPLAY_SAMPLES) {
 #if defined(HW_LOG) && defined(HW_TRACE_AT)
