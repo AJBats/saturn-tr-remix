@@ -93,7 +93,7 @@ ifdef NO_LEVEL_STARTS
 CFLAGS  += -DNO_LEVEL_STARTS    # the release: no level starts at the title's Start Game (tools/levelstarts.py)
 endif
 ifdef FLY
-CFLAGS  += -DTEST_FLY    # testing: nothing hurts Lara, a jump flies her and a tap of Jump lands her (openlara/lara.h flyUpdate)
+CFLAGS  += -DTEST_FLY    # testing: Lara invincible from the start (common.h FLY_TEST; swim mode is START+R in a debug build)
 endif
 ifdef STREAM
 # testing: the room block's bytes, the bytes copied a walk and the walks a room is kept (renderer/roomstream.h),

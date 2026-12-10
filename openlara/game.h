@@ -17,10 +17,11 @@ static bool gSavePromptDue;     // the level's end asks "Save Game?" before the 
 static bool gStatsDue;          // and before that shows the finished level's statistics
 EWRAM_DATA LevelStats gLevelStats;
 #ifdef FLY_TEST
+bool gFly;                      // common.h: swim mode, debug builds' START+R
 #ifdef TEST_FLY
-bool gFly = true;               // common.h: Makefile FLY=1 flies from the start
+bool gInvincible = true;        // common.h: Makefile FLY=1 from the start
 #else
-bool gFly;                      // common.h: debug builds' START+R
+bool gInvincible;
 #endif
 #endif
 

@@ -3,7 +3,7 @@
 //   up/down [arrows]  pick an option, left/right change it
 // Changes show for a moment at the bottom of the screen. The player's pad is
 // the game's, as in the release; START held with L opens the overlay and
-// closes it, START held with R turns flying on and off (debugChords). While
+// closes it, START held with R turns swim mode on and off (debugChords). While
 // it is open R and L page it, a START alone closes it, and the menu is one of
 // its pages, where its d-pad and A, B, C work the menu too (Lara stands
 // still). Look held as it opens freezes the view till it closes: Lara holds
@@ -66,17 +66,20 @@ static const Option gOptions[] = {
     { "Holes", kOnOff, 2,
         [] { return int32(gHolesShown); },
         [](int32 v) { gHolesShown = v; renderHolesShown(v); } },
+    { "Invincible", kOnOff, 2,
+        [] { return int32(gInvincible); },
+        [](int32 v) { gInvincible = v; } },
 };
 
 enum { OPTION_STATS,
-       OPTION_TRACE, OPTION_HOLES,
+       OPTION_TRACE, OPTION_HOLES, OPTION_INVINCIBLE,
        OPTION_COUNT };
 static_assert(OPTION_COUNT == sizeof(gOptions) / sizeof(gOptions[0]), "an OPTION_ for each option");
 
 static uint16 gPad;
 static int32 gCursor;
 // The player's pad is the game's, as in the release. The overlay is START held with a shoulder button:
-// START+L opens and closes it, START+R turns flying on and off (lara.h flyUpdate). A START that goes up with
+// START+L opens and closes it, START+R turns swim mode on and off (lara.h flyUpdate). A START that goes up with
 // no shoulder pressed while it was down is the game's, given as it goes up (the inventory). While the overlay is
 // open R and L page it, and a START alone closes it; none of them is the game's. Look held as it opens keeps
 // the view where it is, the game having only look, until it closes. Pages: the bench's table, then (held on

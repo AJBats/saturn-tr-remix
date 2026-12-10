@@ -1570,7 +1570,7 @@ struct Lara : ItemObj
         if (vSpeed > 154) {
             hit(LARA_MAX_HEALTH, pos, 0);
         #ifdef FLY_TEST
-            if (!gFly)
+            if (!gFly && !gInvincible)
         #endif
             health = -1;    // retail's outright, not 1000 off
         } else {
@@ -3964,7 +3964,7 @@ struct Lara : ItemObj
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
     #ifdef FLY_TEST
-        if (gFly)
+        if (gFly || gInvincible)
             return;     // nothing hurts her
     #endif
         if (health <= 0 || damage <= 0)
@@ -3976,9 +3976,9 @@ struct Lara : ItemObj
     }
 
 #ifdef FLY_TEST
-    // Flying (common.h FLY_TEST): a jump flies her (swimming through the air
-    // as under water, Jump held to swim), a tap of Jump lands her, or flying
-    // turned off; nothing hurts her.
+    // Swim mode (common.h FLY_TEST): turned on, she swims through the air as
+    // under water (Jump held to swim on); turned off, she lands, or swims on
+    // in water. Nothing hurts her meanwhile.
     void flyStart()
     {
         extraL->dozy = true;
@@ -4006,38 +4006,18 @@ struct Lara : ItemObj
 
     void flyUpdate()
     {
-        static int32 held;      // ticks Jump held in flight; -1: the press that took off
-        if (!gFly)
-        {
-            if (extraL->dozy && health > 0) {
-                flyLand();      // turned off in flight
-            }
-            return;
-        }
         if (health <= 0 || inventory.state != INV_STATE_NONE)
             return;
-        health = LARA_MAX_HEALTH;
-        oxygen = LARA_MAX_OXYGEN;
-        if (!extraL->dozy)
-        {
-            if (waterState == WATER_STATE_ABOVE && isKeyHit(IN_JUMP))
-            {
-                flyStart();
-                held = -1;
-            }
-            return;
-        }
-        if (input & IN_JUMP)
-        {
-            if (held >= 0) {
-                held++;
-            }
-            return;
-        }
-        if (held > 0 && held < 10) {    // a tap: she lands, or swims on in water
+        if (gFly && !extraL->dozy) {
+            flyStart();
+        } else if (!gFly && extraL->dozy) {
             flyLand();
         }
-        held = 0;
+        if (gFly)
+        {
+            health = LARA_MAX_HEALTH;
+            oxygen = LARA_MAX_OXYGEN;
+        }
     }
 #endif
 

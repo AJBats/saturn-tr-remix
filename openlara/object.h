@@ -2799,7 +2799,7 @@ struct Flame : Object
 void lavaBurn(ItemObj* lara)
 {
 #ifdef FLY_TEST
-    if (gFly)
+    if (gFly || gInvincible)
         return;
 #endif
     if (lara->health < 0)   // at 0 too, as retail's
