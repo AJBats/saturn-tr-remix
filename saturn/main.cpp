@@ -333,7 +333,7 @@ static void perfSoakFrame(uint32 spare, uint32 vdp1Wait, uint32 vblanks, uint32 
 // Each frame as it ended, in FRT ticks, the last 256 kept for a driver to read (tools/perfsoak.py).
 struct PerfFrame
 {
-    uint32 tick;                // the tick it updated
+    uint32 tick;                // the tick it updated, the vertical blanks from its top to the next in the top byte
     uint16 span, spare;         // top to top; the master's wait for the next tick
     uint16 vdp1Wait, slaveWait; // the master's waits on VDP1 and on the slave
     uint16 vdp1, slave;         // the last list VDP1 drew; the slave's work
@@ -425,13 +425,14 @@ static void sampleSkipping(bool fast)
 
 static void sampleFrame(const PerfFrame &f, uint32 vblanks)
 {
-    if (gSampleAt >= REPLAY_SAMPLES || f.tick < kReplaySamples[gSampleAt])
+    const uint32 tick = f.tick & 0xFFFFFF;
+    if (gSampleAt >= REPLAY_SAMPLES || tick < kReplaySamples[gSampleAt])
         return;
     ReplaySample &s = gReplaySamples[gSampleAt];
     const uint32 master = X_MAX(int32(f.span) - f.spare - f.vdp1Wait - f.slaveWait, 0);
     s.tick = kReplaySamples[gSampleAt];
     if (!s.frames++) {
-        s.seed = gReplayRing[f.tick & 63].seed & 0xFFFF;   // as its tick left it (the slave may be a tick on by now)
+        s.seed = gReplayRing[tick & 63].seed & 0xFFFF;   // as its tick left it (the slave may be a tick on by now)
     }
     s.slow += vblanks > 2;
     s.blanks += vblanks;
@@ -445,7 +446,7 @@ static void sampleFrame(const PerfFrame &f, uint32 vblanks)
     s.slaveMost = X_MAX(s.slaveMost, uint32(f.slave));
     s.vdp1Most = X_MAX(s.vdp1Most, uint32(f.vdp1));
     s.tight += f.spare + f.vdp1Wait < 2 * 224;
-    if (f.tick + 1 >= kReplaySamples[gSampleAt] + REPLAY_SAMPLE_TICKS) {
+    if (tick + 1 >= kReplaySamples[gSampleAt] + REPLAY_SAMPLE_TICKS) {
         gSampleAt++;
     }
 }
@@ -543,7 +544,7 @@ static void __attribute__((unused)) sampleReport()
 static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 spare, uint32 vdp1Wait, uint32 slaveWait, uint32 vblanks)
 {
     PerfFrame &f = gPerfRing[gPerfRingAt & 255];
-    f.tick = tick;
+    f.tick = (tick & 0xFFFFFF) | (X_MIN(vblanks, 255u) << 24);
     f.span = uint16(X_MIN(span, 0xFFFFu));
     f.spare = uint16(X_MIN(spare, 0xFFFFu));
     f.vdp1Wait = uint16(X_MIN(vdp1Wait, 0xFFFFu));
@@ -553,8 +554,6 @@ static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 s
     gPerfRingAt++;
 #ifdef REPLAY_SAMPLES
     sampleFrame(f, vblanks);
-#else
-    (void)vblanks;
 #endif
 }
 #endif

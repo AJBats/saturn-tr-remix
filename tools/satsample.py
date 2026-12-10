@@ -473,11 +473,15 @@ def soak_frames(d, level):
     path = os.path.join(d, f'{level}_frames.npy')
     if not os.path.exists(path):
         return None
-    f = np.load(path).astype(np.float64)
+    raw = np.load(path)
+    f = raw.astype(np.float64)
     tick, span, spare, vwait, swait, vdp1, slave = f.T
     master = np.maximum(span - spare - vwait - swait, 0)
-    return dict(tick=tick.astype(np.int64), master=master * MS, slave=slave * MS, vdp1=vdp1 * MS, vdp1Wait=vwait * MS,
-                slaveWait=swait * MS, spare=spare * MS, blanks=np.maximum(np.rint(span / VBLANK), 1))
+    # soaks since the vertical blanks went into the tick's top byte count them; before, a frame's length says
+    blanks = raw[:, 0] >> 24
+    blanks = blanks.astype(np.float64) if blanks.any() else np.maximum(np.rint(span / VBLANK), 1)
+    return dict(tick=(raw[:, 0] & 0xFFFFFF).astype(np.int64), master=master * MS, slave=slave * MS, vdp1=vdp1 * MS,
+                vdp1Wait=vwait * MS, slaveWait=swait * MS, spare=spare * MS, blanks=blanks)
 
 
 def frames_at(fr, tick, n=240):
@@ -543,7 +547,10 @@ def whole(a):
             if fr is None:
                 line += f'{"-":>12} {"-":>9} '
                 continue
-            line += f'{100 * rule.slow(fr).mean():11.2f}% {100 * (fr["blanks"] > 2).mean():8.2f}% '
+            # Mednafen's own share as the soak counted it (vertical blanks from tick to tick: a frame's length in
+            # FRT ticks says less, a late frame's successor starting at once)
+            v = json.load(open(os.path.join(d, f'{level}.json')))['vblanks']
+            line += f'{100 * rule.slow(fr).mean():11.2f}% {100 * sum(v[2:]) / max(sum(v), 1):8.2f}% '
         print(line)
 
 
