@@ -795,6 +795,12 @@ over 14.6, at most 188 · Fix: medium, parked*
   The Colosseum and the Sanctuary may need it for their holes, as Lost Valley did.
 - Reported 2026-11-30 (playtest): the Colosseum has no sky, a hall of mirrors where it's open. That is this: LEVEL5
   has no vblank erase.
+- 2026-12-10, branch `colosseum-arena` (not on main): the arena's floor (y -768, x 37-51 z 34-59, 244 faces) on VDP2
+  makes the Colosseum a plane level, so an erase level. Mednafen, `colosseum-arena` looking up while turning: the smears
+  in the sky gone. Saturn, `colosseum-arena` standing, self-tracing discs, both 29.9 fps: VDP1 19.18 -> 10.59 ms a list,
+  the slave's rooms 15.91 -> 11.33 ms, its idle 2.86 -> 8.16; the master's draws unchanged (8.90 / 9.14). The floor
+  looks the same on the Saturn's capture. Not measured: the late-level east seats (issue 431), where the master is
+  the limit.
 - In a closed room one box round the fills (no erase) has more room at the line unless the box costs 3.06 ms or
   more, near the whole frame: Cistern room 103 with near-black faces skipped, 32.57 ms against a limit of 33.36 with the box, 30.87 against
   30.89 with the erase. So the erase is for open scenes, for their holes.

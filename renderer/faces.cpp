@@ -1265,7 +1265,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
 static int32_t gFloorY = FACES_NO_FLOOR;
 static struct { int16_t first, end; } gUnder[UNDER_MAX];    // the commands of the rooms under the floor
 static int32_t gUnderCount;
-static const uint32_t* gUnderOnly;      // the rooms seen only through the openings, a bit each
+static const uint8_t* gUnderOnly;       // the rooms seen only through the openings: their count, then them
 #define MASKS_MAX       8
 static struct { int16_t first, end; } gMasks[MASKS_MAX];    // the commands of the masks round dips
 static int32_t gMaskCount;
@@ -1277,7 +1277,7 @@ void facesFloorSet(int32_t y)
     gFloorY = y;
 }
 
-void facesFloorBegin(const uint32_t* under)
+void facesFloorBegin(const uint8_t* under)
 {
     gUnderOnly = under;
     gUnderCount = 0;
@@ -1364,7 +1364,11 @@ static void masksDraw(CommandList &list, Command* cmds)
 
 void facesFloorRoom(const FaceRoom &room, int32_t first, int32_t end)
 {
-    if (first == end || !((gUnderOnly[room.room >> 5] >> (room.room & 31)) & 1) || gUnderCount == UNDER_MAX)
+    int32_t k = gUnderOnly[0];
+    while (k && gUnderOnly[k] != room.room) {
+        k--;
+    }
+    if (first == end || !k || gUnderCount == UNDER_MAX)
         return;
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);

@@ -371,7 +371,7 @@ void facesShimmersReset();
 int32_t facesShimmersFrame(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const RoomGeometry* geometry,
                            CommandList &list, uint32_t frame);
 void facesFloorSet(int32_t y);          // the level's floor, or FACES_NO_FLOOR
-void facesFloorBegin(const uint32_t* under);     // rooms.h roomsUnderOnly's
+void facesFloorBegin(const uint8_t* under);      // rooms.h roomsUnderOnly's
 void facesFloorRoom(const FaceRoom &room, int32_t first, int32_t end);
 // A dip's commands; then, if there were any this frame, the masks': they're drawn as colour 0 inside the box
 // round the dips' (facesUnderFloor, when the buckets are joined).
