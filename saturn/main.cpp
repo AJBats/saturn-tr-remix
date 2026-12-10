@@ -364,7 +364,20 @@ static bool replayFast()
     return gSampleAt < REPLAY_SAMPLES && gReplayTick + REPLAY_SAMPLE_SETTLE < kReplaySamples[gSampleAt];
 }
 
-// While the game runs its ticks alone: the picture black, a line saying where to, its sound effects off.
+// A level's ticks as minutes and seconds.
+static char* sampleClock(char* p, uint32 ticks)
+{
+    const uint32 secs = ticks / 30;
+    p = reportNumber(p, "", int32(secs / 60));
+    *p++ = ':';
+    *p++ = char('0' + secs % 60 / 10);
+    *p++ = char('0' + secs % 10);
+    *p = 0;
+    return p;
+}
+
+// While the game runs its ticks alone: the picture black, a line saying where it is and where to, its sound
+// effects off.
 static void sampleSkipping(bool fast)
 {
     static bool was;
@@ -380,7 +393,6 @@ static void sampleSkipping(bool fast)
         if (fast && screenCaptured()) {
             screenRelease(false);   // the loading picture away: it would hold the screen, and the line off it
         }
-        crashHold(fast);        // no frames meanwhile, and meant (only as it changes: the trace's playback holds too)
         screenFramesHidden(fast);
         sndQuiet(fast);
 #ifndef HW_LOG
@@ -389,16 +401,18 @@ static void sampleSkipping(bool fast)
         }
 #endif
     }
-#ifndef HW_LOG      // the debug overlay's pages own the rows there
-    if (!fast || shown++ % 150)
+    if (!fast)
         return;
-    const uint32 secs = (kReplaySamples[gSampleAt] - (gReplayCarry.on ? gReplayCarry.tick : 0)) / 30;
+    crashAlive();           // no frames meanwhile, but the stall screen if the ticks stop
+#ifndef HW_LOG      // the debug overlay's pages own the rows there
+    if (shown++ % 150)
+        return;
+    const uint32 start = gReplayCarry.on ? gReplayCarry.tick : 0;
     char row[48];
-    char* p = reportText(row, "SKIPPING AHEAD TO ");
-    p = reportNumber(p, "", int32(secs / 60));
-    *p++ = ':';
-    *p++ = char('0' + secs % 60 / 10);
-    *p++ = char('0' + secs % 10);
+    char* p = reportText(row, "SKIPPING AHEAD ");
+    p = sampleClock(p, gReplayTick - start);
+    p = reportText(p, " TO ");
+    p = sampleClock(p, kReplaySamples[gSampleAt] - start);
     p = reportNumber(p, "  SAMPLE ", int32(gSampleAt + 1));
     reportNumber(p, " OF ", REPLAY_SAMPLES);
     overlayRow(12, row, OVERLAY_CENTRE);

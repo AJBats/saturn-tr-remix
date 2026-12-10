@@ -29,6 +29,11 @@ void crashWatchdog(const uint32_t* irqStack);
 // While set (from boot to the first level, level loads, videos), the game
 // loop may stand still.
 void crashHold(bool hold);
+#ifdef TICK_REPLAY
+// testing (saturn/main.cpp REPLAY_SAMPLES): the game alive though it draws no frames (its ticks run alone): the
+// watchdog's stall screen still comes if it stops.
+void crashAlive();
+#endif
 
 // A crash screen of named numbers (capitals and digits), in two columns of
 // CRASH_REPORT_ROWS, under a title line: for a part of the game with its own

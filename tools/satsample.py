@@ -7,6 +7,7 @@ takes against Mednafen, to read Mednafen's whole-game soak (tools/perfsoak.py) a
     make disc BUILD=build/ss_NAME REPLAY=OUT PERF_SOAK=1 ...
     python -I tools/satsample.py med build/ss_NAME NAME
     python -I tools/satsample.py read PICTURE_OR_VIDEO
+    python -I tools/satsample.py trace build/st_NAME NAME [--seconds 24]   (HW_LOG HW_TRACE_AT=1: the trace)
     python -I tools/satsample.py compare DIR [DIR ...]      (every LEVEL_BUILD_sat.json beside its _med.json)
     python -I tools/satsample.py whole --soak BUILD=DIR ... --samples DIR ...
 
@@ -562,6 +563,50 @@ def whole(a):
                   f'vdp1 p99 {np.percentile(vdp1, 99):5.1f}')
 
 
+def trace(a):
+    """A sample replay built with HW_LOG and HW_TRACE_AT=1 on the Saturn: it ends on the trace's playback (the last
+    sample's frames), recorded and read by tools/trace.py video into build/satsample/NAME.json."""
+    import subprocess
+    import cv2
+    import trace as tr
+    os.makedirs(OUT, exist_ok=True)
+    out = os.path.join(OUT, a.name)
+    t0 = time.time()
+
+    def off():
+        hw('lock', LOCK, '--why', 'switching it off')
+        hw('power', 'off', '--as', LOCK)
+        hw('unlock', LOCK)
+    if hw('test', os.path.join(a.build, 'disc'), '--as', LOCK, '--why', 'a replay trace (issue 398)', '--out', out,
+          '--settle', '0', '--shots', '0', '--wait', '30'):
+        off()
+        sys.exit(1)
+    hw('lock', LOCK, '--why', "waiting for the trace's playback")
+    up, code = False, 1
+    try:
+        held = time.time()
+        while time.time() - t0 < a.wait:
+            if time.time() - held > 300:
+                hw('lock', LOCK, '--why', "waiting for the trace's playback")
+                held = time.time()
+            if hw('shot', '--out', out + '_poll.png') == 0:
+                img = cv2.imread(out + '_poll.png')
+                if img is not None and tr.find_page(img) is not None:
+                    up = True
+                    break
+            time.sleep(2)
+        print(f'playback {"up" if up else "never seen"} at {time.time() - t0:.0f} s', flush=True)
+        if up:
+            code = hw('record', str(a.seconds), '--out', out + '.mkv', '--as', LOCK)
+    finally:
+        off()
+    if code:
+        sys.exit(f'{a.name}: no recording')
+    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'trace.py'), 'video', out + '.mkv', '--out',
+                        out + '.json'], capture_output=True, text=True)
+    print(r.stdout[-4000:], r.stderr[-800:])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -596,11 +641,16 @@ def main():
     s = sub.add_parser('whole')
     s.add_argument('--soak', nargs='+', required=True)
     s.add_argument('--samples', nargs='+', required=True)
+    s = sub.add_parser('trace')
+    s.add_argument('build')
+    s.add_argument('name')
+    s.add_argument('--seconds', type=int, default=24)
+    s.add_argument('--wait', type=int, default=1800)
     s = sub.add_parser('read')
     s.add_argument('source')
     s.add_argument('--name')
     a = p.parse_args()
-    {'rpl': rpl, 'pick': pick, 'plan': plan_rpls, 'med': med, 'sat': sat, 'read': read, 'compare': compare, 'whole': whole}[a.cmd](a)
+    {'rpl': rpl, 'pick': pick, 'plan': plan_rpls, 'med': med, 'sat': sat, 'read': read, 'compare': compare, 'whole': whole, 'trace': trace}[a.cmd](a)
 
 
 if __name__ == '__main__':
