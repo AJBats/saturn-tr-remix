@@ -222,6 +222,15 @@ const int32* osLoadDemo(LevelID id)
     return (const int32*)words;
 }
 
+#ifndef NO_LEVEL_STARTS
+// Into the save library's work area too, read as the level starts.
+const void* osLoadStarts(int32 &size)
+{
+    size = cdLoadFile("DATA/STARTS.DAT", (void*)BACKUP_WORK_ADDR, BACKUP_WORK_BYTES);
+    return size > 0 ? (const void*)BACKUP_WORK_ADDR : nullptr;
+}
+#endif
+
 // The original's videos, each before its level (as its own debug menu pairs
 // them), and the ending's
 static const char* levelVideo(LevelID id)

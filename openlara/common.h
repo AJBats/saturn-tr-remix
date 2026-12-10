@@ -3344,6 +3344,12 @@ const void* osPressStart();     // the title's own picture (USATIT), under "Pres
 // level's, as words: Lara's x, y, z, her angles x, y, z and her room, then
 // the pad's input a tick (retail's bits) till -1; NULL if there's none.
 const int32* osLoadDemo(LevelID id);
+#ifndef NO_LEVEL_STARTS
+// The level starts the title's Start Game offers (DATA/STARTS.DAT, tools/levelstarts.py) in work RAM that isn't
+// the level's, and its size; NULL if there are none.
+const void* osLoadStarts(int32 &size);
+bool levelStartTake(LevelID id);
+#endif
 const void* osLoadLevel(LevelID id);
 #ifdef __SATURN__
 // High work RAM for the level, from what the program leaves: 16-byte aligned,

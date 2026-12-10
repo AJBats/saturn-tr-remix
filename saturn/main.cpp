@@ -380,6 +380,7 @@ static void sampleSkipping(bool fast)
         if (fast && screenCaptured()) {
             screenRelease(false);   // the loading picture away: it would hold the screen, and the line off it
         }
+        crashHold(fast);        // no frames meanwhile, and meant (only as it changes: the trace's playback holds too)
         screenFramesHidden(fast);
         sndQuiet(fast);
 #ifndef HW_LOG
@@ -677,7 +678,6 @@ int main()
 #ifdef REPLAY_SAMPLES
         const bool fast = replayFast();
         gNextFast = fast;
-        crashHold(fast);        // no frames meanwhile, and meant
         sampleSkipping(fast);
 #endif
 #ifdef PERF_SOAK

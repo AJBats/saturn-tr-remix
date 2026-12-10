@@ -189,6 +189,20 @@ const int32* osLoadDemo(LevelID id)
     }
     return n >= 8 ? (const int32*)words : NULL;
 }
+#ifndef NO_LEVEL_STARTS
+// STARTS (default build/data's) holds DATA/STARTS.DAT
+const void* osLoadStarts(int32 &size)
+{
+    static uint8 bytes[24 * 1024];
+    const char* path = getenv("STARTS") ? getenv("STARTS") : "build/data/STARTS.DAT";
+    FILE* f = fopen(path, "rb");
+    size = f ? int32(fread(bytes, 1, sizeof(bytes), f)) : 0;
+    if (f) {
+        fclose(f);
+    }
+    return size > 0 ? bytes : NULL;
+}
+#endif
 int32 osGetSystemTimeMS() { return 0; }     // as the Saturn's (saturn/os.cpp)
 void osGameComplete() {}
 void osDrawDebug() {}

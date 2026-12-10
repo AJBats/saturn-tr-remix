@@ -198,6 +198,40 @@ bool gameSaveProgress()
     return osSaveGame();
 }
 
+#ifndef NO_LEVEL_STARTS
+// A level started as the playtest bot reached it in its 100% run (DATA/STARTS.DAT, tools/levelstarts.py): what it
+// carried in and the game's seeds then; the Graphics choices stay the player's. For trying any level from the
+// title while the game is made: NO_LEVEL_STARTS=1 builds leave it out. False if the file hasn't the level.
+static uint32 startWord(const uint8* p)
+{
+    return (uint32(p[0]) << 24) | (uint32(p[1]) << 16) | (uint32(p[2]) << 8) | p[3];
+}
+
+bool levelStartTake(LevelID id)
+{
+    int32 size;
+    const uint8* file = (const uint8*)osLoadStarts(size);
+    if (!file || size < 12 || memcmp(file, "TRST", 4) || startWord(file + 4) != sizeof(Progress))
+        return false;
+    const uint32 count = startWord(file + 8);
+    const uint8* e = file + 12;
+    for (uint32 i = 0; i < count && e + 12 + sizeof(Progress) <= file + size; i++, e += 12 + sizeof(Progress))
+    {
+        if (startWord(e) != uint32(id))
+            continue;
+        const uint8 ps1Colours = gProgress.ps1Colours, shadows = gProgress.shadows;
+        memcpy(&gProgress, e + 12, sizeof(Progress));
+        gProgress.position = 0;
+        gProgress.ps1Colours = ps1Colours;
+        gProgress.shadows = shadows;
+        gRandSeedLogic = int32(startWord(e + 4));
+        gRandSeedDraw = int32(startWord(e + 8));
+        return true;
+    }
+    return false;
+}
+#endif
+
 // The saved game's progress and level, for the passport's list; the game
 // played stays as it is (the file is read whole over the save buffer, whose
 // item data is only ever a save's or a load's).
