@@ -88,6 +88,10 @@
 #   valley-music LEVEL3A, room 56, on the trigger that wakes the T-rex and asks for his music
 #   valley-end  LEVEL3A, room 51, the level ending at once: from a level with a plane to one without
 #   vilcabamba-end LEVEL2's stone houses, the level ending at once: on into LEVEL3A's plane
+#   colosseum-pool LEVEL5, room 4, on a step by the start yard's pool, the camera higher than the
+#               arena's floor: the water's rooms, under that height, seen through no opening in it
+#   colosseum-arena LEVEL5, room 65, across the arena on its VDP2 floor to the pit in room 63
+#   colosseum-pits LEVEL5, room 63, the other way: the pits in rooms 65 and 13
 #
 # PLANES=0 in the environment packs the level without its floor and ceiling on VDP2.
 #
@@ -159,6 +163,9 @@ case "${1:-ledge}" in
     khamoon-block) level=LEVEL8A id=LVL_TR1_8A start=3@26724:2304:17920 yaw=0xC000 place=1@3:26112:2304:17920 ;;
     khamoon-stack) level=LEVEL8A id=LVL_TR1_8A start=3@26112:2304:15460 yaw=0x8000 place=9@3:26112:3328:15872,1@3:26112:2304:14848 ;;
     at)         level=$AT_LEVEL id=$AT_ID start=$AT_START yaw=$AT_YAW trigger=${AT_TRIGGER:-} place=${AT_PLACE:-} ;;   # anywhere, from a tool
+    colosseum-pool) level=LEVEL5 id=LVL_TR1_5 start=4@79360:-256:40448 yaw=0x4000 ;;
+    colosseum-arena) level=LEVEL5 id=LVL_TR1_5 start=65@41472:-768:49664 yaw=0x6B62 ;;
+    colosseum-pits) level=LEVEL5 id=LVL_TR1_5 start=63@43520:-768:44032 yaw=0x0C84 ;;
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}

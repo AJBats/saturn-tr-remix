@@ -13,3 +13,8 @@
 LEVEL1 floor 8960 ceiling 4352 x 6 24 z 75 94 light dither,paint,soft,skirt
 LEVEL7A floor 0 ceiling -7168
 LEVEL3A floor 3584 x 35 66 z 4 41
+#
+# The Colosseum: the arena alone (rooms 20, 63-66 and their edges), its floor at y -768; the start yard stays
+# polygons. Its three pits (rooms 0, 27, 29) open at the floor's height, so the rooms under it are kept to
+# them. It makes the Colosseum an erase level, which takes the old frame out of its open sky.
+LEVEL5 floor -768 x 37 51 z 34 59

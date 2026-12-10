@@ -577,7 +577,7 @@ static void slaveRooms(void*)
             facesRoomsBegin(gRoomRun, gRoomTextures, gSplit, gRoomList);
             gRoomRun.seen = roomsBoxes(gFrameRooms, gRoomRun.seenCount);
 #ifndef RENDER_LAB
-            facesFloorBegin();
+            facesFloorBegin(roomsUnderOnly(gFrameRooms));
 #endif
         }
         const int32_t slot = facesSlot(gRoomList.link);
@@ -586,7 +586,7 @@ static void slaveRooms(void*)
 #endif
         facesRoom(gFrameRooms[i], gRoomRun);
 #ifndef RENDER_LAB
-        facesFloorRoom(gFrameRooms[i], roomsLevelTable(), slot, facesSlot(gRoomList.link));
+        facesFloorRoom(gFrameRooms[i], slot, facesSlot(gRoomList.link));
         const uint16_t* after = (const uint16_t*)roomsGeometryTable()[gFrameRooms[i].room].water;
         if (after && (after[0] | after[1]))
         {

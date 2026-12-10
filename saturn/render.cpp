@@ -868,6 +868,7 @@ void renderLevelInit()
     // cut faces away have no work left.
     gSceneSwept = gLevelID == LVL_TR1_3A || planeLevel();
     render::facesFloorSet(planeFloorY());
+    render::roomsFloorSet(planeFloorY());
     vdp1EraseFrames(gSceneSwept);
     *uncached(&render::gFacesVoidWay) = gSceneSwept ? render::FACE_VOIDS_NONE : render::FACE_VOIDS_BOXED;
 

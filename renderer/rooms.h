@@ -165,6 +165,14 @@ void roomsSolidBoxes(const SolidBox* boxes, uint32_t count);
 // The boxes of a walk, by its jobs (roomsJobs, roomsJobsAhead).
 const BoxSeen* roomsBoxes(const FaceRoom* jobs, int32_t &count);
 
+// A floor on VDP2 (faces.h facesFloorSet), its height or FACES_NO_FLOOR. After each walk, from a camera
+// over it: the rooms wholly under it that the walk saw only through its openings, the portals at its
+// height from a room over it into one under it. Those show only through the openings. A room under it
+// that the walk also reached some other way, down through the air of a room its height crosses, can
+// show anywhere on the frame, as can every room when the walk kept too few of its entries to tell.
+void roomsFloorSet(int32_t y);
+const uint32_t* roomsUnderOnly(const FaceRoom* jobs);     // a bit a room, by a walk's jobs
+
 // The walk's context, for checks.
 RoomsContext& roomsContext();
 
