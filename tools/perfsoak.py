@@ -35,6 +35,10 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import depthsoak  # noqa: E402
 import depthstudy as ds  # noqa: E402
 
+# (a worktree has no toolchain of its own: the main checkout's beside it, as capture.py finds it)
+if not os.path.exists(ds.NM):
+    ds.NM = os.path.join(ROOT, '..', 'TombRaiderSaturn', 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm.exe')
+
 OUT = os.path.join(ROOT, 'build', 'perfsoak')
 STEP = 240
 IDLE = 30000            # a worker with no frame counted for this long ends
