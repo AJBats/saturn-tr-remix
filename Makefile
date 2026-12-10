@@ -119,9 +119,6 @@ endif
 ifdef HW_LOG
 CFLAGS  += -DHW_LOG     # testing on hardware: the boot log, stats, measurements and frame trace on screen
 endif
-ifdef RETAIL_CONTROLS
-CFLAGS  += -DRETAIL_CONTROLS    # with HW_LOG: retail's pad layout, not OpenLara's the debug builds keep
-endif
 # Remix's room light (issue 398): each room corner's light in quarters of a level (FINE_EIGHTHS=1: eighths),
 # moved where shadows fall across a face so it lies nearest the PlayStation's picture; near faces' pieces
 # shaded as the whole face. FINE_LIGHT=0: whole levels, as before.

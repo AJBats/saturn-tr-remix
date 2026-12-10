@@ -1,16 +1,14 @@
 // HW_LOG builds only: the game as shipped has none of this. The debug pad
 // (port 2), Mednafen keys in brackets:
 //   up/down [arrows]  pick an option, left/right change it
-// Changes show for a moment at the bottom of the screen. The player's pad
-// pages the overlay with R and L (so Lara can't walk or roll there), and the
-// menu is one of its pages, where its d-pad and A, B, C work the menu too
-// (Lara stands still).
-//
-// Look held (Z, or Y with RETAIL_CONTROLS), a tap of R
-// or L freezes the view, on any page, whatever it's turned to the page after;
-// Lara holds still with her look held, the game runs on, the numbers are its
-// own. A tap of look lets go. Look held, START freezes it and opens the page
-// of occlusion stamps; START again goes back and lets go.
+// Changes show for a moment at the bottom of the screen. The player's pad is
+// the game's, as in the release; START held with L opens the overlay and
+// closes it, START held with R turns flying on and off (debugChords). While
+// it is open R and L page it, a START alone closes it, and the menu is one of
+// its pages, where its d-pad and A, B, C work the menu too (Lara stands
+// still). Look held as it opens freezes the view till it closes: Lara holds
+// still with her look held, the game runs on, the numbers are its own. The
+// page of occlusion stamps freezes it too.
 
 #ifdef HW_LOG
 
@@ -21,13 +19,13 @@
 #include "hw.h"
 #include "slave.h"
 
-// the player's look button: OpenLara's Z in debug builds, retail's Y with
-// RETAIL_CONTROLS
-#ifdef OL_CONTROLS
-    #define IK_LOOK IK_Z
-#else
-    #define IK_LOOK IK_Y
-#endif
+// the player's look button, as the Controls page's method has it (openlara/inventory.h kControlMethods)
+static uint32_t lookKey()
+{
+    static const uint32_t look[3] = { IK_Y, IK_X, IK_Z };
+    return look[gControlMethod];
+}
+#define IK_LOOK lookKey()
 #include "input.h"
 #include "overlay.h"
 #include "render.h"
@@ -77,15 +75,21 @@ static_assert(OPTION_COUNT == sizeof(gOptions) / sizeof(gOptions[0]), "an OPTION
 
 static uint16 gPad;
 static int32 gCursor;
-// R and L page through the overlay: the bench's table, then (held on the
-// menu's Way, Base unless changed) the scene's rows with each frame's CPU,
-// slave and VDP1 time, each frame's time by stage, the menu over each frame's
-// times, nothing at all, the trace's playback (trace.h), which holds the game,
-// and the occlusion stamps.
+// The player's pad is the game's, as in the release. The overlay is START held with a shoulder button:
+// START+L opens and closes it, START+R turns flying on and off (lara.h flyUpdate). A START that goes up with
+// no shoulder pressed while it was down is the game's, given as it goes up (the inventory). While the overlay is
+// open R and L page it, and a START alone closes it; none of them is the game's. Look held as it opens keeps
+// the view where it is, the game having only look, until it closes. Pages: the bench's table, then (held on
+// the menu's Way, Base unless changed) the scene's rows with each frame's CPU, slave and VDP1 time, each
+// frame's time by stage, the menu over each frame's times, the trace's playback (trace.h), which holds the
+// game, and the occlusion stamps (the view kept where it is). Closed: nothing at all.
 enum OverlayPage { PAGE_BENCH, PAGE_FRAME, PAGE_STAGES, PAGE_MENU, PAGE_NONE, PAGE_PLAYBACK, PAGE_OCCLUDE, PAGE_COUNT };
-static int32 gPage;
-static int32 gPageBack;             // the page look and START left
+static int32 gPage = PAGE_NONE;
+static int32 gPageOpen = PAGE_FRAME;    // the page the overlay opens on: the last one shown
 static bool gFrozen;                // the view: the game has only look held
+static uint32 gKeysHeld;            // the player's keys the game doesn't get: START, the shoulders when the overlay's
+static uint32 gStartGive;           // updates still to give the game the START that went up alone
+static bool gLookFrozen;            // HW_LOOK's: the view frozen once it has looked
 #ifdef HW_LOOK
 // A test disc for tools/hw.py, looking about by itself (Makefile): by the game's ticks, not frames, so
 // that builds of different speeds come to the same view. Each tick's keys (gameUpdateItems), on either
@@ -100,11 +104,10 @@ uint32_t debugLookTick(uint32_t pressed)
         return pressed;
     if (n <= HW_LOOK_AFTER + HW_LOOK_FOR)
         return IK_LOOK | HW_LOOK;
-    gFrozen = true;
+    gLookFrozen = true;
     return IK_LOOK;
 }
 #endif
-static bool gStartSwallowed;        // START opened or left the page: the game never sees it
 
 // The playback page holds the game and shows the trace's frames (trace.h)
 // alone: on this colour round the overlay's text, for tools/trace.py to find.
@@ -156,24 +159,81 @@ static bool menuShown()
     return gPage == PAGE_MENU;
 }
 
+// On either CPU (the slave takes the next frame's keys in this one's render): what the master's debugChords set,
+// read past the cache.
 uint32_t debugGameKeys(uint32_t pressed)
 {
-    if (gStartSwallowed)
-    {
-        if (!(pressed & IK_SELECT)) {
-            gStartSwallowed = false;
-        }
-        pressed &= ~IK_SELECT;
+    if (pressed & IK_SELECT) {
+        pressed &= ~(IK_L | IK_R);  // a chord's: the slave reads the pad before the master's debugChords sees it
     }
-    pressed &= ~(IK_L | IK_R);      // the shoulders page the overlay: Lara can't walk or roll here
-    if (pressed & IK_LOOK) {
-        pressed &= ~IK_SELECT;      // look and START is the page's
+    pressed &= ~(IK_SELECT | *(volatile uint32*)uncached(&gKeysHeld));
+    if (*(volatile uint32*)uncached(&gStartGive)) {
+        pressed |= IK_SELECT;
     }
-    if (gFrozen)
+    if (*(volatile bool*)uncached(&gFrozen) || *(volatile bool*)uncached(&gLookFrozen))
         return IK_LOOK;
-    if (menuShown() || gPage == PAGE_OCCLUDE)
+    const int32 page = *(volatile int32*)uncached(&gPage);
+    if (page == PAGE_MENU || page == PAGE_OCCLUDE)
         return 0;
     return pressed;
+}
+
+// The overlay's chords, from the player's keys once a frame (before debugGameKeys takes them for the game).
+static void debugChords()
+{
+    static uint32 last;                 // the keys last time round
+    static bool chord;                  // a shoulder pressed while START has been down
+    static uint32 chordShoulders;       // and those shoulders, the game's again once let go
+    static bool frozenOpen;             // look was held as the overlay opened
+    const uint32 rising = keys & ~last, falling = last & ~keys;
+    last = keys;
+    if (gStartGive) {
+        gStartGive--;
+    }
+    bool open = gPage != PAGE_NONE;
+    bool toggle = false;
+    if (keys & IK_SELECT)
+    {
+        if (rising & IK_L) {
+            toggle = true;
+        }
+        if (rising & IK_R) {
+            gFly = !gFly;
+        }
+        chord |= (rising & (IK_L | IK_R)) != 0;
+        chordShoulders |= rising & (IK_L | IK_R);
+    }
+    else if (falling & IK_SELECT)
+    {
+        if (!chord && open) {
+            toggle = true;
+        } else if (!chord) {
+            gStartGive = 2;
+        }
+        chord = false;
+    }
+    chordShoulders &= keys;
+    if (toggle && !open)
+    {
+        gPage = gPageOpen;
+        frozenOpen = (keys & IK_LOOK) != 0;
+        open = true;
+    }
+    else if (toggle)
+    {
+        gPageOpen = gPage;
+        gPage = PAGE_NONE;
+        open = false;
+    }
+    else if (open && !(keys & IK_SELECT) && (rising & (IK_L | IK_R)))
+    {
+        const int32 step = (rising & IK_R) ? 1 : PAGE_COUNT - 1;
+        do {
+            gPage = (gPage + step) % PAGE_COUNT;
+        } while (gPage == PAGE_NONE);
+    }
+    gFrozen = open && (frozenOpen || gPage == PAGE_OCCLUDE);
+    gKeysHeld = IK_SELECT | chordShoulders | (open ? (IK_L | IK_R) : 0);
 }
 
 void debugUpdate()
@@ -181,41 +241,10 @@ void debugUpdate()
     traceBegin(TRACE_MASTER, TR_DEBUG);
     uint16 pad = padDebug();
 
-    // the player's pad: its shoulder buttons are the overlay's (debugGameKeys
-    // keeps them from Lara), look with them freezes the view
-    static uint32 shoulders, held;
-    uint32 pressed2 = keys & (IK_L | IK_R) & ~shoulders;
-    uint32 rising = keys & ~held;
-    held = keys;
     int32 was = gPage;
-    if ((keys & IK_LOOK) && (pressed2 & (IK_L | IK_R))) {
-        gFrozen = true;
-    } else if (gFrozen && (rising & IK_LOOK)) {
-        gFrozen = false;
-    }
-    if (rising & IK_SELECT)
-    {
-        if (keys & IK_LOOK)
-        {
-            gFrozen = true;
-            if (gPage != PAGE_OCCLUDE) {
-                gPageBack = gPage;
-            }
-            gPage = PAGE_OCCLUDE;
-            gStartSwallowed = true;
-        }
-        else if (gPage == PAGE_OCCLUDE)
-        {
-            gFrozen = false;
-            gPage = gPageBack;
-            gStartSwallowed = true;
-        }
-    }
-    if (pressed2 & IK_R) {
-        gPage = (gPage + 1) % PAGE_COUNT;
-    } else if (pressed2 & IK_L) {
-        gPage = (gPage + PAGE_COUNT - 1) % PAGE_COUNT;
-    }
+#ifndef TICK_REPLAY
+    debugChords();      // a replay's keys are the game's alone
+#endif
 #ifdef HW_BENCH_AT
     // a test disc for tools/hw.py: the overlay away, then after this many frames the bench page, its
     // table and the master's sampling profile on show
@@ -236,7 +265,6 @@ void debugUpdate()
         gPage = ++tracedFrames > HW_TRACE_AT ? PAGE_PLAYBACK : PAGE_NONE;
     }
 #endif
-    shoulders = keys & (IK_L | IK_R);
     if (gPage != was && was == PAGE_PLAYBACK) {
         playbackEnd();
     }

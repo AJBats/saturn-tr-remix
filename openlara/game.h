@@ -16,6 +16,13 @@ EWRAM_DATA Nav::Cell* gLaraNavCells;  // the players' path searches' cells, a le
 static bool gSavePromptDue;     // the level's end asks "Save Game?" before the next loads
 static bool gStatsDue;          // and before that shows the finished level's statistics
 EWRAM_DATA LevelStats gLevelStats;
+#ifdef FLY_TEST
+#ifdef TEST_FLY
+bool gFly = true;               // common.h: Makefile FLY=1 flies from the start
+#else
+bool gFly;                      // common.h: debug builds' START+R
+#endif
+#endif
 
 // Attract demos (retail's StartDemo 06011d48, ProcessDemoInput 06011f48, and
 // ControlPhase 0600f66c's demo checks). Left idle, Press START plays the next

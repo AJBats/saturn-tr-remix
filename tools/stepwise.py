@@ -7,7 +7,7 @@ asked for it. For a study of overdraw and where it comes from.
     python -I tools/stepwise.py boxes OFF_NAME ON_NAME      what the solid boxes cut: into OFF_NAME's frame
     python -I tools/stepwise.py page OUT.html NAME ...
 
-capture boots the disc in a private Mednafen, pages the overlay away, runs to the frame and takes the list VDP1 is
+capture boots the disc in a private Mednafen (the HW_LOG overlay closed, as it starts), runs to the frame and takes the list VDP1 is
 about to draw, with the marks a STEPWISE build keeps of who made which commands (renderer/faces.h). It then draws
 the list here one command at a time with the Mednafen fork's own VDP1 code (tools/crunch/vdp1lib), so pixels are
 exact; times are Mednafen's, which read 12-25% above the Saturn at today's scenes. build/stepwise/NAME/ holds the
@@ -122,14 +122,9 @@ def capture(name, title, disc, frame, hold, level, boxes='on', freeze=False, sta
 
 
 def boot(m, syms, frame, hold, boxes, freeze):
-    """The disc from boot to the frame, the overlay paged away, the hold's keys and the boxes as asked."""
+    """The disc from boot to the frame, the overlay closed (as it starts), the hold's keys and the boxes as asked."""
     m.send('deterministic', 'deterministic', 10)
     m.send('run_to_frame 1800', 'done run_to_frame', 900)
-    for _ in range(4):
-        m.send('input R', 'ok input', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
-        m.send('input_release R', 'ok input_release', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
     if hold:
         keys, frames = hold.split(':')
         # frozen, the held look's camera stays (debug.cpp) well before the frame: it's the same with the boxes off
@@ -143,9 +138,15 @@ def boot(m, syms, frame, hold, boxes, freeze):
             m.send(f'input {k}', 'ok input', 10)
         if freeze:
             m.send(f'run_to_frame {until}', 'done run_to_frame', 900)
-            m.send('input L', 'ok input', 10)
-            m.send('frame_advance 10', 'done frame_advance', 30)
-            m.send('input_release L', 'ok input_release', 10)
+            # look held as the overlay opens (START+L) freezes the view (saturn/debug.cpp); paged on to the menu
+            for chord in (('START', 'L'), ('R',), ('R',)):
+                for k in chord:
+                    m.send(f'input {k}', 'ok input', 10)
+                    m.send('frame_advance 4', 'done frame_advance', 30)
+                m.send('frame_advance 6', 'done frame_advance', 30)
+                for k in reversed(chord):
+                    m.send(f'input_release {k}', 'ok input_release', 10)
+                m.send('frame_advance 10', 'done frame_advance', 30)
             for k in reversed(keys):
                 m.send(f'input_release {k}', 'ok input_release', 10)
     if boxes == 'off':
