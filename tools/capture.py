@@ -63,7 +63,7 @@ TYPES = {1: 'room', 2: 'object', 3: 'mesh', 4: 'static', 5: 'shadow', 6: 'sprite
          7: 'viewport', 8: 'model', 9: 'static call', 10: 'shadow call', 11: 'rect'}
 MESH = struct.Struct('>3hhHBBhhhh')             # Mesh (common.h), 20 bytes
 SPRITE_BYTES = 16                               # Sprite (common.h)
-DEFAULT_KEYS = '1500:R,R,R,R'                   # trace.py's: the HW_LOG overlay paged away
+DEFAULT_KEYS = ''                               # trace.py's: the HW_LOG overlay starts closed
 
 # meshxform.s
 VIEW_MIN_F = 0x00100000
@@ -250,9 +250,12 @@ def capture(cue, elf, frame, keys, trace, folder, wait=30):
             at, buttons = keys.split(':')
             med.send(f'run_to_frame {at}', 'done run_to_frame')
             for b in buttons.split(','):
-                med.send(f'input {b}', 'ok input', 10)
-                med.send('frame_advance 10', 'done frame_advance', 30)
-                med.send(f'input_release {b}', 'ok input_release', 10)
+                for k in b.split('+'):      # a chord K1+K2 pressed in that order, let go together
+                    med.send(f'input {k}', 'ok input', 10)
+                    med.send('frame_advance 4', 'done frame_advance', 30)
+                med.send('frame_advance 6', 'done frame_advance', 30)
+                for k in reversed(b.split('+')):
+                    med.send(f'input_release {k}', 'ok input_release', 10)
                 med.send('frame_advance 10', 'done frame_advance', 30)
         med.send(f'run_to_frame {frame}', 'done run_to_frame')
         med.send(f'poke {request:08X} 00 00 00 {CAPTURE_ARM:02X}', 'ok poke', 10)

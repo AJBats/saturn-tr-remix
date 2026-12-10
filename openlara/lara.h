@@ -337,8 +337,8 @@ struct Lara : ItemObj
 
     void updateObjectsCollision()
     {
-    #ifdef TEST_FLY
-        if (extraL->dozy)
+    #ifdef FLY_TEST
+        if (gFly && extraL->dozy)
             return;     // flying, nothing meets her
     #endif
         if (health > 0) {
@@ -1569,9 +1569,10 @@ struct Lara : ItemObj
 
         if (vSpeed > 154) {
             hit(LARA_MAX_HEALTH, pos, 0);
-        #ifndef TEST_FLY
-            health = -1;    // retail's outright, not 1000 off
+        #ifdef FLY_TEST
+            if (!gFly)
         #endif
+            health = -1;    // retail's outright, not 1000 off
         } else {
             hit((X_SQR(vSpeed - 140) * LARA_MAX_HEALTH) / 196, pos, 0);
         }
@@ -2810,25 +2811,6 @@ struct Lara : ItemObj
 
         input = 0;
 
-    #ifdef OL_CONTROLS
-        // OpenLara's layout, which debug builds keep for the debug menu: A
-        // Action, B jump, C draw, X walk (with left or right and no forward
-        // or back a sidestep), Y roll, Z look; the shoulders are the overlay's
-        if (keys & IK_A) input |= IN_ACTION;
-        if (keys & IK_B) input |= IN_JUMP;
-        if (keys & IK_C) input |= IN_WEAPON;
-        if (keys & IK_X) input |= IN_WALK;
-        if (keys & IK_Y) input |= IN_ROLL;
-        if (keys & IK_Z) input |= IN_LOOK;
-        if ((keys & IK_X) && !(keys & (IK_UP | IK_DOWN)))
-        {
-            if (keys & IK_LEFT) {
-                input |= IN_STEP_LEFT;
-            } else if (keys & IK_RIGHT) {
-                input |= IN_STEP_RIGHT;
-            }
-        }
-    #else
         // retail's control methods (S_UpdateInput 060374b4, its table at
         // 0x060637fc: the Controls page picks one); in the menus A and C
         // choose, B goes back
@@ -2844,17 +2826,12 @@ struct Lara : ItemObj
                 }
             }
         }
-    #endif
 
         if (keys & IK_LEFT)    input |= IN_LEFT;
         if (keys & IK_RIGHT)   input |= IN_RIGHT;
         if (keys & IK_UP)      input |= IN_UP;
         if (keys & IK_DOWN)    input |= IN_DOWN;
         if (keys & IK_SELECT)  input |= IN_SELECT;
-    #ifdef OL_CONTROLS
-        if (input & IN_STEP_LEFT)  input &= ~IN_LEFT;     // a sidestep, not a turn
-        if (input & IN_STEP_RIGHT) input &= ~IN_RIGHT;
-    #endif
     }
 
     // Not looking, the head comes back an eighth a tick, at once within snap
@@ -3986,8 +3963,9 @@ struct Lara : ItemObj
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
-    #ifdef TEST_FLY
-        return;     // nothing hurts her
+    #ifdef FLY_TEST
+        if (gFly)
+            return;     // nothing hurts her
     #endif
         if (health <= 0 || damage <= 0)
             return;
@@ -3997,10 +3975,10 @@ struct Lara : ItemObj
         health -= damage;   // below 0 too, as retail's; LaraControl makes it -1
     }
 
-#ifdef TEST_FLY
-    // Makefile FLY=1's test build: a jump flies her (swimming through the air
-    // as under water, Jump held to swim), a tap of Jump lands her; nothing
-    // hurts her.
+#ifdef FLY_TEST
+    // Flying (common.h FLY_TEST): a jump flies her (swimming through the air
+    // as under water, Jump held to swim), a tap of Jump lands her, or flying
+    // turned off; nothing hurts her.
     void flyStart()
     {
         extraL->dozy = true;
@@ -4018,9 +3996,24 @@ struct Lara : ItemObj
         stopScreaming();
     }
 
+    void flyLand()
+    {
+        extraL->dozy = false;
+        if (!ROOM_FLAG_WATER(room->info->flags)) {
+            leaveWater();
+        }
+    }
+
     void flyUpdate()
     {
         static int32 held;      // ticks Jump held in flight; -1: the press that took off
+        if (!gFly)
+        {
+            if (extraL->dozy && health > 0) {
+                flyLand();      // turned off in flight
+            }
+            return;
+        }
         if (health <= 0 || inventory.state != INV_STATE_NONE)
             return;
         health = LARA_MAX_HEALTH;
@@ -4041,12 +4034,8 @@ struct Lara : ItemObj
             }
             return;
         }
-        if (held > 0 && held < 10)      // a tap: she lands, or swims on in water
-        {
-            extraL->dozy = false;
-            if (!ROOM_FLAG_WATER(room->info->flags)) {
-                leaveWater();
-            }
+        if (held > 0 && held < 10) {    // a tap: she lands, or swims on in water
+            flyLand();
         }
         held = 0;
     }
@@ -4057,7 +4046,7 @@ struct Lara : ItemObj
         vec3i oldPos = pos;
 
         updateInput();
-    #ifdef TEST_FLY
+    #ifdef FLY_TEST
         flyUpdate();
     #endif
 

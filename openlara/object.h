@@ -2798,8 +2798,9 @@ struct Flame : Object
 // (retail takes joints up to 23 of her 15; these keep to hers).
 void lavaBurn(ItemObj* lara)
 {
-#ifdef TEST_FLY
-    return;
+#ifdef FLY_TEST
+    if (gFly)
+        return;
 #endif
     if (lara->health < 0)   // at 0 too, as retail's
         return;
