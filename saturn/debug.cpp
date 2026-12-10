@@ -237,7 +237,9 @@ void debugUpdate()
     if (gPage == PAGE_MENU || gPage == PAGE_OCCLUDE) {
         pad |= padButtons() & ~(PAD_START | PAD_L | PAD_R | PAD_Y);
     }
-    keys = debugGameKeys(keys);
+#ifndef TICK_REPLAY
+    keys = debugGameKeys(keys);     // a replay's keys are the game's, every one (the slave's are too)
+#endif
 
     uint16 pressed = pad & ~gPad;
     gPad = pad;
