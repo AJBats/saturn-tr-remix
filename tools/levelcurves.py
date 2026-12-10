@@ -3,9 +3,11 @@ colours and vertex light, a corner of the level drawn live as VDP1 would shade i
 the textures fade by edited by hand, and one texture's every step beside the PlayStation's
 (tools/levelcurves.html). Game data inside, so it goes to build/.
 
-usage: python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out.html> [spot: caves, damocles, colosseum, pumas, cistern]
+usage: python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out.html> [spot: caves, vilcabamba, ..., pyramid]
+       python tools/levelcurves.py <DATA dir> <PSXDATA dir> <out dir> all
 
-The level menu goes to build/levelcurves_<spot>.html beside it: build every spot that way (build/curves5.sh).
+The level menu goes to levelcurves_<spot>.html beside the page: `all` builds every level's page there. The tint
+(levelcurves.html Tint) previews each texture's steps split by channel as it darkens (issue 398).
 """
 import collections
 import json
@@ -28,6 +30,15 @@ SPOTS = {"caves": ("LEVEL1", "Caves", (27238, 6656, 50674, 0x5A16), 2048, 4608),
          "colosseum": ("LEVEL5", "Colosseum", (42496, -768, 38400, 0x0000), 4096, 6144),
          "pumas": ("LEVEL8A", "City of Khamoon", (54784, 7424, 33536, 0x0000), 2048, 4608),
          "cistern": ("LEVEL7A", "The Cistern", (45157, -3328, 63405, 0x9965), 2048, 4608)}
+# the other levels from Lara's own start (None: read from the level)
+for _k, _l, _n in (("vilcabamba", "LEVEL2", "City of Vilcabamba"), ("valley", "LEVEL3A", "The Lost Valley"),
+                   ("qualopec", "LEVEL3B", "Tomb of Qualopec"), ("midas", "LEVEL6", "Palace Midas"),
+                   ("tihocan", "LEVEL7B", "Tomb of Tihocan"), ("obelisk", "LEVEL8B", "Obelisk of Khamoon"),
+                   ("sanctuary", "LEVEL8C", "Sanctuary of the Scion"), ("mines", "LEVEL10A", "Natla's Mines"),
+                   ("atlantis", "LEVEL10B", "Atlantis"), ("pyramid", "LEVEL10C", "The Great Pyramid")):
+    SPOTS[_k] = (_l, _n, None, 2048, 4608)
+ORDER = ["caves", "vilcabamba", "valley", "qualopec", "damocles", "colosseum", "midas", "cistern", "tihocan", "pumas",
+         "obelisk", "sanctuary", "mines", "atlantis", "pyramid"]
 # other places to stand: name, x, y, z, yaw
 GOTO = {"caves": [("Dark corridor (room 23)", 12800, 3840, 72192, 0xE000), ("Wolf ledge", 28773, 4352, 49888, 0xD08E)],
         "damocles": [("The back wall", 15872, 19968, 45000, 0x0800)],
@@ -164,8 +175,21 @@ def earlier(cols, counts, rgb):
 def main():
     data_dir, psx_dir, out_path = sys.argv[1:4]
     spot = sys.argv[4] if len(sys.argv) > 4 else "caves"
+    if spot == "all":
+        for k in ORDER:
+            print("===", k, flush=True)
+            build(data_dir, psx_dir, os.path.join(out_path, f"levelcurves_{k}.html"), k)
+        return
+    build(data_dir, psx_dir, out_path, spot)
+
+
+def build(data_dir, psx_dir, out_path, spot):
+    os.environ["NO_HAND_CURVES"] = "1"      # every texture's own curves first; the hand curve after
     LEVEL, title, LARA, AHEAD, REACH = SPOTS[spot]
     lvl, psx = trsat.load(data_dir, LEVEL), trpsx.load(psx_dir, LEVEL)
+    if LARA is None:
+        lara = next(i for i in lvl.items if i["type"] == 0)
+        LARA = (lara["x"], lara["y"], lara["z"], lara["rotation"] & 0xFFFF)
     pack_level.ps1_light(lvl, psx)
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)
@@ -246,7 +270,7 @@ def main():
                 if lights:
                     joints[p[0], q[0], lights, int(p[2] and q[2])] += 1
     base = planepack.PS1_BASE
-    os.environ.pop("NO_HAND_CURVES")
+    os.environ.pop("NO_HAND_CURVES", None)
     locked = planepack.level_curve(LEVEL)
 
     # the PlayStation's brightness: each texture's own curve, and one for the level weighted by the room
@@ -268,7 +292,7 @@ def main():
         methods["locked"] = ("One curve: your hand curve (the game now)", [list(locked)] * count)
     compared = compare(textures, verts, faces, rooms_of, methods)
     data = {"goto": GOTO.get(spot, []), "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
-            "spots": [[k, v[1] + (" (one curve, locked)" if k == "caves" else "")] for k, v in SPOTS.items()], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
+            "spots": [[k, SPOTS[k][1] + (" (one curve, locked)" if k == "caves" else "")] for k in ORDER], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
             "trialOf": [14, 4, 21, 18],
