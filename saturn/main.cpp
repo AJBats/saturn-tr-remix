@@ -37,6 +37,9 @@ ReplayCursor gReplayMaster, gReplaySlave;
 static uint32 gReplayTick;      // the master's: the tick this frame updates
 static uint32 gReplayNext;      // the tick of the slave's update a frame ahead
 ReplayRec gReplayRing[64];      // the game after each tick, at gReplayRing[tick & 63]
+#if defined(HW_LOG) && defined(HW_TRACE_AT)
+bool gReplayTraced;             // debug.h
+#endif
 
 #ifdef REPLAY_WINDOW
 // A replay too long to compile in: pair p at pair p % REPLAY_WINDOW of
@@ -730,7 +733,11 @@ int main()
         gReplayTick++;
 #ifdef REPLAY_SAMPLES
         if (gSampleAt >= REPLAY_SAMPLES) {
+#if defined(HW_LOG) && defined(HW_TRACE_AT)
+            gReplayTraced = true;   // the trace's rings hold the last sample's frames: its playback instead
+#else
             sampleReport();
+#endif
         }
         if (fast)
             continue;

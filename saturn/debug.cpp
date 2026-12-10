@@ -225,7 +225,10 @@ void debugUpdate()
         gPage = ++benchFrames > HW_BENCH_AT ? PAGE_BENCH : PAGE_NONE;
     }
 #endif
-#ifdef HW_TRACE_AT
+#if defined(HW_TRACE_AT) && defined(TICK_REPLAY)
+    // a replay with samples (saturn/main.cpp): the overlay away, the trace on show once its samples are done
+    gPage = gReplayTraced ? PAGE_PLAYBACK : PAGE_NONE;
+#elif defined(HW_TRACE_AT)
     // a test disc for tools/hw.py: the overlay away, then after this many frames the trace on show
     static int32 tracedFrames;
     if (tracedFrames < HW_TRACE_AT + 1)
