@@ -1,0 +1,359 @@
+"""Samples of a replay on the Saturn and in Mednafen, the same frames on both (OPEN_ISSUES 398): what the Saturn
+takes against Mednafen, to read Mednafen's whole-game soak (tools/perfsoak.py) as the Saturn would play it.
+
+    python -I tools/satsample.py rpl CHAIN CARRIES LEVEL OUT T1,T2,... [--ticks 240]
+    make disc BUILD=build/ss_NAME REPLAY=OUT PERF_SOAK=1 ...
+    python -I tools/satsample.py med build/ss_NAME NAME
+    python -I tools/satsample.py read PICTURE_OR_VIDEO
+
+A sample replay (tools/replay.py `samples` line) starts at a level of a chained run (its carry from the host,
+tools/perfsoak.py's carries file) and holds the chain's pairs to its last sample's end. The build
+(saturn/main.cpp REPLAY_SAMPLES) runs the ticks before each sample alone, nothing drawn, as fast as the CPU
+goes, draws REPLAY_SAMPLE_SETTLE ticks to settle, then sums each frame of the sample: the master's own work (its
+frame less its waits for the tick, on VDP1 and on the slave), the slave's work, VDP1's list, the waits, the
+vertical blanks. After the last sample a page of the sums stays on screen on the trace's playback colour.
+
+`med` plays a sample build in Mednafen (calibrated timing, the instruction cache modelled, as perfsoak) and
+reads the sums from memory into build/satsample/NAME.json. `read` reads the page off a picture or a video of the
+Saturn (tools/hw.py shot / record), every row checked, into the same form.
+"""
+import argparse
+import json
+import os
+import re
+import struct
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+
+OUT = os.path.join(ROOT, 'build', 'satsample')
+SAMPLE = struct.Struct('>15I')     # saturn/main.cpp ReplaySample
+FIELDS = ('tick', 'frames', 'slow', 'blanks', 'master', 'slave', 'vdp1', 'vdp1Wait', 'slaveWait', 'spare',
+          'masterMost', 'slaveMost', 'vdp1Most', 'tight', 'seed')
+SUMS = ('master', 'slave', 'vdp1', 'vdp1Wait', 'slaveWait', 'spare')
+MOSTS = ('masterMost', 'slaveMost', 'vdp1Most')
+MS = 128 / 28636.36     # an FRT tick in ms
+
+
+def rpl(a):
+    """A level's sample replay: its carry, the samples, the chain's pairs from the carry to the last's end."""
+    import replay
+    carry = None
+    for line in open(a.carries):
+        p = line.split()
+        if p[0] == 'carry' and p[2] == a.level:
+            carry = (int(p[1]), p[4], p[5], p[6])
+    if carry is None:
+        sys.exit(f'{a.carries}: no carry for {a.level}')
+    samples = sorted(int(t) for t in a.samples.split(','))
+    start, end = carry[0], samples[-1] + a.ticks + 60
+    _, _, runs = replay.read(a.chain)
+    with open(a.out, 'w', newline='\n') as f:
+        f.write(f'# tools/satsample.py: {a.level} of {a.chain}\n')
+        f.write(f'start {a.level} carry\n')
+        f.write(f'carry {carry[0]} {carry[1]} {carry[2]} {carry[3]}\n')
+        f.write(f'samples {a.ticks} ' + ' '.join(str(t) for t in samples) + '\n')
+        t = 0
+        for n, names in runs:
+            lo, hi = max(t, start), min(t + n, end)
+            if lo < hi:
+                f.write(f'{hi - lo} {"+".join(names) or "-"}\n')
+            t += n
+            if t >= end:
+                break
+    print(f'{a.out}: {a.level} from tick {start}, {len(samples)} samples, to {end}')
+
+
+def sample_count(build):
+    text = open(os.path.join(build, 'gen', 'replay.h')).read()
+    return int(re.search(r'#define REPLAY_SAMPLES (\d+)', text).group(1))
+
+
+def capture_module():
+    """tools/capture.py (not tools/crunch's), with the main checkout's nm in a worktree."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('capture', os.path.join(ROOT, 'tools', 'capture.py'))
+    cap = importlib.util.module_from_spec(spec)
+    sys.modules['capture'] = cap
+    spec.loader.exec_module(cap)
+    if not os.path.exists(cap.NM):
+        cap.NM = os.path.join(ROOT, '..', 'TombRaiderSaturn', 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm.exe')
+    return cap
+
+
+def med(a):
+    """The sample build in Mednafen: its sums from memory."""
+    cap = capture_module()
+    import perfsoak
+    build = a.build
+    raw = cap.symbols(f'{build}/0MAIN.elf')
+    count = sample_count(build)
+    tag = f'ss{a.name}'
+    perfsoak.timed_home(tag)
+    m = cap.Mednafen(f'{build}/disc/tomb.cue', tag, fast=True)
+    t0 = time.time()
+    try:
+        m.send('deterministic', 'deterministic', 10)
+        m.send(f'breakpoint {cap.symbol(raw, "_replaySamplesDone"):08X}', 'ok breakpoint', 10)
+        m.send('run', 'break pc=', 7200)
+        data = m.read(cap.symbol(raw, '_gReplaySamples'), SAMPLE.size * count)
+        level = m.word(cap.symbol(raw, '_gLevelID'))
+        if a.shot:
+            m.send('breakpoint_clear', 'breakpoint', 10)
+            m.send('frame_advance 30', 'done frame_advance', 600)
+            if os.path.exists(a.shot):
+                os.remove(a.shot)
+            m.send(f'screenshot {os.path.abspath(a.shot).replace(os.sep, "/")}', 'screenshot', 30)
+            m.send('frame_advance 2', 'done frame_advance', 60)
+            for _ in range(100):
+                if os.path.exists(a.shot):
+                    break
+                time.sleep(0.05)
+    finally:
+        m.quit()
+    samples = [dict(zip(FIELDS, SAMPLE.unpack_from(data, i * SAMPLE.size))) for i in range(count)]
+    rec = dict(name=a.name, build=build, level=level, source='mednafen', samples=[as_ms(s) for s in samples])
+    os.makedirs(OUT, exist_ok=True)
+    json.dump(rec, open(os.path.join(OUT, f'{a.name}.json'), 'w'), indent=1)
+    print(f'{a.name}: {count} samples in {time.time() - t0:.0f} s')
+    show(rec)
+
+
+def as_ms(s):
+    """Raw sums as the page shows them: means and the most in ms."""
+    n = max(s['frames'], 1)
+    out = dict(tick=s['tick'], frames=s['frames'], slow=s['slow'], blanks=s['blanks'], tight=s['tight'],
+               seed=s['seed'])
+    for k in SUMS:
+        out[k] = round(s[k] * MS / n, 2)
+    for k in MOSTS:
+        out[k] = round(s[k] * MS, 2)
+    del out['slaveMost']     # not on the page
+    return out
+
+
+def show(rec):
+    print(f'{"tick":>8} {"frames":>6} {"slow":>4} {"master":>6} {"slave":>6} {"vdp1":>6} {"v.wait":>6} {"s.wait":>6} '
+          f'{"spare":>6} {"m.most":>6} {"v.most":>6} {"tight":>5} {"seed":>5}')
+    for s in rec['samples']:
+        print(f'{s["tick"]:8} {s["frames"]:6} {s["slow"]:4} {s["master"]:6.2f} {s["slave"]:6.2f} {s["vdp1"]:6.2f} '
+              f'{s["vdp1Wait"]:6.2f} {s["slaveWait"]:6.2f} {s["spare"]:6.2f} {s["masterMost"]:6.2f} '
+              f'{s["vdp1Most"]:6.2f} {s["tight"]:5} {s["seed"]:5}')
+
+
+# The page: 26 rows of 41 characters and a check character (saturn/main.cpp sampleReport).
+HEADER = re.compile(r'R (\d{2}) (\d{2}) (\d{7}) *$')
+ROW_A = re.compile(r'A(\d) (\d{7}) (\d{3}) (\d{3}) (\d{5}) (\d{4}) (\d{4}) (\d{4}) *$')
+ROW_B = re.compile(r'B(\d) (\d{4}) (\d{4}) (\d{4}) (\d{4}) (\d{4}) (\d{3}) (\d{5}) *$')
+
+
+class SampleReader:
+    """The page's rows on a picture, matched against the font (tools/trace.py's reader, this page's columns)."""
+
+    def __init__(self):
+        import numpy as np
+        import trace as tr
+        self.tr = tr
+        self.chars = sorted(set(tr.CHECK_DIGITS + 'RABZ '))
+        self.glyphs = tr.font_glyphs(self.chars).astype(np.float32)
+        self.rect = None
+        digits = '0123456789'
+
+        def bars(allowed):
+            return np.array([[0 if c in a else 1000 for c in self.chars] for a in allowed], np.float32)
+
+        def row(prefix, widths):
+            cols = list(prefix)
+            for w in widths:
+                cols += [digits] * w + [' ']
+            return cols + [' '] * (tr.PAGE_COLUMNS - 1 - len(cols)) + [tr.CHECK_DIGITS]
+        self.kinds = [bars(row(['R', ' '], [2, 2, 7])),
+                      bars(row(['A', digits, ' '], [7, 3, 3, 5, 4, 4, 4])),
+                      bars(row(['B', digits, ' '], [4, 4, 4, 4, 4, 3, 5])),
+                      bars(row(['Z'], []))]
+
+    def read(self, img):
+        import cv2
+        import numpy as np
+        tr = self.tr
+        if self.rect is None:
+            self.rect = tr.find_page(img)
+            if self.rect is None:
+                return None
+        left, top, right, bottom = self.rect
+        grey = cv2.cvtColor(img[top:bottom, left:right], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        small = cv2.resize(grey, (tr.PAGE_COLUMNS * 8, tr.PAGE_ROWS * 8), interpolation=cv2.INTER_AREA)
+        lo, hi = np.percentile(small, 2), np.percentile(small, 98)
+        lit = np.clip((small - lo) / max(hi - lo, 1), 0, 1)
+        cells = lit.reshape(tr.PAGE_ROWS, 8, tr.PAGE_COLUMNS, 8).transpose(0, 2, 1, 3).reshape(-1, 64)
+        misses = ((cells[:, None, :] - self.glyphs[None, :, :]) ** 2).sum(axis=2).reshape(tr.PAGE_ROWS, tr.PAGE_COLUMNS, -1)
+        rows = []
+        for r in range(tr.PAGE_ROWS):
+            # each row read as each kind; the kind whose reading checks and misses least
+            best = None
+            for k in ([0] if r == 0 else [1, 2, 3]):
+                m = misses[r] + self.kinds[k]
+                pick = m.argmin(axis=1)
+                text = ''.join(self.chars[i] for i in pick)
+                score = m[np.arange(len(pick)), pick].sum()
+                if tr.row_checked(text) and (best is None or score < best[0]):
+                    best = (score, text)
+            rows.append(best[1] if best else None)
+        return rows
+
+
+def parse_page(rows):
+    """The page's rows as a record, or None if any row is missing."""
+    if not rows or rows[0] is None or any(r is None for r in rows):
+        return None
+    h = HEADER.match(rows[0][:-1])
+    if not h:
+        return None
+    level, count, fast = (int(v) for v in h.groups())
+    samples = []
+    for i in range(count):
+        a, b = ROW_A.match(rows[1 + 2 * i][:-1]), ROW_B.match(rows[2 + 2 * i][:-1])
+        if not a or not b:
+            return None
+        va, vb = [int(v) for v in a.groups()], [int(v) for v in b.groups()]
+        samples.append(dict(tick=va[1], frames=va[2], slow=va[3], blanks=va[4], master=va[5] / 100,
+                            slave=va[6] / 100, vdp1=va[7] / 100, vdp1Wait=vb[1] / 100, slaveWait=vb[2] / 100,
+                            spare=vb[3] / 100, masterMost=vb[4] / 100, vdp1Most=vb[5] / 100, tight=vb[6],
+                            seed=vb[7]))
+    return dict(level=level, fast_blanks=fast, samples=samples)
+
+
+def read_source(path):
+    """The page from a picture or every picture of a video: the reading most pictures agree on."""
+    import collections
+    import trace as tr
+    reader = SampleReader()
+    votes = collections.Counter()
+    pictures = 0
+    for img in tr.video_frames(path) if not path.lower().endswith(('.png', '.jpg')) else [__import__('cv2').imread(path)]:
+        pictures += 1
+        rows = reader.read(img)
+        rec = parse_page(rows) if rows else None
+        if rec is None:
+            reader.rect = None
+            continue
+        votes[json.dumps(rec, sort_keys=True)] += 1
+    if not votes:
+        return None, pictures
+    return json.loads(votes.most_common(1)[0][0]), pictures
+
+
+def read(a):
+    rec, pictures = read_source(a.source)
+    if rec is None:
+        sys.exit(f'{a.source}: no page read whole in {pictures} pictures')
+    rec['source'] = a.source
+    if a.name:
+        rec['name'] = a.name
+        json.dump(rec, open(os.path.join(OUT, f'{a.name}.json'), 'w'), indent=1)
+    print(f'{a.source}: level {rec["level"]}, {len(rec["samples"])} samples, {rec["fast_blanks"]} blanks alone')
+    show(rec)
+
+
+def hw(*args):
+    import subprocess
+    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'hw.py')] + list(args), capture_output=True,
+                       text=True, cwd=ROOT)
+    print(r.stdout[-300:], r.stderr[-300:], flush=True)
+    return r.returncode
+
+
+LOCK = 'satsample'
+
+
+def sat(a):
+    """The sample build on the Saturn: deployed, booted, a picture a second till the page is up, a few of it
+    read, the Saturn off."""
+    import cv2
+    import trace as tr
+    build = a.build
+    count = sample_count(build)
+    os.makedirs(OUT, exist_ok=True)
+    shot = os.path.join(OUT, f'{a.name}_sat')
+    t0 = time.time()
+
+    def off():
+        # a 30 year old machine: never left on after a capture
+        hw('lock', LOCK, '--why', 'switching it off')
+        hw('power', 'off', '--as', LOCK)
+        hw('unlock', LOCK)
+    if hw('test', os.path.join(build, 'disc'), '--as', LOCK, '--why', 'replay samples (issue 398)', '--out', shot,
+          '--settle', '0', '--shots', '0', '--wait', '30'):
+        off()
+        sys.exit(1)
+    hw('lock', LOCK, '--why', 'waiting for the samples page')
+    up, pictures = False, []
+    try:
+        held = time.time()
+        while time.time() - t0 < a.wait:
+            if time.time() - held > 300:     # a hold lapses after 15 minutes without a command
+                hw('lock', LOCK, '--why', 'waiting for the samples page')
+                held = time.time()
+            if hw('shot', '--out', shot + '_poll.png') == 0:
+                img = cv2.imread(shot + '_poll.png')
+                if img is not None and tr.find_page(img) is not None:
+                    up = True
+                    break
+            time.sleep(2)
+        print(f'page {"up" if up else "never seen"} at {time.time() - t0:.0f} s', flush=True)
+        if up:
+            for i in range(4):
+                time.sleep(1)
+                path = f'{shot}_{i}.png'
+                if hw('shot', '--out', path) == 0:
+                    pictures.append(path)
+    finally:
+        off()
+    print(f'off at {time.time() - t0:.0f} s', flush=True)
+    import collections
+    votes = collections.Counter()
+    for path in pictures:
+        rec, _ = read_source(path)
+        if rec:
+            votes[json.dumps(rec, sort_keys=True)] += 1
+    if not votes:
+        sys.exit(f'{a.name}: no page read whole from {len(pictures)} pictures ({shot}_*.png)')
+    rec = json.loads(votes.most_common(1)[0][0])
+    if len(rec['samples']) != count:
+        sys.exit(f'{a.name}: the page holds {len(rec["samples"])} samples, the build {count}')
+    rec.update(name=a.name, build=build, source='saturn', pictures=pictures)
+    json.dump(rec, open(os.path.join(OUT, f'{a.name}.json'), 'w'), indent=1)
+    print(f'{a.name}: {count} samples, read from {votes.most_common(1)[0][1]} of {len(pictures)} pictures, '
+          f'{time.time() - t0:.0f} s')
+    show(rec)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('rpl')
+    s.add_argument('chain')
+    s.add_argument('carries')
+    s.add_argument('level')
+    s.add_argument('out')
+    s.add_argument('samples')
+    s.add_argument('--ticks', type=int, default=240)
+    s = sub.add_parser('med')
+    s.add_argument('build')
+    s.add_argument('name')
+    s.add_argument('--shot')
+    s = sub.add_parser('sat')
+    s.add_argument('build')
+    s.add_argument('name')
+    s.add_argument('--wait', type=int, default=1200, help='seconds from the deploy for the page to come up')
+    s = sub.add_parser('read')
+    s.add_argument('source')
+    s.add_argument('--name')
+    a = p.parse_args()
+    {'rpl': rpl, 'med': med, 'sat': sat, 'read': read}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()

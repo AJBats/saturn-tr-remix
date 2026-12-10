@@ -20,7 +20,10 @@ start from boot. A level replayed from its carry plays as in the whole run, tick
 every play level of the bot's chain; cutscenes part only in the menu after their film). The longest levels go
 first; the longest (the Colosseum, about an hour) sets the time. Each level's counts go to
 build/perfsoak/NAME/LEVEL.json, with a timeline: every STEP vertical blanks, the tick and how many frames since
-the last read had under 2 ms of CPU margin, under 2 ms of spare, and took more than two vertical blanks.
+the last read had under 2 ms of CPU margin, under 2 ms of spare, and took more than two vertical blanks; and
+LEVEL_frames.npy, every frame of the level (saturn/main.cpp PerfFrame, read from its ring at each step): the tick,
+the frame's length, the master's wait for the tick, its waits on VDP1 and on the slave, VDP1's list, the slave's
+work, in FRT ticks (tools/satsample.py sets them beside the Saturn's).
 
 Mednafen's VDP1 runs slower than the Saturn's (memory: review-spots, the Saturn's 0.8 of Mednafen's), so frames
 held up by VDP1 look tighter than they are; the CPUs' margin leaves VDP1 out. Speeds from here are Mednafen's:
@@ -58,6 +61,8 @@ BIN_TICKS = 112         # the counts' bins: 112 FRT ticks of 128 cycles, half a 
 BINS = 72
 TIGHT_BINS = 4          # under 2 ms
 SOAK = struct.Struct('>2I72I72I8I16I16I')   # saturn/main.cpp PerfSoak
+FRAME = struct.Struct('>I6H')               # saturn/main.cpp PerfFrame: tick, span, spare, vdp1Wait, slaveWait,
+RING = 256                                  # vdp1, slave (FRT ticks); gPerfRing's frames
 MS = 128 / 28636.36     # an FRT tick in ms
 PLACE_EVERY = 30        # ticks between the places kept from the host's records
 FIRST_LEVEL = 'LEVEL1'  # the chain's start: from boot
@@ -150,6 +155,8 @@ def pair_at(window, tick):
 def worker(a):
     cap, syms, cursor, ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
     soak = symbol(a.disc, '_gPerfSoak')
+    ring, ring_at = symbol(a.disc, '_gPerfRing'), symbol(a.disc, '_gPerfRingAt')
+    kept, taken, lost = [], 0, 0      # each frame's record (saturn/main.cpp PerfFrame), as the ring had it
     ids = ds.level_ids()
     carries, _ = read_carries(a.replay)
     carry = carries.get(a.level)
@@ -191,6 +198,13 @@ def worker(a):
                 break
             window.fill(m, at)
             raw = m.read(soak, SOAK.size)
+            written = m.word(ring_at)
+            if written > taken:
+                data = m.read(ring, RING * FRAME.size)
+                lost += max(written - taken - RING, 0)
+                for i in range(max(taken, written - RING), written):
+                    kept.append(FRAME.unpack_from(data, (i % RING) * FRAME.size))
+                taken = written
             got = SOAK.unpack(raw)
             if got[0] == mine:
                 last = raw
@@ -215,6 +229,10 @@ def worker(a):
                spare=list(v[2:2 + BINS]), cpu=list(v[2 + BINS:2 + 2 * BINS]), vblanks=list(v[2 + 2 * BINS:10 + 2 * BINS]),
                tight=sorted(zip(v[10 + 2 * BINS:26 + 2 * BINS], v[26 + 2 * BINS:42 + 2 * BINS])), timeline=timeline)
     json.dump(rec, open(os.path.join(out, f'{a.level}.json'), 'w'))
+    import numpy as np
+    frames = np.array([k for k in kept if k[0] >= (carry[0] if carry else 0)], dtype=np.uint32).reshape(-1, 7)
+    np.save(os.path.join(out, f'{a.level}_frames.npy'), frames)
+    print(f'{len(frames)} frames kept frame by frame' + (f', {lost} lost' if lost else ''), flush=True)
     print(f'done: {rec["level"]} {rec["frames"]} frames', flush=True)
 
 
