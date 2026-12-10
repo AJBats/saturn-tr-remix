@@ -490,12 +490,13 @@ extern uint8* vramPtr;
 #define MAX_PORTALS         16
 #define MAX_CAUSTICS        32
 #define MAX_RAND_TABLE      32
-// Flying (lara.h flyUpdate): a jump flies her, swimming through the air, a tap of Jump lands her, and nothing
-// hurts her. Makefile FLY=1 builds fly from the start; debug (HW_LOG) builds turn it on and off with START+R
-// (saturn/debug.cpp).
+// Testing: swim mode (lara.h flyUpdate), Lara swimming through the air with nothing hurting her, on and off at
+// START+R in debug (HW_LOG) builds (saturn/debug.cpp); and invincible, nothing hurting her on her feet either,
+// the debug menu's Invincible, on from the start in Makefile FLY=1 builds.
 #if defined(TEST_FLY) || defined(HW_LOG)
     #define FLY_TEST
 extern bool gFly;
+extern bool gInvincible;
 #endif
 
 #define MAX_SAMPLES         180

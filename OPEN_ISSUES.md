@@ -378,6 +378,7 @@ issue says otherwise.
 - Not the game: the same level replayed on the Saturn in real time from its carry, nothing skipped (`start LEVEL3B carry` to tick 143200, build `rr_3B`), passes that tick and ends where the host does (room 14, health 960; host 42398, 41470 at tick 143190, the Saturn 42424, 41047 at 143200).
 - No stall screen: the watchdog (vblank-in interrupt) never fires, so the master likely stops with interrupts masked, or the vertical blank interrupt stops. The heartbeat row (`SAMPLE_HEARTBEAT=1`) stops at T141970 or soon after.
 - Suspect, unchecked: something left mid-way across the skip, e.g. the walk-ahead's DSP run (frame.cpp `frameNextDrop` waits for `dspBusy()`), the room stream's copies, or VDP1's list. The batch went on with that sample left out (`LEVEL3B4.rpl`).
+- The Great Pyramid's sample disc (`LEVEL10C`, four samples in its first 3.4 minutes) hung the same way on main, a frozen frame with the giant mutant and a garbled row of HUD text at the top; left out, fog's not run. A frozen picture with no stall screen and the sound going on fits a CPU spinning in an interrupt: system.cpp's vblank-out handler waits on VDP2's line counter (`waitDisplayStart`, `plotStart`), a place to look first.
 
 ### 398. Fog can't take bright texels to black: fade them on a pre-darkened colour table
 *Kind: look · Size: not measured; a 32-byte colour table a step per texture, a table pick per fogged face · Fix: medium*

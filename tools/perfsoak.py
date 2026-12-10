@@ -61,8 +61,8 @@ BIN_TICKS = 112         # the counts' bins: 112 FRT ticks of 128 cycles, half a 
 BINS = 72
 TIGHT_BINS = 4          # under 2 ms
 SOAK = struct.Struct('>2I72I72I8I16I16I')   # saturn/main.cpp PerfSoak
-FRAME = struct.Struct('>I6H')               # saturn/main.cpp PerfFrame: tick, span, spare, vdp1Wait, slaveWait,
-RING = 256                                  # vdp1, slave (FRT ticks); gPerfRing's frames
+FRAME = struct.Struct('>I6H')               # saturn/main.cpp PerfFrame: tick (vertical blanks in its top byte), span,
+RING = 256                                  # spare, vdp1Wait, slaveWait, vdp1, slave (FRT ticks); gPerfRing's frames
 MS = 128 / 28636.36     # an FRT tick in ms
 PLACE_EVERY = 30        # ticks between the places kept from the host's records
 FIRST_LEVEL = 'LEVEL1'  # the chain's start: from boot
@@ -230,7 +230,7 @@ def worker(a):
                tight=sorted(zip(v[10 + 2 * BINS:26 + 2 * BINS], v[26 + 2 * BINS:42 + 2 * BINS])), timeline=timeline)
     json.dump(rec, open(os.path.join(out, f'{a.level}.json'), 'w'))
     import numpy as np
-    frames = np.array([k for k in kept if k[0] >= (carry[0] if carry else 0)], dtype=np.uint32).reshape(-1, 7)
+    frames = np.array([k for k in kept if (k[0] & 0xFFFFFF) >= (carry[0] if carry else 0)], dtype=np.uint32).reshape(-1, 7)
     np.save(os.path.join(out, f'{a.level}_frames.npy'), frames)
     print(f'{len(frames)} frames kept frame by frame' + (f', {lost} lost' if lost else ''), flush=True)
     print(f'done: {rec["level"]} {rec["frames"]} frames', flush=True)
