@@ -245,9 +245,10 @@ void debugUpdate()
     uint16 pad = padDebug();
 
     int32 was = gPage;
-#ifndef TICK_REPLAY
-    debugChords();      // a replay's keys are the game's alone
+#ifdef TICK_REPLAY
+    if (gReplayLive)    // a replay's keys are the game's alone, till a takeover gives the game to the pad
 #endif
+    debugChords();
 #ifdef HW_BENCH_AT
     // a test disc for tools/hw.py: the overlay away, then after this many frames the bench page, its
     // table and the master's sampling profile on show
@@ -277,9 +278,10 @@ void debugUpdate()
     if (gPage == PAGE_MENU || gPage == PAGE_OCCLUDE) {
         pad |= padButtons() & ~(PAD_START | PAD_L | PAD_R | PAD_Y);
     }
-#ifndef TICK_REPLAY
-    keys = debugGameKeys(keys);     // a replay's keys are the game's, every one (the slave's are too)
+#ifdef TICK_REPLAY
+    if (gReplayLive)    // a replay's keys are the game's, every one (the slave's are too), till a takeover
 #endif
+    keys = debugGameKeys(keys);
 
     uint16 pressed = pad & ~gPad;
     gPad = pad;
