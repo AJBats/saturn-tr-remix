@@ -201,6 +201,7 @@ struct Inventory
     int32   optionsCount;
     int32   optionsWidth;
     int32   optionsHeight;
+    int32   optionsShown;       // rows on show at once, the list scrolled to the chosen one; 0: all
 
     int32 gammaWait;            // ticks till held left or right steps the gamma again
     bool controlsShown;         // the Controls page, the title's picture dimmed under it
@@ -1414,8 +1415,16 @@ struct Inventory
         {
             if (page == INV_PAGE_TITLE)
             {
-                startInfoNewGame();
-                gameStartLevel(LVL_TR1_1);
+#ifndef NO_LEVEL_STARTS
+                const LevelID id = optionsCount ? LevelID(options[optionIndex].value) : LVL_TR1_1;
+                if (id != LVL_TR1_1 && levelStartTake(id)) {
+                    gameStartLevel(id);
+                } else
+#endif
+                {
+                    startInfoNewGame();
+                    gameStartLevel(LVL_TR1_1);
+                }
             } else {
                 gameStartLevel(gLevelID);
             }
@@ -1434,6 +1443,25 @@ struct Inventory
     // The Load Game list (retail's 06016a58, after reading the file,
     // 0602c040): every level the saved game has reached, and after its
     // level "Current Position" if it holds one, chosen first.
+#ifndef NO_LEVEL_STARTS
+    // Start Game at the title: a new game in the Caves, or any play level as the playtest bot reached it in its
+    // 100% run (game.h levelStartTake), nine rows on show at once.
+    void initStartList()
+    {
+        optionsWidth = 272;
+        for (int32 id = LVL_TR1_1; id <= LVL_TR1_10C; id++)
+        {
+            if (gLevelInfo[id].title != STR_EMPTY && id != LVL_TR1_CUT_1 && id != LVL_TR1_CUT_2 &&
+                id != LVL_TR1_CUT_3 && id != LVL_TR1_CUT_4) {
+                OPTION_BTN(gLevelInfo[id].title, id);
+            }
+        }
+        optionsShown = 9;
+        optionsHeight = 4 + 18 * X_MIN(optionsCount, optionsShown);
+        optionIndex = 0;
+    }
+#endif
+
     void initLoadList()
     {
         optionsWidth = 272;
@@ -1841,6 +1869,7 @@ struct Inventory
         optionIndex = 0;
         optionsWidth = 216;
         optionsHeight = 4;
+        optionsShown = 0;
 
         InvSlot slot = itemsList[itemIndex];
 
@@ -1851,6 +1880,11 @@ struct Inventory
                 if (passportPage == PASSPORT_PAGE_LOAD_GAME) {
                     initLoadList();
                 }
+#ifndef NO_LEVEL_STARTS
+                if (passportPage == PASSPORT_PAGE_RESTART && page == INV_PAGE_TITLE) {
+                    initStartList();
+                }
+#endif
                 break;
             }
             case SLOT_DETAIL:
@@ -1887,7 +1921,13 @@ struct Inventory
         h = 18;
         y += 2;
 
-        for (int32 i = 0; i < optionsCount; i++)
+        int32 first = 0, last = optionsCount;
+        if (optionsShown && optionsCount > optionsShown)
+        {
+            first = X_CLAMP(optionIndex - optionsShown / 2, 0, optionsCount - optionsShown);
+            last = first + optionsShown;
+        }
+        for (int32 i = first; i < last; i++)
         {
             const Option &opt = options[i];
 

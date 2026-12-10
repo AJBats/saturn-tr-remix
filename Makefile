@@ -86,6 +86,9 @@ endif
 ifdef SHIMMER_ONE_IN
 CFLAGS  += -DSHIMMER_ONE_IN=$(SHIMMER_ONE_IN)    # testing: water's shimmers this dense
 endif
+ifdef NO_LEVEL_STARTS
+CFLAGS  += -DNO_LEVEL_STARTS    # the release: no level starts at the title's Start Game (tools/levelstarts.py)
+endif
 ifdef FLY
 CFLAGS  += -DTEST_FLY    # testing: nothing hurts Lara, a jump flies her and a tap of Jump lands her (openlara/lara.h flyUpdate)
 endif
@@ -339,6 +342,13 @@ GAME_DISC += $(foreach p,$(PICTURES),BINDATA/$(p).BIN=$(DISC)/files/BINDATA/$(p)
 # the attract demos' pad input (openlara/game.h)
 DEMOS := LEVEL2 LEVEL3A
 GAME_DISC += $(foreach d,$(DEMOS),DEMODATA/$(d).DEM=$(DISC)/files/DEMODATA/$(d).DEM)
+# the level starts the title's Start Game offers, as the playtest bot reached each level (tools/levelstarts.py)
+ifndef NO_LEVEL_STARTS
+GAME_DISC += DATA/STARTS.DAT=build/data/STARTS.DAT
+endif
+build/data/STARTS.DAT: saturn/levelstarts.txt tools/levelstarts.py
+	@mkdir -p $(@D)
+	$(PY) tools/levelstarts.py pack $< $@
 # the original's videos (saturn/fmv.h)
 VIDEOS := CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END
 GAME_DISC += $(if $(FMV_PS1),,$(foreach v,$(VIDEOS),FMV/$(v).CPK=$(DISC)/files/FMV/$(v).CPK))
