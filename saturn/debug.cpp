@@ -245,9 +245,10 @@ void debugUpdate()
     uint16 pad = padDebug();
 
     int32 was = gPage;
-#ifndef TICK_REPLAY
-    debugChords();      // a replay's keys are the game's alone
+#ifdef TICK_REPLAY
+    if (gReplayLive)    // a replay's keys are the game's alone, till a takeover gives the game to the pad
 #endif
+    debugChords();
 #if defined(HW_TRACE_AT) && defined(TICK_REPLAY)
     // a replay with samples (saturn/main.cpp): the overlay away, the trace on show once its samples are done
     gPage = gReplayTraced ? PAGE_PLAYBACK : PAGE_NONE;
@@ -268,9 +269,10 @@ void debugUpdate()
     if (gPage == PAGE_MENU || gPage == PAGE_OCCLUDE) {
         pad |= padButtons() & ~(PAD_START | PAD_L | PAD_R | PAD_Y);
     }
-#ifndef TICK_REPLAY
-    keys = debugGameKeys(keys);     // a replay's keys are the game's, every one (the slave's are too)
+#ifdef TICK_REPLAY
+    if (gReplayLive)    // a replay's keys are the game's, every one (the slave's are too), till a takeover
 #endif
+    keys = debugGameKeys(keys);
 
     uint16 pressed = pad & ~gPad;
     gPad = pad;

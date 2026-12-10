@@ -25,6 +25,9 @@ bool debugHeld();
 #if defined(HW_TRACE_AT) && defined(TICK_REPLAY)
 extern bool gReplayTraced;      // saturn/main.cpp: the replay's samples done, the trace's playback to show
 #endif
+#ifdef TICK_REPLAY
+extern bool gReplayLive;        // saturn/main.cpp: a replay's takeover done, the pad playing
+#endif
 void debugPlayFrame();
 
 // Once a frame, after it is drawn and its plot asked for: notes its CPU time

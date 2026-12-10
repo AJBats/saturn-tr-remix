@@ -21,6 +21,11 @@ the ticks between run alone, nothing drawn. The pairs go in as bytes, the keys b
 
     samples TICKS T1 T2 ...
 
+A takeover (with a sample at the same tick, for the skip there): from tick T the pad plays, at the game's own pace,
+Lara invincible in a debug build (saturn/main.cpp REPLAY_TAKEOVER):
+
+    takeover T
+
 Keys: UP DOWN LEFT RIGHT A B C X Y Z L R START, as the pad's buttons.
 
 A replay of more than WINDOW_OVER pairs (a whole chained bot run) doesn't fit
@@ -50,7 +55,7 @@ def read(path, extra=None):
                 sys.exit(f'{path}:{n}: start LEVEL newgame|kit|carry')
             level, new_game = words[1], words[2] == 'newgame'
             continue
-        if words[0] in ('carry', 'samples'):
+        if words[0] in ('carry', 'samples', 'takeover'):
             if extra is None:
                 sys.exit(f'{path}:{n}: {words[0]} lines only in a build replay')
             extra[words[0]] = words[1:]
@@ -117,6 +122,8 @@ def main():
             for i in range(0, len(data), 16):
                 f.write('    ' + ', '.join(f'0x{b:02x}' for b in data[i:i + 16]) + ',\n')
             f.write('};\n')
+        if 'takeover' in extra:
+            f.write(f'#define REPLAY_TAKEOVER {int(extra["takeover"][0])}\n')
         if 'samples' in extra:
             ticks = [int(w) for w in extra['samples']]
             f.write(f'#define REPLAY_SAMPLES {len(ticks) - 1}\n')

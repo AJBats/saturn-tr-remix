@@ -40,6 +40,9 @@ ReplayRec gReplayRing[64];      // the game after each tick, at gReplayRing[tick
 #if defined(HW_LOG) && defined(HW_TRACE_AT)
 bool gReplayTraced;             // debug.h
 #endif
+// A replay with a takeover (tools/replay.py): from tick REPLAY_TAKEOVER the pad plays, at the game's own pace,
+// Lara invincible in a debug build. debug.h: the overlay's chords back then.
+bool gReplayLive;
 
 #ifdef REPLAY_WINDOW
 // A replay too long to compile in: pair p at pair p % REPLAY_WINDOW of
@@ -207,7 +210,7 @@ static void replayReport()
 #endif
 #endif
 
-#ifndef TICK_REPLAY
+#if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
 // The pad as the game's keys: the master's at the frame's top, the slave's
 // before the next frame's update.
 static void updateInput()
@@ -261,14 +264,20 @@ static void nextFrame()
 #ifdef TICK_REPLAY
     keys = replayKeys(gReplaySlave, gReplayNext);
     int32 delta = 1;
-#else
-    updateInput();
-#ifdef HW_LOG
-    keys = debugGameKeys(keys);
+#ifdef REPLAY_TAKEOVER
+    if (*uncached(&gReplayLive))
 #endif
-    uint32 tick = gVblankCount >> 1;
-    int32 delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
-    gNextTick = tick;
+#endif
+#if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
+    {
+        updateInput();
+#ifdef HW_LOG
+        keys = debugGameKeys(keys);
+#endif
+        uint32 tick = gVblankCount >> 1;
+        delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
+        gNextTick = tick;
+    }
 #endif
     gameUpdateItems(delta);
     sndFrame();
@@ -717,6 +726,11 @@ int main()
 
 #ifdef TICK_REPLAY
         int32 delta = 1;
+#ifdef REPLAY_TAKEOVER
+        if (gReplayLive) {
+            delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
+        }
+#endif
 #else
         int32 delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
 #endif
@@ -761,6 +775,18 @@ int main()
 #endif
 #ifdef TICK_REPLAY
         keys = replayKeys(gReplayMaster, gReplayTick);
+#ifdef REPLAY_TAKEOVER
+        if (gReplayTick >= REPLAY_TAKEOVER && !gReplayLive)
+        {
+            gReplayLive = true;     // the pad from here on
+#ifdef FLY_TEST
+            gInvincible = true;
+#endif
+        }
+        if (gReplayLive) {
+            updateInput();
+        }
+#endif
 #else
         updateInput();
 #endif
@@ -799,7 +825,11 @@ int main()
         }
 #endif
 #ifdef REPLAY_SAMPLES
+#ifdef REPLAY_TAKEOVER
+        if (false) {    // a takeover's sample is only where the skip ends: the game goes on in the player's hands
+#else
         if (gSampleAt >= REPLAY_SAMPLES) {
+#endif
 #if defined(HW_LOG) && defined(HW_TRACE_AT)
             gReplayTraced = true;   // the trace's rings hold the last sample's frames: its playback instead
 #else
