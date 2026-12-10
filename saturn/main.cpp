@@ -354,7 +354,7 @@ struct ReplaySample
     uint32 tick, frames, slow, blanks;
     uint32 master, slave, vdp1, vdp1Wait, slaveWait, spare;    // sums
     uint32 masterMost, slaveMost, vdp1Most, tight;
-    uint32 seed;            // the logic's seed after its first frame's tick: the same frames on both
+    uint32 seed;            // the logic's seed after its first frame's tick (the replay's record): the same frames on both
 };
 extern ReplaySample gReplaySamples[REPLAY_SAMPLES] asm("_gReplaySamples");
 ReplaySample gReplaySamples[REPLAY_SAMPLES];
@@ -431,7 +431,7 @@ static void sampleFrame(const PerfFrame &f, uint32 vblanks)
     const uint32 master = X_MAX(int32(f.span) - f.spare - f.vdp1Wait - f.slaveWait, 0);
     s.tick = kReplaySamples[gSampleAt];
     if (!s.frames++) {
-        s.seed = uint32(gRandSeedLogic) & 0xFFFF;
+        s.seed = gReplayRing[f.tick & 63].seed & 0xFFFF;   // as its tick left it (the slave may be a tick on by now)
     }
     s.slow += vblanks > 2;
     s.blanks += vblanks;
