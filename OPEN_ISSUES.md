@@ -371,6 +371,14 @@ issue says otherwise.
 - Neither is expected to beat the DSP: it wins because both CPUs are full the whole frame (XL2's own verdict: its value is a third processor). Order: after the cache-miss work on the master.
 - Sized 2026-12-08 (branch `cache-levers`, Mednafen cache study at the pose): the 1/z tables never missing would save at most 0.75 ms a frame, both CPUs together. The divider needs starting a vertex ahead (six loops in `roomproject.s`, and `.Lodd` uses the divider too) and adds ~4-5 instructions a vertex, ~0.35 ms at the pose's 2,080 room vertices; a smaller table pays the same in its index. Not built. On the same branch a Mednafen cache gain of 0.8 ms (one copy of the mesh face loops) showed nothing on the Saturn.
 
+### 430. Sample replays hang on the Saturn at Qualopec as drawing resumes after a long skip
+*Kind: test tool · Size: one sample of the 87 left out · Fix: unknown*
+
+- tools/satsample.py's discs (saturn/main.cpp REPLAY_SAMPLES) run the ticks between samples logic-only, nothing drawn. Qualopec's fifth sample (`LEVEL3B`, tick 142056; the skip from 139150 to 141966) stops the Saturn within ten ticks of drawing again, on main (9635d72) and fog alike, the same frame every time (a dark cave, Lara standing). Mednafen plays the same disc to its end. 2026-12-10.
+- Not the game: the same level replayed on the Saturn in real time from its carry, nothing skipped (`start LEVEL3B carry` to tick 143200, build `rr_3B`), passes that tick and ends where the host does (room 14, health 960; host 42398, 41470 at tick 143190, the Saturn 42424, 41047 at 143200).
+- No stall screen: the watchdog (vblank-in interrupt) never fires, so the master likely stops with interrupts masked, or the vertical blank interrupt stops. The heartbeat row (`SAMPLE_HEARTBEAT=1`) stops at T141970 or soon after.
+- Suspect, unchecked: something left mid-way across the skip, e.g. the walk-ahead's DSP run (frame.cpp `frameNextDrop` waits for `dspBusy()`), the room stream's copies, or VDP1's list. The batch went on with that sample left out (`LEVEL3B4.rpl`).
+
 ### 398. Fog can't take bright texels to black: fade them on a pre-darkened colour table
 *Kind: look · Size: not measured; a 32-byte colour table a step per texture, a table pick per fogged face · Fix: medium*
 

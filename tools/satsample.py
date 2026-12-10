@@ -486,37 +486,27 @@ def frames_at(fr, tick, n=240):
     return {k: v[sel] for k, v in fr.items()} if sel.any() else None
 
 
-class Model:
-    """The Saturn's ms from Mednafen's, a component at a time: piecewise straight through the samples' means
-    (each build's), and a frame past two vertical blanks when the master's work and its waits on the slave,
-    or VDP1's list, pass a limit set so the samples' slow frames come out as the Saturn's."""
+class Rule:
+    """A frame runs past two vertical blanks on the Saturn when, in Mednafen's soak, the master's own work and its
+    waits on the slave times km pass lm, or VDP1's list times kv passes lv: the four set so the samples' slow
+    frames come out as the Saturn's, both builds together (it describes the machine, not the build)."""
 
-    def __init__(self, pairs):
+    def __init__(self, rows):
         import numpy as np
-        self.maps = {}
-        for k in ('master', 'slave', 'vdp1', 'slaveWait'):
-            x = np.array([m[k] for s, m in pairs])
-            y = np.array([s[k] for s, m in pairs])
-            order = np.argsort(x)
-            x, y = x[order], y[order]
-            # the samples' ratios, smoothed over neighbours in load, as a function of Mednafen's ms
-            r = y / np.maximum(x, 0.05)
-            w = max(len(x) // 6, 1)
-            rs = np.array([np.median(r[max(i - w, 0):i + w + 1]) for i in range(len(r))])
-            self.maps[k] = (x, rs)
-        self.limit = 33.0
+        best = None
+        for km in (1.0, 1.05, 1.1, 1.15):
+            for kv in (0.75, 0.8, 0.85, 0.9):
+                for lm in np.arange(30, 38.01, 0.5):
+                    for lv in np.arange(28, 36.01, 0.5):
+                        self.km, self.kv, self.lm, self.lv = km, kv, lm, lv
+                        err = sum(abs(int(self.slow(at).sum()) - s['slow']) for s, at in rows)
+                        if best is None or err < best[0]:
+                            best = (err, km, kv, lm, lv)
+        self.err, self.km, self.kv, self.lm, self.lv = best
+        self.total = sum(s['slow'] for s, _ in rows)
 
-    def ms(self, k, v):
-        import numpy as np
-        x, rs = self.maps[k]
-        return v * np.interp(v, x, rs)
-
-    def predict(self, fr):
-        """Each frame's Saturn ms and whether it runs past two vertical blanks."""
-        master = self.ms('master', fr['master']) + self.ms('slaveWait', fr['slaveWait'])
-        vdp1 = self.ms('vdp1', fr['vdp1'])
-        slave = self.ms('slave', fr['slave'])
-        return master, slave, vdp1, (master > self.limit) | (vdp1 > self.limit)
+    def slow(self, fr):
+        return (self.km * (fr['master'] + fr['slaveWait']) > self.lm) | (self.kv * fr['vdp1'] > self.lv)
 
 
 def whole(a):
@@ -525,86 +515,36 @@ def whole(a):
     pairs, unsynced = load_pairs(a.samples)
     if unsynced:
         print(f'{len(unsynced)} samples not the same frames on both: left out')
-    # each sample's soak frames beside its Mednafen sums: the soak plays the same ticks
-    print('the soak against the sample discs in Mednafen (master / VDP1 ms, slow frames):')
     used = []
+    cache = {}
     for level, build, s, m in pairs:
-        fr = soak_frames(soaks[build], level) if build in soaks else None
-        at = frames_at(fr, s['tick']) if fr is not None else None
-        if at is None:
+        if build not in soaks:
             continue
-        soak_mean = {k: float(at[k].mean()) for k in ('master', 'slave', 'vdp1', 'slaveWait')}
-        print(f'  {level:9} {build:5} {s["tick"]:8}  soak {soak_mean["master"]:6.2f} {soak_mean["vdp1"]:6.2f} '
-              f'{int((at["blanks"] > 2).sum()):3}   disc {m["master"]:6.2f} {m["vdp1"]:6.2f} {m["slow"]:3}')
-        used.append((level, build, s, m, at))
-    for build in sorted(set(u[1] for u in used)):
-        sel = [u for u in used if u[1] == build]
-        model = Model([(s, m) for _, _, s, m, _ in sel])
-        # the limit that makes the samples' slow frames the Saturn's, all samples together
-        best = None
-        for limit in np.arange(30.0, 36.01, 0.1):
-            model.limit = limit
-            err = sum(abs(int(model.predict(at)[3].sum()) - s['slow']) for _, _, s, _, at in sel)
-            if best is None or err < best[0]:
-                best = (err, limit)
-        model.limit = best[1]
-        print(f'{build}: limit {model.limit:.1f} ms; slow frames of each sample, Saturn / predicted from the soak:')
-        for level, _, s, m, at in sel:
-            print(f'  {level:9} {s["tick"]:8} {s["slow"]:4} / {int(model.predict(at)[3].sum()):4}')
-        print(f'{build}: each level, the Saturn as the model reads the soak (frames past two vertical blanks, '
-              f'master + slave-wait ms at the 99th percentile):')
-        for level in PLAY_LEVELS:
-            fr = soak_frames(soaks[build], level)
+        if (build, level) not in cache:
+            cache[(build, level)] = soak_frames(soaks[build], level)
+        fr = cache[(build, level)]
+        at = frames_at(fr, s['tick']) if fr is not None else None
+        if at is not None:
+            used.append((level, build, s, m, at))
+    rule = Rule([(s, at) for _, _, s, _, at in used])
+    print(f'{len(used)} samples. Rule: master + its waits on the slave x{rule.km:.2f} past {rule.lm:.1f} ms, or VDP1 '
+          f'x{rule.kv:.2f} past {rule.lv:.1f} ms; its slow frames off by {rule.err} in all, of the Saturn\'s '
+          f'{rule.total}')
+    print(f'{"level":9} {"build":5} {"tick":>8}  Saturn  predicted  Mednafen   (frames of 240 past two vertical blanks)')
+    for level, build, s, m, at in used:
+        print(f'{level:9} {build:5} {s["tick"]:8}  {s["slow"]:6}  {int(rule.slow(at).sum()):9}  {int((at["blanks"] > 2).sum()):8}')
+    print('each level, the share of its frames past two vertical blanks: the Saturn as the rule reads the soak, '
+          'Mednafen as it played')
+    print(f'{"level":9} ' + ' '.join(f'{b + " Saturn":>12} {b + " Med":>9}' for b in soaks))
+    for level in PLAY_LEVELS:
+        line = f'{level:9} '
+        for b, d in soaks.items():
+            fr = soak_frames(d, level)
             if fr is None:
+                line += f'{"-":>12} {"-":>9} '
                 continue
-            master, slave, vdp1, slow = model.predict(fr)
-            print(f'  {level:9} {len(slow):7} frames  slow {100 * slow.mean():5.1f}%  (Mednafen '
-                  f'{100 * (fr["blanks"] > 2).mean():5.1f}%)  master p99 {np.percentile(master, 99):5.1f}  '
-                  f'vdp1 p99 {np.percentile(vdp1, 99):5.1f}')
-
-
-def trace(a):
-    """A sample replay built with HW_LOG and HW_TRACE_AT=1 on the Saturn: it ends on the trace's playback (the last
-    sample's frames), recorded and read by tools/trace.py video into build/satsample/NAME.json."""
-    import subprocess
-    import cv2
-    import trace as tr
-    os.makedirs(OUT, exist_ok=True)
-    out = os.path.join(OUT, a.name)
-    t0 = time.time()
-
-    def off():
-        hw('lock', LOCK, '--why', 'switching it off')
-        hw('power', 'off', '--as', LOCK)
-        hw('unlock', LOCK)
-    if hw('test', os.path.join(a.build, 'disc'), '--as', LOCK, '--why', 'a replay trace (issue 398)', '--out', out,
-          '--settle', '0', '--shots', '0', '--wait', '30'):
-        off()
-        sys.exit(1)
-    hw('lock', LOCK, '--why', "waiting for the trace's playback")
-    up, code = False, 1
-    try:
-        held = time.time()
-        while time.time() - t0 < a.wait:
-            if time.time() - held > 300:
-                hw('lock', LOCK, '--why', "waiting for the trace's playback")
-                held = time.time()
-            if hw('shot', '--out', out + '_poll.png') == 0:
-                img = cv2.imread(out + '_poll.png')
-                if img is not None and tr.find_page(img) is not None:
-                    up = True
-                    break
-            time.sleep(2)
-        print(f'playback {"up" if up else "never seen"} at {time.time() - t0:.0f} s', flush=True)
-        if up:
-            code = hw('record', str(a.seconds), '--out', out + '.mkv', '--as', LOCK)
-    finally:
-        off()
-    if code:
-        sys.exit(f'{a.name}: no recording')
-    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'trace.py'), 'video', out + '.mkv', '--out',
-                        out + '.json'], capture_output=True, text=True)
-    print(r.stdout[-4000:], r.stderr[-800:])
+            line += f'{100 * rule.slow(fr).mean():11.2f}% {100 * (fr["blanks"] > 2).mean():8.2f}% '
+        print(line)
 
 
 def main():
