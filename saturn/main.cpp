@@ -261,9 +261,9 @@ static void nextFrame()
 {
     cachePurge();       // the game as the master left it
     traceBegin(TRACE_SLAVE, TR_SLAVE_UPDATE);
+    int32 delta = 1;
 #ifdef TICK_REPLAY
     keys = replayKeys(gReplaySlave, gReplayNext);
-    int32 delta = 1;
 #ifdef REPLAY_TAKEOVER
     if (*uncached(&gReplayLive))
 #endif
