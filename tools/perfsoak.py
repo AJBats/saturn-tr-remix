@@ -164,20 +164,21 @@ def worker(a):
     os.makedirs(out, exist_ok=True)
     try:
         m.send('deterministic', 'deterministic', 10)
+        # stopped where the game is about to start, its memory set up (from boot, the level and cursor are
+        # anything before that), and there written the level's carry if it isn't the chain's start
+        m.send(f'breakpoint {symbol(a.disc, "_replayCarryPoint"):08X}', 'ok breakpoint', 10)
+        m.send('run', 'break pc=', 600)
         if carry:
             tick, level, seed_logic, seed_draw, progress = carry
             at, first = pair_at(window, tick)
-            point = symbol(a.disc, '_replayCarryPoint')
-            m.send(f'breakpoint {point:08X}', 'ok breakpoint', 10)
-            m.send('run', 'break pc=', 600)
             data = struct.pack('>7I', 1, level, tick, at, first, seed_logic & 0xFFFFFFFF, seed_draw & 0xFFFFFFFF) + progress
             m.send(f'poke {symbol(a.disc, "_gReplayCarry"):x} ' + ' '.join(f'{b:02x}' for b in data), 'ok poke', 30)
             window.written = at
             window.fill(m, at)
-            m.send('breakpoint_clear', 'breakpoint', 10)
             mine = level
         else:
             mine = ids.index('LVL_TR1_1')
+        m.send('breakpoint_clear', 'breakpoint', 10)
         m.send(f'poke {soak:x} ff ff ff ff', 'ok poke', 30)    # another level: the counts start again
         pairs = len(window.pairs)
         frame, frames, idle, last, prev = 0, 0, 0, None, None
