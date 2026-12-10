@@ -50,6 +50,12 @@ void sndBench();
 void sndCalibrate();
 #endif
 
+#ifdef TICK_REPLAY
+// testing (saturn/main.cpp REPLAY_SAMPLES): the game's sound effects off while it runs its ticks alone, the
+// voices playing stopped (nothing in the game's logic hears them: the host has none)
+void sndQuiet(bool quiet);
+#endif
+
 #ifdef HW_LOG
 // The sound CPU's fewest samples decoded ahead of a voice since the last
 // call, and its blocks decoded.

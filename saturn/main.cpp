@@ -93,18 +93,9 @@ static LevelID replayLevel()
     return LVL_TR1_1;
 }
 
-#if !defined(REPLAY_WINDOW) && !defined(REPLAY_SAMPLES)
-// The replay's end, for a run nobody drives (the Saturn): after its last tick the game stops and the screen
-// reads how long it took and where it left the game, to set beside another build's and the host's record
-// of that tick.
-static uint32 gReplayEnd;           // the replay's ticks
-static uint32 gReplayStart;         // the vertical blank its first tick ran in
-static uint32 gReplayLast;          // the vertical blank the last frame began in
-static uint32 gReplayBlanks;        // vertical blanks its ticks took
-static uint32 gReplayFrames[3];     // frames of 2 vertical blanks or under, of 3, of more
-static ReplayRec gReplayFinal;      // the game after its last tick
-
-static char* reportText(char* p, const char* text)
+#ifndef REPLAY_WINDOW
+// Rows of text for the screen, for a run nobody drives (the Saturn).
+static __attribute__((unused)) char* reportText(char* p, const char* text)
 {
     while (*text) {
         *p++ = *text++;
@@ -113,7 +104,7 @@ static char* reportText(char* p, const char* text)
     return p;
 }
 
-static char* reportNumber(char* p, const char* name, int32 value)
+static __attribute__((unused)) char* reportNumber(char* p, const char* name, int32 value)
 {
     p = reportText(p, name);
     uint32 v = value < 0 ? uint32(-value) : uint32(value);
@@ -132,6 +123,18 @@ static char* reportNumber(char* p, const char* name, int32 value)
     *p = 0;
     return p;
 }
+#endif
+
+#if !defined(REPLAY_WINDOW) && !defined(REPLAY_SAMPLES)
+// The replay's end, for a run nobody drives (the Saturn): after its last tick the game stops and the screen
+// reads how long it took and where it left the game, to set beside another build's and the host's record
+// of that tick.
+static uint32 gReplayEnd;           // the replay's ticks
+static uint32 gReplayStart;         // the vertical blank its first tick ran in
+static uint32 gReplayLast;          // the vertical blank the last frame began in
+static uint32 gReplayBlanks;        // vertical blanks its ticks took
+static uint32 gReplayFrames[3];     // frames of 2 vertical blanks or under, of 3, of more
+static ReplayRec gReplayFinal;      // the game after its last tick
 
 // The room block's counters (renderer/roomstream.h) over the level the replay ended in.
 static void replayReportMore()
@@ -361,6 +364,47 @@ static bool replayFast()
     return gSampleAt < REPLAY_SAMPLES && gReplayTick + REPLAY_SAMPLE_SETTLE < kReplaySamples[gSampleAt];
 }
 
+// While the game runs its ticks alone: the picture black, a line saying where to, its sound effects off.
+static void sampleSkipping(bool fast)
+{
+    static bool was;
+#ifndef HW_LOG
+    static uint32 shown;
+#endif
+    if (fast != was)
+    {
+        was = fast;
+#ifndef HW_LOG
+        shown = 0;
+#endif
+        if (fast && screenCaptured()) {
+            screenRelease(false);   // the loading picture away: it would hold the screen, and the line off it
+        }
+        screenFramesHidden(fast);
+        sndQuiet(fast);
+#ifndef HW_LOG
+        if (!fast) {
+            overlayFrame();     // the line gone
+        }
+#endif
+    }
+#ifndef HW_LOG      // the debug overlay's pages own the rows there
+    if (!fast || shown++ % 150)
+        return;
+    const uint32 secs = (kReplaySamples[gSampleAt] - (gReplayCarry.on ? gReplayCarry.tick : 0)) / 30;
+    char row[48];
+    char* p = reportText(row, "SKIPPING AHEAD TO ");
+    p = reportNumber(p, "", int32(secs / 60));
+    *p++ = ':';
+    *p++ = char('0' + secs % 60 / 10);
+    *p++ = char('0' + secs % 10);
+    p = reportNumber(p, "  SAMPLE ", int32(gSampleAt + 1));
+    reportNumber(p, " OF ", REPLAY_SAMPLES);
+    overlayRow(12, row, OVERLAY_CENTRE);
+    overlayFrame();
+#endif
+}
+
 static void sampleFrame(const PerfFrame &f, uint32 vblanks)
 {
     if (gSampleAt >= REPLAY_SAMPLES || f.tick < kReplaySamples[gSampleAt])
@@ -424,7 +468,7 @@ extern "C" void __attribute__((noinline)) replaySamplesDone()
     asm volatile("");
 }
 
-static void sampleReport()
+static void __attribute__((unused)) sampleReport()
 {
     replaySamplesDone();
     char row[44];
@@ -634,6 +678,7 @@ int main()
         const bool fast = replayFast();
         gNextFast = fast;
         crashHold(fast);        // no frames meanwhile, and meant
+        sampleSkipping(fast);
 #endif
 #ifdef PERF_SOAK
         const uint32 waitFrom = timerTicks(), vdp1Wait = gStats.waitTicks;

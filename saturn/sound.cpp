@@ -443,10 +443,29 @@ static void voiceLevel(int32 v, uint32 tl, uint32 pan)
     gVoices[v].pan = uint8(pan);
 }
 
+#ifdef TICK_REPLAY
+static bool gQuiet;
+
+void sndQuiet(bool quiet)
+{
+    gQuiet = quiet;
+    for (int32 v = 0; quiet && v < VOICES; v++)
+    {
+        if (gVoices[v].sample >= 0) {
+            voiceStop(v);
+        }
+    }
+}
+#endif
+
 int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pan)
 {
     if (index < 0 || index >= level.soundOffsetsCount)
         return -1;
+#ifdef TICK_REPLAY
+    if (gQuiet)
+        return -1;
+#endif
 
     uint32 entry = entryOf(index);
     uint32 size = uint32(level.soundOffsets[index * 2 + 1]);
