@@ -86,6 +86,9 @@ endif
 ifdef SHIMMER_ONE_IN
 CFLAGS  += -DSHIMMER_ONE_IN=$(SHIMMER_ONE_IN)    # testing: water's shimmers this dense
 endif
+ifdef SAMPLE_HEARTBEAT
+CFLAGS  += -DSAMPLE_HEARTBEAT   # testing, with a sample replay: a row of where the game is, every 10 times round
+endif
 ifdef NO_LEVEL_STARTS
 CFLAGS  += -DNO_LEVEL_STARTS    # the release: no level starts at the title's Start Game (tools/levelstarts.py)
 endif

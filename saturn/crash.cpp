@@ -229,10 +229,28 @@ void crashHold(bool hold)
     gHold = hold;
 }
 
+#ifdef TICK_REPLAY
+static volatile uint32_t gAlive;
+
+void crashAlive()
+{
+    gAlive++;
+}
+#endif
+
 void crashWatchdog(const uint32_t* irqStack)
 {
     static uint32_t frames;
     static uint32_t still;
+#ifdef TICK_REPLAY
+    static uint32_t alive;
+    if (gAlive != alive)
+    {
+        alive = gAlive;
+        still = 0;
+        return;
+    }
+#endif
 
     if (gCrashed || gHold || gStats.frames != frames)
     {

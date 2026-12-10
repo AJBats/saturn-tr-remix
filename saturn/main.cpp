@@ -154,14 +154,17 @@ static void replayReportMore()
 // After a tick's update: gReplayTick ticks have run.
 static void replayReport()
 {
+    static uint32 first;            // the replay's first tick: a carried level's own
     if (!gReplayEnd)
     {
+        first = gReplayTick;
+        gReplayEnd = first - 1;
         for (uint32 i = 0; replayWord(i * 2); i++) {
             gReplayEnd += replayWord(i * 2);
         }
     }
     uint32 now = gVblankCount;
-    if (gReplayTick == 1) {
+    if (gReplayTick == first) {
         gReplayStart = now;
     }
     else if (gReplayTick <= gReplayEnd)
@@ -376,7 +379,20 @@ static bool replayFast()
     return gSampleAt < REPLAY_SAMPLES && gReplayTick + REPLAY_SAMPLE_SETTLE < kReplaySamples[gSampleAt];
 }
 
-// While the game runs its ticks alone: the picture black, a line saying where to, its sound effects off.
+// A level's ticks as minutes and seconds.
+static char* sampleClock(char* p, uint32 ticks)
+{
+    const uint32 secs = ticks / 30;
+    p = reportNumber(p, "", int32(secs / 60));
+    *p++ = ':';
+    *p++ = char('0' + secs % 60 / 10);
+    *p++ = char('0' + secs % 10);
+    *p = 0;
+    return p;
+}
+
+// While the game runs its ticks alone: the picture black, a line saying where it is and where to, its sound
+// effects off.
 static void sampleSkipping(bool fast)
 {
     static bool was;
@@ -392,7 +408,6 @@ static void sampleSkipping(bool fast)
         if (fast && screenCaptured()) {
             screenRelease(false);   // the loading picture away: it would hold the screen, and the line off it
         }
-        crashHold(fast);        // no frames meanwhile, and meant (only as it changes: the trace's playback holds too)
         screenFramesHidden(fast);
         sndQuiet(fast);
 #ifndef HW_LOG
@@ -401,16 +416,18 @@ static void sampleSkipping(bool fast)
         }
 #endif
     }
-#ifndef HW_LOG      // the debug overlay's pages own the rows there
-    if (!fast || shown++ % 150)
+    if (!fast)
         return;
-    const uint32 secs = (kReplaySamples[gSampleAt] - (gReplayCarry.on ? gReplayCarry.tick : 0)) / 30;
+    crashAlive();           // no frames meanwhile, but the stall screen if the ticks stop
+#ifndef HW_LOG      // the debug overlay's pages own the rows there
+    if (shown++ % 150)
+        return;
+    const uint32 start = gReplayCarry.on ? gReplayCarry.tick : 0;
     char row[48];
-    char* p = reportText(row, "SKIPPING AHEAD TO ");
-    p = reportNumber(p, "", int32(secs / 60));
-    *p++ = ':';
-    *p++ = char('0' + secs % 60 / 10);
-    *p++ = char('0' + secs % 10);
+    char* p = reportText(row, "SKIPPING AHEAD ");
+    p = sampleClock(p, gReplayTick - start);
+    p = reportText(p, " TO ");
+    p = sampleClock(p, kReplaySamples[gSampleAt] - start);
     p = reportNumber(p, "  SAMPLE ", int32(gSampleAt + 1));
     reportNumber(p, " OF ", REPLAY_SAMPLES);
     overlayRow(12, row, OVERLAY_CENTRE);
@@ -776,6 +793,24 @@ int main()
         }
 #ifdef TICK_REPLAY
         gReplayTick++;
+#ifdef SAMPLE_HEARTBEAT
+        // a hang's place on the Saturn: the row stops where the loop does
+        if (gReplayTick % 10 == 0)
+        {
+            char row[48];
+            char* p = reportNumber(row, "T", int32(gReplayTick));
+            p = reportNumber(p, " F", int32(gStats.frames));
+            p = reportNumber(p, " V", int32(gVblankCount));
+#ifdef REPLAY_SAMPLES
+            p = reportNumber(p, " S", int32(gSampleAt));
+            reportNumber(p, fast ? " FAST" : " DRAW", int32(vdp1DebugState() & 0xFFFF));
+#else
+            reportNumber(p, " DRAW", int32(vdp1DebugState() & 0xFFFF));
+#endif
+            overlayRow(25, row);
+            overlayFrame();
+        }
+#endif
 #ifdef REPLAY_SAMPLES
         if (gSampleAt >= REPLAY_SAMPLES) {
 #if defined(HW_LOG) && defined(HW_TRACE_AT)
