@@ -321,6 +321,28 @@ void replayRecord(ReplayRec &r, uint32 tick)
     r.items = sum;
     r.seed = uint32(gRandSeedLogic);
 }
+
+// A replay that starts at a level of a chained run (tools/perfsoak.py): what
+// the run had as that level loaded, from the host's CARRY=1 (host/host.cpp):
+// the progress, Lara's start in it, and both random seeds; the run's tick
+// after the load's own and, for the Saturn's window, its pair and the tick
+// that pair starts at. The Saturn's driver writes it at replayCarryPoint
+// (saturn/main.cpp).
+struct ReplayCarry
+{
+    uint32 on;              // +0
+    uint32 level;           // +4
+    uint32 tick;            // +8
+    uint32 at, first;       // +12
+    int32 seedLogic;        // +20
+    int32 seedDraw;         // +24
+    Progress progress;      // +28
+};
+ReplayCarry gReplayCarry asm("_gReplayCarry");
+#ifdef TRS_HOST
+ReplayCarry gReplayCarryTaken;      // a level's as it loaded in this run
+#endif
+void gameUpdate(int32 frames, bool items);
 #endif
 
 void gameInit()
@@ -336,6 +358,15 @@ void gameInit()
     // every gun, or as a new game starts it (gTestNewGame)
     if (gLevelID != LVL_TR1_TITLE)
     {
+#if defined(TICK_REPLAY) || defined(TRS_HOST)
+        if (gReplayCarry.on)
+        {
+            gProgress = gReplayCarry.progress;
+            gRandSeedLogic = gReplayCarry.seedLogic;
+            gRandSeedDraw = gReplayCarry.seedDraw;
+        }
+        else
+#endif
         if (gTestNewGame) {
             startInfoNewGame();
         } else {
@@ -345,6 +376,18 @@ void gameInit()
 #endif
 
     startLevel(gLevelID);
+
+#if defined(TICK_REPLAY) || defined(TRS_HOST)
+    if (gReplayCarry.on)
+    {
+        // the load's own tick, as gameUpdate's level change runs it
+        gLevelStarts++;
+        uint32 held = keys;
+        keys = 0;
+        gameUpdate(1, true);
+        keys = held;
+    }
+#endif
 }
 
 void gameFree()
@@ -712,6 +755,9 @@ void gameUpdate(int32 frames, bool items = true)
     {
         gLevelID = gNextLevel;
         gNextLevel = LVL_MAX;
+#ifdef TRS_HOST
+        gReplayCarryTaken = { 1, uint32(gLevelID), 0, 0, 0, gRandSeedLogic, gRandSeedDraw, gProgress };
+#endif
         if (gLevelID == LVL_LOAD) {
             gameLoad();
         } else {

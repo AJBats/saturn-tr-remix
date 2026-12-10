@@ -478,7 +478,8 @@ static void readReplay(const char* path, bool startOnly = false)
         fprintf(stderr, "can't open %s\n", path);
         exit(1);
     }
-    char line[256], a[64], b[64];
+    static char line[4096];
+    char a[64], b[64];
     gReplayRuns = 0;
     while (fgets(line, sizeof(line), f))
     {
@@ -488,6 +489,29 @@ static void readReplay(const char* path, bool startOnly = false)
         if (sscanf(line, " start %31s %63s", gReplayLevel, a) == 2)
         {
             gTestNewGame = !strcmp(a, "newgame");
+            continue;
+        }
+        // carry TICK SEED_LOGIC SEED_DRAW PROGRESS: a level of a chained run (CARRY=1 printed it), started as it
+        // loaded there, its pairs from TICK on
+        uint32 tick, seedLogic, seedDraw;
+        int32 used = 0;
+        if (sscanf(line, " carry %u %x %x %n", &tick, &seedLogic, &seedDraw, &used) == 3 && used)
+        {
+            gReplayCarry.on = 1;
+            gReplayCarry.tick = tick;
+            gReplayCarry.seedLogic = int32(seedLogic);
+            gReplayCarry.seedDraw = int32(seedDraw);
+            uint8* p = (uint8*)&gReplayCarry.progress;
+            const char* h = line + used;
+            for (uint32 i = 0; i < sizeof(Progress); i++, h += 2)
+            {
+                unsigned v;
+                if (sscanf(h, "%2x", &v) != 1) {
+                    fprintf(stderr, "%s: a short carry line\n", path);
+                    exit(1);
+                }
+                p[i] = uint8(v);
+            }
             continue;
         }
         if (startOnly || sscanf(line, "%63s %63s", a, b) != 2)
@@ -718,6 +742,9 @@ int main(int argc, char** argv)
         gDemo = true;     // DEMO=1: the level's attract demo plays, its input in place of the holds
     }
     gameInit();
+    if (gReplayCarry.on) {
+        gHanded = gameInPlay();     // as the run's level change left it: the next tick's items a frame ahead
+    }
     if (itemsDump) {
         printItems();
     }
@@ -830,14 +857,30 @@ int main(int argc, char** argv)
     }
 
     clock_t t0 = clock();
+    const int32 base = gReplayCarry.on ? int32(gReplayCarry.tick) : 0;     // a level's of a run: the run's ticks
+    static bool carryOn = getenv("CARRY") != NULL;
     for (int32 tick = 0; tick < ticks; tick++)
     {
         hostTick(tick, keysAt(tick));
 
+        // CARRY=1: each level as it loaded (a replay's carry line, its pairs from the tick after this one)
+        if (carryOn && gReplayCarryTaken.on)
+        {
+            const ReplayCarry &c = gReplayCarryTaken;
+            printf("carry %d %s %u %08x %08x ", base + tick + 1, (const char*)gLevelInfo[c.level].data, c.level,
+                   uint32(c.seedLogic), uint32(c.seedDraw));
+            const uint8* p = (const uint8*)&c.progress;
+            for (uint32 i = 0; i < sizeof(Progress); i++) {
+                printf("%02x", p[i]);
+            }
+            printf("\n");
+            gReplayCarryTaken.on = 0;
+        }
+
         if (getenv("REC"))      // REC=1: the game after the tick, as a replay build keeps it (tools/replaycheck.py)
         {
             ReplayRec r;
-            replayRecord(r, tick);
+            replayRecord(r, base + tick);
             // (inv: the inventory is open after it; tools/retailrun.py follows retail's apart; the
             // level's statistics so far after it)
             printf("rec %d level %d room %d pos %d %d %d yaw %d anim %d frame %d health %d seed %08x items %08x inv %d "
