@@ -564,7 +564,8 @@ def take_masks(lvl, heights):
             # A ceiling is seen from further below, more steeply
             deep = max([abs(room.vertices[i][1] - height) for f in dips[4] for i in f[:4]] +
                        [abs(room.vertices[i][1] - height) for f in dips[3] for i in f[:3]] + [0])
-            ring = max(MASK_RING, (deep * MASK_SLOPE + 1023) // 1024) if under else                 MASK_RING + (deep + MASK_DEEP - 1) // MASK_DEEP - 1
+            ring = max(MASK_RING, (deep * MASK_SLOPE + 1023) // 1024) if under else \
+                MASK_RING + (deep + MASK_DEEP - 1) // MASK_DEEP - 1
             for x0, z0, x1, z1 in boxes:
                 print(f"{lvl.name}: room {room.index}: a dip {'down' if under else 'up'} at sectors "
                       f"x {x0 >> 10}-{(x1 - 1) >> 10} z {z0 >> 10}-{(z1 - 1) >> 10}, {deep} deep")
