@@ -319,6 +319,13 @@ def build(data_dir, psx_dir, out_path, spot):
     found = os.path.join(os.path.dirname(HERE), "build", "darkspots", "darkspots.json")
     dark = [r for r in json.load(open(found)).get(LEVEL, []) if r["look"]][:DARK_SHOWN] if os.path.exists(found) else []
     signed = lambda v: v - 65536 if v > 32767 else v
+    # the user's own changes: the file's rooms without the fills the tool adds, rooms left as the level has them dropped
+    bare = lambda ls: [[l[k] for k in ("x", "y", "z", "intensity", "radius")] for l in ls]
+    user_edits = {}
+    for r, v in lightfix.load_rooms(LEVEL).items():
+        own = [l for l in v["lights"] if not l.get("fill")]
+        if v["ambient"] != lvl.rooms[r].ambient or bare(own) != bare(lvl.rooms[r].lights):
+            user_edits[r] = {"ambient": v["ambient"], "lights": own}
     room_lights = {r.index: {"ambient": r.ambient, "lights": [{k: l[k] for k in ("x", "y", "z", "intensity", "radius")} for l in r.lights]}
                    for r in lvl.rooms if r.index not in spare}
     ps1_lights = {p.index: {"ambient": p.ambient, "lights": [dict(x=l[0], y=l[1], z=l[2], intensity=signed(l[3]), radius=l[4]) for l in p.lights]}
@@ -329,7 +336,7 @@ def build(data_dir, psx_dir, out_path, spot):
             "openings": {r.index: [[o, *[sum(r.x * (k == 0) + r.z * (k == 2) + v[k] for v in verts) / len(verts) for k in range(3)]] for o, _, verts in r.portals]
                          for r in lvl.rooms if r.index not in spare},
             "roomBox": {r.index: [r.x, r.y_top, r.z, r.x + r.x_sectors * 1024, r.y_bottom, r.z + r.z_sectors * 1024] for r in lvl.rooms if r.index not in spare},
-            "roomLights": room_lights, "ps1RoomLights": ps1_lights, "roomEdits": lightfix.load_rooms(LEVEL), "objectCurve": object_curve,
+            "roomLights": room_lights, "ps1RoomLights": ps1_lights, "roomEdits": user_edits, "objectCurve": object_curve,
             "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "spots": [[k, SPOTS[k][1] + (" (one curve, locked)" if k == "caves" else "")] for k in ORDER], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
