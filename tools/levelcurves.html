@@ -105,12 +105,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label>intensity <input type="range" id="rlint" min="0" max="8191" step="32" value="4096"> <span id="rlintv"></span></label>
 <label>reach <input type="range" id="rlrad" min="256" max="16384" step="128" value="4096"> <span id="rlradv"></span></label>
 <label>room's base light <input type="range" id="rlamb" min="0" max="8191" step="32" value="256"> <span id="rlambv"></span></label></div>
-<div class="row"><button id="rldel">Delete light</button><button id="rlreset">Reset the room</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
+<div class="row"><button id="rldel">Delete light</button><button id="rlone">Reset light</button><button id="rlreset">Reset the room</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Changes on (L)</label><label><input type="checkbox" id="lshow" checked> Show lights</label>
 <label><input type="checkbox" id="lastword"> Changes over the corner adjustment</label></div>
 <div class="row"><span id="rlsel" class="note"></span></div>
 <div class="row"><span id="standv" class="note"></span></div>
-<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
+<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Reset light puts the selected light back as the level has it (one you placed goes); Undo and Redo (Ctrl+Z, Ctrl+Y) take back light changes as well as curve ones. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
 </div>
 <div class="tab" data-tab="places" hidden>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span></div>
@@ -218,8 +218,17 @@ function fresh(name) {
 const KEY = 'level-curves-3' + (D.spot === 'caves' ? '' : '-2-' + D.spot);
 let S = fresh(D.locked ? 'locked' : 'pixel'), dark = [], picked = null, C;
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
-const past = [], future = [], remember = () => { past.push(JSON.stringify(S)); future.length = 0; };
-function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON.parse(x.pop()); update(); }
+// undo and redo: the curves and the level's lights as changed (RL, with the lights further down), one step a change
+const snap = () => JSON.stringify({ S, RL });
+const past = [], future = [], remember = () => { past.push(snap()); future.length = 0; };
+function step(x, y) {
+  if (!x.length) return;
+  y.push(snap());
+  const j = JSON.parse(x.pop());
+  S = j.S; RL = j.RL;
+  if (selLevel && !roomLightsOf(selLevel.room).lights[selLevel.i]) selLevel = { room: selLevel.room, i: -1 };
+  saveAll(); relight(false); update();
+}
 
 // --- the tint: each texture's grey steps split by channel (issue 398, branch khamoon-hue's split_curve) ---
 // At d grey steps the texture keeps a share of its brightness (the eye's, luma); each channel then loses
@@ -661,7 +670,7 @@ $('view').onpointermove = e => {
   yaw -= x * 0.004; pitch = Math.max(-1.5, Math.min(1.5, pitch + y * 0.004));
 };
 $('view').onpointerup = e => {
-  if (arrowDrag) { arrowDrag = null; saveAll(); markLevel(); return; }
+  if (arrowDrag) { arrowDrag = null; if (selLevel) tidyRoom(selLevel.room); saveAll(); markLevel(); return; }
   if (look && look[2] < 4) {
     const r = $('view').getBoundingClientRect();
     clickAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
@@ -977,7 +986,17 @@ let RL = JSON.parse(LBASE), selLevel = null, standIn = null, relightAt = 0;
 try { const s = JSON.parse(localStorage.getItem(LKEY)); if (s && s.base === LBASE && s.rooms) RL = s.rooms; } catch (e) { /* no storage */ }
 const saveAll = () => { try { localStorage.setItem(LKEY, JSON.stringify({ base: LBASE, rooms: RL })); } catch (e) { /* no storage */ } };
 const roomLightsOf = r => ($('lon').checked && RL[r]) || D.roomLights[r] || { ambient: 8191, lights: [] };
-const editRoom = r => { if (!RL[r]) RL[r] = JSON.parse(JSON.stringify(D.roomLights[r])); return RL[r]; };
+const editRoom = r => {
+  if (!RL[r]) RL[r] = { ambient: D.roomLights[r].ambient, lights: D.roomLights[r].lights.map((l, i) => ({ ...l, orig: i })) };
+  return RL[r];
+};
+// lights saved before they kept their own: the same count as the level's, each taken as the one in its place
+for (const r in RL) if (D.roomLights[r] && RL[r].lights.length === D.roomLights[r].lights.length) RL[r].lights.forEach((l, i) => { if (l.orig === undefined) l.orig = i; });
+// a room back to the level's own is no longer a change
+function tidyRoom(r) {
+  const o = D.roomLights[r], n = RL[r], bare = l => [l.x, l.y, l.z, l.intensity, l.radius];
+  if (n && n.ambient === o.ambient && JSON.stringify(n.lights.map(bare)) === JSON.stringify(o.lights.map(bare))) delete RL[r];
+}
 // the brightness, 0 .. 8191, an object at p takes from a room's lights: its base, plus half its brightest light
 // there, in the packed precision; continuous in p (lightfix.object_bright)
 function objectBright(room, p) {
@@ -1121,22 +1140,35 @@ function markStand() {
     '; the floor under it ' + floor.toFixed(2) + ' on the Saturn, ' + floorPs1.toFixed(2) + ' on the PS1 (13: the textures\' own colours)';
 }
 function selectLevel(sel) { selLevel = sel; markLevel(); }
+let sliderHeld = false;
 function editLevel(id) {      // only what the slider moved changes: the rest keeps its exact value
   levelLabels();
   if (!selLevel) return;
+  if (!sliderHeld) { remember(); sliderHeld = true; }      // one undo step a drag
   const room = editRoom(selLevel.room), l = room.lights[selLevel.i];
   if (l && id === 'rlint') l.intensity = +$('rlint').value;
   if (l && id === 'rlrad') l.radius = +$('rlrad').value;
   if (id === 'rlamb') room.ambient = 8191 - +$('rlamb').value;
-  saveAll(); relightSoon();
+  tidyRoom(selLevel.room); saveAll(); relightSoon();
 }
-['rlint', 'rlrad', 'rlamb'].forEach(id => { $(id).oninput = () => editLevel(id); });
+['rlint', 'rlrad', 'rlamb'].forEach(id => { $(id).oninput = () => editLevel(id); $(id).onchange = () => { sliderHeld = false; }; });
 $('rldel').onclick = () => {
   if (!selLevel || selLevel.i < 0) return;
+  remember();
   editRoom(selLevel.room).lights.splice(selLevel.i, 1);
-  selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true);
+  tidyRoom(selLevel.room); selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true);
 };
-$('rlreset').onclick = () => { if (!selLevel) return; delete RL[selLevel.room]; selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true); };
+// the selected light back as the level has it (one placed here goes); undo puts the change back
+$('rlone').onclick = () => {
+  const l = gizmoTarget();
+  if (!l || !RL[selLevel.room]) return;
+  remember();
+  const r = selLevel.room, orig = l.orig !== undefined ? D.roomLights[r].lights[l.orig] : null;
+  if (orig) Object.assign(l, orig, { orig: l.orig });
+  else { RL[r].lights.splice(selLevel.i, 1); selLevel = { room: r, i: -1 }; }
+  tidyRoom(r); saveAll(); relight(true);
+};
+$('rlreset').onclick = () => { if (!selLevel || !RL[selLevel.room]) return; remember(); delete RL[selLevel.room]; selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true); };
 $('lgo').onclick = () => { const l = gizmoTarget(); if (l) cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, Math.min(6000, l.radius))); };
 $('lon').onchange = () => relight(true);
 $('lshow').onchange = () => { lightMarks.visible = $('lshow').checked; };
@@ -1165,8 +1197,9 @@ function placeLevel(h, ray) {
     return;
   }
   const p = h.point.clone().addScaledVector(ray.ray.direction, -256), at = { x: Math.round(p.x), y: Math.round(-p.y), z: Math.round(-p.z) };
+  if (mode === 'move' && !gizmoTarget()) return;
+  remember();
   if (mode === 'move') {
-    if (!gizmoTarget()) return;
     Object.assign(editRoom(selLevel.room).lights[selLevel.i], at);
   } else {
     const r = editRoom(room);
@@ -1191,6 +1224,7 @@ function grabArrow(e) {
   ray.setFromCamera(v.ndc, cam);
   const hit = ray.intersectObjects(gizmo.children, true)[0];
   if (!hit) return false;
+  remember();
   editRoom(selLevel.room);
   const l = gizmoTarget(), from = new THREE.Vector3(l.x, -l.y, -l.z), axis = hit.object.userData.axis, L = 500;
   const onScreen = p => { const q = p.clone().project(cam); return [(q.x + 1) / 2 * v.w, (1 - q.y) / 2 * v.h]; };
@@ -1257,7 +1291,7 @@ $('lload').onchange = () => {
   file.text().then(t => {
     const j = JSON.parse(t);
     if (j.level && j.level !== D.level) throw new Error(j.level + "'s lights, not " + D.level + "'s");
-    RL = j.rooms || {}; selLevel = null;
+    remember(); RL = j.rooms || {}; selLevel = null;
     saveAll(); relight(true);
   }).catch(e => { $('rlsel').textContent = 'Could not load: ' + e.message; });
   $('lload').value = '';
