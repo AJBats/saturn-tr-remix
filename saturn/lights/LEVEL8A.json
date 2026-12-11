@@ -36,13 +36,11 @@
      "x": 22016,
      "y": 3072,
      "z": 15872,
-     "intensity": 8160,
-     "radius": 469,
-     "orig": 0,
-     "auto": true
+     "intensity": 3839,
+     "radius": 3072,
+     "orig": 0
     }
-   ],
-   "auto": true
+   ]
   }
  }
 }
