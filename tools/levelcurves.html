@@ -653,6 +653,13 @@ function clickAt(px, py) {
   });
   const lerp = (a, b, t) => a + (b - a) * t, mixed = k => lerp(lerp(corners[0][k], corners[1][k], st[0]), lerp(corners[3][k], corners[2][k], st[0]), st[1]);
   clicked = { tex: f[4], lit: mixed('lit'), own: mixed('own'), off: mixed('off') };
+  // and the Saturn's side there: the face's corner lights as it draws them (the lights on, the fit's), the steps off
+  // each corner's light gives, and the steps where the click landed (whole face, as when drawn whole)
+  const n = h.faceIndex / 2 | 0, L = $('fit').checked ? geo.attributes.fitted : $('fine').value !== '0' ? geo.attributes.lit : geo.attributes.coarse;
+  const sat = [0, 1, 2, 3].map(i => L.array[n * 6 * 4 + i]), stepsAt = l => curveData[(f[4] * 256 + Math.max(0, Math.min(255, Math.round(l * 8)))) * 4 + 3];
+  const satSteps = sat.map(stepsAt);
+  clicked.saturn = { corners: sat, cornerSteps: satSteps, steps: lerp(lerp(satSteps[0], satSteps[1], st[0]), lerp(satSteps[3], satSteps[2], st[0]), st[1]),
+                     ps1Corners: corners.map(c => c.own), room: D.vroom[f[0]], face: n };
   picked = steps = f[4];
   $('light').value = Math.round(Math.min(B, clicked.lit));
   $('clicked').textContent = 'Texture ' + clicked.tex + ' here: the PS1 draws it at light ' + clicked.lit.toFixed(2) + ' of ' + B + ' (x' + Math.round(clicked.lit * 8) + '/' + FULL + ')' +
