@@ -34,7 +34,8 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #floortv{display:inline-block;width:4ch;font-variant-numeric:tabular-nums}
 #shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
 #rlintv,#rlambv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#rlradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
-#rlsel,#standv{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+#blendrv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
+#rlsel,#standv,#opensv{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
 #lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
@@ -107,10 +108,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label>room's base light <input type="range" id="rlamb" min="0" max="8191" step="32" value="256"> <span id="rlambv"></span></label></div>
 <div class="row"><button id="rldel">Delete light</button><button id="rlone">Reset light</button><button id="rlreset">Reset the room</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Changes on (L)</label><label><input type="checkbox" id="lshow" checked> Show lights</label>
-<label><input type="checkbox" id="lastword"> Changes over the corner adjustment</label></div>
+<label><input type="checkbox" id="lastword"> Changes over the corner adjustment</label>
+<label><input type="checkbox" id="blend" checked> Blend into neighbours</label> <label>blend reach <input type="range" id="blendr" min="512" max="8192" step="256" value="2048"> <span id="blendrv"></span></label></div>
+<div class="row"><span id="opensv" class="note"></span></div>
 <div class="row"><span id="rlsel" class="note"></span></div>
 <div class="row"><span id="standv" class="note"></span></div>
-<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Reset light puts the selected light back as the level has it (one you placed goes); Undo and Redo (Ctrl+Z, Ctrl+Y) take back light changes as well as curve ones. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
+<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Blend into neighbours: where a changed room meets another at an opening, a fill light (small yellow diamond) on the darker side at the opening, bright enough that an object there takes the brighter side's light and reaching blend reach into its room, so objects and walls cross without a step (it can only brighten: TR lights an object by its brightest light). Click the stand-in to drag it with its own arrows. Reset light puts the selected light back as the level has it (one you placed goes); Undo and Redo (Ctrl+Z, Ctrl+Y) take back light changes as well as curve ones. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
 </div>
 <div class="tab" data-tab="places" hidden>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span></div>
@@ -577,7 +580,7 @@ function shadeView(now) {
 // (light 4 or under) and 3 lights across move, for all the faces they are in
 let fitSoon = null;
 // the fit depends on the palette, the curves and the light grid: one kept for each that has been fitted
-const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? RL : {}, $('lastword').checked, $('floor').checked ? +$('floort').value : null]);
+const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? RL : {}, $('blend').checked, $('blendr').value, $('lastword').checked, $('floor').checked ? +$('floort').value : null]);
 function showFit(f) {
   const a = geo.attributes.fitted;
   let n = 0;
@@ -670,7 +673,7 @@ $('view').onpointermove = e => {
   yaw -= x * 0.004; pitch = Math.max(-1.5, Math.min(1.5, pitch + y * 0.004));
 };
 $('view').onpointerup = e => {
-  if (arrowDrag) { arrowDrag = null; if (selLevel) tidyRoom(selLevel.room); saveAll(); markLevel(); return; }
+  if (arrowDrag) { arrowDrag = null; if (selStand) { restand(); return; } if (selLevel) tidyRoom(selLevel.room); saveAll(); markLevel(); return; }
   if (look && look[2] < 4) {
     const r = $('view').getBoundingClientRect();
     clickAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
@@ -986,6 +989,40 @@ let RL = JSON.parse(LBASE), selLevel = null, standIn = null, relightAt = 0;
 try { const s = JSON.parse(localStorage.getItem(LKEY)); if (s && s.base === LBASE && s.rooms) RL = s.rooms; } catch (e) { /* no storage */ }
 const saveAll = () => { try { localStorage.setItem(LKEY, JSON.stringify({ base: LBASE, rooms: RL })); } catch (e) { /* no storage */ } };
 const roomLightsOf = r => ($('lon').checked && RL[r]) || D.roomLights[r] || { ambient: 8191, lights: [] };
+// each room's lights as they are to be packed: the changed rooms' own, and where a changed room meets a neighbour at an
+// opening, a fill light on the darker side at the opening, bright enough that an object there takes the brighter
+// side's light (base + intensity / 2), reaching blend reach into its room. Measured on the rooms as changed, before
+// any fill; OPENS keeps each opening's light on both sides, as the level has it, as changed, and with the fills
+let LISTS = {}, OPENS = [];
+const packedOf = r => LISTS[r] || D.roomLights[r] || { ambient: 8191, lights: [] };
+function finalLists() {
+  const out = {}, opens = [], seen = new Set();
+  if ($('lon').checked) {
+    const userOf = q => RL[q] || D.roomLights[q];
+    for (const r in RL) if (D.roomLights[r]) out[r] = { ambient: RL[r].ambient, lights: RL[r].lights.map(l => ({ ...l })) };
+    for (const r of Object.keys(RL).map(Number)) {
+      for (const [n, x, y, z] of D.openings[r] || []) {
+        if (!D.roomLights[n]) continue;
+        const at = [x, y, z].map(Math.round), key = Math.min(r, n) + ',' + Math.max(r, n) + ',' + at.join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const a = objectBright(userOf(r), at), b = objectBright(userOf(n), at);
+        const open = { rooms: [r, n], at, was: [r, n].map(q => objectBright(D.roomLights[q], at) / 256), now: [a / 256, b / 256], fill: null };
+        if ($('blend').checked && Math.abs(a - b) >= 64) {
+          const dark = a < b ? r : n;
+          const room = out[dark] || (out[dark] = { ambient: D.roomLights[dark].ambient, lights: D.roomLights[dark].lights.map((l, i) => ({ ...l, orig: i })) });
+          const base = 8191 - ((room.ambient >> 5) << 5), intensity = Math.min(8160, Math.ceil(2 * (Math.max(a, b) - base) / 32) * 32);
+          room.lights.push({ x: at[0], y: at[1], z: at[2], intensity, radius: +$('blendr').value, fill: true });
+          open.fill = dark;
+        }
+        opens.push(open);
+      }
+    }
+    for (const o of opens) o.after = o.rooms.map(q => objectBright(out[q] || D.roomLights[q], o.at) / 256);
+  }
+  LISTS = out; OPENS = opens;
+  return out;
+}
 const editRoom = r => {
   if (!RL[r]) RL[r] = { ambient: D.roomLights[r].ambient, lights: D.roomLights[r].lights.map((l, i) => ({ ...l, orig: i })) };
   return RL[r];
@@ -1030,15 +1067,12 @@ const litWas = new Float64Array(litOf.length);
 function relight(draw) {
   litWas.set(litOf);
   litOf.set(lightOf);
-  const changed = $('lon').checked ? Object.keys(RL).map(Number).filter(r => D.roomLights[r]) : [];
-  if (changed.length) {
-    const edited = new Set(changed);
+  const lists = finalLists(), changed = new Set(Object.keys(lists).map(Number));
+  if (changed.size) {
     for (let k = 0; k < litOf.length; k++) {
-      const rooms = cornerRooms[k];
-      if (!rooms.some(r => edited.has(r))) continue;
-      let add = 0;
-      for (const q of rooms) if (edited.has(q)) add += (objectBright(RL[q], cornerPos[k]) - objectBright(D.roomLights[q], cornerPos[k])) / 256;
-      add /= rooms.length;
+      const q = Math.min(...cornerRooms[k]);         // a shared corner takes its first room's, as the corner fit keeps one
+      if (!changed.has(q)) continue;
+      const add = (objectBright(lists[q], cornerPos[k]) - objectBright(D.roomLights[q], cornerPos[k])) / 256;
       litOf[k] = Math.max(0, Math.min(255, Math.floor((lightOf[k] + add) * 8 + 0.5))) / 8;
     }
   }
@@ -1074,7 +1108,28 @@ scene.add(lightMarks, standMarks);
 });
 const scenePoint = p => new THREE.Vector3(p[0], -p[1], -p[2]);
 const dispose = g => { g.children.forEach(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); g.clear(); };
-const gizmoTarget = () => selLevel && selLevel.i >= 0 ? roomLightsOf(selLevel.room).lights[selLevel.i] : null;
+let selStand = false;
+const gizmoTarget = () => selStand ? standIn : selLevel && selLevel.i >= 0 ? roomLightsOf(selLevel.room).lights[selLevel.i] : null;
+// the room a point is in: the one it was in while it stays inside, else the first whose box holds it
+function roomAt(p, was) {
+  const inside = r => { const b = D.roomBox[r]; return b && p[0] >= b[0] && p[0] <= b[3] && p[1] >= b[1] && p[1] <= b[4] && p[2] >= b[2] && p[2] <= b[5]; };
+  if (inside(was)) return was;
+  for (const r in D.roomBox) if (inside(r)) return +r;
+  return was;
+}
+// the stand-in after a move: its room by its middle, and its floor the surface straight below (the face's corners, the
+// nearest weighing most)
+function restand() {
+  standIn.room = roomAt([standIn.x, standIn.y - 512, standIn.z], standIn.room);
+  const ray = new THREE.Raycaster(new THREE.Vector3(standIn.x, -(standIn.y - 512), -standIn.z), new THREE.Vector3(0, -1, 0)), h = ray.intersectObject(mesh)[0];
+  if (h) standIn.corners = floorCorners(h);
+  markLevel();
+}
+function floorCorners(h) {
+  const n = h.faceIndex / 2 | 0, f = D.faces[n], P = [0, 1, 2, 3].map(i => D.verts[f[i]]);
+  const w = P.map(v => 1 / (1 + Math.hypot(v[0] - h.point.x, v[2] + h.point.z))), sw = w.reduce((a, v) => a + v, 0);
+  return faceCorners[n].map((k, i) => [k, w[i] / sw]);
+}
 function markLevel() {
   dispose(levelMarks);
   for (const r in D.roomLights) {
@@ -1090,10 +1145,20 @@ function markLevel() {
       }
     });
   }
+  for (const r in LISTS) LISTS[r].lights.forEach(l => {
+    if (!l.fill) return;
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(70), new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false }));
+    m.position.set(l.x, -l.y, -l.z); m.renderOrder = 11;
+    levelMarks.add(m);
+  });
   const target = gizmoTarget();
   gizmo.visible = !!target;
   if (target) gizmo.position.set(target.x, -target.y, -target.z);
-  if (target) { $('rlint').value = target.intensity; $('rlrad').value = target.radius; }
+  if (target && !selStand) { $('rlint').value = target.intensity; $('rlrad').value = target.radius; }
+  const here = selLevel ? selLevel.room : standIn ? standIn.room : null, f = v => v.toFixed(1);
+  const opens = OPENS.filter(o => here === null || o.rooms.includes(here)).slice(0, 8);
+  $('opensv').textContent = !OPENS.length ? 'Openings: no room changed.' : 'Openings, an object\'s light either side (level ' + (here === null ? 'every changed room' : 'room ' + here) + '): ' +
+    opens.map(o => o.rooms[0] + '|' + o.rooms[1] + ' ' + f(o.after[0]) + '|' + f(o.after[1]) + (o.fill !== null ? ' (fill in ' + o.fill + ')' : '') + ', was ' + f(o.was[0]) + '|' + f(o.was[1])).join('; ');
   if (selLevel) $('rlamb').value = 8191 - roomLightsOf(selLevel.room).ambient;
   levelLabels();
   markStand();
@@ -1129,17 +1194,18 @@ function markStand() {
   dispose(standMarks);
   if (!standIn) { $('standv').textContent = 'Object stand-in: "Click places the object stand-in", then click a floor.'; return; }
   const p = [standIn.x, standIn.y - 512, standIn.z];        // an item is lit at its box's middle
-  const sat = objectLevel(standIn.room, p), was = objectLevel(standIn.room, p, D.roomLights[standIn.room]), ps1 = objectLevel(standIn.room, p, D.ps1RoomLights[standIn.room]);
+  const sat = objectLevel(standIn.room, p, packedOf(standIn.room)), was = objectLevel(standIn.room, p, D.roomLights[standIn.room]), ps1 = objectLevel(standIn.room, p, D.ps1RoomLights[standIn.room]);
   [[standSat(sat), 'sat'], [standPs1(ps1), 'ps1']].forEach(([rgb, side]) => {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(150, 150, 1024, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb) }));
-    post.position.set(standIn.x, -(standIn.y - 512), -standIn.z); post.userData.side = side;
+    post.position.set(standIn.x, -(standIn.y - 512), -standIn.z); post.userData.side = side; post.userData.stand = true;
+    if (selStand) post.material.color.lerp(new THREE.Color(1, 1, 1), 0.15);
     standMarks.add(post);
   });
   const L = $('fit').checked && drawnOf ? drawnOf : litOf, floor = standIn.corners.reduce((a, [k, w]) => a + L[k] * w, 0), floorPs1 = standIn.corners.reduce((a, [k, w]) => a + lightOf[k] * w, 0);
   $('standv').textContent = 'Object stand-in, room ' + standIn.room + ': lit at level ' + sat + (sat !== was ? ' (' + was + ' before the changes)' : '') + ', the PS1 ' + ps1 +
     '; the floor under it ' + floor.toFixed(2) + ' on the Saturn, ' + floorPs1.toFixed(2) + ' on the PS1 (13: the textures\' own colours)';
 }
-function selectLevel(sel) { selLevel = sel; markLevel(); }
+function selectLevel(sel) { selLevel = sel; selStand = false; markLevel(); }
 let sliderHeld = false;
 function editLevel(id) {      // only what the slider moved changes: the rest keeps its exact value
   levelLabels();
@@ -1171,18 +1237,23 @@ $('rlone').onclick = () => {
 $('rlreset').onclick = () => { if (!selLevel || !RL[selLevel.room]) return; remember(); delete RL[selLevel.room]; selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true); };
 $('lgo').onclick = () => { const l = gizmoTarget(); if (l) cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, Math.min(6000, l.radius))); };
 $('lon').onchange = () => relight(true);
+$('blend').onchange = () => relight(true);
+const blendLabel = () => { $('blendrv').textContent = (+$('blendr').value / 1024).toFixed(1) + ' blocks'; };
+$('blendr').oninput = () => { blendLabel(); relightSoon(); };
+blendLabel();
 $('lshow').onchange = () => { lightMarks.visible = $('lshow').checked; };
 $('lsave').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ level: D.level, rooms: RL }, null, 1) + '\n'], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ level: D.level, rooms: LISTS }, null, 1) + '\n'], { type: 'application/json' }));
   a.download = D.level + '.json'; a.click();
 };
 // a click on a light's diamond picks it
 function pickMark(ray) {
   if (!$('lshow').checked) return false;
-  const h = ray.intersectObjects(levelMarks.children.filter(o => o.type === 'Mesh'), false)[0];
+  const h = ray.intersectObjects([...levelMarks.children.filter(o => o.type === 'Mesh' && o.userData.level), ...standMarks.children], false)[0];
   if (!h) return false;
-  selectLevel(h.object.userData.level);
+  if (h.object.userData.stand) { selLevel = null; selStand = true; markLevel(); }
+  else selectLevel(h.object.userData.level);
   return true;
 }
 // a click on a surface in the modes that put things: a light in the face's room, the selected light moved there, or
@@ -1190,10 +1261,9 @@ function pickMark(ray) {
 function placeLevel(h, ray) {
   const f = D.faces[h.faceIndex / 2 | 0], room = D.vroom[f[0]], mode = $('lclick').value;
   if (mode === 'stand') {
-    const n = h.faceIndex / 2 | 0, P = [0, 1, 2, 3].map(i => D.verts[f[i]]);
-    const w = P.map(v => 1 / (1 + Math.hypot(v[0] - h.point.x, v[2] + h.point.z))), sw = w.reduce((a, v) => a + v, 0);
-    standIn = { room, x: Math.round(h.point.x), y: Math.round(-h.point.y), z: Math.round(-h.point.z), corners: faceCorners[n].map((k, i) => [k, w[i] / sw]) };
-    markStand();
+    standIn = { room, x: Math.round(h.point.x), y: Math.round(-h.point.y), z: Math.round(-h.point.z), corners: floorCorners(h) };
+    selLevel = null; selStand = true;
+    markLevel();
     return;
   }
   const p = h.point.clone().addScaledVector(ray.ray.direction, -256), at = { x: Math.round(p.x), y: Math.round(-p.y), z: Math.round(-p.z) };
@@ -1224,8 +1294,7 @@ function grabArrow(e) {
   ray.setFromCamera(v.ndc, cam);
   const hit = ray.intersectObjects(gizmo.children, true)[0];
   if (!hit) return false;
-  remember();
-  editRoom(selLevel.room);
+  if (!selStand) { remember(); editRoom(selLevel.room); }
   const l = gizmoTarget(), from = new THREE.Vector3(l.x, -l.y, -l.z), axis = hit.object.userData.axis, L = 500;
   const onScreen = p => { const q = p.clone().project(cam); return [(q.x + 1) / 2 * v.w, (1 - q.y) / 2 * v.h]; };
   const a = onScreen(from), b = onScreen(from.clone().addScaledVector(axis, L));
@@ -1238,7 +1307,8 @@ function dragArrow(e) {
   if (n < 1e-6) return;
   const p = d.from.clone().addScaledVector(d.axis, ((e.clientX - d.x) * d.s[0] + (e.clientY - d.y) * d.s[1]) / n * d.L), l = gizmoTarget();
   l.x = Math.round(p.x); l.y = Math.round(-p.y); l.z = Math.round(-p.z);
-  relightSoon();
+  if (selStand) { if (!levelAt) levelAt = requestAnimationFrame(() => { levelAt = 0; restand(); }); }
+  else relightSoon();
 }
 markLevel();
 D.dark.forEach((d, i) => {
@@ -1264,7 +1334,7 @@ function toolState() {
     camera: { x: Math.round(cam.position.x), y: Math.round(-cam.position.y), z: Math.round(-cam.position.z),
               yaw: Math.round(yaw / (2 * Math.PI) * 65536) & 0xFFFF, pitch: Math.round(pitch * 1000) / 1000 },
     controls, selectedTexture: picked, stepsTexture: shownStep, clicked, clickedText: $('clicked').textContent,
-    meter: $('meter').textContent, fitted: $('fitted').textContent, roomEdits: RL, selectedLight: selLevel, standIn, standText: $('standv').textContent,
+    meter: $('meter').textContent, fitted: $('fitted').textContent, roomEdits: RL, roomLists: LISTS, openings: OPENS, selectedLight: selLevel, standIn, standText: $('standv').textContent,
     curves: S, curveEdited: past.length > 0,
     lightCorners: Array.from(litOf, (v, k) => v === lightOf[k] ? null : [...cornerPos[k], lightOf[k], v, $('fit').checked && drawnOf ? drawnOf[k] : v]).filter(Boolean).slice(0, 500),
   };
@@ -1291,7 +1361,8 @@ $('lload').onchange = () => {
   file.text().then(t => {
     const j = JSON.parse(t);
     if (j.level && j.level !== D.level) throw new Error(j.level + "'s lights, not " + D.level + "'s");
-    remember(); RL = j.rooms || {}; selLevel = null;
+    remember(); RL = {}; selLevel = null;
+    for (const r in j.rooms || {}) { RL[r] = { ambient: j.rooms[r].ambient, lights: j.rooms[r].lights.filter(l => !l.fill) }; tidyRoom(r); }
     saveAll(); relight(true);
   }).catch(e => { $('rlsel').textContent = 'Could not load: ' + e.message; });
   $('lload').value = '';

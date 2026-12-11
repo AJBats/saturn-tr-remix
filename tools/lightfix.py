@@ -5,9 +5,11 @@ the retail lights.
 
 They light Lara and every object as the game does (object.h draw, pose.s poseLightAsm): the room's brightest light at
 the object, halved with the room's base light. And a change lights the room's surfaces by the same rule: each corner
-moves by what an object standing at it would gain or lose, by the light of each room the corner belongs to, averaged
-over those rooms (so a room's change ramps over one face into a neighbour's at a shared opening rather than stepping).
-Corners of rooms not changed stay as baked. levelcurves.html relights its view by the same sums.
+moves by what an object standing at it would gain or lose by its room's light; a corner several rooms share (at an
+opening) takes its first room's, as the corner fit (tools/cornerfit.py) keeps one light for it. The curve tool blends
+a change across the openings of a changed room with fill lights in the neighbours (saved in the rooms' lists, marked
+"fill"), so objects and surfaces cross an opening without a step. Corners of rooms not changed stay as baked.
+levelcurves.html relights its view by the same sums.
 """
 import json
 import math
@@ -62,7 +64,7 @@ def relight_rooms(lvl, psx, rooms):
         now, was = rooms[q], lvl.rooms[q]
         return (object_bright(now["lights"], now["ambient"], p) - object_bright(was.lights, was.ambient, p)) / 256
 
-    adds = {key: sum(change(q, key[:3]) for q in rs) / len(rs) for key, rs in shared.items() if rs & rooms.keys()}
+    adds = {key: change(min(rs), key[:3]) for key, rs in shared.items() if min(rs) in rooms}
     for room in lvl.rooms:
         theirs = psx.rooms[room.index].vertices
         paired = len(theirs) == len(room.vertices)
