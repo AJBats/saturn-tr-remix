@@ -3,6 +3,10 @@ light, and round shadow edges moved so that a face drawn whole, its steps off fa
 corners as VDP1's gouraud does, lies nearest the PlayStation's picture, whose light falls evenly.
 
 fit(lvl, psx, name) -> per room {(x, y, z, color16): light 0 .. 31 in steps of a level}, after pack_level.ps1_light.
+
+FLAT_CAP=<levels> (the curve tool's option 3, off unless set): a corner the fit moves that is also a corner of a face
+dark all over (every corner at light DARK or under, under ACROSS levels across) rises at most that far above where it
+started, so the fit's brightening of a shadow edge doesn't light the flat dark face beside it.
 """
 import collections
 import os
@@ -20,6 +24,7 @@ WEIGHTS = np.array([(1 - U) * (1 - V), U * (1 - V), U * V, (1 - U) * V])
 STEPS = np.arange(-18, 40.01, .25)
 STEPS_A_LEVEL = int(os.environ.get("FINE_STEPS", "4"))
 MOVES = np.array([0, -8, -4, -2, -1, 1, 2, 4, 8]) / 8 if STEPS_A_LEVEL == 8 else np.array([0, -4, -2, -1, 1, 2, 4]) / 4
+FLAT_CAP = os.environ.get("FLAT_CAP")
 
 
 def fit(lvl, psx, name):
@@ -80,6 +85,9 @@ def fit(lvl, psx, name):
             of[k].append(n)
     now = np.round(light * STEPS_A_LEVEL) / STEPS_A_LEVEL
     moving = sorted({k for n in shadow for k in faces[n][1]})
+    flat = [n for n in range(len(faces)) if light[corners[n]].max() <= DARK and np.ptp(light[corners[n]]) < ACROSS]
+    held = {k for n in flat for k in faces[n][1]} if FLAT_CAP is not None else set()
+    limit = now + float(FLAT_CAP or 0)
     before = np.mean([miss(n, now, True) for n in shadow]) if shadow else 0
     for _ in range(6):
         changed = 0
@@ -87,6 +95,8 @@ def fit(lvl, psx, name):
             was = now[k]
             best = None
             for l in np.clip(was + MOVES, 0, 31):
+                if k in held and l > limit[k] + 1e-9:
+                    continue
                 now[k] = l
                 e = sum(miss(n, now) for n in of[k])
                 if best is None or e < best[0] - 1e-6:
