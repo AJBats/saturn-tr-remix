@@ -2078,8 +2078,9 @@ def main():
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
         psx = trpsx.load(sys.argv[4], name)
         ps1_light(lvl, psx)
-        touched = lightfix.apply(lvl, psx, lightfix.load(name))      # the hand-placed lights (saturn/lights/)
-        lightfix.apply_rooms(lvl, lightfix.load_rooms(name))       # and the rooms' own lights, for Lara and objects
+        rooms = lightfix.load_rooms(name)      # the rooms' own lights as changed in the curve tool (saturn/lights/)
+        touched = lightfix.relight_rooms(lvl, psx, rooms)         # their change on the rooms' corners
+        lightfix.apply_rooms(lvl, rooms)                          # and the lists, for Lara and the objects
         if os.environ.get("FINE_LIGHT") == "1":
             import cornerfit
             keep = touched if os.environ.get("LIGHTS_LAST") == "1" else ()      # the curve tool's option 3

@@ -2,7 +2,7 @@
 where the level's light needs lifting.
 
 Every room face as the game draws it up close (no distance darkness): its corners' lights as the packer leaves them
-(the PlayStation's light, the hand-placed lights of tools/lightfix.py added, corners moved by tools/cornerfit.py), its texture's curve as the game makes it
+(the PlayStation's light, the level's lights as changed in the curve tool added (tools/lightfix.py), corners moved by tools/cornerfit.py), its texture's curve as the game makes it
 (planepack.rebase_curve, the Caves' hand curve), the steps falling evenly between the corners as VDP1's gouraud
 does; the PlayStation's picture by its own light falling evenly, multiply and dither (levelcurves.ps1_mean). Both
 as the brightness the eye sees (luma), averaged over a 5 x 5 grid on the face and its texels, of 255 (minus: the
@@ -117,7 +117,7 @@ def level(data_dir, psx_dir, name):
     pack_level.ps1_light(lvl, psx)
     # the PlayStation's own light for its side, then the hand-placed lights on the Saturn's (tools/lightfix.py)
     own = [[v[3] for v in room.vertices] for room in lvl.rooms], [[v[3] for v in r.vertices] for r in psx.rooms]
-    lightfix.apply(lvl, psx, lightfix.load(name))
+    lightfix.relight_rooms(lvl, psx, lightfix.load_rooms(name))
     fitted = cornerfit.fit(lvl, psx, name)
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)

@@ -325,10 +325,8 @@ def build(data_dir, psx_dir, out_path, spot):
                   for p in psx.rooms if p.index not in spare}
     curve_line = next(line for line in open(os.path.join(os.path.dirname(HERE), "saturn", "render.cpp")) if "kObjectCurve[PS1_BASE + 1] =" in line)
     object_curve = [int(v) for v in curve_line.split("{")[1].split("}")[0].split(",")]
-    data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "lights": lightfix.load(LEVEL), "vroom": vroom,
+    data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "vroom": vroom,
             "roomLights": room_lights, "ps1RoomLights": ps1_lights, "roomEdits": lightfix.load_rooms(LEVEL), "objectCurve": object_curve,
-            "portals": {r: [[o, *b] for o, b in boxes] for r, boxes in lightfix.portal_boxes(lvl).items() if r not in spare},
-            "roomBox": {r.index: [r.x, r.y_top, r.z, r.x + r.x_sectors * 1024, r.y_bottom, r.z + r.z_sectors * 1024] for r in lvl.rooms if r.index not in spare},
             "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "spots": [[k, SPOTS[k][1] + (" (one curve, locked)" if k == "caves" else "")] for k in ORDER], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],

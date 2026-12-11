@@ -1,29 +1,17 @@
 {
  "level": "LEVEL8A",
- "lights": [
-  {
-   "room": 2,
-   "x": 26562,
-   "y": 101,
-   "z": 14265,
-   "radius": 512,
-   "amount": -5,
-   "length": 2688,
-   "yaw": 90,
-   "tilt": 0,
-   "kind": "lift"
-  },
-  {
-   "room": 2,
-   "x": 26693,
-   "y": 1097,
-   "z": 17449,
-   "radius": 4224,
-   "amount": 5,
-   "length": 0,
-   "yaw": 90,
-   "tilt": 0,
-   "kind": "add"
+ "rooms": {
+  "3": {
+   "ambient": 4063,
+   "lights": [
+    {
+     "x": 27136,
+     "y": 1536,
+     "z": 17920,
+     "intensity": 768,
+     "radius": 3495
+    }
+   ]
   }
- ]
+ }
 }
