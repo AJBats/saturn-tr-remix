@@ -60,8 +60,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option><option value="3">Saturn: rebase off left, on right</option><option value="4">Brightness against the PS1: grey within a step, red brighter, blue darker</option><option value="5">Saturn: grey left, tint right</option></select>
 <label><input type="checkbox" id="deep"> Mark pixels the rebase darkens</label></div>
 <div class="row"><b>Tint</b><select id="tint"></select>
-<label><b>Red back</b> <input type="range" id="warm" min="0" max="50" step="1" value="0"> <span id="warmv"></span></label>
-<span class="note">How each texture's steps split by channel as it darkens: grey takes the same off red, green and blue (warm textures go red); the others keep each texture's own colour, its brightness still the curve's, and lean its shadow toward a blue grey by as much as said. "Saturn: grey left, tint right" under Show sets them side by side. Red back: with a tint that keeps colour, red comes out brighter than the tint's by up to this much, none at full light, more the darker the texture; red alone moves.</span></div>
+<b>Take off</b>
+<label>red <input type="range" id="mr" min="50" max="150" step="1" value="100"> <span id="mrv"></span></label>
+<label>green <input type="range" id="mg" min="50" max="150" step="1" value="100"> <span id="mgv"></span></label>
+<label>blue <input type="range" id="mb" min="50" max="150" step="1" value="100"> <span id="mbv"></span></label>
+<button id="m100">All 100%</button>
+<span class="note">How each texture's steps split by channel as it darkens: grey takes the same off red, green and blue (warm textures go red); the others keep each texture's own colour, its brightness still the curve's, and lean its shadow toward a blue grey by as much as said. "Saturn: grey left, tint right" under Show sets them side by side. Take off: how many of the tint's steps each colour loses, with any tint, grey too. 100% is the tint as it is; 120% takes a fifth more off that colour (less of it, and darker), 80% a fifth fewer (more of it). Nothing changes at full light or above.</span></div>
 <div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
 <label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label> <span id="fitted" class="note"></span></div>
 <div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
@@ -172,17 +176,15 @@ function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON
 // what leaves its own mean at that share of the texture's mean, so the colour holds as it darkens. A cool
 // tint leans the colour it falls toward to a washed-out blue grey of the same brightness, by cool x (1 - share)
 // at each step, moving blue alone (red and green keep the texture's balance: no olive); green's whole steps
-// are the one either side that leaves green over red nearest the texture's. Red back (the slider) then lets
-// red keep more of its own brightness than the share: its mean aims at share x (1 + warm x (1 - share)), so
-// red is warm x (1 - share) brighter than the tint's, none at full light, nearly warm near black; green keeps
-// the rounding it had against the unwarmed red, so it doesn't follow. Above full light (d < 0) every channel gains alike, as now.
+// are the one either side that leaves green over red nearest the texture's. Take off (the sliders) then scales
+// each channel's steps, grey's too. Above full light (d < 0) every channel gains alike, as now.
 const TINTS = [['grey', 'Grey: the same off every channel (the game now)', -1], ['keep', 'Each keeps its own colour', 0],
   ['cool25', 'Keeps its colour, shadows a little cooler (0.25)', 0.25], ['cool50', 'Keeps its colour, shadows cooler (0.5)', 0.5],
   ['cool75', 'Keeps its colour, shadows much cooler (0.75)', 0.75]];
 const COOLC = (() => { const c = [0.85, 0.95, 1.25], l = (77 * c[0] + 150 * c[1] + 29 * c[2]) / 256; return c.map(v => v / l); })();
 const tintCache = {};
-function tintTable(t, cool, warm) {
-    const key = t + ',' + cool + ',' + warm;
+function tintTable(t, cool) {
+    const key = t + ',' + cool;
     if (tintCache[key]) return tintCache[key];
     const x = T[t], w = x.use.map((u, i) => x.clear[i] ? 0 : u), sw = w.reduce((a, v) => a + v, 0) || 1;
     const meanOff = (k, d) => x.colors.reduce((a, c, i) => a + w[i] * Math.max(0, c[k] - d), 0) / sw;
@@ -205,18 +207,26 @@ function tintTable(t, cool, warm) {
             }
             r[1] = best[1];
         }
-        if (warm > 0) r[0] = Math.round(solve(0, share * base[0] * (1 + warm * (1 - share))));
         out.push(r);
     }
     return tintCache[key] = out;
 }
-// the steps off red, green and blue at grey d (fractional between whole steps) for texture t, by the tint chosen
+// the steps off red, green and blue at grey d (fractional between whole steps) for texture t, by the tint
+// chosen and the Take off sliders
+const TAKE = ['mr', 'mg', 'mb'];
+const takes = () => TAKE.map(k => +$(k).value / 100);
 function tinted(t, d, which) {
-    const cool = TINTS.find(e => e[0] === (which || $('tint').value))[2];
-    if (cool < 0 || d <= 0) return [d, d, d];
-    const tab = tintTable(t, cool, +$('warm').value / 100), i = Math.min(30, Math.floor(d)), f = Math.min(1, d - i);
-    return [0, 1, 2].map(k => tab[i][k] * (1 - f) + tab[Math.min(31, i + 1)][k] * f);
+    if (d <= 0) return [d, d, d];
+    const cool = TINTS.find(e => e[0] === (which || $('tint').value))[2], m = takes();
+    let s = [d, d, d];
+    if (cool >= 0) {
+        const tab = tintTable(t, cool), i = Math.min(30, Math.floor(d)), f = Math.min(1, d - i);
+        s = [0, 1, 2].map(k => tab[i][k] * (1 - f) + tab[Math.min(31, i + 1)][k] * f);
+    }
+    return s.map((v, k) => v * m[k]);
 }
+// the tint and sliders leave the game's grey as it is
+const plainGrey = () => $('tint').value === 'grey' && takes().every(v => v === 1);
 const add = (t, l) => l >= B ? Math.min(l - B, 15) : -dark[t][l];     // what a light adds to each channel
 const drawn = (c, a) => Math.max(0, Math.min(31, c + a));
 function count() {
@@ -451,20 +461,20 @@ function home(to) {
 }
 const dir = () => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
 function shadeView() {
-  warmLabel();      // the slider's value as the browser may have kept it
+  takeLabels();     // the sliders' values as the browser may have kept them
   const mark = $('wrong').checked, group = {};
   let n = 0;
   D.faces.forEach(f => SIX.forEach(() => { aMark[n++] = mark && C.bad.has(f[4]) ? 1 : 0; }));
   geo.attributes.mark.needsUpdate = true;
   GROUPS.forEach(g => group[g] = Array.from({ length: 256 }, (_, i) => i >= B * 8 ? -Math.min(i / 8 - B, 15) : Math.max(0, Math.min(31, at(S.curves[g], B - i / 8)))));
-  // the tint side by side wants the chosen tint even when the select says grey: the last other one
-  const tintOn = $('tint').value !== 'grey' ? $('tint').value : $('show').value === '5' ? (lastTint || 'cool25') : null;
+  // the tint side by side, when the choice leaves the game's grey as it is: the last other tint
+  const tintOn = plainGrey() && $('show').value === '5' ? (lastTint || 'cool25') : $('tint').value;
   T.forEach((x, t) => {
     const g = group[S.of[t]], d = dark[t];
     for (let i = 0; i < 256; i++) {
       const l = i >> 3, r = (i & 7) / 8;
       const grey = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
-      const rgb = tintOn ? tinted(t, grey, tintOn) : [grey, grey, grey];
+      const rgb = tinted(t, grey, tintOn);
       curveData.set([rgb[0], rgb[1], rgb[2], grey], (t * 256 + i) * 4);
     }
   });
@@ -594,7 +604,7 @@ function frame() {
   cam.lookAt(cam.position.clone().add(d));
   const show = $('show').value, both = show === '0' || show === '3' || show === '5', draw = (x, wide, multi, off, tint) => {
     mat.uniforms.multi.value = multi; mat.uniforms.off.value = off || 0; mat.uniforms.heat.value = show === '4' ? 1 : 0;
-    mat.uniforms.tint.value = tint === undefined ? ($('tint').value !== 'grey' ? 1 : 0) : tint;
+    mat.uniforms.tint.value = tint === undefined ? 1 : tint;
     mat.uniforms.deep.value = +$('deep').checked;
     R.setViewport(x, 0, wide, h); R.setScissor(x, 0, wide, h); R.render(scene, cam);
   };
@@ -610,7 +620,7 @@ let meterAt = 0;
 const MW = 240, MH = 160, small = new THREE.WebGLRenderTarget(MW, MH), bufs = [0, 1].map(() => new Uint8Array(MW * MH * 4));
 function meter() {
   mat.uniforms.off.value = mat.uniforms.heat.value = mat.uniforms.deep.value = 0;
-  mat.uniforms.tint.value = $('tint').value !== 'grey' ? 1 : 0;
+  mat.uniforms.tint.value = 1;
   [0, 1].forEach(i => { mat.uniforms.multi.value = i; R.setRenderTarget(small); R.setScissorTest(false); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(small, 0, 0, MW, MH, bufs[i]); });
   R.setRenderTarget(null);
   let bias = 0, off = 0, n = 0;
@@ -697,7 +707,7 @@ function drawSteps() {
     });
   });
   $('pick').scrollLeft = keepLeft; shownStep = t;
-  chart('chS', 'Saturn, texture ' + t + ': grey steps taken off, 0 to 31' + ($('tint').value !== 'grey' ? ', split by the tint' : ''), 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
+  chart('chS', 'Saturn, texture ' + t + ': grey steps taken off, 0 to 31' + (plainGrey() ? '' : ', split by the tint and Take off'), 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
     cols.flatMap((k, n) => T[t][k].map(d => [d, PCOL[k], 6 + n * 8])));
   chart('chP', 'PS1, texture ' + t + ': every light, ' + FULL + ' down to 0', FULL + 1, i => FULL - i, i => ps1Mean(t, FULL - i),
     Array.from({ length: B + 1 }, (_, i) => i * 8), null, []);
@@ -788,10 +798,12 @@ if (!D.locked) $('plocked').remove();
 TINTS.forEach(([k, n]) => $('tint').insertAdjacentHTML('beforeend', '<option value="' + k + '">' + n + '</option>'));
 let lastTint = null;
 $('tint').onchange = () => { if ($('tint').value !== 'grey') lastTint = $('tint').value; update(); };
-let warmAt = 0;
-function warmLabel() { $('warmv').textContent = 'red up to +' + $('warm').value + '% (the dark end)'; }
-$('warm').oninput = () => { warmLabel(); if (!warmAt) warmAt = requestAnimationFrame(() => { warmAt = 0; drawCards(); shadeView(); drawSteps(); }); };
-warmLabel();
+let takeAt = 0;
+function takeLabels() { TAKE.forEach(k => { $(k + 'v').textContent = $(k).value + '%'; }); }
+const retake = () => { takeLabels(); if (!takeAt) takeAt = requestAnimationFrame(() => { takeAt = 0; drawCards(); shadeView(); drawSteps(); }); };
+TAKE.forEach(k => { $(k).oninput = retake; });
+$('m100').onclick = () => { TAKE.forEach(k => { $(k).value = 100; }); retake(); };
+takeLabels();
 $('show').onchange = update;
 $('scope').onchange = () => { buildCards(); update(); };
 $('light').oninput = () => { drawCards(); drawSteps(); };
