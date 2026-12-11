@@ -5,8 +5,8 @@
 //
 // VDP2's colour offsets darken the layers: A the bitmap, B VDP1's frames,
 // each fading at the vblanks (0 as drawn, -255 black). A level with a plane
-// (plane.h) has three layers to two offsets, and the plane's fog holds one down
-// by its constant: there A is the plane, B the bitmap, each on the bitmap's fade.
+// (plane.h) has three layers to two offsets, and the plane's fog darkens one
+// further line by line: there A is the plane, B the bitmap, each on the bitmap's fade.
 
 #include "screen.h"
 #include "cd.h"
@@ -52,6 +52,7 @@ static volatile int32_t gFadeTarget[2];
 static volatile uint32_t gFadeLeft[2];
 
 static int32_t gScreenGamma;    // the options' Gamma: every offset from it, black still black
+static volatile uint8_t gPlaneRed, gPlaneGreenBlue;     // the plane's fog on the lines being drawn (screenPlaneFog)
 
 static uint16_t offset(int32_t value)
 {
@@ -61,13 +62,28 @@ static uint16_t offset(int32_t value)
     return uint16_t(value) & 0x1FF;
 }
 
+// Held from the line interrupt's fog (screenPlaneFog), which writes A too.
 static void fadeWrite()
 {
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
-    uint16_t a = offset(gPlaneLevel ? picture + PLANE_OFFSET : picture);
+    int32_t red = gPlaneLevel ? gPlaneRed * -8 : 0, greenBlue = gPlaneLevel ? gPlaneGreenBlue * -8 : 0;
     uint16_t b = offset(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16);
-    VDP2_COAR = VDP2_COAG = VDP2_COAB = a;
+    VDP2_COAR = offset(picture + red);
+    VDP2_COAG = VDP2_COAB = offset(picture + greenBlue);
     VDP2_COBR = VDP2_COBG = VDP2_COBB = b;
+    asm volatile("ldc %0, sr" : : "r"(sr));
+}
+
+void screenPlaneFog(uint32_t red, uint32_t greenBlue)
+{
+    gPlaneRed = uint8_t(red);
+    gPlaneGreenBlue = uint8_t(greenBlue);
+    const int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
+    VDP2_COAR = offset(picture - int32_t(red) * 8);
+    VDP2_COAG = VDP2_COAB = offset(picture - int32_t(greenBlue) * 8);
 }
 
 static void fadeVblank()
@@ -199,6 +215,7 @@ void screenFramesHidden(bool hidden)
 void screenPlaneLevel(bool on)
 {
     gPlaneLevel = on;
+    gPlaneRed = gPlaneGreenBlue = 0;
     showLayers();
     fadeWrite();
 }
