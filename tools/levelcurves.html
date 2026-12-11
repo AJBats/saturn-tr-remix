@@ -29,6 +29,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #mrv,#mgv,#mbv{display:inline-block;width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 #lightv{display:inline-block;width:2ch;text-align:right;font-variant-numeric:tabular-nums}
 #msg{display:inline-block;min-width:8ch}
+#lradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
 #cmp{order:2;margin:0 16px 12px}#cmp table{border-collapse:collapse;font-variant-numeric:tabular-nums}#cmp th{text-align:left;color:var(--dim);font-weight:600;padding:3px 14px 3px 0;white-space:nowrap}#cmp td{padding:2px 14px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#cmp td.n{text-align:right}#cmp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
@@ -85,7 +86,16 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label>
 <span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div>
 <div class="row" id="darkrow"><b>Darkest spots against the PS1</b> <span id="dark"></span>
-<span class="note">tools/darkspots.py: each room's darkest neighbourhood as the game draws it up close (its curves, its corners), against the PS1's, of 255; the room's whole mean in brackets.</span></div></section>
+<span class="note">tools/darkspots.py: each room's darkest neighbourhood as the game draws it up close (its curves, its corners), against the PS1's, of 255; the room's whole mean in brackets.</span></div>
+<div class="row"><b>Lights</b>
+<select id="lclick"><option value="pick">Click picks a texture</option><option value="place">Click places a light</option><option value="move">Click moves the selected light</option></select>
+<select id="lkind"><option value="lift">Lift shadows</option><option value="add">Add light</option></select>
+<label>radius <input type="range" id="lrad" min="512" max="8192" step="128" value="2560"> <span id="lradv"></span></label>
+<label>strength <input type="range" id="lamt" min="-8" max="13" step="0.25" value="4"> <span id="lamtv"></span></label>
+<button id="ldel">Delete</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button>
+<label><input type="checkbox" id="lon" checked> Lights on (L)</label><label><input type="checkbox" id="lshow" checked> Show where</label></div>
+<div class="row" id="lights"></div>
+<div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div></section>
 <section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
 <span class="note">Click one to put it on the selected curve, again for its own. Border colour: its curve. Red: in a 3+ step joint.</span></div>
@@ -405,12 +415,12 @@ const curveData = new Float32Array(256 * T.length * 4), curveTex = new THREE.Dat
 curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
   uniforms: { m: { value: atlas }, mp: { value: atlasP }, curves: { value: curveTex }, rows: { value: T.length }, tint: { value: 0 }, multi: { value: 0 }, off: { value: 0 }, heat: { value: 0 }, deep: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
-  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted; attribute vec2 st; attribute float tex; attribute float mark;
+  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted, lit; attribute vec2 st; attribute float tex; attribute float mark;
     uniform float fog, fit, fine; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     void main() {
       vec4 z = -vec4((modelViewMatrix * vec4(c0.xyz, 1.0)).z, (modelViewMatrix * vec4(c1.xyz, 1.0)).z, (modelViewMatrix * vec4(c2.xyz, 1.0)).z, (modelViewMatrix * vec4(c3.xyz, 1.0)).z);
       vec4 off = fog > 0.5 ? clamp((z - 12288.0) / 256.0, 0.0, 31.0) : vec4(0.0);
-      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = fit > 0.5 ? fitted : fine > 0.5 ? vec4(c0.w, c1.w, c2.w, c3.w) : coarse;
+      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = fit > 0.5 ? fitted : fine > 0.5 ? lit : coarse;     // the Saturn's: the lights on, P the PS1's own
       L = max(L - (fine > 0.5 ? off : floor(off)), 0.0);
       far = max(max(z.x, z.y), max(z.z, z.w));
       u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -457,7 +467,7 @@ const mat = new THREE.ShaderMaterial({
 const NV = D.faces.length * 6, geo = new THREE.BufferGeometry(), SIX = [0, 1, 2, 0, 2, 3];
 const aMark = new Float32Array(NV);
 {
-  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], fitted: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], fitted: [4], lit: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
   for (const name in A) A[name].push(new Float32Array(NV * A[name][0]));
   let n = 0;
   D.faces.forEach(f => {
@@ -467,7 +477,7 @@ const aMark = new Float32Array(NV);
       put('position', [v[0], -v[1], -v[2]]);
       put('uv', [(t % AN * 64 + st[j][0] * (x.w - 0.02) + 0.01) / (AN * 64), ((t / AN | 0) * 64 + st[j][1] * (x.h - 0.02) + 0.01) / (AR * 64)]);
       vs.forEach((w, i) => put('c' + i, [w[0], -w[1], -w[2], w[4]]));
-      put('coarse', vs.map(w => w[3])); put('fitted', vs.map(w => w[3])); put('st', st[j]); put('tex', [t]);
+      put('coarse', vs.map(w => w[3])); put('fitted', vs.map(w => w[3])); put('lit', vs.map(w => w[4])); put('st', st[j]); put('tex', [t]);
       n++;
     });
   });
@@ -522,7 +532,7 @@ function shadeView(now) {
 // (light 4 or under) and 3 lights across move, for all the faces they are in
 let fitSoon = null;
 // the fit depends on the palette, the curves and the light grid: one kept for each that has been fitted
-const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value]);
+const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? LIGHTS : []]);
 function showFit(f) {
   const a = geo.attributes.fitted;
   let n = 0;
@@ -531,23 +541,30 @@ function showFit(f) {
   $('fitted').textContent = f.text;
 }
 const spot = new Map(), cornerOf = D.verts.map(v => { const k = [v[0], v[1], v[2], v[3]].join(); if (!spot.has(k)) spot.set(k, spot.size); return spot.get(k); });
-const lightOf = new Float64Array(spot.size);
-D.verts.forEach((v, i) => { lightOf[cornerOf[i]] = v[4]; });
+const lightOf = new Float64Array(spot.size), litOf = new Float64Array(spot.size), heldOf = new Float64Array(spot.size);
+const cornerPos = [], cornerRooms = Array.from(lightOf, () => []);
+D.verts.forEach((v, i) => {
+  const k = cornerOf[i];
+  lightOf[k] = litOf[k] = v[4]; heldOf[k] = v[3]; cornerPos[k] = [v[0], v[1], v[2]];
+  if (!cornerRooms[k].includes(D.vroom[i])) cornerRooms[k].push(D.vroom[i]);
+});
 const faceCorners = D.faces.map(f => [0, 1, 2, 3].map(i => cornerOf[f[i]])), facesOf = Array.from(lightOf, () => []);
 faceCorners.forEach((c, n) => new Set(c).forEach(k => facesOf[k].push(n)));
-const shadowFaces = faceCorners.map((c, n) => n).filter(n => { const l = faceCorners[n].map(k => lightOf[k]); return Math.min(...l) <= 4.5 && Math.max(...l) - Math.min(...l) >= 3; });
-const moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
+// the faces the fit moves, by the corners' light with the lights on (tools/cornerfit.py, after tools/lightfix.py)
+const shadowOf = () => faceCorners.map((c, n) => n).filter(n => { const l = faceCorners[n].map(k => litOf[k]); return Math.min(...l) <= 4.5 && Math.max(...l) - Math.min(...l) >= 3; });
+let shadowFaces = shadowOf(), moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
 const SAMPLES = [];
 for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) { const a = x / 4, b = y / 4; SAMPLES.push([(1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b]); }
 const brightOf = X => X.map(x => Float64Array.from({ length: 233 }, (_, i) => x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.max(0, Math.min(31, v - (i / 4 - 18))), 0) / 3, 0) * 255 / 31));
 let bright = brightOf(T);
-const aim = D.faces.map((f, n) => {
-  const x = TP[f[4]], l = faceCorners[n].map(k => lightOf[k]);
+const aimOf = (f, n) => {      // the PS1's picture of the face, by the corners' light with the lights on
+  const x = TP[f[4]], l = faceCorners[n].map(k => litOf[k]);
   return SAMPLES.map(w => { const q = w[0] * l[0] + w[1] * l[1] + w[2] * l[2] + w[3] * l[3]; return x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.min(31, v * q / B), 0) / 3, 0) * 255 / 31; });
-});
+};
+let aim = D.faces.map(aimOf);
 function fitCorners() {
   const grid = { 0: 1, 1: 8, 2: 4 }[$('fine').value], moves = grid === 8 ? [-1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1] : grid === 4 ? [-1, -0.5, -0.25, 0.25, 0.5, 1] : [-3, -2, -1, 1, 2, 3];
-  const now = lightOf.map(l => Math.min(31, Math.round(l * grid) / grid));
+  const now = litOf.map(l => Math.min(31, Math.round(l * grid) / grid));
   const miss = (n, abs) => {
     const t = D.faces[n][4], b = bright[t], s = faceCorners[n].map(k => curveData[(t * 256 + Math.round(now[k] * 8)) * 4 + 3]), g = aim[n];
     let e = 0;
@@ -575,7 +592,7 @@ function fitCorners() {
     }
     if (!changed) break;
   }
-  const gone = moving.filter(k => Math.abs(now[k] - lightOf[k]) > 0.6).length;
+  const gone = moving.filter(k => Math.abs(now[k] - litOf[k]) > 0.6).length;
   const f = { now, text: shadowFaces.length + ' shadow faces, drawn whole: off by ' + before.toFixed(1) + ' before, ' + off().toFixed(1) + ' adjusted; ' + gone + ' corners moved' };
   fitKept.set(fitKey(), f);
   showFit(f);
@@ -585,6 +602,7 @@ addEventListener('keydown', e => {
   if (/TEXTAREA|SELECT/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (k === 'p' && !e.repeat && !e.ctrlKey && !e.metaKey) { setPalette(!SAT); return; }
+  if (k === 'l' && !e.repeat && !e.ctrlKey && !e.metaKey) { $('lon').checked = !$('lon').checked; relight(true); return; }
   if (e.ctrlKey || e.metaKey) {
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); step(past, future); }
     else if (k === 'y' || k === 'z') { e.preventDefault(); step(future, past); }
@@ -617,6 +635,7 @@ function clickAt(px, py) {
   ray.setFromCamera({ x: (split ? (px * 2) % 1 : px) * 2 - 1, y: 1 - py * 2 }, cam);
   const h = ray.intersectObject(mesh)[0];
   if (!h) return;
+  if ($('lclick').value !== 'pick') return placeLight(h, ray);
   const f = D.faces[h.faceIndex / 2 | 0], P = geo.attributes.position, S = geo.attributes.st;
   const at = i => new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)), ids = [h.face.a, h.face.b, h.face.c];
   const w = new THREE.Triangle(...ids.map(at)).getBarycoord(h.point, new THREE.Vector3()).toArray();
@@ -646,6 +665,7 @@ function frame() {
   cam.lookAt(cam.position.clone().add(d));
   const show = $('show').value, both = show === '0' || show === '3' || show === '5', draw = (x, wide, multi, off, tint) => {
     mat.uniforms.multi.value = multi; mat.uniforms.off.value = off || 0; mat.uniforms.heat.value = show === '4' ? 1 : 0;
+    lightMarks.visible = $('lshow').checked && !multi;      // the lights on the Saturn's side only
     mat.uniforms.tint.value = tint === undefined ? 1 : tint;
     mat.uniforms.deep.value = +$('deep').checked;
     R.setViewport(x, 0, wide, h); R.setScissor(x, 0, wide, h); R.render(scene, cam);
@@ -661,10 +681,13 @@ function frame() {
 let meterAt = 0;
 const MW = 240, MH = 160, small = new THREE.WebGLRenderTarget(MW, MH), bufs = [0, 1].map(() => new Uint8Array(MW * MH * 4));
 function meter() {
+  const marks = lightMarks.visible;
+  lightMarks.visible = false;
   mat.uniforms.off.value = mat.uniforms.heat.value = mat.uniforms.deep.value = 0;
   mat.uniforms.tint.value = 1;
   [0, 1].forEach(i => { mat.uniforms.multi.value = i; R.setRenderTarget(small); R.setScissorTest(false); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(small, 0, 0, MW, MH, bufs[i]); });
   R.setRenderTarget(null);
+  lightMarks.visible = marks;
   let bias = 0, off = 0, n = 0;
   for (let i = 0; i < MW * MH * 4; i++) if (i % 4 < 3) { const d = bufs[0][i] - bufs[1][i]; bias += d; off += Math.abs(d); n++; }
   $('meter').textContent = 'Saturn ' + (bias / n >= 0 ? '+' : '') + (bias / n).toFixed(1) + ' on average, off by ' + (off / n).toFixed(1);
@@ -881,6 +904,114 @@ $('satpal').onchange = () => setPalette($('satpal').checked);
 if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remove());
 ['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
 if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
+// --- hand-placed lights: added to the level's light on the Saturn's side, as tools/lightfix.py adds them --------
+const LKEY = 'levelcurves-lights-' + D.spot, LBASE = JSON.stringify(D.lights), LBASE_LIGHT = 13;
+let LIGHTS = D.lights.map(l => ({ ...l })), selLight = -1, relightAt = 0;
+try { const s = JSON.parse(localStorage.getItem(LKEY)); if (s && s.base === LBASE) LIGHTS = s.lights; } catch (e) { /* no storage */ }
+const saveLights = () => { try { localStorage.setItem(LKEY, JSON.stringify({ base: LBASE, lights: LIGHTS })); } catch (e) { /* no storage */ } };
+function reach(l) {         // its room, then through every opening within its radius
+  const seen = new Set([l.room]), todo = [l.room], r2 = l.radius * l.radius, p = [l.x, l.y, l.z];
+  while (todo.length) {
+    for (const [o, ...b] of D.portals[todo.pop()] || []) {
+      let d2 = 0;
+      for (let k = 0; k < 3; k++) d2 += Math.max(b[k] - p[k], 0, p[k] - b[k + 3]) ** 2;
+      if (!seen.has(o) && d2 <= r2) { seen.add(o); todo.push(o); }
+    }
+  }
+  return seen;
+}
+function gain(l, p, before) {
+  const t = ((p[0] - l.x) ** 2 + (p[1] - l.y) ** 2 + (p[2] - l.z) ** 2) / (l.radius * l.radius);
+  if (t >= 1) return 0;
+  let w = (1 - t) ** 2;
+  if (l.kind === 'lift') w *= Math.max(0, 1 - before / LBASE_LIGHT);
+  return l.amount * w;
+}
+// every corner's light with the lights on (or not), then everything that reads it: the view, the fit's faces and aims
+function relight(draw) {
+  litOf.set(lightOf);
+  const lit = geo.attributes.lit, coarse = geo.attributes.coarse;
+  if ($('lon').checked && LIGHTS.length) {
+    const scopes = LIGHTS.map(reach);
+    for (let k = 0; k < litOf.length; k++) {
+      let add = 0;
+      LIGHTS.forEach((l, j) => { if (cornerRooms[k].some(r => scopes[j].has(r))) add += gain(l, cornerPos[k], lightOf[k]); });
+      if (add) litOf[k] = Math.max(0, Math.min(255, Math.round((lightOf[k] + add) * 8))) / 8;
+    }
+  }
+  let n = 0;
+  faceCorners.forEach(c => SIX.forEach(() => {
+    c.forEach((k, i) => { lit.array[n * 4 + i] = litOf[k]; coarse.array[n * 4 + i] = litOf[k] === lightOf[k] ? heldOf[k] : Math.min(31, (Math.round(litOf[k] * 8) + 4) >> 3); });
+    n++;
+  }));
+  lit.needsUpdate = coarse.needsUpdate = true;
+  shadowFaces = shadowOf(); moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
+  aim = D.faces.map(aimOf);
+  markLights();
+  meterAt = 0;
+  if (draw) shadeView();
+}
+const relightSoon = () => { if (!relightAt) relightAt = requestAnimationFrame(() => { relightAt = 0; relight(true); }); };
+// where they are: a dot each (seen through walls), the selected one's reach as a wire ball
+const lightMarks = new THREE.Group();
+scene.add(lightMarks);
+function markLights() {
+  lightMarks.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); });
+  lightMarks.clear();
+  lightMarks.visible = $('lshow').checked;
+  LIGHTS.forEach((l, i) => {
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(70, 12, 8), new THREE.MeshBasicMaterial({ color: i === selLight ? 0xff8c1a : 0xffe14d, depthTest: false }));
+    dot.position.set(l.x, -l.y, -l.z); dot.renderOrder = 10;
+    lightMarks.add(dot);
+    if (i === selLight) {
+      const ball = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(l.radius, 24, 16)), new THREE.LineBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.35 }));
+      ball.position.copy(dot.position);
+      lightMarks.add(ball);
+    }
+  });
+  $('lights').innerHTML = '';
+  LIGHTS.forEach((l, i) => {
+    const b = document.createElement('button');
+    b.textContent = (i + 1) + '. room ' + l.room + ': ' + (l.kind === 'lift' ? 'lift ' : 'add ') + (l.amount >= 0 ? '+' : '') + l.amount.toFixed(2) + ', ' + (l.radius / 1024).toFixed(1) + ' blocks';
+    b.className = i === selLight ? 'on' : '';
+    b.onclick = () => selectLight(i === selLight ? -1 : i);
+    $('lights').append(b);
+  });
+  if (!LIGHTS.length) $('lights').textContent = 'No lights yet: "Click places a light", then click a surface.';
+}
+function lightLabels() {
+  $('lradv').textContent = (+$('lrad').value / 1024).toFixed(1) + ' blocks';
+  $('lamtv').textContent = (+$('lamt').value >= 0 ? '+' : '') + (+$('lamt').value).toFixed(2);
+}
+function selectLight(i) {
+  selLight = i;
+  if (i >= 0) { const l = LIGHTS[i]; $('lrad').value = l.radius; $('lamt').value = l.amount; $('lkind').value = l.kind; }
+  lightLabels(); markLights();
+}
+function placeLight(h, ray) {
+  const f = D.faces[h.faceIndex / 2 | 0], p = h.point.clone().addScaledVector(ray.ray.direction, -128);   // a little off the surface
+  const at = { room: D.vroom[f[0]], x: Math.round(p.x), y: Math.round(-p.y), z: Math.round(-p.z) };
+  if ($('lclick').value === 'move' && selLight >= 0) Object.assign(LIGHTS[selLight], at);
+  else { LIGHTS.push({ ...at, radius: +$('lrad').value, amount: +$('lamt').value, kind: $('lkind').value }); selLight = LIGHTS.length - 1; }
+  saveLights(); relight(true);
+}
+const editLight = () => {
+  lightLabels();
+  if (selLight < 0) return;
+  Object.assign(LIGHTS[selLight], { radius: +$('lrad').value, amount: +$('lamt').value, kind: $('lkind').value });
+  saveLights(); markLights(); relightSoon();
+};
+$('lrad').oninput = $('lamt').oninput = $('lkind').onchange = editLight;
+$('ldel').onclick = () => { if (selLight < 0) return; LIGHTS.splice(selLight, 1); selLight = -1; saveLights(); relight(true); };
+$('lgo').onclick = () => { if (selLight < 0) return; const l = LIGHTS[selLight]; cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, l.radius)); };
+$('lon').onchange = () => relight(true);
+$('lshow').onchange = () => { lightMarks.visible = $('lshow').checked; };
+$('lsave').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ level: D.level, lights: LIGHTS }, null, 1) + '\n'], { type: 'application/json' }));
+  a.download = D.level + '.json'; a.click();
+};
+lightLabels();
 D.dark.forEach((d, i) => {
   const b = document.createElement('button');
   b.textContent = (i + 1) + '. room ' + d.room + ': ' + d.spot + ' (' + d.dark + ')';
@@ -890,5 +1021,6 @@ D.dark.forEach((d, i) => {
 if (!D.dark.length) $('darkrow').remove();
 const place = location.hash.split(',')[1] || '', placeDark = place[0] === 'd' ? D.dark[+place.slice(1) - 1] : null;
 if (placeDark) lookFrom(placeDark.look); else home(+place ? D.goto[+place - 1].slice(1) : null);
+relight(false);
 buildCards(); update(); drawCompare(); frame();
 </script></body></html>

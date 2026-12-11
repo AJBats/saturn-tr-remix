@@ -2,7 +2,7 @@
 where the level's light needs lifting.
 
 Every room face as the game draws it up close (no distance darkness): its corners' lights as the packer leaves them
-(the PlayStation's light, corners moved by tools/cornerfit.py), its texture's curve as the game makes it
+(the PlayStation's light, the hand-placed lights of tools/lightfix.py added, corners moved by tools/cornerfit.py), its texture's curve as the game makes it
 (planepack.rebase_curve, the Caves' hand curve), the steps falling evenly between the corners as VDP1's gouraud
 does; the PlayStation's picture by its own light falling evenly, multiply and dither (levelcurves.ps1_mean). Both
 as the brightness the eye sees (luma), averaged over a 5 x 5 grid on the face and its texels, of 255 (minus: the
@@ -36,6 +36,7 @@ import trpsx  # noqa: E402
 import pack_level  # noqa: E402
 import planepack  # noqa: E402
 import cornerfit  # noqa: E402
+import lightfix  # noqa: E402
 from texart import texels_of  # noqa: E402
 
 LEVELS = [("LEVEL1", "Caves", "caves"), ("LEVEL2", "City of Vilcabamba", "vilcabamba"), ("LEVEL3A", "The Lost Valley", "valley"),
@@ -114,6 +115,9 @@ def level(data_dir, psx_dir, name):
     and the room's of 255, area in blocks, where to look from at the spot."""
     lvl, psx = trsat.load(data_dir, name), trpsx.load(psx_dir, name)
     pack_level.ps1_light(lvl, psx)
+    # the PlayStation's own light for its side, then the hand-placed lights on the Saturn's (tools/lightfix.py)
+    own = [[v[3] for v in room.vertices] for room in lvl.rooms], [[v[3] for v in r.vertices] for r in psx.rooms]
+    lightfix.apply(lvl, psx, lightfix.load(name))
     fitted = cornerfit.fit(lvl, psx, name)
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)
@@ -124,12 +128,12 @@ def level(data_dir, psx_dir, name):
     for room in lvl.rooms:
         if room.index in spare:
             continue
-        theirs = psx.rooms[room.index].vertices
+        theirs = own[1][room.index]
         ps1_light, sat_light = [], []
         for i, v in enumerate(room.vertices):
-            held = v[3] & 31
-            ps1_light.append(theirs[i][3] / 8 if i < len(theirs) and abs(theirs[i][3] / 8 - held) <= 1 else held)
-            sat_light.append(fitted[room.index].get(tuple(v), held))
+            held = own[0][room.index][i] & 31
+            ps1_light.append(theirs[i] / 8 if i < len(theirs) and abs(theirs[i] / 8 - held) <= 1 else held)
+            sat_light.append(fitted[room.index].get(tuple(v), v[3] & 31))
         ps1_light, sat_light = np.array(ps1_light), np.array(sat_light)
         P = np.array([(room.x + v[0], v[1], room.z + v[2]) for v in room.vertices], float)
         got = []

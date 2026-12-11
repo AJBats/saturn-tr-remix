@@ -17,6 +17,7 @@ import sys
 os.environ.update(PS1_LIGHTING="1", PS1_PALETTE="1", CRUNCH_LAB="1", NO_HAND_CURVES="1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np  # noqa: E402
+import lightfix  # noqa: E402
 import pack_level  # noqa: E402
 import planepack  # noqa: E402
 import trpsx  # noqa: E402
@@ -233,7 +234,7 @@ def build(data_dir, psx_dir, out_path, spot):
     angle = LARA[3] / 65536 * 2 * np.pi
     point = np.array([LARA[0] + AHEAD * np.sin(angle), LARA[2] + AHEAD * np.cos(angle)])
 
-    faces, verts, edges, rooms_of = [], [], collections.defaultdict(list), []
+    faces, verts, edges, rooms_of, vroom = [], [], collections.defaultdict(list), [], []
     area, corner = collections.Counter(), collections.Counter()
     spare = {r.alternate for r in lvl.rooms}    # the rooms a flipped map swaps in
     for n, r in enumerate(lvl.rooms):
@@ -245,6 +246,7 @@ def build(data_dir, psx_dir, out_path, spot):
         verts += [(r.x + v[0], v[1], r.z + v[2], v[3] & 31,
                    fine[i][3] / 8 if fine and tuple(fine[i][:3]) == tuple(v[:3]) and abs(fine[i][3] / 8 - (v[3] & 31)) <= 1 else v[3] & 31)
                   for i, v in enumerate(r.vertices)]
+        vroom += [n] * len(r.vertices)
         for c, tex in [(q[:4], q[4]) for q in r.quads] + [(t[:3], t[3]) for t in r.triangles]:
             if tex >= count:
                 continue
@@ -316,7 +318,9 @@ def build(data_dir, psx_dir, out_path, spot):
     compared = compare(textures, verts, faces, rooms_of, methods)
     found = os.path.join(os.path.dirname(HERE), "build", "darkspots", "darkspots.json")
     dark = [r for r in json.load(open(found)).get(LEVEL, []) if r["look"]][:DARK_SHOWN] if os.path.exists(found) else []
-    data = {"goto": GOTO.get(spot, []), "dark": dark, "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
+    data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "lights": lightfix.load(LEVEL), "vroom": vroom,
+            "portals": {r: [[o, *b] for o, b in boxes] for r, boxes in lightfix.portal_boxes(lvl).items() if r not in spare},
+            "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "spots": [[k, SPOTS[k][1] + (" (one curve, locked)" if k == "caves" else "")] for k in ORDER], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
