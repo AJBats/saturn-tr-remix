@@ -1269,7 +1269,7 @@ static const uint8_t* gUnderOnly;       // the rooms seen only through the openi
 #define MASKS_MAX       8
 static struct { int16_t first, end; } gMasks[MASKS_MAX];    // the commands of the masks round dips
 static int32_t gMaskCount;
-static int32_t gDipBox[4];      // x0 y0 x1 y1, round the dips' faces drawn this frame
+static int32_t gDipBox[4];      // x0 y0 x1 y1, round what's drawn under the floor this frame: dips, rooms under it
 static int16_t gColumnTop[COLUMNS], gColumnBottom[COLUMNS]; // the rows the openings cover, column by column
 
 void facesFloorSet(int32_t y)
@@ -1362,7 +1362,7 @@ static void masksDraw(CommandList &list, Command* cmds)
     }
 }
 
-void facesFloorRoom(const FaceRoom &room, int32_t first, int32_t end)
+void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
 {
     int32_t k = gUnderOnly[0];
     while (k && gUnderOnly[k] != room.room) {
@@ -1373,6 +1373,7 @@ void facesFloorRoom(const FaceRoom &room, int32_t first, int32_t end)
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);
     gUnderCount++;
+    facesFloorDip(cmds, first, end);    // the masks round its openings drawn there
 }
 
 // a * b / c by the divider, its 64 bit dividend

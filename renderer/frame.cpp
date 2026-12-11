@@ -586,7 +586,7 @@ static void slaveRooms(void*)
 #endif
         facesRoom(gFrameRooms[i], gRoomRun);
 #ifndef RENDER_LAB
-        facesFloorRoom(gFrameRooms[i], slot, facesSlot(gRoomList.link));
+        facesFloorRoom(gFrameRooms[i], gFrameCmds, slot, facesSlot(gRoomList.link));
         const uint16_t* after = (const uint16_t*)roomsGeometryTable()[gFrameRooms[i].room].water;
         if (after && (after[0] | after[1]))
         {
