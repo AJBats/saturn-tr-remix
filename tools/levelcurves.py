@@ -320,6 +320,7 @@ def build(data_dir, psx_dir, out_path, spot):
     dark = [r for r in json.load(open(found)).get(LEVEL, []) if r["look"]][:DARK_SHOWN] if os.path.exists(found) else []
     data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "lights": lightfix.load(LEVEL), "vroom": vroom,
             "portals": {r: [[o, *b] for o, b in boxes] for r, boxes in lightfix.portal_boxes(lvl).items() if r not in spare},
+            "roomBox": {r.index: [r.x, r.y_top, r.z, r.x + r.x_sectors * 1024, r.y_bottom, r.z + r.z_sectors * 1024] for r in lvl.rooms if r.index not in spare},
             "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "spots": [[k, SPOTS[k][1] + (" (one curve, locked)" if k == "caves" else "")] for k in ORDER], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],

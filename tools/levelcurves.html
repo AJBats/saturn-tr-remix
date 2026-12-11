@@ -29,7 +29,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #mrv,#mgv,#mbv{display:inline-block;width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 #lightv{display:inline-block;width:2ch;text-align:right;font-variant-numeric:tabular-nums}
 #msg{display:inline-block;min-width:8ch}
-#lradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
+#lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
 #cmp{order:2;margin:0 16px 12px}#cmp table{border-collapse:collapse;font-variant-numeric:tabular-nums}#cmp th{text-align:left;color:var(--dim);font-weight:600;padding:3px 14px 3px 0;white-space:nowrap}#cmp td{padding:2px 14px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#cmp td.n{text-align:right}#cmp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
@@ -92,10 +92,13 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <select id="lkind"><option value="lift">Lift shadows</option><option value="add">Add light</option></select>
 <label>radius <input type="range" id="lrad" min="512" max="8192" step="128" value="2560"> <span id="lradv"></span></label>
 <label>strength <input type="range" id="lamt" min="-8" max="13" step="0.25" value="4"> <span id="lamtv"></span></label>
+<label>length <input type="range" id="llen" min="0" max="16384" step="128" value="0"> <span id="llenv"></span></label>
+<label>turn <input type="range" id="lyaw" min="0" max="180" step="5" value="0"> <span id="lyawv"></span></label>
+<label>tilt <input type="range" id="ltilt" min="-90" max="90" step="5" value="0"> <span id="ltiltv"></span></label>
 <button id="ldel">Delete</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button>
 <label><input type="checkbox" id="lon" checked> Lights on (L)</label><label><input type="checkbox" id="lshow" checked> Show where</label></div>
 <div class="row" id="lights"></div>
-<div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div></section>
+<div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. Drag the selected light's arrows to move it (red x, green up, blue z); length stretches it into a line, turned from the z axis toward x and tilted up, its reach a tube round that line. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div></section>
 <section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
 <span class="note">Click one to put it on the selected curve, again for its own. Border colour: its curve. Red: in a 3+ step joint.</span></div>
@@ -612,15 +615,17 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => delete keys[e.key.toLowerCase()]);
 addEventListener('blur', () => { for (const k in keys) delete keys[k]; });
-let look = null;
-$('view').onpointerdown = e => { look = [e.clientX, e.clientY, 0]; $('view').setPointerCapture(e.pointerId); };
+let look = null, arrowDrag = null;
+$('view').onpointerdown = e => { if (grabArrow(e)) return; look = [e.clientX, e.clientY, 0]; $('view').setPointerCapture(e.pointerId); };
 $('view').onpointermove = e => {
+  if (arrowDrag) return dragArrow(e);
   if (!look) return;
   const x = e.clientX - look[0], y = e.clientY - look[1];
   look = [e.clientX, e.clientY, look[2] + Math.abs(x) + Math.abs(y)];
   yaw -= x * 0.004; pitch = Math.max(-1.5, Math.min(1.5, pitch + y * 0.004));
 };
 $('view').onpointerup = e => {
+  if (arrowDrag) { arrowDrag = null; saveLights(); return; }
   if (look && look[2] < 4) {
     const r = $('view').getBoundingClientRect();
     clickAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
@@ -631,7 +636,7 @@ $('view').onpointerup = e => {
 // picked, and the light the PS1 draws it at there, the distance darkness taken off, on the light slider
 let clicked = null;
 function clickAt(px, py) {
-  const show = $('show').value, split = show === '0' || show === '3', ray = new THREE.Raycaster();
+  const show = $('show').value, split = show === '0' || show === '3' || show === '5', ray = new THREE.Raycaster();
   ray.setFromCamera({ x: (split ? (px * 2) % 1 : px) * 2 - 1, y: 1 - py * 2 }, cam);
   const h = ray.intersectObject(mesh)[0];
   if (!h) return;
@@ -666,6 +671,7 @@ function frame() {
   const show = $('show').value, both = show === '0' || show === '3' || show === '5', draw = (x, wide, multi, off, tint) => {
     mat.uniforms.multi.value = multi; mat.uniforms.off.value = off || 0; mat.uniforms.heat.value = show === '4' ? 1 : 0;
     lightMarks.visible = $('lshow').checked && !multi;      // the lights on the Saturn's side only
+    gizmo.scale.setScalar(cam.position.distanceTo(gizmo.position) * 0.16);       // the arrows the same size on screen
     mat.uniforms.tint.value = tint === undefined ? 1 : tint;
     mat.uniforms.deep.value = +$('deep').checked;
     R.setViewport(x, 0, wide, h); R.setScissor(x, 0, wide, h); R.render(scene, cam);
@@ -908,27 +914,45 @@ if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
 const LKEY = 'levelcurves-lights-' + D.spot, LBASE = JSON.stringify(D.lights), LBASE_LIGHT = 13;
 let LIGHTS = D.lights.map(l => ({ ...l })), selLight = -1, relightAt = 0;
 try { const s = JSON.parse(localStorage.getItem(LKEY)); if (s && s.base === LBASE) LIGHTS = s.lights; } catch (e) { /* no storage */ }
+LIGHTS.forEach(l => { l.length = l.length || 0; l.yaw = l.yaw || 0; l.tilt = l.tilt || 0; });
 const saveLights = () => { try { localStorage.setItem(LKEY, JSON.stringify({ base: LBASE, lights: LIGHTS })); } catch (e) { /* no storage */ } };
-function reach(l) {         // its room, then through every opening within its radius
-  const seen = new Set([l.room]), todo = [l.room], r2 = l.radius * l.radius, p = [l.x, l.y, l.z];
+// its two ends: its middle less and plus half its length, turned from the z axis toward x and tilted up
+function lightEnds(l) {
+  const h = (l.length || 0) / 2, yw = (l.yaw || 0) * Math.PI / 180, tl = (l.tilt || 0) * Math.PI / 180;
+  const d = [Math.cos(tl) * Math.sin(yw), -Math.sin(tl), Math.cos(tl) * Math.cos(yw)], c = [l.x, l.y, l.z];
+  return [c.map((v, k) => v - d[k] * h), c.map((v, k) => v + d[k] * h)];
+}
+function lightDist2(l, p) {         // a point's distance from the light's line, squared
+  const [a, b] = lightEnds(l), ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], n = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+  const t = n ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / n)) : 0;
+  return (p[0] - a[0] - ab[0] * t) ** 2 + (p[1] - a[1] - ab[1] * t) ** 2 + (p[2] - a[2] - ab[2] * t) ** 2;
+}
+function lightSamples(l) {          // points along it every 256 units, both ends
+  const [a, b] = lightEnds(l), n = Math.max(1, Math.ceil((l.length || 0) / 256));
+  return Array.from({ length: n + 1 }, (_, i) => [0, 1, 2].map(k => a[k] + (b[k] - a[k]) * i / n));
+}
+function reach(l) {         // its room, then through every opening within its radius of it
+  const seen = new Set([l.room]), todo = [l.room], r2 = l.radius * l.radius, pts = lightSamples(l);
   while (todo.length) {
     for (const [o, ...b] of D.portals[todo.pop()] || []) {
-      let d2 = 0;
-      for (let k = 0; k < 3; k++) d2 += Math.max(b[k] - p[k], 0, p[k] - b[k + 3]) ** 2;
-      if (!seen.has(o) && d2 <= r2) { seen.add(o); todo.push(o); }
+      if (seen.has(o)) continue;
+      const near = pts.some(p => { let d2 = 0; for (let k = 0; k < 3; k++) d2 += Math.max(b[k] - p[k], 0, p[k] - b[k + 3]) ** 2; return d2 <= r2; });
+      if (near) { seen.add(o); todo.push(o); }
     }
   }
   return seen;
 }
 function gain(l, p, before) {
-  const t = ((p[0] - l.x) ** 2 + (p[1] - l.y) ** 2 + (p[2] - l.z) ** 2) / (l.radius * l.radius);
+  const t = lightDist2(l, p) / (l.radius * l.radius);
   if (t >= 1) return 0;
   let w = (1 - t) ** 2;
   if (l.kind === 'lift') w *= Math.max(0, 1 - before / LBASE_LIGHT);
   return l.amount * w;
 }
 // every corner's light with the lights on (or not), then everything that reads it: the view, the fit's faces and aims
+const litWas = new Float64Array(litOf.length);
 function relight(draw) {
+  litWas.set(litOf);
   litOf.set(lightOf);
   const lit = geo.attributes.lit, coarse = geo.attributes.coarse;
   if ($('lon').checked && LIGHTS.length) {
@@ -946,64 +970,136 @@ function relight(draw) {
   }));
   lit.needsUpdate = coarse.needsUpdate = true;
   shadowFaces = shadowOf(); moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
-  aim = D.faces.map(aimOf);
+  faceCorners.forEach((c, f) => { if (c.some(k => litOf[k] !== litWas[k])) aim[f] = aimOf(D.faces[f], f); });
   markLights();
   meterAt = 0;
   if (draw) shadeView();
 }
 const relightSoon = () => { if (!relightAt) relightAt = requestAnimationFrame(() => { relightAt = 0; relight(true); }); };
-// where they are: a dot each (seen through walls), the selected one's reach as a wire ball
-const lightMarks = new THREE.Group();
+// where they are: a dot each (seen through walls); the selected one's reach as a wire ball, or a tube round its line,
+// and arrows to drag it by
+const lightMarks = new THREE.Group(), lightDots = new THREE.Group(), gizmo = new THREE.Group();
+lightMarks.add(lightDots, gizmo);
 scene.add(lightMarks);
+[[new THREE.Vector3(1, 0, 0), 0xff4a4a], [new THREE.Vector3(0, 1, 0), 0x4ade4a], [new THREE.Vector3(0, 0, 1), 0x4a8cff]].forEach(([axis, color]) => {
+  const m = new THREE.MeshBasicMaterial({ color, depthTest: false });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 8), m), head = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.28, 12), m);
+  shaft.position.y = 0.4; head.position.y = 0.94;
+  shaft.renderOrder = head.renderOrder = 20;
+  shaft.userData.axis = head.userData.axis = axis;
+  const arrow = new THREE.Group();
+  arrow.add(shaft, head);
+  arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+  gizmo.add(arrow);
+});
+const scenePoint = p => new THREE.Vector3(p[0], -p[1], -p[2]);
 function markLights() {
-  lightMarks.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); });
-  lightMarks.clear();
+  lightDots.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); });
+  lightDots.clear();
   lightMarks.visible = $('lshow').checked;
   LIGHTS.forEach((l, i) => {
     const dot = new THREE.Mesh(new THREE.SphereGeometry(70, 12, 8), new THREE.MeshBasicMaterial({ color: i === selLight ? 0xff8c1a : 0xffe14d, depthTest: false }));
     dot.position.set(l.x, -l.y, -l.z); dot.renderOrder = 10;
-    lightMarks.add(dot);
-    if (i === selLight) {
-      const ball = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(l.radius, 24, 16)), new THREE.LineBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.35 }));
-      ball.position.copy(dot.position);
-      lightMarks.add(ball);
+    lightDots.add(dot);
+    if (i !== selLight) return;
+    const [a, b] = lightEnds(l).map(scenePoint), wire = () => new THREE.LineBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.22 });
+    for (const end of l.length ? [a, b] : [a]) {
+      const ball = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(l.radius, 16, 10)), wire());
+      ball.position.copy(end);
+      lightDots.add(ball);
+    }
+    if (l.length) {
+      const tube = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.CylinderGeometry(l.radius, l.radius, l.length, 16, 1, true)), wire());
+      tube.position.copy(a).add(b).multiplyScalar(0.5);
+      tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      const core = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false }));
+      core.renderOrder = 10;
+      lightDots.add(tube, core);
     }
   });
+  gizmo.visible = selLight >= 0;
+  if (selLight >= 0) gizmo.position.set(LIGHTS[selLight].x, -LIGHTS[selLight].y, -LIGHTS[selLight].z);
   $('lights').innerHTML = '';
   LIGHTS.forEach((l, i) => {
     const b = document.createElement('button');
-    b.textContent = (i + 1) + '. room ' + l.room + ': ' + (l.kind === 'lift' ? 'lift ' : 'add ') + (l.amount >= 0 ? '+' : '') + l.amount.toFixed(2) + ', ' + (l.radius / 1024).toFixed(1) + ' blocks';
+    b.textContent = (i + 1) + '. room ' + l.room + ': ' + (l.kind === 'lift' ? 'lift ' : 'add ') + (l.amount >= 0 ? '+' : '') + l.amount.toFixed(2) + ', ' +
+      (l.radius / 1024).toFixed(1) + ' blocks' + (l.length ? ', ' + (l.length / 1024).toFixed(1) + ' long' : '');
     b.className = i === selLight ? 'on' : '';
     b.onclick = () => selectLight(i === selLight ? -1 : i);
     $('lights').append(b);
   });
   if (!LIGHTS.length) $('lights').textContent = 'No lights yet: "Click places a light", then click a surface.';
 }
+// the pointer over the view: where in it (the half it is in when the view is split) and that half's size
+function viewPoint(e) {
+  const r = $('view').getBoundingClientRect(), show = $('show').value, split = show === '0' || show === '3' || show === '5';
+  const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+  return { ndc: { x: (split ? (px * 2) % 1 : px) * 2 - 1, y: 1 - py * 2 }, w: split ? r.width / 2 : r.width, h: r.height,
+           saturn: !(show === '2' || (show === '0' && px < 0.5)) };     // a half the lights are drawn in
+}
+// a press on one of the selected light's arrows starts dragging it along that axis: the pointer's travel along the
+// arrow as drawn on the screen, in world units
+function grabArrow(e) {
+  if (selLight < 0 || !$('lshow').checked) return false;
+  const v = viewPoint(e), ray = new THREE.Raycaster();
+  if (!v.saturn) return false;
+  ray.setFromCamera(v.ndc, cam);
+  const hit = ray.intersectObjects(gizmo.children, true)[0];
+  if (!hit) return false;
+  const l = LIGHTS[selLight], from = new THREE.Vector3(l.x, -l.y, -l.z), axis = hit.object.userData.axis, L = 500;
+  const onScreen = p => { const q = p.clone().project(cam); return [(q.x + 1) / 2 * v.w, (1 - q.y) / 2 * v.h]; };
+  const a = onScreen(from), b = onScreen(from.clone().addScaledVector(axis, L));
+  arrowDrag = { axis, from, x: e.clientX, y: e.clientY, s: [b[0] - a[0], b[1] - a[1]], L };
+  $('view').setPointerCapture(e.pointerId);
+  return true;
+}
+function dragArrow(e) {
+  const d = arrowDrag, n = d.s[0] ** 2 + d.s[1] ** 2;
+  if (n < 1e-6) return;
+  const p = d.from.clone().addScaledVector(d.axis, ((e.clientX - d.x) * d.s[0] + (e.clientY - d.y) * d.s[1]) / n * d.L), l = LIGHTS[selLight];
+  l.x = Math.round(p.x); l.y = Math.round(-p.y); l.z = Math.round(-p.z);
+  l.room = roomAt([l.x, l.y, l.z], l.room);
+  relightSoon();
+}
+// the room a point is in: the one it was in while it stays inside, else the first whose box holds it
+function roomAt(p, was) {
+  const inside = r => { const b = D.roomBox[r]; return b && p[0] >= b[0] && p[0] <= b[3] && p[1] >= b[1] && p[1] <= b[4] && p[2] >= b[2] && p[2] <= b[5]; };
+  if (inside(was)) return was;
+  for (const r in D.roomBox) if (inside(r)) return +r;
+  return was;
+}
+const SLIDERS = { lrad: 'radius', lamt: 'amount', llen: 'length', lyaw: 'yaw', ltilt: 'tilt' };
 function lightLabels() {
+  const yw = +$('lyaw').value;
   $('lradv').textContent = (+$('lrad').value / 1024).toFixed(1) + ' blocks';
   $('lamtv').textContent = (+$('lamt').value >= 0 ? '+' : '') + (+$('lamt').value).toFixed(2);
+  $('llenv').textContent = (+$('llen').value / 1024).toFixed(1) + ' blocks';
+  $('lyawv').textContent = yw + '°' + (yw === 0 || yw === 180 ? ' (along z)' : yw === 90 ? ' (along x)' : '');
+  $('ltiltv').textContent = $('ltilt').value + '°';
 }
 function selectLight(i) {
   selLight = i;
-  if (i >= 0) { const l = LIGHTS[i]; $('lrad').value = l.radius; $('lamt').value = l.amount; $('lkind').value = l.kind; }
+  if (i >= 0) { const l = LIGHTS[i]; for (const id in SLIDERS) $(id).value = l[SLIDERS[id]]; $('lkind').value = l.kind; }
   lightLabels(); markLights();
 }
+const sliderValues = () => Object.fromEntries(Object.entries(SLIDERS).map(([id, k]) => [k, +$(id).value]));
 function placeLight(h, ray) {
   const f = D.faces[h.faceIndex / 2 | 0], p = h.point.clone().addScaledVector(ray.ray.direction, -128);   // a little off the surface
   const at = { room: D.vroom[f[0]], x: Math.round(p.x), y: Math.round(-p.y), z: Math.round(-p.z) };
   if ($('lclick').value === 'move' && selLight >= 0) Object.assign(LIGHTS[selLight], at);
-  else { LIGHTS.push({ ...at, radius: +$('lrad').value, amount: +$('lamt').value, kind: $('lkind').value }); selLight = LIGHTS.length - 1; }
+  else { LIGHTS.push({ ...at, ...sliderValues(), kind: $('lkind').value }); selLight = LIGHTS.length - 1; }
   saveLights(); relight(true);
 }
 const editLight = () => {
   lightLabels();
   if (selLight < 0) return;
-  Object.assign(LIGHTS[selLight], { radius: +$('lrad').value, amount: +$('lamt').value, kind: $('lkind').value });
-  saveLights(); markLights(); relightSoon();
+  Object.assign(LIGHTS[selLight], sliderValues(), { kind: $('lkind').value });
+  saveLights(); relightSoon();
 };
-$('lrad').oninput = $('lamt').oninput = $('lkind').onchange = editLight;
+Object.keys(SLIDERS).forEach(id => { $(id).oninput = editLight; });
+$('lkind').onchange = editLight;
 $('ldel').onclick = () => { if (selLight < 0) return; LIGHTS.splice(selLight, 1); selLight = -1; saveLights(); relight(true); };
-$('lgo').onclick = () => { if (selLight < 0) return; const l = LIGHTS[selLight]; cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, l.radius)); };
+$('lgo').onclick = () => { if (selLight < 0) return; const l = LIGHTS[selLight]; cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, l.radius + l.length / 2)); };
 $('lon').onchange = () => relight(true);
 $('lshow').onchange = () => { lightMarks.visible = $('lshow').checked; };
 $('lsave').onclick = () => {

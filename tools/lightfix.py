@@ -2,14 +2,17 @@
 places, saved per level as saturn/lights/<LEVEL>.json and added to the room corners' light as the PlayStation's
 lighting leaves it (pack_level, PS1_LIGHTING=1: the Remix set; Original keeps the retail light). OPEN_ISSUES 398.
 
-A light: {"room", "x", "y", "z", "radius", "amount", "kind"}. A corner within the radius gains, in levels of light
-(PS1_BASE its texture's own colour), amount x w with w = (1 - (d / radius)^2)^2, smooth to nothing at the edge;
+A light: {"room", "x", "y", "z", "radius", "amount", "kind", "length", "yaw", "tilt"}: a line through its middle
+(x, y, z), length long, turned yaw degrees from the z axis toward x and tilted tilt degrees up (a point at length 0).
+A corner within the radius of that line gains, in levels of light (PS1_BASE its texture's own colour), amount x w
+with w = (1 - (d / radius)^2)^2, d its distance from the line, smooth to nothing at the edge;
 "lift" scales that by how dark the corner is, max(0, 1 - light / PS1_BASE), so shadows rise and lit places stay.
 Lights add, each from the corner's light before any of them; the result is held to 0 .. 31. A light reaches its
-room and the rooms joined to it by an opening within its radius (and on through theirs), not rooms behind solid
-walls, and the flipped map's versions of those rooms. levelcurves.html relights its view by the same rules.
+room and the rooms joined to it by an opening within its radius of a point along it (every 256 units), and on
+through theirs, not rooms behind solid walls, and the flipped map's versions of those rooms. levelcurves.html relights its view by the same rules.
 """
 import json
+import math
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,14 +45,39 @@ def box_distance2(p, b):
     return sum(max(b[k] - p[k], 0, p[k] - b[k + 3]) ** 2 for k in range(3))
 
 
+def ends(light):
+    """The light's two ends: its middle less and plus half its length along its turn and tilt."""
+    half = light.get("length", 0) / 2
+    yaw, tilt = light.get("yaw", 0) * math.pi / 180, light.get("tilt", 0) * math.pi / 180
+    d = (math.cos(tilt) * math.sin(yaw), -math.sin(tilt), math.cos(tilt) * math.cos(yaw))
+    c = (light["x"], light["y"], light["z"])
+    return [c[k] - d[k] * half for k in range(3)], [c[k] + d[k] * half for k in range(3)]
+
+
+def distance2(light, p):
+    """A point's distance from the light's line, squared."""
+    a, b = ends(light)
+    ab = [b[k] - a[k] for k in range(3)]
+    n = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / n)) if n else 0.0
+    return (p[0] - a[0] - ab[0] * t) ** 2 + (p[1] - a[1] - ab[1] * t) ** 2 + (p[2] - a[2] - ab[2] * t) ** 2
+
+
+def samples(light):
+    """Points along the light every 256 units, both ends."""
+    a, b = ends(light)
+    n = max(1, math.ceil(light.get("length", 0) / 256))
+    return [[a[k] + (b[k] - a[k]) * i / n for k in range(3)] for i in range(n + 1)]
+
+
 def reach(boxes, light):
-    """The rooms a light reaches: its own, then through every opening within its radius."""
+    """The rooms a light reaches: its own, then through every opening within its radius of it."""
     seen, todo = {light["room"]}, [light["room"]]
     r2 = light["radius"] ** 2
-    p = (light["x"], light["y"], light["z"])
+    points = samples(light)
     while todo:
         for other, box in boxes.get(todo.pop(), []):
-            if other not in seen and box_distance2(p, box) <= r2:
+            if other not in seen and any(box_distance2(p, box) <= r2 for p in points):
                 seen.add(other)
                 todo.append(other)
     return seen
@@ -57,8 +85,7 @@ def reach(boxes, light):
 
 def gain(light, p, before):
     """What the light adds to a corner at p of light before (levels)."""
-    d2 = sum((p[k] - (light["x"], light["y"], light["z"])[k]) ** 2 for k in range(3))
-    t = d2 / float(light["radius"]) ** 2
+    t = distance2(light, p) / float(light["radius"]) ** 2
     if t >= 1:
         return 0.0
     w = (1 - t) ** 2
