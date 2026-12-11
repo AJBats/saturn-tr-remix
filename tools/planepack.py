@@ -508,10 +508,21 @@ LUMA = (77, 150, 29)    # of 256: the brightness the eye sees in red, green, blu
 
 
 def rebase_curve(colours, counts):
-    """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture of these colours
-    (RGB 555) used counts[i] times: the least squared difference from the PlayStation's brightness as the
-    eye sees it (luma), texel by texel with its dither, never lighter as the light falls. In integers, as
-    the game works it out at level load."""
+    """saturn/render.cpp rebaseCurve, the game's rule: the steps off at light 0 .. PS1_BASE for a texture
+    of these colours (RGB 555) used counts[i] times, every pixel's channels against the PlayStation's
+    (rebase_curve_channels)."""
+    channels = [0] * 32
+    for c, n in zip(colours, counts):
+        for s in (0, 5, 10):
+            channels[(c >> s) & 31] += n
+    return rebase_curve_channels(channels)
+
+
+def rebase_curve_luma(colours, counts):
+    """The game's rule from 2026-12-09 to 12-11, kept for the curve tool's comparison: the steps off at
+    light 0 .. PS1_BASE for a texture of these colours (RGB 555) used counts[i] times, the least squared
+    difference from the PlayStation's brightness as the eye sees it (luma), texel by texel with its
+    dither, never lighter as the light falls. In integers."""
     total = sum(counts)
     used = [([(c >> s) & 31 for s in (0, 5, 10)], n * 256 // total) for c, n in zip(colours, counts) if n]
     top = max((max(ch) for ch, _ in used), default=0)
@@ -531,9 +542,9 @@ def rebase_curve(colours, counts):
 
 
 def rebase_curve_channels(channels):
-    """The rule before rebase_curve (to 2026-12-09): for a texture with channels[v] channels of v, the
-    least squared difference from the PlayStation's over every channel pooled. Kept for the curve tool's
-    comparison and the objects' curve (tools/objectcurve.py)."""
+    """Every pixel: for a texture with channels[v] channels of v, the least squared difference from the
+    PlayStation's over every channel pooled, never lighter as the light falls. The rooms' rule
+    (rebase_curve) and the objects' curve (tools/objectcurve.py)."""
     top = max((v for v in range(32) if channels[v]), default=0)
     curve, last = [0] * (PS1_BASE + 1), 0
     for light in range(PS1_BASE - 1, -1, -1):
