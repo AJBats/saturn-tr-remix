@@ -13,14 +13,18 @@
 // ray's down / height = 1.6 i (down in 2^14), so that on a line the entry is linear in the
 // line, and each frame only where each set starts reading it and its step a line. An entry
 // holds k = 2^24 / (down / height), which holds whatever the focal length; the far cut in its
-// top bit; and in its next 7 bits the ray's depth in steps of 256, which picks the colour the
-// line colour screen adds to the plane. A constant colour offset takes it off again, so the
-// plane darkens by what's missing: the game's fog, and under water its fading red.
+// top bit; and in its next 7 bits the ray's depth in steps of 256.
+//
+// Without roll a line's depth is one depth too, so the game's fog, and under water its fading
+// red, darken the plane line by line: colour offset A (screen.cpp), which only the plane takes,
+// set again at each line where the fog changes, from timer 0's interrupt (system.cpp atLines).
+// An offset only darkens; a colour added to the plane and taken off again would be cut at 31,
+// the brightest colours lost. Where the fog changes on every line, near the horizon, the offset
+// changes every third line (fogThin), and a line late or early, as a step of 8 (of 255) off.
 //
 // As with a face, water's colour goes by the room or the camera: a floor flooded shows it from
-// above the water too, the dry ceiling over it only with the camera under. So there are two
-// sets of line colours, and a word for each line says which it takes: the floor's lines one, the
-// ceiling's another.
+// above the water too, the dry ceiling over it only with the camera under. So each set's lines
+// take the fog dry or wet.
 //
 // A set reads the table from line 0, and looking up that's far above a floor's horizon: its
 // start lies before the table, by as many entries as the lines above the horizon come to. An
@@ -30,16 +34,16 @@
 
 #include "plane.h"
 #include "hw.h"
+#include "screen.h"
 #include "system.h"
 
 #include <stdint.h>
 
 extern "C" int32_t gFocalScale;
 
-#define CELLS_AT        0x40000     // bank B0: the cells, the table, each line's colour word, the parameters
+#define CELLS_AT        0x40000     // bank B0: the cells, the table, the parameters
 #define PARAMS_AT       0x5FF00
-#define LINE_WORDS_AT   0x5FD00     // the line colour screen's word for each line: where its colours are
-#define TABLE_AT        (LINE_WORDS_AT - DEPTH_BYTES)
+#define TABLE_AT        0x57D00     // tools/planepack.py TABLE_AT
 #define TABLE_ROOM      ((TABLE_AT - CELLS_AT) / 4)     // entries below it in the address's 16 bits
 #define SET_B_LONGS     (0x80 / 4)
 #define NAMES_AT        0x60000     // bank B1: the names, 4 KB a page
@@ -52,9 +56,7 @@ extern "C" int32_t gFocalScale;
 #define CPU_ACCESS      0xEEEE
 #define CHCTLB_R0       0x0100      // RBG0: 16 colours, 2 x 2 cells
 #define PNCR_TWO_WORD   0x0000
-#define KTCTL_FIXED     0x1111      // coefficients, both sets: a line's, two words, kx = ky, line colour index on top
-#define LNCLEN_R0       0x0010      // RBG0's colour calculation takes the line colour screen
-#define CCCTL_ADD_R0    0x0110      // ... added, RBG0 alone
+#define KTCTL_FIXED     0x1111      // coefficients, both sets: a line's, two words, kx = ky, the depth on top
 #define RBG0_PRIORITY   1           // under the picture (2) and the frames (6)
 #define RPMD_A          0
 #define RPMD_B          1
@@ -72,9 +74,6 @@ extern "C" int32_t gFocalScale;
                                                 // (the far cut is 20 sectors, the map 32), and VDP2's
                                                 // map coordinates hold no more than 8192 texels
 #define PALETTES        112         // tools/planepack.py PALETTES
-#define LINE_WET        0x0700      // in CRAM, past them: the line colours under water
-#define LINE_DRY        0x0780      // ... and out of it
-#define LCTAU_BY_LINE   0x8000      // a word for each line
 
 #define CENTER_X        176
 #define CENTER_Y        112
@@ -94,24 +93,38 @@ extern "C" int32_t gFocalScale;
 #define TABLE_TIMES_5   5           // entries for down / height: 5 / 8
 #define TABLE_OVER_8    8
 #define KA_FRACTION     10          // bits of KAst and DKAst, the top 26 of their 16.16
-#define DEPTH_STEP_SHIFT 8          // a line colour a 256 units of depth
-#define LINE_ENTRIES    81          // ... to the far cut
+#define DEPTH_STEP_SHIFT 8          // the table's depths in steps of 256
+#define DEPTH_STEPS     81          // ... to the far cut
 
 #define FOG_MIN         12288       // the renderer's: past it a shade darker each 256 units
-#define FOG_STEPS       14          // what the line colours give back, -PLANE_OFFSET a step of 8
+#define FOG_STEPS       14          // the most steps of 8 (of 255) the plane's fog darkens it by
+#define FOG_CHANGES     24          // the most changes in a set's fog by depth: 14 dry, 21 wet
+#define FOG_LINES       48          // the most lines a frame's fog changes at: both sets'
+#define FOG_THIN        3           // the fewest lines between the line interrupt's changes of it
 
 #define DVSR            REG32(0xFFFFFF00)
 #define DVDNTH          REG32(0xFFFFFF10)
 #define DVDNTL          REG32(0xFFFFFF14)
 
-// A frame's parameters: the rest of the table never changes.
+// A frame's parameters: the rest of the table never changes. Its fog: from each of lines on,
+// the plane's red and its green and blue darker by that many steps of 8.
 struct Frame
 {
     int32_t matrix[6];      // +1C A .. +30 F
     int32_t map[2][2];      // each set's +44 Mx, +48 My
     uint32_t reads[2][2];   // each set's +54 KAst, +58 DKAst
     int16_t ceilingBelow;   // the lines above this are the ceiling's, the rest the floor's
-    bool floorWet, ceilingWet;
+    uint8_t fogCount;
+    uint8_t lines[FOG_LINES], red[FOG_LINES], greenBlue[FOG_LINES];
+};
+
+// The fog by the table's entries, dry or wet: entries past each change's (nearer) take its fog,
+// till the next; those before the first take the far one's.
+struct Fog
+{
+    struct { int16_t entry; uint8_t red, greenBlue; } changes[FOG_CHANGES];
+    int32_t count;
+    uint8_t farRed, farGreenBlue;
 };
 
 // tools/planepack.py's, at the end of the .PLC.
@@ -132,32 +145,19 @@ static bool gWater;
 static Frame gMade;         // the last view's
 static Frame gPending;      // the list made's, till its plot
 static Frame gLists[4];     // the lists' by their plots
-static int32_t gLineScale;  // the camera's focal length the line colours were made for
-static int32_t gWordsBelow; // the line where the words go from the ceiling's to the floor's
-static uint16_t gWordsCeiling, gWordsFloor;
+static const Frame* gShown; // the frame on screen, whose fog the line interrupt sets
+static Fog gFog[2];         // dry, wet
+static int32_t gFogScale;   // the camera's focal length the fog was made for
 
 static inline volatile uint32_t* vram32(uint32_t at)
 {
     return (volatile uint32_t*)(VDP2_VRAM + at);
 }
 
-// Each line's word as this list wants it: those between the old turn and the new, or all if
-// a set has changed.
-static void lineWordsWrite(int32_t below, uint16_t ceiling, uint16_t floor)
+// timer 0's interrupt at the frame's fog's ith line
+static void fogLine(uint32_t i)
 {
-    volatile uint16_t* words = (volatile uint16_t*)(VDP2_VRAM + LINE_WORDS_AT);
-    int32_t line = 0, end = SCREEN_HEIGHT;
-    if (ceiling == gWordsCeiling && floor == gWordsFloor)
-    {
-        line = below < gWordsBelow ? below : gWordsBelow;
-        end = below < gWordsBelow ? gWordsBelow : below;
-    }
-    for (; line < end; line++) {
-        words[line] = line < below ? ceiling : floor;
-    }
-    gWordsBelow = below;
-    gWordsCeiling = ceiling;
-    gWordsFloor = floor;
+    screenPlaneFog(gShown->red[i], gShown->greenBlue[i]);
 }
 
 // The buffers are changing to this list's frame, in this vertical blank.
@@ -190,7 +190,8 @@ static void listChanging(uint32_t plot)
         VDP2_WPEY1 = uint16_t(f.ceilingBelow - 1);
         VDP2_RPMD = RPMD_WINDOW;
     }
-    lineWordsWrite(f.ceilingBelow, f.ceilingWet ? LINE_WET : LINE_DRY, f.floorWet ? LINE_WET : LINE_DRY);
+    gShown = &f;
+    atLines(f.lines, f.fogCount, fogLine);
 }
 
 void* planeCellsAt()
@@ -243,27 +244,44 @@ static void depthTableWrite()
     }
 }
 
-// What each depth's line colour gives back: in air the fog not yet taken off, as the
-// renderer's shades go; under water its red less by the fade faces.cpp waterColour has.
-// The table's depths are retail's camera's: a wider or narrower camera's are in proportion.
-static void lineColoursWrite(int32_t scale)
+// The fog by depth as the renderer's shades go, for the table's depths in retail's camera's
+// proportion to this focal length's: past FOG_MIN a step darker each 256 units, and under water
+// its red less by the fade faces.cpp waterColour has.
+static void fogWrite(int32_t scale)
 {
-    gLineScale = scale;
-    volatile uint16_t* cram = (volatile uint16_t*)VDP2_CRAM;
-    for (int32_t i = 0; i < LINE_ENTRIES; i++)
+    gFogScale = scale;
+    for (int32_t wet = 0; wet < 2; wet++)
     {
-        const int32_t z = (i << DEPTH_STEP_SHIFT) * scale / DEPTH_SCALE;
-        int32_t fog = (z - FOG_MIN) >> DEPTH_STEP_SHIFT;
-        fog = fog < 0 ? 0 : fog > FOG_STEPS ? FOG_STEPS : fog;
-        const int32_t level = FOG_STEPS - fog;
-        cram[LINE_DRY + i] = uint16_t((level << 10) | (level << 5) | level);
-        int32_t red = level;
-        if (z > 1024)
+        Fog &t = gFog[wet];
+        t.count = 0;
+        int32_t red = 0, greenBlue = 0;
+        for (int32_t i = DEPTH_STEPS - 1; i >= 0; i--)
         {
-            red -= ((z - 1024) >> 10) << 1;
-            red = red < 0 ? 0 : red;
+            const int32_t z = (i << DEPTH_STEP_SHIFT) * scale / DEPTH_SCALE;
+            int32_t fog = (z - FOG_MIN) >> DEPTH_STEP_SHIFT;
+            fog = fog < 0 ? 0 : fog > FOG_STEPS ? FOG_STEPS : fog;
+            int32_t r = fog;
+            if (wet && z > 1024)
+            {
+                r += ((z - 1024) >> 10) << 1;
+                r = r > FOG_STEPS ? FOG_STEPS : r;
+            }
+            if (i == DEPTH_STEPS - 1)
+            {
+                t.farRed = uint8_t(r);
+                t.farGreenBlue = uint8_t(fog);
+            }
+            else if ((r != red || fog != greenBlue) && t.count < FOG_CHANGES)
+            {
+                // entries past this one's are at depth step i or nearer
+                t.changes[t.count].entry = int16_t(DEPTH_Z / ((i + 1) << DEPTH_STEP_SHIFT));
+                t.changes[t.count].red = uint8_t(r);
+                t.changes[t.count].greenBlue = uint8_t(fog);
+                t.count++;
+            }
+            red = r;
+            greenBlue = fog;
         }
-        cram[LINE_WET + i] = uint16_t((level << 10) | (level << 5) | red);
     }
 }
 
@@ -303,7 +321,7 @@ static void frameBlank(Frame &f)
     f.reads[0][0] = f.reads[1][0] = tableBase();
     f.reads[0][1] = f.reads[1][1] = 0;
     f.ceilingBelow = 0;
-    f.floorWet = f.ceilingWet = false;
+    f.fogCount = 0;
 }
 
 void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
@@ -332,11 +350,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     gCellsEnd = CELLS_AT + cellsOnly;
     gNamesEnd = NAMES_AT + nameBytes;
     depthTableWrite();
-    lineColoursWrite(DEPTH_SCALE);
-    gWordsBelow = 0;
-    gWordsCeiling = LINE_DRY;
-    gWordsFloor = uint16_t(~0u);    // not yet written: all of them, next
-    lineWordsWrite(0, LINE_DRY, LINE_DRY);
+    fogWrite(DEPTH_SCALE);
     paramsWrite();
 
     frameBlank(gMade);
@@ -363,8 +377,6 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     VDP2_RPRCTL = 0;
     VDP2_KTCTL = KTCTL_FIXED;
     VDP2_KTAOF = (CELLS_AT >> 18) * 0x0101;
-    VDP2_LCTAU = LCTAU_BY_LINE | (LINE_WORDS_AT >> 17);
-    VDP2_LCTAL = (LINE_WORDS_AT >> 1) & 0xFFFF;
     VDP2_WPSX1 = 0;                     // lines 0 to the horizon, whole, in listChanging
     VDP2_WPSY1 = 0;
     VDP2_WPEX1 = LAST_DOT_X;
@@ -375,8 +387,6 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     VDP2_RPMD = RPMD_A;
     VDP2_CRAOFB = 0;
     VDP2_PRIR = RBG0_PRIORITY;
-    VDP2_LNCLEN = LNCLEN_R0;
-    VDP2_CCCTL = CCCTL_ADD_R0;
 }
 
 void planeReady()
@@ -397,8 +407,7 @@ void planeOff()
         return;
     gBankOurs = false;
     vdp1OnChange(nullptr);
-    VDP2_LNCLEN = 0;
-    VDP2_CCCTL = 0;
+    atLines(nullptr, 0, nullptr);
     VDP2_WCTLD = 0;
     VDP2_RAMCTL = RAMCTL_TEXT;
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = CPU_ACCESS;
@@ -433,6 +442,95 @@ static inline int32_t tableHeight(int32_t height, int32_t downMost, int32_t down
     return height > least ? height : least;
 }
 
+// From line y on, the fog is red, greenBlue: one more of the frame's fog lines, unless it changes nothing.
+static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, uint32_t red, uint32_t greenBlue)
+{
+    int32_t n = f.fogCount;
+    if (n && f.red[n - 1] == red && f.greenBlue[n - 1] == greenBlue)
+        return;
+    if (n && f.lines[n - 1] == y) {
+        n--;
+    } else if (n == FOG_LINES) {
+        return;
+    }
+    f.lines[n] = uint8_t(y);
+    f.red[n] = uint8_t(red);
+    f.greenBlue[n] = uint8_t(greenBlue);
+    f.fogCount = uint8_t(n + 1);
+}
+
+// A set's fog down its lines y0 .. y1 - 1, which read the table from read at line 0, step a line on (as
+// VDP2 does: 16.16, the table's place in the integer part): where each line's entry passes a change.
+// Going down the floor's lines its entries rise, nearer; the ceiling's fall, further. The lines from one
+// division, a step's reciprocal: a line off at most, as a step of 8 off on it.
+static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32_t y0, int32_t y1)
+{
+    if (y0 >= y1 || !step)
+        return;     // none of its lines, or no plane on them: the table's far end, transparent
+    const int32_t first = int32_t(read - tableBase()) + y0 * int32_t(step);    // the first line's entry
+    const int32_t by = int32_t(step);
+    const uint32_t per = 0xFFFFFFFFu / uint32_t(by > 0 ? by : -by);    // lines a 2^32 of entry, 16.16
+    int32_t k = 0;      // the changes at or before the first line's entry
+    while (k < t.count && (int32_t(t.changes[k].entry) + 1) << 16 <= first) {
+        k++;
+    }
+    fogAt(f, y0, k ? t.changes[k - 1].red : t.farRed, k ? t.changes[k - 1].greenBlue : t.farGreenBlue);
+    if (by > 0)
+    {
+        for (; k < t.count; k++)
+        {
+            const uint32_t gap = uint32_t(((int32_t(t.changes[k].entry) + 1) << 16) - first);
+            const int32_t y = y0 + int32_t((uint64_t(gap) * per) >> 32) + 1;
+            if (y >= y1)
+                break;
+            fogAt(f, y, t.changes[k].red, t.changes[k].greenBlue);
+        }
+    }
+    else
+    {
+        for (k--; k >= 0; k--)
+        {
+            const uint32_t gap = uint32_t(first - ((int32_t(t.changes[k].entry) + 1) << 16));
+            const int32_t y = y0 + int32_t((uint64_t(gap) * per) >> 32) + 1;
+            if (y >= y1)
+                break;
+            fogAt(f, y, k ? t.changes[k - 1].red : t.farRed, k ? t.changes[k - 1].greenBlue : t.farGreenBlue);
+        }
+    }
+}
+
+// The frame's fog lines at least FOG_THIN apart, each interrupt's offset holding till the next: where the
+// fog changes on every line, near the horizon, each takes its value at the middle of its lines, a step off
+// at most on the others. A change on its own comes a line early.
+static void fogThin(Frame &f)
+{
+    const int32_t count = f.fogCount;
+    int32_t n = 0, last = -FOG_THIN, at = 0;
+    uint8_t lines[FOG_LINES], red[FOG_LINES], greenBlue[FOG_LINES];
+    for (int32_t i = 0; i < count; i++)
+    {
+        int32_t y = f.lines[i] - FOG_THIN / 2;
+        y = y < last + FOG_THIN ? last + FOG_THIN : y < 0 ? 0 : y;
+        while (at + 1 < count && f.lines[at + 1] <= y + FOG_THIN / 2) {    // the fog at y's middle line
+            at++;
+        }
+        if (y >= SCREEN_HEIGHT || (n && red[n - 1] == f.red[at] && greenBlue[n - 1] == f.greenBlue[at]))
+            continue;
+        lines[n] = uint8_t(y);
+        red[n] = f.red[at];
+        greenBlue[n] = f.greenBlue[at];
+        n++;
+        last = y;
+    }
+    for (int32_t i = 0; i < n; i++)
+    {
+        f.lines[i] = lines[i];
+        f.red[i] = red[i];
+        f.greenBlue[i] = greenBlue[i];
+    }
+    f.fogCount = uint8_t(n);
+}
+
 void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
 {
     if (!gLevel)
@@ -441,8 +539,8 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     // the rows as if unnarrowed, and the z row times F / 256
     const int32_t scale = gFocalScale;
     const int32_t wider = (1 << 28) / scale;
-    if (scale != gLineScale) {
-        lineColoursWrite(scale);
+    if (scale != gFogScale) {
+        fogWrite(scale);
     }
     int32_t r[9];
     for (int32_t row = 0; row < 3; row++)
@@ -455,8 +553,6 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     }
 
     Frame &f = gMade;
-    f.ceilingWet = gWater;
-    f.floorWet = gWater || (flipped && gInfo.floorFloods);
     f.matrix[0] = r[0] * ROW_TIMES;     // A: world x by the screen's x
     f.matrix[1] = r[3] * ROW_TIMES;     // B: ... by its y
     f.matrix[2] = -r[6] * ROW_TIMES;    // C: ... by its depth, Zst - Pz being -FOCAL
@@ -523,6 +619,12 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
         below = turn < SCREEN_HEIGHT ? turn : SCREEN_HEIGHT;
     }
     f.ceilingBelow = int16_t(below);
+
+    // the fog down the lines: the ceiling's, then the floor's
+    f.fogCount = 0;
+    fogLines(f, gFog[gWater], f.reads[1][0], f.reads[1][1], 0, below);
+    fogLines(f, gFog[gWater || (flipped && gInfo.floorFloods)], f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
+    fogThin(f);
 }
 
 void planeListMade()

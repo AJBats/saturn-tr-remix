@@ -20,6 +20,10 @@ void screenAfterVideo();
 void screenPlaneLevel(bool on);
 int32_t screenFramesFade();
 
+// The plane's fog from the next pixel drawn: its red and its green and blue darker by that many
+// steps of 8 (of 255) than the picture's fade. From the line interrupt (plane.cpp).
+void screenPlaneFog(uint32_t red, uint32_t greenBlue);
+
 // The next level's first frames fade up from black; the frame shown fades
 // to black (the level's end), returning when it's black: retail's 30 vblanks.
 void screenFadeIn();

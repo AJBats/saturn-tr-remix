@@ -45,7 +45,4 @@ void planeWater(bool under);
 void planeListMade();
 void planeListPlot(uint32_t plot);
 
-// The plane's constant offset: what its line colours add back, in 8-bit colour.
-#define PLANE_OFFSET    (-14 * 8)
-
 #endif
