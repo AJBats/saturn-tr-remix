@@ -96,9 +96,11 @@ def gain(light, p, before):
 
 def apply(lvl, psx, lights):
     """Adds the lights to the rooms' corners: the Saturn's light (after pack_level.ps1_light) and the
-    PlayStation's 8-bit one the corner fit reads (tools/cornerfit.py), kept in step."""
+    PlayStation's 8-bit one the corner fit reads (tools/cornerfit.py), kept in step. Returns the corners whose
+    light changed, as (room, vertex) pairs (the fit leaves them alone with LIGHTS_LAST=1)."""
+    touched = set()
     if not lights:
-        return
+        return touched
     boxes = portal_boxes(lvl)
     rooms = {}
     for light in lights:
@@ -120,9 +122,13 @@ def apply(lvl, psx, lights):
             if not add:
                 continue
             light8 = max(0, min(255, round((before + add) * 8)))
+            if light8 == round(before * 8):
+                continue
+            touched.add((r, i))
             k = min(31, (light8 + 4) >> 3)
             room.vertices[i] = (*v[:3], (v[3] & 0x8000) | k << 10 | k << 5 | k)
             if same:
                 theirs[i] = (*theirs[i][:3], light8)
             moved += 1
     print(f"{lvl.name}: {len(lights)} hand-placed lights move {moved} room corners (saturn/lights/{lvl.name}.json)")
+    return touched

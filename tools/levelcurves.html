@@ -29,6 +29,9 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #mrv,#mgv,#mbv{display:inline-block;width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 #lightv{display:inline-block;width:2ch;text-align:right;font-variant-numeric:tabular-nums}
 #msg{display:inline-block;min-width:8ch}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:8px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.tabs button.on{border-color:var(--accent);color:var(--accent)}.tabpanels{min-height:230px}.tab[hidden]{display:none}
+#floortv{display:inline-block;width:4ch;font-variant-numeric:tabular-nums}
 #shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
 #lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
@@ -63,6 +66,13 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <section><h2>Export / import</h2><textarea id="json"></textarea><div class="row" style="margin:6px 0 0"><button id="copy">Copy</button><button id="load">Load from box</button><span class="note" id="msg"></span></div></section>
 </div><div>
 <section><h2>The corner, live</h2><canvas id="view"></canvas>
+<div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
+<div class="row"><b id="clicked">Click a surface: its texture, and the light the PS1 draws it at there.</b></div>
+<div class="row"><span id="fitted" class="note"></span></div>
+<div class="tabs" id="tabs-view"><button data-t="view" class="on">View</button><button data-t="shading">Shading</button><button data-t="lights">Lights</button><button data-t="places">Places</button>
+<span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture. P flips the palette, L the lights.</span></div>
+<div class="tabpanels">
+<div class="tab" data-tab="view">
 <div class="row" style="margin-top:6px"><b>Faces</b><select id="pieces"><option value="0">Split up close, as the game</option><option value="1">All whole</option><option value="2">All split in 4</option></select>
 <b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: eighths of a level</option><option value="2" selected>Finer: quarters of a level (the game now)</option></select>
 <label><input type="checkbox" id="fog" checked> Distance darkness</label>
@@ -71,6 +81,10 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label><input type="checkbox" id="deep"> Mark pixels the rebase darkens</label></div>
 <div class="row"><label><input type="checkbox" id="satpal"> <b>The Saturn's own palette (retail)</b></label>
 <span class="note">The Saturn's side in the retail Saturn colours and pictures (lit at the PS1's base, as the game holds every colour), each texture's curves fitted to them; the PS1's side stays the PS1's. P flips it too.</span></div>
+<div class="row"><label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
+<label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label></div>
+</div>
+<div class="tab" data-tab="shading" hidden>
 <div class="row"><b>Tint</b><select id="tint"></select>
 <b>Take off</b>
 <label>red <input type="range" id="mr" min="50" max="150" step="1" value="100"> <span id="mrv"></span></label>
@@ -79,15 +93,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <button id="m100">All 100%</button>
 <span class="note">How each texture's steps split by channel as it darkens: grey takes the same off red, green and blue (warm textures go red); the others keep each texture's own colour, its brightness still the curve's, and lean its shadow toward a blue grey by as much as said. "Saturn: grey left, tint right" under Show sets them side by side. Take off: how many of the tint's steps each colour loses, with any tint, grey too. 100% is the tint as it is; 120% takes a fifth more off that colour (less of it, and darker), 80% a fifth fewer (more of it). Nothing changes at full light or above.</span></div>
 <div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
-<label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label> <span id="fitted" class="note"></span></div>
-<div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
-<div class="row"><b id="clicked">Click a surface: its texture, and the light the PS1 draws it at there.</b></div>
-<div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
-<label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
-<label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label>
-<span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div>
-<div class="row" id="darkrow"><b>Darkest spots against the PS1</b> <span id="dark"></span>
-<span class="note">tools/darkspots.py: each room's darkest neighbourhood as the game draws it up close (its curves, its corners), against the PS1's, of 255; the room's whole mean in brackets.</span></div>
+<label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label></div>
+<div class="row"><label><input type="checkbox" id="lastword"> <b>3. Your lights have the last word</b></label>
+<label><input type="checkbox" id="floor"> <b>4. Black in the deepest dark</b></label> <label>where the PS1's brightest texel is under <input type="range" id="floort" min="0.5" max="4" step="0.25" value="1.5"> <span id="floortv"></span></label></div>
+<div class="row"><span class="note">3: the adjustment (2) leaves alone every corner a hand-placed light changes, so a light's result stands as placed (tools/cornerfit.py with LIGHTS_LAST=1). 4: where the PS1 draws a texture's brightest texel under this (of 31), the Saturn takes the texture all the way to black; above it the curve as it is (the tool only for now). Off: the game now.</span></div>
+</div>
+<div class="tab" data-tab="lights" hidden>
 <div class="row"><b>Lights</b>
 <select id="lclick"><option value="pick">Click picks a texture</option><option value="place">Click places a light</option><option value="move">Click moves the selected light</option></select>
 <select id="lkind"><option value="lift">Lift shadows</option><option value="add">Add light</option></select>
@@ -99,7 +110,14 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <button id="ldel">Delete</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Lights on (L)</label><label><input type="checkbox" id="lshow" checked> Show where</label></div>
 <div class="row" id="lights"></div>
-<div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. Drag the selected light's arrows to move it (red x, green up, blue z); length stretches it into a line, turned from the z axis toward x and tilted up, its reach a tube round that line. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div></section>
+<div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. Drag the selected light's arrows to move it (red x, green up, blue z); length stretches it into a line, turned from the z axis toward x and tilted up, its reach a tube round that line. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div>
+</div>
+<div class="tab" data-tab="places" hidden>
+<div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span></div>
+<div class="row" id="darkrow"><b>Darkest spots against the PS1</b> <span id="dark"></span>
+<span class="note">tools/darkspots.py: each room's darkest neighbourhood as the game draws it up close (its curves, its corners), against the PS1's, of 255; the room's whole mean in brackets.</span></div>
+</div>
+</div></section>
 <section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
 <span class="note">Click one to put it on the selected curve, again for its own. Border colour: its curve. Red: in a 3+ step joint.</span></div>
@@ -503,6 +521,18 @@ function lookFrom([x, y, z, a, p]) {
   cam.position.set(x, -y, -z);
 }
 const dir = () => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+// option 4: the PS1's brightest texel of a texture at each light in eighths (its own palette), and the most a channel
+// of the Saturn's texture holds (the steps that take it all to black)
+const ps1TopOf = new Map();
+function ps1Top(t) {
+  const x = TP[t];
+  if (!ps1TopOf.has(x)) {
+    const used = x.colors.filter((c, i) => x.use[i] > 0 && !x.clear[i]);
+    ps1TopOf.set(x, Float32Array.from({ length: B * 8 + 1 }, (_, L) => Math.max(0, ...used.map(c => Math.max(...c.map(v => ps1Avg(v, L)))))));
+  }
+  return ps1TopOf.get(x);
+}
+const topOf = x => Math.max(0, ...x.colors.filter((c, i) => x.use[i] > 0 && !x.clear[i]).flat());
 function shadeView(now) {
   takeLabels();     // the sliders' values as the browser may have kept them
   const mark = $('wrong').checked, group = {};
@@ -512,11 +542,13 @@ function shadeView(now) {
   GROUPS.forEach(g => group[g] = Array.from({ length: 256 }, (_, i) => i >= B * 8 ? -Math.min(i / 8 - B, 15) : Math.max(0, Math.min(31, at(S.curves[g], B - i / 8)))));
   // the tint side by side, when the choice leaves the game's grey as it is: the last other tint
   const tintOn = plainGrey() && $('show').value === '5' ? (lastTint || 'cool25') : $('tint').value;
+  const floorOn = $('floor').checked, floorT = +$('floort').value;
   T.forEach((x, t) => {
-    const g = group[S.of[t]], d = dark[t];
+    const g = group[S.of[t]], d = dark[t], top = floorOn ? topOf(x) : 0, pt = floorOn ? ps1Top(t) : null;
     for (let i = 0; i < 256; i++) {
       const l = i >> 3, r = (i & 7) / 8;
-      const grey = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
+      let grey = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
+      if (floorOn && i < B * 8 && pt[i] < floorT) grey = Math.max(grey, top);     // option 4: black where the PS1 is
       const rgb = tinted(t, grey, tintOn);
       curveData.set([rgb[0], rgb[1], rgb[2], grey], (t * 256 + i) * 4);
     }
@@ -536,7 +568,7 @@ function shadeView(now) {
 // (light 4 or under) and 3 lights across move, for all the faces they are in
 let fitSoon = null;
 // the fit depends on the palette, the curves and the light grid: one kept for each that has been fitted
-const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? LIGHTS : []]);
+const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? LIGHTS : [], $('lastword').checked, $('floor').checked ? +$('floort').value : null]);
 function showFit(f) {
   const a = geo.attributes.fitted;
   let n = 0;
@@ -568,7 +600,7 @@ const aimOf = (f, n) => {      // the PS1's picture of the face, by the corners'
 let aim = D.faces.map(aimOf);
 function fitCorners() {
   const grid = { 0: 1, 1: 8, 2: 4 }[$('fine').value], moves = grid === 8 ? [-1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1] : grid === 4 ? [-1, -0.5, -0.25, 0.25, 0.5, 1] : [-3, -2, -1, 1, 2, 3];
-  const now = litOf.map(l => Math.min(31, Math.round(l * grid) / grid));
+  const now = litOf.map(l => Math.min(31, Math.round(l * grid) / grid)), lastWord = $('lastword').checked;
   const miss = (n, abs) => {
     const t = D.faces[n][4], b = bright[t], s = faceCorners[n].map(k => curveData[(t * 256 + Math.round(now[k] * 8)) * 4 + 3]), g = aim[n];
     let e = 0;
@@ -582,6 +614,7 @@ function fitCorners() {
   for (let round = 0; round < 6; round++) {
     let changed = 0;
     for (const k of moving) {
+      if (lastWord && litOf[k] !== lightOf[k]) continue;     // option 3: a hand-placed light's corner stays
       const was = now[k];
       let best = was, least = facesOf[k].reduce((a, n) => a + miss(n), 0);
       for (const m of moves) {
@@ -873,7 +906,20 @@ $('home').onclick = () => { home(); sortByView(); drawSteps(); };
 $('resort').onclick = () => { sortByView(); drawSteps(); };
 D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => { home(g.slice(1)); sortByView(); drawSteps(); }; $('goto').append(b, ' '); });
 if (!D.locked) $('plocked').remove();
-['fog', 'cut', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
+['fog', 'cut', 'fine', 'pieces', 'keep', 'fit', 'lastword', 'floor'].forEach(i => $(i).onchange = update);
+const floorLabel = () => { $('floortv').textContent = (+$('floort').value).toFixed(2); };
+$('floort').oninput = () => { floorLabel(); if ($('floor').checked) shadeView(); };
+floorLabel();
+// the tabs under the view: one set of controls at a time, the view and its readouts always in sight
+let tab = 'view';
+function showTab(t) {
+  tab = t;
+  document.querySelectorAll('#tabs-view button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  document.querySelectorAll('.tab').forEach(p => { p.hidden = p.dataset.tab !== t; });
+  try { localStorage.setItem('levelcurves-tab', t); } catch (e) { /* no storage */ }
+}
+document.querySelectorAll('#tabs-view button').forEach(b => { b.onclick = () => showTab(b.dataset.t); });
+try { const t = localStorage.getItem('levelcurves-tab'); if (t && document.querySelector('.tab[data-tab="' + t + '"]')) showTab(t); } catch (e) { /* no storage */ }
 TINTS.forEach(([k, n]) => $('tint').insertAdjacentHTML('beforeend', '<option value="' + k + '">' + n + '</option>'));
 let lastTint = null;
 $('tint').onchange = () => { if ($('tint').value !== 'grey') lastTint = $('tint').value; update(); };
@@ -1135,7 +1181,7 @@ function toolState() {
   const controls = {};
   document.querySelectorAll('input[id], select[id]').forEach(el => { if (el.type !== 'file') controls[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
   return {
-    level: D.level, spot: D.spot, name: D.name, palette: SAT ? 'saturn' : 'ps1', address: location.pathname + location.search + location.hash,
+    level: D.level, spot: D.spot, name: D.name, palette: SAT ? 'saturn' : 'ps1', tab, address: location.pathname + location.search + location.hash,
     camera: { x: Math.round(cam.position.x), y: Math.round(-cam.position.y), z: Math.round(-cam.position.z),
               yaw: Math.round(yaw / (2 * Math.PI) * 65536) & 0xFFFF, pitch: Math.round(pitch * 1000) / 1000 },
     controls, selectedTexture: picked, stepsTexture: shownStep, clicked, clickedText: $('clicked').textContent,

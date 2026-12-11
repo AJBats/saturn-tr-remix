@@ -2078,10 +2078,11 @@ def main():
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
         psx = trpsx.load(sys.argv[4], name)
         ps1_light(lvl, psx)
-        lightfix.apply(lvl, psx, lightfix.load(name))        # the hand-placed lights (saturn/lights/)
+        touched = lightfix.apply(lvl, psx, lightfix.load(name))      # the hand-placed lights (saturn/lights/)
         if os.environ.get("FINE_LIGHT") == "1":
             import cornerfit
-            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name)):
+            keep = touched if os.environ.get("LIGHTS_LAST") == "1" else ()      # the curve tool's option 3
+            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
     borrow_title_glyphs(lvl, data_dir)
