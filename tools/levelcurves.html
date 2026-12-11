@@ -33,6 +33,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 .tabs button.on{border-color:var(--accent);color:var(--accent)}.tabpanels{min-height:230px}.tab[hidden]{display:none}
 #floortv{display:inline-block;width:4ch;font-variant-numeric:tabular-nums}
 #shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
+#rlroom{display:inline-block;width:22ch}
 #rlintv,#rlambv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#rlradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
 #blendrv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
 #rlsel,#standv,#opensv{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
@@ -103,10 +104,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <div class="tab" data-tab="lights" hidden>
 <div class="row"><b>The level's lights</b>
 <select id="lclick"><option value="pick">Click picks a texture</option><option value="level">Click places a light</option><option value="move">Click moves the selected light</option><option value="stand">Click places the object stand-in</option></select>
-<label>intensity <input type="range" id="rlint" min="0" max="8191" step="32" value="4096"> <span id="rlintv"></span></label>
+<b>The selected light</b> <label>intensity <input type="range" id="rlint" min="0" max="8191" step="32" value="4096"> <span id="rlintv"></span></label>
 <label>reach <input type="range" id="rlrad" min="256" max="16384" step="128" value="4096"> <span id="rlradv"></span></label>
-<label>room's base light <input type="range" id="rlamb" min="0" max="8191" step="32" value="256"> <span id="rlambv"></span></label></div>
-<div class="row"><button id="rldel">Delete light</button><button id="rlone">Reset light</button><button id="rlreset">Reset the room</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
+<button id="rldel">Delete light</button><button id="rlone">Reset light</button><button id="lgo">Look at it</button></div>
+<div class="row"><b id="rlroom">The room's base light</b> <label><input type="range" id="rlamb" min="0" max="8191" step="32" value="256"> <span id="rlambv"></span></label>
+<button id="rlambreset">Reset base light</button><button id="rlreset">Reset the room</button><span class="note">the whole room's, under every light: it lights all of the room and every object in it alike</span></div>
+<div class="row"><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Changes on (L)</label><label><input type="checkbox" id="lshow" checked> Show lights</label>
 <label><input type="checkbox" id="lastword"> Changes over the corner adjustment</label>
 <label><input type="checkbox" id="blend" checked> Blend into neighbours</label> <label>blend reach <input type="range" id="blendr" min="512" max="8192" step="256" value="2048"> <span id="blendrv"></span></label></div>
@@ -1181,6 +1184,7 @@ function levelLabels() {
   $('rlintv').textContent = $('rlint').value;
   $('rlradv').textContent = (+$('rlrad').value / 1024).toFixed(1) + ' blocks';
   $('rlambv').textContent = $('rlamb').value;
+  $('rlroom').textContent = selLevel ? 'Room ' + selLevel.room + "'s base light" : "The room's base light";
   const r = selLevel ? selLevel.room : null;
   $('rlsel').textContent = r === null ? 'No light selected: click a diamond, or "Click places a light".'
     : 'Room ' + r + (RL[r] ? ' (changed)' : '') + ': ' + roomLightsOf(r).lights.length + ' lights, base light ' + (8191 - roomLightsOf(r).ambient) + (selLevel.i >= 0 ? '; light ' + (selLevel.i + 1) + ' selected' : '') +
@@ -1230,9 +1234,20 @@ $('rlone').onclick = () => {
   if (!l || !RL[selLevel.room]) return;
   remember();
   const r = selLevel.room, orig = l.orig !== undefined ? D.roomLights[r].lights[l.orig] : null;
+  if (orig && ['x', 'y', 'z', 'intensity', 'radius'].every(k => l[k] === orig[k])) {
+    past.pop();
+    $('rlsel').textContent = 'Light ' + (selLevel.i + 1) + ' is already as the level has it' + (RL[r].ambient !== D.roomLights[r].ambient ? "; what changed is room " + r + "'s base light (Reset base light)." : '.');
+    return;
+  }
   if (orig) Object.assign(l, orig, { orig: l.orig });
   else { RL[r].lights.splice(selLevel.i, 1); selLevel = { room: r, i: -1 }; }
   tidyRoom(r); saveAll(); relight(true);
+};
+$('rlambreset').onclick = () => {
+  if (!selLevel || !RL[selLevel.room] || RL[selLevel.room].ambient === D.roomLights[selLevel.room].ambient) return;
+  remember();
+  RL[selLevel.room].ambient = D.roomLights[selLevel.room].ambient;
+  tidyRoom(selLevel.room); saveAll(); relight(true);
 };
 $('rlreset').onclick = () => { if (!selLevel || !RL[selLevel.room]) return; remember(); delete RL[selLevel.room]; selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true); };
 $('lgo').onclick = () => { const l = gizmoTarget(); if (l) cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, Math.min(6000, l.radius))); };
