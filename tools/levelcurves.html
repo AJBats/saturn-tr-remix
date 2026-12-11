@@ -29,6 +29,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #mrv,#mgv,#mbv{display:inline-block;width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 #lightv{display:inline-block;width:2ch;text-align:right;font-variant-numeric:tabular-nums}
 #msg{display:inline-block;min-width:8ch}
+#shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
 #lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
@@ -40,7 +41,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <button data-p="luma">Each its own: PS1 brightness (12-09 to 12-11)</button><button data-p="oneLuma">One curve: PS1 brightness</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
 <button data-p="locked" id="plocked">In the game now</button><button data-p="cap12">Cap at 12</button><button data-p="line12">Straight to 12</button><button data-p="line27">Straight to 27</button>
-<span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
+<span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button><span id="shared" class="note"></span></header>
 <section id="cmp"><h2>Against the PS1's brightness, and the faces that need the rebase (the whole level, every room face at its own corner lights)</h2>
 <div class="row"><b>Seen from</b><select id="dist"></select><span class="note" id="cmpnote"></span></div>
 <div class="grid"><div><table id="cmpT"></table></div><div><table id="cmpR"></table></div></div></section>
@@ -95,7 +96,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label>length <input type="range" id="llen" min="0" max="16384" step="128" value="0"> <span id="llenv"></span></label>
 <label>turn <input type="range" id="lyaw" min="0" max="180" step="5" value="0"> <span id="lyawv"></span></label>
 <label>tilt <input type="range" id="ltilt" min="-90" max="90" step="5" value="0"> <span id="ltiltv"></span></label>
-<button id="ldel">Delete</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button>
+<button id="ldel">Delete</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Lights on (L)</label><label><input type="checkbox" id="lshow" checked> Show where</label></div>
 <div class="row" id="lights"></div>
 <div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. Drag the selected light's arrows to move it (red x, green up, blue z); length stretches it into a line, turned from the z axis toward x and tilted up, its reach a tube round that line. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div></section>
@@ -1119,4 +1120,47 @@ const place = location.hash.split(',')[1] || '', placeDark = place[0] === 'd' ? 
 if (placeDark) lookFrom(placeDark.look); else home(+place ? D.goto[+place - 1].slice(1) : null);
 relight(false);
 buildCards(); update(); drawCompare(); frame();
+
+// --- what is set here, for Claude: every control, the curves, the camera, the selection, the lights, sent to
+// tools/curveserve.py (<curves dir>/state/<spot>.json) whenever it changes, when the page came from it ---------
+const SERVED = location.protocol.startsWith('http');
+function toolState() {
+  const controls = {};
+  document.querySelectorAll('input[id], select[id]').forEach(el => { if (el.type !== 'file') controls[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+  return {
+    level: D.level, spot: D.spot, name: D.name, palette: SAT ? 'saturn' : 'ps1', address: location.pathname + location.search + location.hash,
+    camera: { x: Math.round(cam.position.x), y: Math.round(-cam.position.y), z: Math.round(-cam.position.z),
+              yaw: Math.round(yaw / (2 * Math.PI) * 65536) & 0xFFFF, pitch: Math.round(pitch * 1000) / 1000 },
+    controls, selectedTexture: picked, stepsTexture: shownStep, clicked, clickedText: $('clicked').textContent,
+    meter: $('meter').textContent, fitted: $('fitted').textContent, selectedLight: selLight, lights: LIGHTS,
+    curves: S, curveEdited: past.length > 0,
+  };
+}
+let stateSent = '', stateBusy = false;
+function sendState() {
+  if (!SERVED || stateBusy) return;
+  const now = JSON.stringify(toolState());
+  if (now === stateSent) return;
+  stateBusy = true;
+  fetch('state?spot=' + D.spot, { method: 'POST', body: JSON.stringify({ ...JSON.parse(now), sent: new Date().toISOString() }) })
+    .then(r => { if (!r.ok) throw new Error(r.status); stateSent = now; $('shared').textContent = 'Claude sees this page (' + new Date().toLocaleTimeString() + ')'; })
+    .catch(() => { $('shared').textContent = 'Not reaching tools/curveserve.py'; })
+    .finally(() => { stateBusy = false; });
+}
+$('shared').textContent = SERVED ? 'Claude sees this page' : 'Opened from disk: Claude cannot see it';
+['input', 'change', 'pointerup', 'keyup'].forEach(k => document.addEventListener(k, () => setTimeout(sendState, 150), true));
+setInterval(sendState, 1000);
+sendState();
+$('lloadb').onclick = () => $('lload').click();
+$('lload').onchange = () => {
+  const file = $('lload').files[0];
+  if (!file) return;
+  file.text().then(t => {
+    const j = JSON.parse(t);
+    if (j.level && j.level !== D.level) throw new Error(j.level + "'s lights, not " + D.level + "'s");
+    LIGHTS = j.lights.map(l => ({ length: 0, yaw: 0, tilt: 0, ...l })); selLight = -1;
+    saveLights(); lightLabels(); relight(true);
+  }).catch(e => { $('lights').textContent = 'Could not load: ' + e.message; });
+  $('lload').value = '';
+};
 </script></body></html>
