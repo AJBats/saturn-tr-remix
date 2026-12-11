@@ -76,6 +76,11 @@ void detailInit(uint32_t vramStart, const uint8_t* data, uint32_t dataSize)
     gItemUpload = false;
 }
 
+const uint8_t* detailTexels(uint32_t key)
+{
+    return gSet.data + gSet.levels[0] + key * DETAIL_UNIT;
+}
+
 bool detailMips()
 {
     return gSet.pools[1] != 0;

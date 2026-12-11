@@ -487,7 +487,7 @@ Room** renderWalk(Room* cameraRoom)
 // brighter from shade 15 down, darker from 16 up, in even steps to black, as
 // the original), and as a VDP1 gouraud entry.
 static uint8 gShadeLevel[32];
-static uint16 gShadeGouraud[32];
+static uint16 gShadeGouraud[64];    // the meshes' and sprites' entries, then the plain gouraud colours (faces.h)
 static int32 gShadesFaded;      // the levels the ring's fade has them down (shadesFade)
 
 // With the PlayStation's colours (gPs1Colours) the level's colour tables hold their colours as light
@@ -511,6 +511,28 @@ static int32 shadeLevel(int32 shade)
     return light * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE;
 }
 
+// The objects' one curve with the PlayStation's light (tools/objectcurve.py): the steps off at light
+// 0 .. PS1_BASE. One for them all, as a colour that two parts of a mesh share must be drawn alike on
+// both.
+static const uint8 kObjectCurve[PS1_BASE + 1] = { 25, 23, 18, 14, 12, 10, 8, 6, 5, 4, 3, 2, 1, 0 };
+
+// Shade g's entry for a mesh or a sprite, now levels up.
+static uint16 objectShade(int32 g, int32 now)
+{
+#if !defined(NO_REBASE) && !defined(NO_OBJECT_REBASE)
+    if (gPs1Colours && PS1_LIGHTING)
+    {
+        const int32 light = 31 - g;
+        int32 down = (light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light])) - now;
+#ifdef OBJECT_CAP16
+        down = X_MIN(down, 16);
+#endif
+        return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
+    }
+#endif
+    return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
+}
+
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
 static void shadesBuild(int32 now)
 {
@@ -518,7 +540,8 @@ static void shadesBuild(int32 now)
     {
         const uint32 c = uint32(X_MAX(shadeLevel(g) + now, 0));
         gShadeLevel[g] = c;
-        gShadeGouraud[g] = (c << 10) | (c << 5) | c;
+        gShadeGouraud[g] = objectShade(g, now);
+        gShadeGouraud[32 + g] = (c << 10) | (c << 5) | c;
     }
 }
 
@@ -527,14 +550,26 @@ static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // th
 // A copy for the key, in the pair of slots holding index whose copy was drawn
 // longest ago, unless both are drawn this frame or the last (VDP1 may be
 // drawing that one): its table address / 8, or 0.
+#ifdef DEEP_STATS
+namespace render { extern "C" { extern volatile uint32_t gDeepStats[2][8]; extern const ShadeCache* gStatMaster; } }
+#endif
 static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t index)
 {
+#ifdef DEEP_STATS
+    render::gStatMaster = &gShadeCaches[0];
+    render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][4]++;
+#endif
     uint32 a = index & ~1;
     uint32 drawnA = cache->frames[a];
     uint32 drawnB = cache->frames[a + 1];
     index = drawnB < drawnA ? a + 1 : a;
     if (X_MIN(drawnA, drawnB) + 2 > cache->frame)
+    {
+#ifdef DEEP_STATS
+        render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][5]++;
+#endif
         return 0;
+    }
     cache->keys[index] = key;
     cache->frames[index] = cache->frame;
 
@@ -542,7 +577,10 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     int32 dr = int32(g & 31) - 16;
     int32 dg = int32((g >> 5) & 31) - 16;
     int32 db = int32((g >> 10) & 31) - 16;
-    const volatile uint16* src = (const volatile uint16*)(VDP1_VRAM + (key >> 15) * 8);
+    if (key & 0x80000000) {
+        dr = dg = db = -int32(key & 31);    // faces.cpp darkenedCopy: past gouraud's 16 steps
+    }
+    const volatile uint16* src = (const volatile uint16*)(VDP1_VRAM + ((key >> 15) & 0xFFFF) * 8);
     uint32 table = cache->vram + index * SHADE_TABLE_SIZE;
     volatile uint16* dst = (volatile uint16*)(VDP1_VRAM + table);
     for (int32 i = 0; i < 16; i++)
@@ -679,14 +717,14 @@ static uint16 roomBlack(const Room &room)
         if (seenAtFloor(room.data.triangles[k].flags & 0x3FFF))
             return 0;
     }
-    int32 brightest = 31;
+    int32 brightest = 31 << SHADE_FINE;
     for (int32 i = 0; i < room.info->verticesCount; i++) {
         brightest = X_MIN(brightest, int32(room.data.vertices[i].g));
     }
     if (ROOM_FLAG_WATER(room.info->flags)) {
-        brightest = X_MAX(brightest - 3, 0);
+        brightest = X_MAX(brightest - (3 << SHADE_FINE), 0);
     }
-    return uint16(FOG_MIN + (31 - brightest) * 256);
+    return uint16(FOG_MIN + (31 - (brightest >> SHADE_FINE)) * 256);
 }
 
 // The rooms' tables from rooms[] as they stand (again after a flip map).
@@ -811,6 +849,278 @@ void renderHolesShown(bool shown)
 // From the colour tables as VDP1's memory has them, every mip level's: the shade from
 // which each room texture's faces are that dark. A half-transparent one darkens what's
 // behind it however dark it is, so it stays.
+// Each room texture's shades with the PlayStation's light (faces.h ShadeRebase, OPEN_ISSUES 398). Light
+// PS1_BASE leaves a colour table as it is, each light above it is a level brighter; below it, the steps
+// to take off every channel that put the texels nearest what the PlayStation's multiply and dither
+// draw (rebaseCurve). Textures with the same shades share a table.
+static int32 rebaseClasses;
+
+// Levels whose room textures all fade by one curve, so a colour two of them share is drawn alike on
+// both sides of a joint: the steps off at light 0 .. PS1_BASE (tools/planepack.py LEVEL_CURVES, the same).
+static const struct { LevelID level; uint8 curve[PS1_BASE + 1]; } gLevelCurves[] = {
+    { LVL_TR1_1, { 27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0 } },
+};
+
+static const uint8* levelCurve()
+{
+#ifndef NO_HAND_CURVES
+    for (uint32 i = 0; i < sizeof(gLevelCurves) / sizeof(gLevelCurves[0]); i++) {
+        if (gLevelCurves[i].level == gLevelID)
+            return gLevelCurves[i].curve;
+    }
+#endif
+    return NULL;
+}
+
+// What the PlayStation draws a channel of v (of 31) as under light l of PS1_BASE, in 1/16 steps: the
+// mean over its dither's 16 pixels.
+static int32 ps1Channel(int32 v, int32 l)
+{
+    static const int8 dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };
+    const int32 lit = v * 8 * l / PS1_BASE;
+    int32 sum = 0;
+    for (int32 i = 0; i < 16; i++) {
+        sum += X_MAX(lit + dither[i], 0) >> 3;
+    }
+    return sum;
+}
+
+// The steps off at light 0 .. PS1_BASE for a texture of these colours used counts[c] times: the least
+// squared difference from the PlayStation's brightness as the eye sees it (luma, 77 150 29 of 256), texel
+// by texel with its dither, never lighter as the light falls (tools/planepack.py rebase_curve, the same).
+static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const uint32* counts, uint8* curve)
+{
+    static const int32 luma[3] = { 77, 150, 29 };
+    uint32 total = 0;
+    for (int32 c = 0; c < 16; c++) {
+        total += counts[c];
+    }
+    int32 rgb[16][3], weight[16], n = 0, top = 0;
+    for (int32 c = 0; c < 16; c++)
+    {
+        if (!counts[c])
+            continue;
+        for (int32 k = 0; k < 3; k++)
+        {
+            rgb[n][k] = (colours[c] >> (5 * k)) & 31;
+            top = X_MAX(top, rgb[n][k]);
+        }
+        weight[n++] = int32(counts[c] * 256 / total);
+    }
+    int32 last = 0;
+    curve[PS1_BASE] = 0;
+    for (int32 l = PS1_BASE - 1; l >= 0; l--)
+    {
+        int32 want[16];
+        for (int32 i = 0; i < n; i++) {
+            want[i] = luma[0] * ps1[l][rgb[i][0]] + luma[1] * ps1[l][rgb[i][1]] + luma[2] * ps1[l][rgb[i][2]];
+        }
+        uint32 least = 0xFFFFFFFF;
+        for (int32 d = last, first = last; d <= X_MAX(top, first); d++)
+        {
+            uint32 err = 0;
+            for (int32 i = 0; i < n; i++)
+            {
+                const int32 sat = (luma[0] * X_MAX(rgb[i][0] - d, 0) + luma[1] * X_MAX(rgb[i][1] - d, 0) +
+                                   luma[2] * X_MAX(rgb[i][2] - d, 0)) * 16;
+                const int32 diff = (sat - want[i]) >> 8;
+                err += uint32(weight[i]) * uint32(diff * diff);
+            }
+            if (err < least)
+            {
+                least = err;
+                last = d;
+            }
+        }
+        curve[l] = uint8(last);
+    }
+}
+
+// What a table k steps down is off by over the texels: at a corner as lit as the texture, where the
+// gouraud lifts the channels the table took to 0, and at one hi steps down, past what it can darken.
+static uint32 pickLight(const uint32* counts, int32 k)
+{
+    uint32 err = 0;
+    for (int32 v = 0; v < k; v++) {
+        err += counts[v] * uint32(k - v);
+    }
+    return err;
+}
+
+static uint32 pickDark(const uint32* counts, int32 k, int32 hi)
+{
+    uint32 err = 0;
+    for (int32 v = k + 17; v < 32; v++) {
+        err += counts[v] * uint32(v - k - 16 - X_MAX(v - hi, 0));
+    }
+    return err;
+}
+
+// The table for each darkest corner: the larger of the two errors the least.
+static void rebasePicks(const uint32* counts, uint8* picks)
+{
+    int32 k = 0;
+    for (int32 i = 0; i < REBASE_PICKS; i++)
+    {
+        const int32 hi = i + 17;
+        while (k < hi - 16 && k < 15 && pickDark(counts, k, hi) > pickLight(counts, k + 1)) {
+            k++;
+        }
+        picks[i] = uint8(k);
+    }
+}
+
+#ifdef FINE_LIGHT
+namespace render { void facesStepShades(); }
+#endif
+static_assert(REBASE_TEXTURES == MAX_ROOM_TEXTURES, "a room texture's shades by its material");
+static void rebaseInit(uint32 count)
+{
+    render::ShadeRebase &r = render::gShadeRebase;
+    const render::Texture* textures = (const render::Texture*)level.textures;
+    uint32 lo = 0xFFFF, hi = 0;
+    for (uint32 i = 0; i < count; i++)
+    {
+        const render::RoomMaterial &m = render::gRoomMaterials[i];
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
+            continue;
+        lo = X_MIN(lo, m.w1 & 0xFFFF);
+        hi = X_MAX(hi, m.w1 & 0xFFFF);
+    }
+#ifdef FINE_LIGHT
+    render::facesStepShades();     // near pieces' shades, whichever lighting: rebased or not
+#endif
+    r.slots = 0;
+#ifdef FINE_LIGHT
+    // each level's tables in high work RAM, one after another as the level has them
+    uint16* tables = (uint16*)osHighAlloc(ROOM_SHADES * 2);
+    r.classes = tables;
+#define CLASS(c) (tables + (c) * ROOM_SHADES)
+#else
+    r.classes = &render::gRebaseClasses[0][0];
+#define CLASS(c) (render::gRebaseClasses[c])
+#endif
+    r.classOf = render::gRebaseClassOf;
+    rebaseClasses = 0;
+    for (uint32 i = 0; i < REBASE_TEXTURES; i++) {
+        render::gRebaseShadeOf[i] = r.global;     // the level's, as without the rebase
+    }
+#ifdef NO_REBASE
+    return;
+#endif
+    if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
+        return;
+    static uint16 ps1[PS1_BASE][32];
+    for (int32 l = 0; l < PS1_BASE; l++)
+    {
+        for (int32 v = 0; v < 32; v++) {
+            ps1[l][v] = uint16(ps1Channel(v, l));
+        }
+    }
+    r.base8 = lo;
+    const uint32 slots = X_MIN((hi - lo) / 4 + 3, uint32(REBASE_SLOTS));
+    memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
+    // class 0: the level's shades, for a slot no texture has
+    for (int32 s = 0; s < ROOM_SHADES; s++) {
+        CLASS(0)[s] = gShadeGouraud[32 + (s >> SHADE_FINE)];
+    }
+    rebaseClasses = 1;
+    for (uint32 i = 0; i < count; i++)
+    {
+        const render::RoomMaterial &m = render::gRoomMaterials[i];
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || !textures[i].reserved)
+            continue;
+        uint16 colours[16];
+        const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
+        for (int32 c = 0; c < 16; c++) {
+            colours[c] = table[c];
+        }
+        // the full-res texture's 4-bit texels: four quadrants of w x h
+        const uint32 w = (textures[i].size >> 8) * 8, h = textures[i].size & 0xFF;
+        const uint8* texels = detailTexels(textures[i].reserved - 1);
+        uint32 counts[16] = {};
+        for (uint32 b = 0; b < 2 * w * h; b++)
+        {
+            counts[texels[b] >> 4]++;
+            counts[texels[b] & 15]++;
+        }
+        const uint8* curve = levelCurve();
+        uint8 own[PS1_BASE + 1];
+        uint32 channels[32] = {};
+        for (int32 c = 0; c < 16; c++)
+        {
+            for (int32 k = 0; k < 15; k += 5) {
+                channels[(colours[c] >> k) & 31] += counts[c];
+            }
+        }
+        if (!curve)
+        {
+            rebaseCurve(ps1, colours, counts, own);
+            curve = own;
+        }
+        uint16 shades[ROOM_SHADES];
+        for (int32 s = 0; s < ROOM_SHADES; s++)
+        {
+#ifdef FINE_LIGHT
+            const int32 q = 1 << SHADE_FINE, fine = X_MAX(31 * q - s, 0), light = fine >> SHADE_FINE, part = fine & (q - 1);
+            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
+                                              : (curve[light] * (q - part) + curve[light + 1] * part + q / 2) >> SHADE_FINE;
+#else
+            const int32 light = 31 - s;
+            const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
+#endif
+            shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
+        }
+        int32 cls = 0;
+        uint8 picks[REBASE_PICKS];
+        rebasePicks(channels, picks);
+        while (cls < rebaseClasses && (memcmp(CLASS(cls), shades, sizeof(shades)) ||
+                                       memcmp(render::gRebasePicks[cls], picks, sizeof(picks)))) {
+            cls++;
+        }
+        if (cls == rebaseClasses)
+        {
+            if (rebaseClasses == REBASE_CLASSES)
+                continue;       // out of tables: the level's shades
+#ifdef FINE_LIGHT
+            if (!osHighAlloc(sizeof(shades)))
+                continue;       // out of high work RAM: the level's shades
+#endif
+            memcpy(CLASS(cls), shades, sizeof(shades));
+            memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
+            rebaseClasses++;
+        }
+        const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
+        for (int32 level = 0; level <= m.mips && slot + level < slots; level++) {
+            render::gRebaseClassOf[slot + level] = uint8(cls);
+        }
+    }
+#ifdef FINE_COMPACT
+    render::facesCompactInit(rebaseClasses);
+#endif
+    crashLog("REBASE", (rebaseClasses << 16) | slots);
+    // each texture's shades by its material, as its colour table's slot gives them (facesroom.s)
+    for (uint32 i = 0; i < count; i++)
+    {
+        const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - lo) / 4;
+        if (slot < slots)
+            render::gRebaseShadeOf[i] = CLASS(render::gRebaseClassOf[slot]);
+    }
+#undef CLASS
+    r.slots = slots;
+}
+
+// The steps texture i's shade takes off, as the face stage will draw it.
+static int32 shadeDarkness(uint32 i, int32 shade)
+{
+    const render::ShadeRebase &r = render::gShadeRebase;
+    const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - r.base8) / 4;
+    if (slot >= r.slots)
+        return 16 - shadeLevel(shade);
+    const uint32 e = r.classes[ROOM_SHADES * r.classOf[slot] + (shade << SHADE_FINE)];
+    return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
+}
+
 static void roomsDarkInit(uint32 count)
 {
     for (uint32 i = 0; i < count; i++)
@@ -836,7 +1146,7 @@ static void roomsDarkInit(uint32 count)
             }
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
-            for (int32 shade = 31; shade >= 0 && brightest + shadeLevel(shade) - 16 <= DARK_LIMIT; shade--) {
+            for (int32 shade = 31; shade >= 0 && brightest - shadeDarkness(i, shade) <= DARK_LIMIT; shade--) {
                 from = shade;
             }
         }
@@ -1028,6 +1338,7 @@ void renderLevelInit()
     f.meshesByDepth = isCutsceneLevel();
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
+    rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
 #ifdef TICK_REPLAY

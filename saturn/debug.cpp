@@ -249,6 +249,15 @@ void debugUpdate()
     if (gReplayLive)    // a replay's keys are the game's alone, till a takeover gives the game to the pad
 #endif
     debugChords();
+#ifdef HW_BENCH_AT
+    // a test disc for tools/hw.py: the overlay away, then after this many frames the bench page, its
+    // table and the master's sampling profile on show
+    static int32 benchFrames;
+    if (benchFrames < HW_BENCH_AT + 1)
+    {
+        gPage = ++benchFrames > HW_BENCH_AT ? PAGE_BENCH : PAGE_NONE;
+    }
+#endif
 #if defined(HW_TRACE_AT) && defined(TICK_REPLAY)
     // a replay with samples (saturn/main.cpp): the overlay away, the trace on show once its samples are done
     gPage = gReplayTraced ? PAGE_PLAYBACK : PAGE_NONE;
@@ -400,6 +409,25 @@ static bool gProfiling;
 static uint32 gProfileRandom = 2463534242u;
 static struct { uint16 block, share; } gProfileTop[PROFILE_TOP];  // share in tenths of a percent
 
+// Named parts of the program the profile also sums samples in: their address
+// ranges, the first a part's PC falls in counting, are written into the
+// linked program by tools/profile_regions.py (HW_BENCH_AT builds), so the
+// code's place is the same as a build without them.
+#define PROFILE_REGIONS 9       // three to a row
+#define PROFILE_RANGES  40
+struct ProfileRegions
+{
+    uint32 magic;
+    char names[PROFILE_REGIONS][8];
+    struct { uint32 start, end, region; } ranges[PROFILE_RANGES];   // end 0 after the last
+};
+extern "C" {
+__attribute__((used)) ProfileRegions gProfileRegions = { 0x50524F46 };  // "PROF"
+}
+static uint32 gProfileRegion[PROFILE_REGIONS];
+static uint16 gProfileRegionShare[PROFILE_REGIONS];     // tenths of a percent, when ranked
+static_assert(9 + PROFILE_TOP / 3 + 1 + PROFILE_REGIONS / 3 <= OVERLAY_ROWS, "the regions' rows fit the overlay");
+
 // From the count now: a sample held back past its compare (behind another
 // interrupt) would otherwise wait for the counter to come round again.
 static void profileArm()
@@ -420,8 +448,19 @@ extern "C" void profileHandler(uint32 pc)
     FRT_FTCSR = FRT_FTCSR & ~FRT_OCIAE;
     profileArm();
     gProfileSamples++;
+    uint32 at = pc & 0x07FFFFFF;
+    for (const auto& r : gProfileRegions.ranges)
+    {
+        if (!r.end)
+            break;
+        if (at - r.start < r.end - r.start)
+        {
+            gProfileRegion[r.region]++;
+            break;
+        }
+    }
     uint16* profile = traceProfileBlocks();   // held at 0xFFFF
-    uint32 offset = (pc & 0x07FFFFFF) - TRACE_PROFILE_START;
+    uint32 offset = at - TRACE_PROFILE_START;
     if (profile && offset < uint32(gTextEnd) - TRACE_PROFILE_START)
     {
         uint16 &n = profile[offset >> TRACE_PROFILE_SHIFT];
@@ -480,6 +519,9 @@ static void profileRank()
         }
         gProfileTop[i].block = b;
         gProfileTop[i].share = share;
+    }
+    for (int32 i = 0; i < PROFILE_REGIONS; i++) {
+        gProfileRegionShare[i] = gProfileRegion[i] * 1000 / total;
     }
 }
 
@@ -996,6 +1038,7 @@ static void benchUpdate()
             memset(profile, 0, traceProfileCount() * sizeof(uint16));
         }
         gProfileSamples = gProfileOther = 0;
+        memset(gProfileRegion, 0, sizeof(gProfileRegion));
         gBenchChanged = true;
     }
 
@@ -1127,6 +1170,26 @@ static void benchCompose(OverlayText* rows)
         }
         *p = 0;
         strncpy(rows[row], text, OVERLAY_COLUMNS);
+    }
+
+    // the named parts, when the program has them
+    if (!gProfileRegions.names[0][0])
+        return;
+    strncpy(rows[++row], "parts", OVERLAY_COLUMNS);
+    for (int32 i = 0; i < PROFILE_REGIONS && row + 1 < OVERLAY_ROWS; i += 3)
+    {
+        p = text;
+        for (int32 j = i; j < i + 3 && gProfileRegions.names[j][0]; j++)
+        {
+            char name[9] = {};
+            memcpy(name, gProfileRegions.names[j], 8);
+            p = append(p, name);
+            p = append(p, " ");
+            p = appendTenths(p, gProfileRegionShare[j]);
+            p = append(p, "  ");
+        }
+        *p = 0;
+        strncpy(rows[++row], text, OVERLAY_COLUMNS);
     }
 }
 

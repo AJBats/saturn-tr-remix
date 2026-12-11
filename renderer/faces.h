@@ -35,6 +35,71 @@ struct Material
 #define MAT_SHADEABLE   1   // a shaded copy of its colour table may stand in for gouraud
 #define MAT_SHADOW      0   // the shadows' material
 
+// Room faces' shades by texture (OPEN_ISSUES 398, render.cpp rebaseInit): each texture's
+// shade 0 .. 31 as its own gouraud entry, made so that below the light that leaves its colour
+// table as it is, its texels' mean brightness falls in a straight line to black at light 0
+// (the PlayStation's multiply, on average). An entry is a gouraud colour (a grey), or
+// SHADE_DEEP | the steps to take off when that is more than gouraud's 16: such a face draws
+// on a copy of its colour table darkened k steps, gouraud doing the rest (rebaseDeep). A
+// face's texture goes by its colour table: slot (table / 8 - base8) / 4, a texture's three
+// tables (full res and two mip levels) side by side. slots 0 turns it off: every face then
+// takes global, the level's shades as they were.
+#define SHADE_DEEP          0x8000
+#define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
+#define REBASE_TEXTURES     288     // frame.h MAX_ROOM_TEXTURES
+#ifdef FINE_LIGHT
+#ifdef FINE_EIGHTHS
+#define ROOM_SHADES         256     // a room corner's shade is in eighths of a level
+#define SHADE_FINE          3
+#else
+#define ROOM_SHADES         128     // ... in quarters
+#define SHADE_FINE          2
+#endif
+#define REBASE_CLASSES      192     // each level's tables in high work RAM, as many as it has
+#else
+#define ROOM_SHADES         32
+#define SHADE_FINE          0
+#define REBASE_CLASSES      192
+#endif
+
+struct ShadeRebase
+{
+    uint32_t base8;             // +0  the first room colour table / 8
+    uint32_t slots;             // +4  slots in classOf; 0 off
+    const uint16_t* classes;    // +8  the shades' tables, 32 entries each
+    const uint8_t* classOf;     // +12 each slot's table
+    uint16_t global[ROOM_SHADES];        // +16 the level's shades (CommandList.shadeGouraud)
+};
+
+extern ShadeRebase gShadeRebase asm("_gShadeRebase");            // facesmesh.s reads it
+#ifndef FINE_LIGHT
+extern uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
+#endif
+#if defined(FINE_COMPACT) && !defined(FINE_EIGHTHS)
+#error FINE_COMPACT needs FINE_EIGHTHS
+#endif
+#ifdef FINE_COMPACT
+// The face stage's room shades: by class, a byte of steps off for each shade from 128 (light 15 and
+// darker, in eighths); a brighter shade s takes (s >> 3) - 18, the same for every texture. Class 0 the
+// level's (CommandList.shadeGouraud).
+extern int8_t gRebaseCompact[REBASE_CLASSES][128];
+void facesCompactInit(int32_t classes);
+#endif
+extern uint8_t gRebaseClassOf[REBASE_SLOTS];
+// Each room texture's shades by its material, as facesroom.s reads them: its class's table when its
+// colour table has a slot, else global. Set at level load (render.cpp rebaseInit).
+extern const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
+// The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
+// and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
+#define REBASE_PICKS        15
+extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
+
+// A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
+// its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
+// the rest (facesroom.s .LdeepStub).
+extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache);
+extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* steps, ShadeCache* cache);
+
 // A mesh's faces: its quads, then its triangles, as the game adds them. The
 // last 'cards' of its quads are cards (tools/diet.py): a quad down the line on
 // the screen from one end to the other, half wide either side of it at each
@@ -110,7 +175,8 @@ struct CommandList
     uint16_t* heads;        // +20 each bucket's last command added (link), 0 for none
     uint16_t* tails;        // +24 ... and its first, whose link the join sets
     const Material* materials;      // +28
-    const uint16_t* shadeGouraud;   // +32 shade 0 .. 31 to its gouraud colour
+    const uint16_t* shadeGouraud;   // +32 shade 0 .. 31 to its entry: 32 for meshes and sprites, which may be
+                                    // SHADE_DEEP (gouraud colours or past them), then 32 plain gouraud colours
     ShadeCache* shade;      // +36 the CPU's shaded colour tables, or none
     const uint8_t* shadeLevel;      // +40 shade 0 .. 31 to its gouraud level, for water
     const Sprite* sprites;  // +44 the level's, for a sprite's face
@@ -441,8 +507,13 @@ struct RoomRun
     const RoomBox* boxes;       // +348 ... roomBoxes
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
+    const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
+#ifdef FINE_COMPACT
+    const int8_t* compact;      // +364 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +368 a gouraud entry by steps off (-18 .. 47), at 0
+#endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +360 the list's
+    uintptr_t study;            // +364 the list's (+372 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;

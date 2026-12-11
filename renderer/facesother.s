@@ -185,7 +185,31 @@ _facesOtherAsm:
     add     r0, r0
     mov.l   @(32, r7), r2
     mov.w   @(r0, r2), r0       ! its gouraud colour
-    extu.w  r0, r0
+    cmp/pz  r0
+    bt      1f
+    ! past gouraud's 16 steps: faces.cpp rebaseDeep
+    sts.l   pr, @-r15
+    mov.l   r1, @-r15
+    mov.l   r6, @-r15
+    mov.l   r7, @-r15
+    mov.l   r0, @-r15
+    mov.l   r0, @-r15
+    mov.l   r0, @-r15
+    mov.l   r0, @-r15
+    mov     r1, r4
+    mov.l   @(8, r7), r5
+    mov     r15, r6
+    mov.l   .LrebaseDeep, r0
+    jsr     @r0
+    mov.l   @(36, r7), r7
+    add     #16, r15
+    mov.l   @r15+, r7
+    mov.l   @r15+, r6
+    mov.l   @r15+, r1
+    lds.l   @r15+, pr
+    bra     .Llink
+    nop
+1:  extu.w  r0, r0
     mov     r0, r2
     shll16  r2
     or      r0, r2
@@ -294,4 +318,5 @@ _facesOtherAsm:
 .LlastX:        .short  FRAME_WIDTH - 1
     .align 2
 .LpolygonW0:    .long   0x10040000      ! (CMD_POLYGON | CMD_JUMP) << 16
+.LrebaseDeep:   .long   _rebaseDeep
 .LskipW0:       .long   0x40000000      ! CMD_SKIP << 16

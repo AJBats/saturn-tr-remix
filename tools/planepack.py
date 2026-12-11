@@ -511,10 +511,102 @@ def gouraud_add(level):
     return min(level + 16 - PS1_BASE, 31) - GOURAUD_NEUTRAL
 
 
-def painted_palette(colours, groups, low):
+# Levels whose room textures all fade by one curve, so a colour two of them share is drawn alike on
+# both sides of a joint (OPEN_ISSUES 398): the steps off at light 0 .. PS1_BASE. saturn/render.cpp gLevelCurves holds the same. NO_HAND_CURVES=1: every
+# texture on its own curve.
+LEVEL_CURVES = {
+    "LEVEL1": (27, 22, 17, 13, 9, 6, 5, 4, 4, 3, 2, 1, 1, 0),
+}
+
+
+def level_curve(level_name):
+    if os.environ.get('NO_HAND_CURVES') == '1':
+        return None
+    return LEVEL_CURVES.get(level_name)
+
+
+PS1_DITHER = (-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2)
+
+
+def ps1_channel(v, light):
+    """saturn/render.cpp ps1Channel: a channel of v (of 31) as the PlayStation draws it under a light of
+    PS1_BASE, the mean over its dither's 16 pixels, in 1/16 steps."""
+    lit = v * 8 * light // PS1_BASE
+    return sum(max(lit + d, 0) >> 3 for d in PS1_DITHER)
+
+
+LUMA = (77, 150, 29)    # of 256: the brightness the eye sees in red, green, blue
+
+
+def rebase_curve(colours, counts):
+    """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture of these colours
+    (RGB 555) used counts[i] times: the least squared difference from the PlayStation's brightness as the
+    eye sees it (luma), texel by texel with its dither, never lighter as the light falls. In integers, as
+    the game works it out at level load."""
+    total = sum(counts)
+    used = [([(c >> s) & 31 for s in (0, 5, 10)], n * 256 // total) for c, n in zip(colours, counts) if n]
+    top = max((max(ch) for ch, _ in used), default=0)
+    curve, last = [0] * (PS1_BASE + 1), 0
+    for light in range(PS1_BASE - 1, -1, -1):
+        want = [sum(y * ps1_channel(v, light) for y, v in zip(LUMA, ch)) for ch, _ in used]
+        best = None
+        for d in range(last, max(top, last) + 1):
+            err = 0
+            for (ch, w), p in zip(used, want):
+                diff = (sum(y * max(v - d, 0) for y, v in zip(LUMA, ch)) * 16 - p) >> 8
+                err += w * diff * diff
+            if best is None or err < best[0]:
+                best = (err, d)
+        last = curve[light] = best[1]
+    return curve
+
+
+def rebase_curve_channels(channels):
+    """The rule before rebase_curve (to 2026-12-09): for a texture with channels[v] channels of v, the
+    least squared difference from the PlayStation's over every channel pooled. Kept for the curve tool's
+    comparison and the objects' curve (tools/objectcurve.py)."""
+    top = max((v for v in range(32) if channels[v]), default=0)
+    curve, last = [0] * (PS1_BASE + 1), 0
+    for light in range(PS1_BASE - 1, -1, -1):
+        want = [ps1_channel(v, light) for v in range(32)]
+        best = None
+        for d in range(last, max(top, last) + 1):
+            err = sum(channels[v] * (max(v - d, 0) * 16 - want[v]) ** 2 for v in range(1, top + 1) if channels[v])
+            if best is None or err < best[0]:
+                best = (err, d)
+        last = curve[light] = best[1]
+    return curve
+
+
+def rebase_adds(colours, rows, curve=None):
+    """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
+    colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398). With the PlayStation's light:
+    above the light that leaves its table as it is a level brighter a light; below it the steps of
+    rebase_curve, or the level's curve (LEVEL_CURVES) when given. Otherwise, or NO_REBASE=1,
+    gouraud_add's."""
+    if os.environ.get('NO_REBASE') == '1' or os.environ.get('PS1_LIGHTING') != '1':
+        return [gouraud_add(level) for level in range(LEVELS)]
+    if not curve:
+        counts = [0] * len(colours)
+        for row in rows:
+            for i in row:
+                counts[i] += 1
+        curve = rebase_curve(colours, counts)
+    return [-curve[level] if level < PS1_BASE else min(level - PS1_BASE, 31 - GOURAUD_NEUTRAL) for level in range(LEVELS)]
+
+
+def add_at(adds, level):
+    """adds at a level between two of them, in a straight line."""
+    level = max(0.0, min(float(LEVELS - 1), level))
+    lo = int(level)
+    hi = min(lo + 1, LEVELS - 1)
+    return adds[lo] + (adds[hi] - adds[lo]) * (level - lo)
+
+
+def painted_palette(colours, groups, low, adds):
     """A painted tile's 16 colours: colour 0 at its middle rung, then each rung's groups."""
     def lit(c, level):
-        return [max(0, min(31, round(v + gouraud_add(level)))) for v in c]
+        return [max(0, min(31, round(v + add_at(adds, level)))) for v in c]
     out = [lit(rgb(colours[0]), low + PAINT_LADDER[1])]
     for rung in PAINT_LADDER:
         out += [lit(g, low + rung) for g in groups]
@@ -678,15 +770,21 @@ def write_art(base, lvl, textures, tiled):
     rung_of = {key: len(palette_of) + i for i, key in enumerate(sorted(rungs))}
 
     cram = [0] * (PALETTES * 16)
+    adds_of = {}
+
+    def adds(tex):
+        if tex not in adds_of:
+            adds_of[tex] = rebase_adds(textures.sources[tex][1], picture(tex), level_curve(lvl.name))
+        return adds_of[tex]
     for (tex, kq), p in palette_of.items():
-        k = round(gouraud_add(kq * step))
+        k = round(add_at(adds(tex), kq * step))
         for i, c in enumerate(textures.sources[tex][1]):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
             r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
             cram[p * 16 + i] = (bl << 10) | (g << 5) | r
     groups_of = {tex: colour_groups(picture(tex), textures.sources[tex][1]) for tex in {k[0] for k in painting}}
     for (tex, low), p in rung_of.items():
-        cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low)
+        cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
 
     # the cells: a blank tile first
     cells = bytearray(TILE_BYTES)
