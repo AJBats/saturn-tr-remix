@@ -174,22 +174,26 @@ esac
 art=${OBJECT_ART:-0}
 lab=${CRUNCH_LAB:-1} palette=${PS1_PALETTE:-1} lighting=${PS1_LIGHTING:-1}
 export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
+# the room corners' light in steps of a level as make packs it (the Makefile's FINE_LIGHT, FINE_STEPS), which
+# the game reads them in: the spot's level packed here too
+fine=${FINE_LIGHT:-1} steps=$([ "${FINE_EIGHTHS:-0}" = 1 ] && echo 8 || echo 4)
 
 make levels OBJECT_ART=$art     # every level in that art, before the start's
-PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
+FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
     ${ER:-external_resources}/disc/files/DATA $level build/data/$level.PKD \
     ${ER:-external_resources}/ps1/files/files/PSXDATA
-# PS1=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
-# it at Original, the first set (the game's own start is Remix)
-if [ "${PS1:-0}" = 1 ]; then
+# REMIX=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
+# it at Original, the first set (the game's own start is Remix). Not PS1: a shell that isn't interactive
+# drops PS1, its prompt, from what it's given
+if [ "${REMIX:-0}" = 1 ]; then
     make build/data_ps1/$level.PKD
-    LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+    FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
         ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
 sleep 1     # make compares seconds
 touch build/data/$level.PKD
-if [ "${PS1:-0}" = 1 ]; then
+if [ "${REMIX:-0}" = 1 ]; then
     touch build/data_ps1/$level.PKD
     make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
     touch -d 2000-01-01 build/data_ps1/$level.PKD
