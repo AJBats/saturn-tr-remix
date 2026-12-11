@@ -1503,10 +1503,11 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
 static int32_t gFloorY = FACES_NO_FLOOR;
 static struct { int16_t first, end; } gUnder[UNDER_MAX];    // the commands of the rooms under the floor
 static int32_t gUnderCount;
+static const uint8_t* gUnderOnly;       // the rooms seen only through the openings: their count, then them
 #define MASKS_MAX       8
 static struct { int16_t first, end; } gMasks[MASKS_MAX];    // the commands of the masks round dips
 static int32_t gMaskCount;
-static int32_t gDipBox[4];      // x0 y0 x1 y1, round the dips' faces drawn this frame
+static int32_t gDipBox[4];      // x0 y0 x1 y1, round what's drawn under the floor this frame: dips, rooms under it
 static int16_t gColumnTop[COLUMNS], gColumnBottom[COLUMNS]; // the rows the openings cover, column by column
 
 void facesFloorSet(int32_t y)
@@ -1514,8 +1515,9 @@ void facesFloorSet(int32_t y)
     gFloorY = y;
 }
 
-void facesFloorBegin()
+void facesFloorBegin(const uint8_t* under)
 {
+    gUnderOnly = under;
     gUnderCount = 0;
     gMaskCount = 0;
     gDipBox[0] = gDipBox[1] = 0x7FFF;
@@ -1598,14 +1600,18 @@ static void masksDraw(CommandList &list, Command* cmds)
     }
 }
 
-void facesFloorRoom(const FaceRoom &room, const RoomLevel* level, int32_t first, int32_t end)
+void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
 {
-    if (first == end || level[room.room].yTop < gFloorY - 2 || gFloorY == FACES_NO_FLOOR ||
-        gUnderCount == UNDER_MAX)
+    int32_t k = gUnderOnly[0];
+    while (k && gUnderOnly[k] != room.room) {
+        k--;
+    }
+    if (first == end || !k || gUnderCount == UNDER_MAX)
         return;
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);
     gUnderCount++;
+    facesFloorDip(cmds, first, end);    // the masks round its openings drawn there
 }
 
 // a * b / c by the divider, its 64 bit dividend

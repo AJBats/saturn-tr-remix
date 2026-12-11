@@ -76,8 +76,9 @@ INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8
 
 
 class Plan:
-    def __init__(self, level, heights, region, look=''):
+    def __init__(self, level, heights, region, look='', rims=0):
         self.level = level
+        self.rims = rims            # planes.txt's rims: sectors round an opening into a room under the floor masked
         self.heights = heights      # set -> y
         self.region = region        # 'x', 'z' -> first and last sector of the stretch
         self.look = look            # planes.txt's light: dither, paint, soft, skirt, comma-separated
@@ -111,7 +112,7 @@ def levels_planned():
             words = line.split('#')[0].split()
             if not words:
                 continue
-            heights, region, look, i = {}, {}, '', 1
+            heights, region, look, rims, i = {}, {}, '', 0, 1
             while i < len(words):
                 if words[i] in ('x', 'z'):
                     region[words[i]] = (int(words[i + 1]), int(words[i + 2]))
@@ -119,10 +120,13 @@ def levels_planned():
                 elif words[i] == 'light':
                     look = words[i + 1]
                     i += 2
+                elif words[i] == 'rims':
+                    rims = int(words[i + 1])
+                    i += 2
                 else:
                     heights[words[i]] = int(words[i + 1])
                     i += 2
-            plans[words[0]] = Plan(words[0], heights, region, look)
+            plans[words[0]] = Plan(words[0], heights, region, look, rims)
     return plans
 
 
@@ -224,6 +228,21 @@ def map_origin(sectors):
     return best[1]
 
 
+def openings(lvl, height):
+    """The sectors of the openings into rooms under a floor at this height: portals at it, from a room over it."""
+    out = set()
+    for room in lvl.rooms:
+        if room.y_top >= height - 2:
+            continue
+        for to, normal, verts in room.portals:
+            if normal[1] == 0 or abs(verts[0][1] - height) > 2 or lvl.rooms[to].y_top < height - 2:
+                continue
+            xs, zs = [v[0] + room.x for v in verts], [v[2] + room.z for v in verts]
+            out.update((x, z) for x in range(min(xs) >> 10, (max(xs) - 1 >> 10) + 1)
+                       for z in range(min(zs) >> 10, (max(zs) - 1 >> 10) + 1))
+    return out
+
+
 def take_faces(lvl, plan):
     """The plane's faces out of lvl's rooms, with the vertices nothing else uses; each
     set's tiles, {(map x, map z) in sectors: Tile}, and the heights under 'heights'."""
@@ -288,12 +307,24 @@ def take_faces(lvl, plan):
             if s == kind and (sx, sz) in wanted:
                 wanted[(sx, sz)][0].levels = levels
 
+        # under an opening into a room under the floor, where a rim's masks (pack_level.py take_masks) leave
+        # VDP1's pixels empty along its edge, the nearest tile of the floor: it shows nowhere else, the room
+        # under the floor filling the opening
+        if floor and plan.rims:
+            for sx, sz in sorted(openings(lvl, height)):
+                if (sx, sz) in wanted or not plan.within(sx, sz):
+                    continue
+                near = [(max(abs(x - sx), abs(z - sz)), abs(x - sx) + abs(z - sz), (x, z)) for x, z in wanted]
+                if near:
+                    tile = wanted[min(near)[2]][0]
+                    wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
+
         # the map's spots: the first of two that differ takes one, the other stays a polygon
         def first(item):
             (sx, sz), (_, r, q_i) = item
             if (kind, sx, sz) in plan.tile or (kind, sx, sz) in plan.flatten:
                 return (0, sx, sz)
-            return (1, r, q_i)
+            return (1, r, q_i) if r is not None else (2, sx, sz)
 
         # a set whose sectors fit the map has it placed where they are, showing nothing past its
         # edges; else the map repeats across the level

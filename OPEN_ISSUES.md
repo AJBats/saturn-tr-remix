@@ -362,6 +362,14 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
+*Kind: picture · Size: Lost Valley, a few px at a dip from 4 sectors off; the fix measured 0.65 ms of the slave a frame on the Saturn · Fix: medium*
+
+- **Lost Valley's dips** (rooms 51 and 56, 256 deep, one ring of masks): from the camera about 4 sectors off (Lara at 51@40562:3584:29276, yaw 0xD5A4, camera settled) the dip's hidden faces show below the masks, grey specks in the ground, 404 px. Two rings (17 masks, 6 today) cover it, pixel for pixel: branch `plane-masks` (../trs_mainview), `MASK_SLOPE` 8, floors only (a ceiling's dip keeps its rule: the Caves vine room stays at 28 masks).
+- **The cost of two rings**, Saturn, `valley-dip` spot, the same binary with one ring or two: the slave's rooms 7.91 -> 8.69 ms a frame. Not the fog's interrupts (the slave's time is the same with them on, off, or touching no VDP2 register). Mednafen's profile: the 11 masks make 9 more commands, all dropped outside the dip's box, about 1,500 cycles each before that, mostly the near split in C (`facesRoomNear`, `nearProject`, `roomQuadNear`). Testing each mask against the dip's box first (`facesFloorMasksNear`, on `plane-masks`) brings it to 8.56: the masks nearest the camera stay, their corners too near to trust where they fall.
+- **Suggested next:** pick the masks in world space from where the camera is: a dip's hidden faces land on the floor no further toward the camera than its distance x depth / (height + depth), about a sector with the camera close, two rings from far off, where the masks are far and never split. Needs each dip's sector box and depth with its room.
+- **The Colosseum's pits** (`rims 2`): a small floor-coloured triangle in pit 0's corner where the polygons show black; pits 27 and 29 not looked at one by one.
+
 ### 429. XL2's two CPU vertex ideas, not yet tried here
 *Kind: speed · Size: estimated 1 to 2 ms a frame at the flooded Cistern pose, not measured · Fix: medium each*
 
@@ -799,6 +807,12 @@ over 14.6, at most 188 · Fix: medium, parked*
   The Colosseum and the Sanctuary may need it for their holes, as Lost Valley did.
 - Reported 2026-11-30 (playtest): the Colosseum has no sky, a hall of mirrors where it's open. That is this: LEVEL5
   has no vblank erase.
+- 2026-12-10, branch `colosseum-arena` (not on main): the arena's floor (y -768, x 37-51 z 34-59, 244 faces) on VDP2
+  makes the Colosseum a plane level, so an erase level. Mednafen, `colosseum-arena` looking up while turning: the smears
+  in the sky gone. Saturn, `colosseum-arena` standing, self-tracing discs, both 29.9 fps: VDP1 19.18 -> 10.59 ms a list,
+  the slave's rooms 15.91 -> 11.33 ms, its idle 2.86 -> 8.16; the master's draws unchanged (8.90 / 9.14). The floor
+  looks the same on the Saturn's capture. Not measured: the late-level east seats (issue 431), where the master is
+  the limit.
 - In a closed room one box round the fills (no erase) has more room at the line unless the box costs 3.06 ms or
   more, near the whole frame: Cistern room 103 with near-black faces skipped, 32.57 ms against a limit of 33.36 with the box, 30.87 against
   30.89 with the erase. So the erase is for open scenes, for their holes.

@@ -506,7 +506,7 @@ def take_water(lvl):
 RIM_MOST = 16           # sectors: past it, not a dip but ground of its own
 
 
-def take_masks(lvl, heights):
+def take_masks(lvl, heights, rims=0):
     """In a room with part of its floor on the plane, faces wholly at or under the floor, some of them under
     it, are a dip; with part of its ceiling on the plane, faces wholly at or over the ceiling, some over it,
     are a dip upward. VDP1 is always in front of VDP2, so a dip paints over the plane's tiles beside it, where
@@ -514,7 +514,10 @@ def take_masks(lvl, heights):
     the rooms as quads too, at the ends of their lists, room.masks of them, and draw as colour 0 where the
     dip's faces were drawn (faces.cpp facesFloorMasks), which shows the plane through: a floor or ceiling
     face's place in the draw order, VDP2's pixels. The dip's faces go before them: room.dip_quads,
-    dip_triangles. heights: the plane's {'floor': y, 'ceiling': y}, either None."""
+    dip_triangles. heights: the plane's {'floor': y, 'ceiling': y}, either None.
+
+    rims (planes.txt): so many sectors of the floor's tiles round each opening into a room under it are masks
+    too. faces.cpp keeps such a room to its openings by boxes on the frame, which reach past their edges."""
     wanted = {}     # (set, sector x, sector z) -> (room, texture, corners)
     for kind in ("floor", "ceiling"):
         height = heights.get(kind)
@@ -569,6 +572,25 @@ def take_masks(lvl, heights):
                     for sz in range((z0 >> 10) - ring, ((z1 - 1) >> 10) + ring + 1):
                         if (sx, sz) in tiles:
                             wanted[(kind, sx, sz)] = tiles[(sx, sz)]
+        if not under or not rims:
+            continue
+        # an opening into a room under the floor, a portal at its height
+        for room in lvl.rooms:
+            if room.y_top >= height - 2:
+                continue
+            for to, normal, verts in room.portals:
+                if normal[1] == 0 or abs(verts[0][1] - height) > 2 or lvl.rooms[to].y_top < height - 2:
+                    continue
+                xs, zs = [v[0] + room.x for v in verts], [v[2] + room.z for v in verts]
+                x0, x1, z0, z1 = min(xs) >> 10, (max(xs) - 1) >> 10, min(zs) >> 10, (max(zs) - 1) >> 10
+                taken = 0
+                for sx in range(x0 - rims, x1 + rims + 1):
+                    for sz in range(z0 - rims, z1 + rims + 1):
+                        if (sx, sz) in tiles and (kind, sx, sz) not in wanted:
+                            wanted[(kind, sx, sz)] = tiles[(sx, sz)]
+                            taken += 1
+                print(f"{lvl.name}: room {room.index}: an opening into room {to} at sectors x {x0}-{x1} z {z0}-{z1}, "
+                      f"{taken} more of the plane's tiles masks")
     for key in sorted(wanted):
         room, tex, corners = wanted[key]
         order = []
@@ -2113,7 +2135,7 @@ def main():
     if os.environ.get("SHIMMERS") != "0":
         take_water(lvl)
     if plan and os.environ.get("PLANES") != "0":
-        take_masks(lvl, plan.heights)
+        take_masks(lvl, plan.heights, plan.rims)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
         ps1_sounds(lvl, ps1)
