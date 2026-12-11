@@ -318,7 +318,15 @@ def build(data_dir, psx_dir, out_path, spot):
     compared = compare(textures, verts, faces, rooms_of, methods)
     found = os.path.join(os.path.dirname(HERE), "build", "darkspots", "darkspots.json")
     dark = [r for r in json.load(open(found)).get(LEVEL, []) if r["look"]][:DARK_SHOWN] if os.path.exists(found) else []
+    signed = lambda v: v - 65536 if v > 32767 else v
+    room_lights = {r.index: {"ambient": r.ambient, "lights": [{k: l[k] for k in ("x", "y", "z", "intensity", "radius")} for l in r.lights]}
+                   for r in lvl.rooms if r.index not in spare}
+    ps1_lights = {p.index: {"ambient": p.ambient, "lights": [dict(x=l[0], y=l[1], z=l[2], intensity=signed(l[3]), radius=l[4]) for l in p.lights]}
+                  for p in psx.rooms if p.index not in spare}
+    curve_line = next(line for line in open(os.path.join(os.path.dirname(HERE), "saturn", "render.cpp")) if "kObjectCurve[PS1_BASE + 1] =" in line)
+    object_curve = [int(v) for v in curve_line.split("{")[1].split("}")[0].split(",")]
     data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "lights": lightfix.load(LEVEL), "vroom": vroom,
+            "roomLights": room_lights, "ps1RoomLights": ps1_lights, "roomEdits": lightfix.load_rooms(LEVEL), "objectCurve": object_curve,
             "portals": {r: [[o, *b] for o, b in boxes] for r, boxes in lightfix.portal_boxes(lvl).items() if r not in spare},
             "roomBox": {r.index: [r.x, r.y_top, r.z, r.x + r.x_sectors * 1024, r.y_bottom, r.z + r.z_sectors * 1024] for r in lvl.rooms if r.index not in spare},
             "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,

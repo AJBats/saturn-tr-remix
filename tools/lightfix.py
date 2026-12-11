@@ -29,6 +29,24 @@ def load(name):
     return json.load(open(p, encoding="utf-8"))["lights"] if os.path.exists(p) else []
 
 
+def load_rooms(name):
+    """The level's rooms whose own lights were changed in the curve tool: {room: {"ambient", "lights": [{"x", "y",
+    "z", "intensity", "radius"}]}}, each room's whole list as it is to be packed (the lights Lara and objects take)."""
+    p = path(name)
+    return {int(r): v for r, v in json.load(open(p, encoding="utf-8")).get("rooms", {}).items()} if os.path.exists(p) else {}
+
+
+def apply_rooms(lvl, rooms):
+    """Puts each changed room's lights and base light (ambient) in place of its own."""
+    for r, v in rooms.items():
+        room = lvl.rooms[r]
+        room.ambient = int(v["ambient"])
+        room.lights = [dict(x=int(l["x"]), y=int(l["y"]), z=int(l["z"]), intensity=int(l["intensity"]), intensity2=int(l["intensity"]),
+                            radius=int(l["radius"])) for l in v["lights"]]
+    if rooms:
+        print(f"{lvl.name}: {len(rooms)} rooms' own lights changed in the curve tool (saturn/lights/{lvl.name}.json)")
+
+
 def portal_boxes(lvl):
     """Each room's openings: (the room beyond, the opening's box in world units, min and max x y z)."""
     out = {}
