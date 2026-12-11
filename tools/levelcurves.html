@@ -27,8 +27,8 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}#ladder tr.here td{background:#2b3442}
 </style></head><body>
 <header><select id="level" title="Another level: its page, built beside this one"></select><b id="title"></b> Start from
-<button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel (the rule before)</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
-<button data-p="luma">Each its own: PS1 brightness (the game now)</button><button data-p="oneLuma">One curve: PS1 brightness</button>
+<button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Each its own: every pixel (the game now)</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
+<button data-p="luma">Each its own: PS1 brightness (12-09 to 12-11)</button><button data-p="oneLuma">One curve: PS1 brightness</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
 <button data-p="locked" id="plocked">In the game now</button><button data-p="cap12">Cap at 12</button><button data-p="line12">Straight to 12</button><button data-p="line27">Straight to 27</button>
 <span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
@@ -59,6 +59,8 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label><input type="checkbox" id="cut" checked> Cut at 20 blocks</label>
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option><option value="3">Saturn: rebase off left, on right</option><option value="4">Brightness against the PS1: grey within a step, red brighter, blue darker</option><option value="5">Saturn: grey left, tint right</option></select>
 <label><input type="checkbox" id="deep"> Mark pixels the rebase darkens</label></div>
+<div class="row"><label><input type="checkbox" id="satpal"> <b>The Saturn's own palette (retail)</b></label>
+<span class="note">The Saturn's side in the retail Saturn colours and pictures (lit at the PS1's base, as the game holds every colour), each texture's curves fitted to them; the PS1's side stays the PS1's. The page reloads where you stand.</span></div>
 <div class="row"><b>Tint</b><select id="tint"></select>
 <b>Take off</b>
 <label>red <input type="range" id="mr" min="50" max="150" step="1" value="100"> <span id="mrv"></span></label>
@@ -73,7 +75,9 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
 <label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
 <label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label>
-<span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div></section>
+<span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div>
+<div class="row" id="darkrow"><b>Darkest spots against the PS1</b> <span id="dark"></span>
+<span class="note">tools/darkspots.py: each room's darkest neighbourhood as the game draws it up close (its curves, its corners), against the PS1's, of 255; the room's whole mean in brackets.</span></div></section>
 <section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
 <span class="note">Click one to put it on the selected curve, again for its own. Border colour: its curve. Red: in a 3+ step joint.</span></div>
@@ -82,7 +86,11 @@ Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script>
 window.addEventListener('error', e => { document.getElementById('count').textContent = 'Error: ' + e.message; });
-const D = /*DATA*/null, T = D.textures, B = D.base, $ = id => document.getElementById(id);
+const D = /*DATA*/null, B = D.base, $ = id => document.getElementById(id);
+// The Saturn's side in the Saturn's own palette and pictures (retail) when the address asks (?palette=saturn),
+// each texture's curves fitted to those colours; the PlayStation's side always in its own (TP).
+const SAT = new URLSearchParams(location.search).get('palette') === 'saturn';
+const TP = D.textures, T = SAT ? D.texturesSat.map((x, t) => x.texels ? x : { ...x, texels: TP[t].texels }) : TP;
 const PICKS = { own: 'Now', rgb: 'First fix', pixel: 'Every pixel', bright: 'Brightest pixels', luma: 'PS1 brightness' };
 const PCOL = { own: '#8a929c', rgb: '#f0c419', pixel: '#58d6c9', bright: '#ff8fc7', luma: '#9be36b' };
 const GROUPS = ['A', 'B', 'C', 'D'], COL = { A: '#7cc4ff', B: '#f0a35e', C: '#c58cff', D: '#8fd18f', ...PCOL };
@@ -160,13 +168,13 @@ function fresh(name) {
   if (name === 'trial') c.A = from(D.trial, ALL);
   if (name === 'gouraud') c.A = from(D.gouraud, ALL);
   if (name === 'locked') c.A = from(D.locked, ALL);
-  if (name === 'oneLuma') c.A = from(D.oneLuma, ALL);
+  if (name === 'oneLuma') c.A = from(SAT ? D.oneLumaSat : D.oneLuma, ALL);
   if (name === 'cap12') c.A = from((D.locked || FIT).map(d => Math.min(d, 12)), ALL);
   if (name === 'line12' || name === 'line27') c.A = [anchor(0, 0), anchor(B, +name.slice(4))].map((q, i, p) => smooth(p)[i]);
   return { sel: 'A', curves: c, of: T.map((_, t) => name === 'own' ? 'own' : name === 'trial' ? (D.trialOf.includes(t) ? 'A' : 'own') : 'A') };
 }
 const KEY = 'level-curves-3' + (D.spot === 'caves' ? '' : '-2-' + D.spot);
-let S = fresh(D.locked ? 'locked' : 'luma'), dark = [], picked = null, C;
+let S = fresh(D.locked ? 'locked' : 'pixel'), dark = [], picked = null, C;
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
 const past = [], future = [], remember = () => { past.push(JSON.stringify(S)); future.length = 0; };
 function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON.parse(x.pop()); update(); }
@@ -232,9 +240,9 @@ const drawn = (c, a) => Math.max(0, Math.min(31, c + a));
 function count() {
   let all = 0, near = 0;
   const bad = new Set(), worst = {};
-  for (const [a, b, ls, c, n] of D.joints) {
+  for (const [a, b, ls, c, n] of SAT ? D.satJoints : D.joints) {
     let w = 0;
-    for (const l of ls) for (const [x, y] of D.pairs[a + ',' + b]) {
+    for (const l of ls) for (const [x, y] of (SAT ? D.satPairs : D.pairs)[a + ',' + b]) {
       const p = drawn(x, add(a, l)), q = drawn(y, add(b, l));
       if (Math.max(p, q) >= 6) w = Math.max(w, Math.abs(p - q) - Math.abs(x - y));
     }
@@ -249,7 +257,7 @@ function count() {
 
 // --- the texture cards --------------------------------------------------------
 function paint(cv, t, l, multi) {
-  const x = T[t], a = add(t, l), ta = l >= B ? [a, a, a] : tinted(t, -a).map(v => -Math.round(v));
+  const x = multi ? TP[t] : T[t], a = add(t, l), ta = l >= B ? [a, a, a] : tinted(t, -a).map(v => -Math.round(v));
   cv.width = x.w; cv.height = x.h;
   const g = cv.getContext('2d'), im = g.createImageData(x.w, x.h);
   for (let i = 0; i < x.w * x.h; i++) {
@@ -366,21 +374,26 @@ CV.onpointerup = () => { drag = null; };
 const R = new THREE.WebGLRenderer({ canvas: $('view'), preserveDrawingBuffer: true }), scene = new THREE.Scene();
 R.setClearColor(0x000000, 1);
 const cam = new THREE.PerspectiveCamera(60, 1, 30, 60000);
-const AN = 16, AR = Math.ceil(T.length / AN), atlasData = new Uint8Array(AN * 64 * AR * 64 * 4);
-T.forEach((x, t) => {
-  for (let i = 0; i < x.w * x.h; i++) {
-    const n = parseInt(x.texels[i], 16), o = (((t / AN | 0) * 64 + (i / x.w | 0)) * AN * 64 + t % AN * 64 + i % x.w) * 4;
-    for (let k = 0; k < 3; k++) atlasData[o + k] = x.colors[n][k] * 8;
-    atlasData[o + 3] = x.clear[n] ? 0 : 255;
-  }
-});
-const atlas = new THREE.DataTexture(atlasData, AN * 64, AR * 64, THREE.RGBAFormat);
-atlas.magFilter = atlas.minFilter = THREE.NearestFilter; atlas.needsUpdate = true;
+const AN = 16, AR = Math.ceil(T.length / AN);
+function makeAtlas(X) {
+  const data = new Uint8Array(AN * 64 * AR * 64 * 4);
+  X.forEach((x, t) => {
+    for (let i = 0; i < x.w * x.h; i++) {
+      const n = parseInt(x.texels[i], 16), o = (((t / AN | 0) * 64 + (i / x.w | 0)) * AN * 64 + t % AN * 64 + i % x.w) * 4;
+      for (let k = 0; k < 3; k++) data[o + k] = x.colors[n][k] * 8;
+      data[o + 3] = x.clear[n] ? 0 : 255;
+    }
+  });
+  const a = new THREE.DataTexture(data, AN * 64, AR * 64, THREE.RGBAFormat);
+  a.magFilter = a.minFilter = THREE.NearestFilter; a.needsUpdate = true;
+  return a;
+}
+const atlas = makeAtlas(T), atlasP = SAT ? makeAtlas(TP) : atlas;     // the Saturn's side, the PlayStation's
 // the steps off by texture (row) and light in eighths (column), the curve's own in between
 const curveData = new Float32Array(256 * T.length * 4), curveTex = new THREE.DataTexture(curveData, 256, T.length, THREE.RGBAFormat, THREE.FloatType);
 curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
-  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, tint: { value: 0 }, multi: { value: 0 }, off: { value: 0 }, heat: { value: 0 }, deep: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
+  uniforms: { m: { value: atlas }, mp: { value: atlasP }, curves: { value: curveTex }, rows: { value: T.length }, tint: { value: 0 }, multi: { value: 0 }, off: { value: 0 }, heat: { value: 0 }, deep: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
   vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted; attribute vec2 st; attribute float tex; attribute float mark;
     uniform float fog, fit, fine; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     void main() {
@@ -391,13 +404,13 @@ const mat = new THREE.ShaderMaterial({
       far = max(max(z.x, z.y), max(z.z, z.w));
       u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }`,
-  fragmentShader: `uniform sampler2D m, curves; uniform float rows, tint, multi, off, heat, deep, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+  fragmentShader: `uniform sampler2D m, mp, curves; uniform float rows, tint, multi, off, heat, deep, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     vec3 steps(float l) { vec4 s = texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)); return tint > 0.5 ? s.rgb : vec3(s.a); }
     float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
     float grid() { return fine > 1.5 ? 4.0 : 8.0; }
     float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? floor(l * grid() + 0.5) / grid() : floor(l + 0.01); }
     void main() {
-      vec4 t = texture2D(m, u);
+      vec4 t = multi > 0.5 ? texture2D(mp, u) : texture2D(m, u);
       if (t.a < 0.5 || (cut > 0.5 && far > 20480.0)) discard;     // a face goes whole when any corner is past it, on both machines
       vec3 c = floor(t.rgb * 255.0 / 8.0 + 0.01);
       float e = mod(gl_FragCoord.x, 4.0), f = mod(gl_FragCoord.y, 4.0);
@@ -459,6 +472,11 @@ function home(to) {
   yaw = a / 65536 * 2 * Math.PI; pitch = -0.12;
   cam.position.set(x - Math.sin(yaw) * 1300, -(y - 1050), -(z - Math.cos(yaw) * 1300));
 }
+// a dark spot's place to look from: the eye itself there, yaw (of 65536) and pitch (radians) toward the spot
+function lookFrom([x, y, z, a, p]) {
+  yaw = a / 65536 * 2 * Math.PI; pitch = p;
+  cam.position.set(x, -y, -z);
+}
 const dir = () => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
 function shadeView() {
   takeLabels();     // the sliders' values as the browser may have kept them
@@ -499,7 +517,7 @@ const SAMPLES = [];
 for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) { const a = x / 4, b = y / 4; SAMPLES.push([(1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b]); }
 const bright = T.map(x => Float64Array.from({ length: 233 }, (_, i) => x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.max(0, Math.min(31, v - (i / 4 - 18))), 0) / 3, 0) * 255 / 31));
 const aim = D.faces.map((f, n) => {
-  const x = T[f[4]], l = faceCorners[n].map(k => lightOf[k]);
+  const x = TP[f[4]], l = faceCorners[n].map(k => lightOf[k]);
   return SAMPLES.map(w => { const q = w[0] * l[0] + w[1] * l[1] + w[2] * l[2] + w[3] * l[3]; return x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.min(31, v * q / B), 0) / 3, 0) * 255 / 31; });
 });
 function fitCorners() {
@@ -637,13 +655,13 @@ const ps1C = (c, L, x, y) => c.map(v => {
   const e = Math.min(255, Math.floor(v * 8 * L / FULL));
   return Math.max(0, Math.min(255, e + ($('dither').checked ? DITHER[y & 3][x & 3] : 0))) >> 3;
 });
-function mean(t, f) { const m = [0, 0, 0]; T[t].colors.forEach((c, i) => f(c).forEach((v, k) => { m[k] += v * T[t].use[i]; })); return m; }
+function mean(t, f, X = T) { const m = [0, 0, 0]; X[t].colors.forEach((c, i) => f(c).forEach((v, k) => { m[k] += v * X[t].use[i]; })); return m; }
 const satMean = (t, d) => mean(t, c => satT(t, c, d));
 const ps1Mean = (t, L) => mean(t, c => {
   const m = [0, 0, 0];
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) ps1C(c, L, x, y).forEach((v, k) => { m[k] += v / 16; });
   return m;
-});
+}, TP);
 const miss = (a, b) => a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0);
 function chart(id, title, n, xs, f, ticks, deep, dots) {
   const g = $(id).getContext('2d'), W = 620, H = 300, x = i => 34 + i / (n - 1) * (W - 48), y = v => H - 54 - v / 31 * (H - 86);
@@ -677,11 +695,11 @@ function bitmap(w, h, cssW, cssH, f) {
   return cv;
 }
 const sum3 = c => c[0] + c[1] + c[2];
-function swatches(t, f) {
-  const order = T[t].colors.filter((c, i) => T[t].use[i] > 0).sort((a, b) => sum3(b) - sum3(a));
+function swatches(t, f, X = T) {
+  const order = X[t].colors.filter((c, i) => X[t].use[i] > 0).sort((a, b) => sum3(b) - sum3(a));
   return bitmap(16 * 8, 8, 160, 24, (x, y) => order[x >> 3] && f(order[x >> 3], x, y));
 }
-const tile = (t, f, size) => bitmap(T[t].w, T[t].h, size, size, (x, y) => f(T[t].colors[parseInt(T[t].texels[y * T[t].w + x], 16)], x, y));
+const tile = (t, f, size, X = T) => bitmap(X[t].w, X[t].h, size, size, (x, y) => f(X[t].colors[parseInt(X[t].texels[y * X[t].w + x], 16)], x, y));
 const num = m => m.map(v => v.toFixed(1)).join(' / ');
 // every texture in use, the nearest the camera first (its nearest corner), sorted when asked
 let pickOrder = null, shownStep = null;
@@ -732,7 +750,7 @@ function drawSteps() {
     });
     const ps1 = () => {
       cell('x' + r.L + '/' + FULL);
-      cell(swatches(t, (c, x, y) => ps1C(c, r.L, x, y))); cell(tile(t, (c, x, y) => ps1C(c, r.L, x, y), 48)); cell(num(ladP[r.L]));
+      cell(swatches(t, (c, x, y) => ps1C(c, r.L, x, y), TP)); cell(tile(t, (c, x, y) => ps1C(c, r.L, x, y), 48, TP)); cell(num(ladP[r.L]));
     };
     tr.className = (r.used ? 'used' : '') + (r.here ? ' here' : '');
     if (two) cell(r.name);
@@ -747,7 +765,7 @@ const CMP = D.compare;
 CMP.distances.forEach((d, i) => $('dist').insertAdjacentHTML('beforeend', '<option value="' + i + '">' + (d ? 'at least ' + (d / 1024).toFixed(0) + ' blocks: ' + (d - 12288) / 256 + ' lights off by distance' : 'up close: lights only') + '</option>'));
 function drawCompare() {
   const i = +$('dist').value, M = CMP.methods;
-  $('cmpnote').textContent = 'A face needs the rebase when it darkens its texture\'s brightest quarter of pixels by ' + D.visible + ' steps of 31 or more. "Off": the mean brightness difference from the PS1, either way; bias: + Saturn brighter. Room score: blocks\u00b2 of face times steps darkened. Lara stands in room ' + D.room + '.';
+  $('cmpnote').textContent = (SAT ? 'These figures are the PS1 palette\'s. ' : '') + 'A face needs the rebase when it darkens its texture\'s brightest quarter of pixels by ' + D.visible + ' steps of 31 or more. "Off": the mean brightness difference from the PS1, either way; bias: + Saturn brighter. Room score: blocks\u00b2 of face times steps darkened. Lara stands in room ' + D.room + '.';
   $('cmpT').innerHTML = '<tr><th>Curves</th><th>Off from PS1</th><th>Bias</th><th>Faces that need it</th><th>Share of the area</th><th>Rooms</th></tr>' +
     M.map(([k, title]) => { const r = CMP.rows[k][i]; return '<tr><td>' + title + '</td><td class="n">' + r.abs.toFixed(2) + '</td><td class="n">' + (r.bias >= 0 ? '+' : '') + r.bias.toFixed(2) + '</td><td class="n">' + r.faces + '</td><td class="n">' + r.share + '%</td><td class="n">' + r.rooms.length + '</td></tr>'; }).join('');
   const score = {}, order = new Map();
@@ -823,10 +841,28 @@ for (const k in PICKS) $('cols').insertAdjacentHTML('beforeend', '<label style="
 for (const k in PICKS) $('col-' + k).onchange = drawSteps;
 $('title').textContent = D.name + ' curves';
 D.spots.forEach(([k, n]) => $('level').insertAdjacentHTML('beforeend', '<option value="' + k + '"' + (k === D.spot ? ' selected' : '') + '>' + n + '</option>'));
-$('level').onchange = () => { location.href = 'levelcurves_' + $('level').value + '.html'; };
+$('level').onchange = () => { location.href = 'levelcurves_' + $('level').value + '.html' + location.search; };
+$('satpal').checked = SAT;
+$('satpal').onchange = () => {
+  try { sessionStorage.setItem('levelcurvesCam', JSON.stringify([cam.position.x, cam.position.y, cam.position.z, yaw, pitch])); } catch (e) { /* no storage */ }
+  location.search = $('satpal').checked ? '?palette=saturn' : '';
+};
 if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remove());
 ['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
 if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
-const at0 = +(location.hash.split(',')[1] || 0);
-home(at0 ? D.goto[at0 - 1].slice(1) : null); buildCards(); update(); drawCompare(); frame();
+D.dark.forEach((d, i) => {
+  const b = document.createElement('button');
+  b.textContent = (i + 1) + '. room ' + d.room + ': ' + d.spot + ' (' + d.dark + ')';
+  b.onclick = () => { lookFrom(d.look); sortByView(); drawSteps(); };
+  $('dark').append(b, ' ');
+});
+if (!D.dark.length) $('darkrow').remove();
+const place = location.hash.split(',')[1] || '', placeDark = place[0] === 'd' ? D.dark[+place.slice(1) - 1] : null;
+if (placeDark) lookFrom(placeDark.look); else home(+place ? D.goto[+place - 1].slice(1) : null);
+try {       // where the palette switch left the camera
+  const c = JSON.parse(sessionStorage.getItem('levelcurvesCam'));
+  sessionStorage.removeItem('levelcurvesCam');
+  if (c) { cam.position.set(c[0], c[1], c[2]); yaw = c[3]; pitch = c[4]; }
+} catch (e) { /* no storage */ }
+buildCards(); update(); drawCompare(); frame();
 </script></body></html>

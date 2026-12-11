@@ -37,6 +37,7 @@ for _k, _l, _n in (("vilcabamba", "LEVEL2", "City of Vilcabamba"), ("valley", "L
                    ("sanctuary", "LEVEL8C", "Sanctuary of the Scion"), ("mines", "LEVEL10A", "Natla's Mines"),
                    ("atlantis", "LEVEL10B", "Atlantis"), ("pyramid", "LEVEL10C", "The Great Pyramid")):
     SPOTS[_k] = (_l, _n, None, 2048, 4608)
+DARK_SHOWN = 10     # each level's darkest spots on its page (tools/darkspots.py)
 ORDER = ["caves", "vilcabamba", "valley", "qualopec", "damocles", "colosseum", "midas", "cistern", "tihocan", "pumas",
          "obelisk", "sanctuary", "mines", "atlantis", "pyramid"]
 # other places to stand: name, x, y, z, yaw
@@ -183,6 +184,40 @@ def main():
     build(data_dir, psx_dir, out_path, spot)
 
 
+def palette_joints(textures, use_of, edges):
+    """Joints alike under one palette: for each pair of textures, the colours the two share (within SAME, both
+    used enough), and the edges where two such textures meet with the same light at an end (the two textures and
+    those lights): (shared, joints)."""
+    shared = {}
+
+    def pairs(a, b):
+        if (a, b) not in shared:
+            ca, cb = np.array(textures[a]["colors"]), np.array(textures[b]["colors"])
+            got, over_a, over_b = [], 0.0, set()
+            for i in range(16):
+                hits = [j for j in range(16) if use_of[b][j] >= MIN_USE and np.abs(ca[i] - cb[j]).max() <= SAME]
+                if use_of[a][i] >= MIN_USE and hits:
+                    over_a += use_of[a][i]
+                    over_b.update(hits)
+                    j = min(hits, key=lambda j: np.abs(ca[i] - cb[j]).sum())
+                    got.append((int(ca[i].max()), int(cb[j].max())))
+            ok = over_a >= MIN_SHARED and sum(use_of[b][j] for j in over_b) >= MIN_SHARED
+            shared[a, b] = sorted(set(got)) if ok else []
+        return shared[a, b]
+
+    joints = collections.Counter()
+    for key, on in edges.items():
+        for x in range(len(on)):
+            for y in range(x + 1, len(on)):
+                p, q = sorted((on[x], on[y]), key=lambda o: o[0])
+                if p[0] == q[0] or not pairs(p[0], q[0]):
+                    continue
+                lights = tuple(sorted(p[1][c] for c in key if p[1][c] == q[1][c]))
+                if lights:
+                    joints[p[0], q[0], lights, int(p[2] and q[2])] += 1
+    return shared, joints
+
+
 def build(data_dir, psx_dir, out_path, spot):
     os.environ["NO_HAND_CURVES"] = "1"      # every texture's own curves first; the hand curve after
     LEVEL, title, LARA, AHEAD, REACH = SPOTS[spot]
@@ -225,50 +260,36 @@ def build(data_dir, psx_dir, out_path, spot):
                 if a[:3] != b[:3]:
                     edges[tuple(sorted((a[:3], b[:3])))].append((tex, {a[:3]: a[3], b[:3]: b[3]}, near))
 
-    textures, use_of = [], []
-    for t in range(count):
-        pix, cols = table.sources[t][:2]
-        rt = lvl.room_textures[t]
-        w, h = rt["w"] * 2, rt["h"] * 2
-        tx = texels_of(bytes(pix), w, h)
-        use_of.append(np.bincount(tx.ravel(), minlength=16) / tx.size)
-        textures.append({"w": w, "h": h, "colors": [[(c >> s) & 31 for s in (0, 5, 10)] for c in cols],
-                         "clear": [int(c == 0) for c in cols], "use": [round(float(u), 4) for u in use_of[t]],
-                         "texels": "".join("0123456789abcdef"[i] for i in tx.ravel()),
-                         "own": earlier(cols, np.bincount(tx.ravel(), minlength=16), False),
-                         "rgb": earlier(cols, np.bincount(tx.ravel(), minlength=16), True),
-                         "luma": planepack.rebase_curve(cols, np.bincount(tx.ravel(), minlength=16).tolist()),
-                         "pixel": planepack.rebase_curve_channels([int((use_of[t][:, None] * tx.size * (np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in cols]) == v)).sum().round()) for v in range(32)]),
-                         "faces": area[t], "corner": corner[t]})
+    def make_textures(table):
+        """Each room texture as the page has it, from this texture table."""
+        textures, use_of = [], []
+        for t in range(count):
+            pix, cols = table.sources[t][:2]
+            rt = lvl.room_textures[t]
+            w, h = rt["w"] * 2, rt["h"] * 2
+            tx = texels_of(bytes(pix), w, h)
+            use_of.append(np.bincount(tx.ravel(), minlength=16) / tx.size)
+            textures.append({"w": w, "h": h, "colors": [[(c >> s) & 31 for s in (0, 5, 10)] for c in cols],
+                             "clear": [int(c == 0) for c in cols], "use": [round(float(u), 4) for u in use_of[t]],
+                             "texels": "".join("0123456789abcdef"[i] for i in tx.ravel()),
+                             "own": earlier(cols, np.bincount(tx.ravel(), minlength=16), False),
+                             "rgb": earlier(cols, np.bincount(tx.ravel(), minlength=16), True),
+                             "luma": planepack.rebase_curve_luma(cols, np.bincount(tx.ravel(), minlength=16).tolist()),
+                             "pixel": planepack.rebase_curve(cols, np.bincount(tx.ravel(), minlength=16).tolist()),
+                             "faces": area[t], "corner": corner[t]})
+        return textures, use_of
 
-    shared = {}
-
-    def pairs(a, b):
-        if (a, b) not in shared:
-            ca, cb = np.array(textures[a]["colors"]), np.array(textures[b]["colors"])
-            got, over_a, over_b = [], 0.0, set()
-            for i in range(16):
-                hits = [j for j in range(16) if use_of[b][j] >= MIN_USE and np.abs(ca[i] - cb[j]).max() <= SAME]
-                if use_of[a][i] >= MIN_USE and hits:
-                    over_a += use_of[a][i]
-                    over_b.update(hits)
-                    j = min(hits, key=lambda j: np.abs(ca[i] - cb[j]).sum())
-                    got.append((int(ca[i].max()), int(cb[j].max())))
-            ok = over_a >= MIN_SHARED and sum(use_of[b][j] for j in over_b) >= MIN_SHARED
-            shared[a, b] = sorted(set(got)) if ok else []
-        return shared[a, b]
-
-    # joints alike: the two textures and the lights at the ends where both faces have the same light
-    joints = collections.Counter()
-    for key, on in edges.items():
-        for x in range(len(on)):
-            for y in range(x + 1, len(on)):
-                p, q = sorted((on[x], on[y]), key=lambda o: o[0])
-                if p[0] == q[0] or not pairs(p[0], q[0]):
-                    continue
-                lights = tuple(sorted(p[1][c] for c in key if p[1][c] == q[1][c]))
-                if lights:
-                    joints[p[0], q[0], lights, int(p[2] and q[2])] += 1
+    textures, use_of = make_textures(table)
+    shared, joints = palette_joints(textures, use_of, edges)
+    # the Saturn's own palette and pictures (retail), lit at the PlayStation's base as PS1_LIGHTING holds every colour
+    table_sat = pack_level.TextureTable(lvl)
+    table_sat.ps1_art(None)
+    table_sat.room_art()
+    textures_sat, use_sat = make_textures(table_sat)
+    shared_sat, joints_sat = palette_joints(textures_sat, use_sat, edges)
+    for x, y in zip(textures, textures_sat):
+        if x["texels"] == y["texels"]:
+            y["texels"] = None      # the page takes the PlayStation's
     base = planepack.PS1_BASE
     os.environ.pop("NO_HAND_CURVES", None)
     locked = planepack.level_curve(LEVEL)
@@ -280,24 +301,31 @@ def build(data_dir, psx_dir, out_path, spot):
     for f in faces:
         a, b, c, d = (P[i] for i in f[:4])
         tex_area[f[4]] += 0.5 * np.linalg.norm(np.cross(b - a, c - a)) + (0.5 * np.linalg.norm(np.cross(c - a, d - a)) if f[3] != f[2] else 0)
-    own = {}
-    for t, x in enumerate(textures):
-        u = np.array(x["use"]) * (1 - np.array(x["clear"]))
-        own[t] = (np.array(x["colors"], float)[u > 0], u[u > 0] / (u.sum() or 1))
-    one_luma = luma_curve([(own[t][0], own[t][1] * tex_area[t]) for t in range(count) if tex_area[t]])
-    methods = {"pixel": ("Each its own: every pixel (the rule before)", [x["pixel"] for x in textures]),
-               "luma": ("Each its own: PS1 brightness (the game now, outside Caves)", [x["luma"] for x in textures]),
+    def one_curve(texs):
+        own = {}
+        for t, x in enumerate(texs):
+            u = np.array(x["use"]) * (1 - np.array(x["clear"]))
+            own[t] = (np.array(x["colors"], float)[u > 0], u[u > 0] / (u.sum() or 1))
+        return luma_curve([(own[t][0], own[t][1] * tex_area[t]) for t in range(count) if tex_area[t]])
+    one_luma = one_curve(textures)
+    methods = {"pixel": ("Each its own: every pixel (the game now, outside Caves)", [x["pixel"] for x in textures]),
+               "luma": ("Each its own: PS1 brightness (the game's 2026-12-09 to 12-11)", [x["luma"] for x in textures]),
                "oneLuma": ("One curve: PS1 brightness", [one_luma] * count)}
     if locked:
         methods["locked"] = ("One curve: your hand curve (the game now)", [list(locked)] * count)
     compared = compare(textures, verts, faces, rooms_of, methods)
-    data = {"goto": GOTO.get(spot, []), "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
+    found = os.path.join(os.path.dirname(HERE), "build", "darkspots", "darkspots.json")
+    dark = [r for r in json.load(open(found)).get(LEVEL, []) if r["look"]][:DARK_SHOWN] if os.path.exists(found) else []
+    data = {"goto": GOTO.get(spot, []), "dark": dark, "locked": list(locked) if locked else None, "textures": textures, "verts": verts, "faces": faces, "base": base, "lara": LARA, "name": title, "spot": spot,
             "spots": [[k, SPOTS[k][1] + (" (one curve, locked)" if k == "caves" else "")] for k in ORDER], "oneLuma": one_luma, "compare": compared, "visible": VISIBLE, "room": lara_room(lvl, LARA, spare),
             "gouraud": [round(-planepack.gouraud_add(light)) for light in range(base + 1)],
             "trial": [27, 21, 18, 13, 11, 10, 8, 6, 5, 4, 3, 1, 0, 0],
             "trialOf": [14, 4, 21, 18],
             "pairs": {f"{a},{b}": p for (a, b), p in shared.items() if p},
-            "joints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints.items()]}
+            "joints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints.items()],
+            "texturesSat": textures_sat, "oneLumaSat": one_curve(textures_sat),
+            "satPairs": {f"{a},{b}": p for (a, b), p in shared_sat.items() if p},
+            "satJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_sat.items()]}
     html = open(os.path.join(HERE, "levelcurves.html"), encoding="utf-8").read()
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html.replace("/*DATA*/null", json.dumps(data, separators=(",", ":"))))
