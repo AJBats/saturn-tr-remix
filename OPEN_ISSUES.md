@@ -362,6 +362,14 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
+*Kind: picture · Size: Lost Valley, a few px at a dip from 4 sectors off; the fix measured 0.65 ms of the slave a frame on the Saturn · Fix: medium*
+
+- **Lost Valley's dips** (rooms 51 and 56, 256 deep, one ring of masks): from the camera about 4 sectors off (Lara at 51@40562:3584:29276, yaw 0xD5A4, camera settled) the dip's hidden faces show below the masks, grey specks in the ground, 404 px. Two rings (17 masks, 6 today) cover it, pixel for pixel: branch `plane-masks` (../trs_mainview), `MASK_SLOPE` 8, floors only (a ceiling's dip keeps its rule: the Caves vine room stays at 28 masks).
+- **The cost of two rings**, Saturn, `valley-dip` spot, the same binary with one ring or two: the slave's rooms 7.91 -> 8.69 ms a frame. Not the fog's interrupts (the slave's time is the same with them on, off, or touching no VDP2 register). Mednafen's profile: the 11 masks make 9 more commands, all dropped outside the dip's box, about 1,500 cycles each before that, mostly the near split in C (`facesRoomNear`, `nearProject`, `roomQuadNear`). Testing each mask against the dip's box first (`facesFloorMasksNear`, on `plane-masks`) brings it to 8.56: the masks nearest the camera stay, their corners too near to trust where they fall.
+- **Suggested next:** pick the masks in world space from where the camera is: a dip's hidden faces land on the floor no further toward the camera than its distance x depth / (height + depth), about a sector with the camera close, two rings from far off, where the masks are far and never split. Needs each dip's sector box and depth with its room.
+- **The Colosseum's pits** (`rims 2`): a small floor-coloured triangle in pit 0's corner where the polygons show black; pits 27 and 29 not looked at one by one.
+
 ### 429. XL2's two CPU vertex ideas, not yet tried here
 *Kind: speed · Size: estimated 1 to 2 ms a frame at the flooded Cistern pose, not measured · Fix: medium each*
 
