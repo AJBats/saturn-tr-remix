@@ -6,9 +6,9 @@ the retail lights.
 They light Lara and every object as the game does (object.h draw, pose.s poseLightAsm): the room's brightest light at
 the object, halved with the room's base light. And a change lights the room's surfaces by the same rule: each corner
 moves by what an object standing at it would gain or lose by its room's light; a corner several rooms share (at an
-opening) takes its first room's, as the corner fit (tools/cornerfit.py) keeps one light for it. The curve tool blends
-a change across the openings of a changed room with fill lights in the neighbours (saved in the rooms' lists, marked
-"fill"), so objects and surfaces cross an opening without a step. Corners of rooms not changed stay as baked.
+opening) takes its first room's, as the corner fit (tools/cornerfit.py) keeps one light for it. The curve tool softens
+the step a change makes at an opening by raising or lowering the neighbour's own lights there (saved as that room's
+list, marked "auto"), adding none. Corners of rooms not changed stay as baked.
 levelcurves.html relights its view by the same sums.
 """
 import json

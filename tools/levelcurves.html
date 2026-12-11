@@ -35,7 +35,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
 #rlroom{display:inline-block;width:22ch}
 #rlintv,#rlambv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#rlradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
-#blendrv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
+#softenpv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #rlsel,#standv,#opensv{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
 #lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
@@ -112,11 +112,12 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <div class="row"><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Changes on (L)</label><label><input type="checkbox" id="lshow" checked> Show lights</label>
 <label><input type="checkbox" id="lastword"> Changes over the corner adjustment</label>
-<label><input type="checkbox" id="blend" checked> Blend into neighbours</label> <label>blend reach <input type="range" id="blendr" min="512" max="8192" step="256" value="2048"> <span id="blendrv"></span></label></div>
+<label><input type="checkbox" id="soften" checked> Soften with the neighbours' own lights</label> <label>by <input type="range" id="softenp" min="0" max="100" step="5" value="100"> <span id="softenpv"></span></label>
+<label><input type="checkbox" id="jumps"> Show every opening's jump</label></div>
 <div class="row"><span id="opensv" class="note"></span></div>
 <div class="row"><span id="rlsel" class="note"></span></div>
 <div class="row"><span id="standv" class="note"></span></div>
-<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Blend into neighbours: where a changed room meets another at an opening, a fill light (small yellow diamond) on the darker side at the opening, bright enough that an object there takes the brighter side's light and reaching blend reach into its room, so objects and walls cross without a step (it can only brighten: TR lights an object by its brightest light). Click the stand-in to drag it with its own arrows. Reset light puts the selected light back as the level has it (one you placed goes); Undo and Redo (Ctrl+Z, Ctrl+Y) take back light changes as well as curve ones. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
+<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Soften: where a changed room meets a room you haven't changed, the tool raises (or lowers) that neighbour's own light that reaches the opening best, so an object crossing there takes the same light either side, adding no light (orange diamonds: lights it changed). A light can only go so bright, and a room with no light near the opening can't be helped: the openings show what is left, as see-through panels, green under half a level, yellow under a level and a half, red above. Click the stand-in to drag it with its own arrows. Reset light puts the selected light back as the level has it (one you placed goes); Undo and Redo (Ctrl+Z, Ctrl+Y) take back light changes as well as curve ones. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
 </div>
 <div class="tab" data-tab="places" hidden>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span></div>
@@ -583,7 +584,7 @@ function shadeView(now) {
 // (light 4 or under) and 3 lights across move, for all the faces they are in
 let fitSoon = null;
 // the fit depends on the palette, the curves and the light grid: one kept for each that has been fitted
-const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? RL : {}, $('blend').checked, $('blendr').value, $('lastword').checked, $('floor').checked ? +$('floort').value : null]);
+const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? RL : {}, $('soften').checked, $('softenp').value, $('lastword').checked, $('floor').checked ? +$('floort').value : null]);
 function showFit(f) {
   const a = geo.attributes.fitted;
   let n = 0;
@@ -992,38 +993,64 @@ let RL = JSON.parse(LBASE), selLevel = null, standIn = null, relightAt = 0;
 try { const s = JSON.parse(localStorage.getItem(LKEY)); if (s && s.base === LBASE && s.rooms) RL = s.rooms; } catch (e) { /* no storage */ }
 const saveAll = () => { try { localStorage.setItem(LKEY, JSON.stringify({ base: LBASE, rooms: RL })); } catch (e) { /* no storage */ } };
 const roomLightsOf = r => ($('lon').checked && RL[r]) || D.roomLights[r] || { ambient: 8191, lights: [] };
-// each room's lights as they are to be packed: the changed rooms' own, and where a changed room meets a neighbour at an
-// opening, a fill light on the darker side at the opening, bright enough that an object there takes the brighter
-// side's light (base + intensity / 2), reaching blend reach into its room. Measured on the rooms as changed, before
-// any fill; OPENS keeps each opening's light on both sides, as the level has it, as changed, and with the fills
-let LISTS = {}, OPENS = [];
+// each room's lights as they are to be packed: the changed rooms' own, and where a changed room meets a room not changed
+// at an opening, that neighbour's own lights raised or lowered so an object at the opening's middle takes the changed
+// side's light (by the soften share): to raise, its light that reaches the opening best goes up (to 8160 at most); to
+// lower, each light brighter there than wanted comes down. OPENS: every opening measured (its middle and corners), an
+// object's light either side and the worst jump, as the level has it and as packed; ADJUST: what the tool changed
+let LISTS = {}, OPENS = [], ADJUST = [];
+const reachAt = (l, p) => {
+  const reach = Math.min(255, l.radius >> 8) << 8, att = reach * reach / 4096, dist = ((p[0] - l.x) ** 2 + (p[1] - l.y) ** 2 + (p[2] - l.z) ** 2) / 4096;
+  return dist + att ? att / (dist + att) : 0;
+};
+const packedI = l => Math.min(255, Math.max(0, l.intensity) >> 5) << 5;
 const packedOf = r => LISTS[r] || D.roomLights[r] || { ambient: 8191, lights: [] };
 function finalLists() {
-  const out = {}, opens = [], seen = new Set();
+  const out = {}, opens = [], adjust = [];
   if ($('lon').checked) {
-    const userOf = q => RL[q] || D.roomLights[q];
     for (const r in RL) if (D.roomLights[r]) out[r] = { ambient: RL[r].ambient, lights: RL[r].lights.map(l => ({ ...l })) };
-    for (const r of Object.keys(RL).map(Number)) {
-      for (const [n, x, y, z] of D.openings[r] || []) {
-        if (!D.roomLights[n]) continue;
-        const at = [x, y, z].map(Math.round), key = Math.min(r, n) + ',' + Math.max(r, n) + ',' + at.join(',');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const a = objectBright(userOf(r), at), b = objectBright(userOf(n), at);
-        const open = { rooms: [r, n], at, was: [r, n].map(q => objectBright(D.roomLights[q], at) / 256), now: [a / 256, b / 256], fill: null };
-        if ($('blend').checked && Math.abs(a - b) >= 64) {
-          const dark = a < b ? r : n;
-          const room = out[dark] || (out[dark] = { ambient: D.roomLights[dark].ambient, lights: D.roomLights[dark].lights.map((l, i) => ({ ...l, orig: i })) });
-          const base = 8191 - ((room.ambient >> 5) << 5), intensity = Math.min(8160, Math.ceil(2 * (Math.max(a, b) - base) / 32) * 32);
-          room.lights.push({ x: at[0], y: at[1], z: at[2], intensity, radius: +$('blendr').value, fill: true });
-          open.fill = dark;
+    if ($('soften').checked) {
+      const s = +$('softenp').value / 100;
+      for (const r of Object.keys(RL).map(Number)) {
+        for (const [n, x, y, z] of D.openings[r] || []) {
+          if (!D.roomLights[n] || RL[n]) continue;        // the rooms you changed keep their lights as you set them
+          const o = [x, y, z], a = objectBright(out[r], o), room0 = out[n] || D.roomLights[n], b = objectBright(room0, o), t = b + s * (a - b);
+          if (Math.abs(t - b) < 32) continue;
+          const room = out[n] || (out[n] = { ambient: D.roomLights[n].ambient, lights: D.roomLights[n].lights.map((l, i) => ({ ...l, orig: i })), auto: true });
+          const want = 2 * (t - (8191 - ((room.ambient >> 5) << 5)));       // the brightest light's share wanted at the opening
+          if (t > b) {
+            let best = null;
+            room.lights.forEach((l, i) => { const f = reachAt(l, o); if (!best || f > best[2]) best = [l, i, f]; });
+            if (best && best[2] > 0) {
+              const I = Math.min(8160, Math.ceil(want / best[2] / 32) * 32);
+              if (I > packedI(best[0])) { adjust.push({ room: n, light: best[1], was: best[0].intensity, now: I, short: I === 8160 && 8160 * best[2] < want }); best[0].intensity = I; best[0].auto = true; }
+            } else adjust.push({ room: n, light: -1, short: true });
+          } else room.lights.forEach((l, i) => {
+            const f = reachAt(l, o);
+            if (packedI(l) * f <= Math.max(0, want)) return;
+            const I = Math.max(0, Math.floor(Math.max(0, want) / f / 32) * 32);
+            adjust.push({ room: n, light: i, was: l.intensity, now: I, short: want < 0 });
+            l.intensity = I; l.auto = true;
+          });
         }
-        opens.push(open);
       }
     }
-    for (const o of opens) o.after = o.rooms.map(q => objectBright(out[q] || D.roomLights[q], o.at) / 256);
   }
-  LISTS = out; OPENS = opens;
+  // the openings measured: every one in the level when asked, else those of the rooms the lists change
+  const seen = new Set(), rooms = $('jumps').checked ? Object.keys(D.openings).map(Number) : Object.keys(out).map(Number);
+  for (const r of rooms) {
+    for (const [n, x, y, z, corners] of D.openings[r] || []) {
+      if (!D.roomLights[n]) continue;
+      const key = Math.min(r, n) + ',' + Math.max(r, n) + ',' + [x, y, z].map(Math.round).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pts = [[x, y, z], ...corners], side = (q, list) => pts.map(p => objectBright(list(q), p) / 256);
+      const now = [r, n].map(q => side(q, q2 => out[q2] || D.roomLights[q2])), was = [r, n].map(q => side(q, q2 => D.roomLights[q2]));
+      const worst = sides => Math.max(...pts.map((_, i) => Math.abs(sides[0][i] - sides[1][i])));
+      opens.push({ rooms: [r, n], at: [x, y, z].map(Math.round), corners, mid: [now[0][0], now[1][0]], wasMid: [was[0][0], was[1][0]], jump: worst(now), wasJump: worst(was) });
+    }
+  }
+  LISTS = out; OPENS = opens; ADJUST = adjust;
   return out;
 }
 const editRoom = r => {
@@ -1148,20 +1175,28 @@ function markLevel() {
       }
     });
   }
-  for (const r in LISTS) LISTS[r].lights.forEach(l => {
-    if (!l.fill) return;
-    const m = new THREE.Mesh(new THREE.OctahedronGeometry(70), new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false }));
-    m.position.set(l.x, -l.y, -l.z); m.renderOrder = 11;
+  for (const r in LISTS) if (LISTS[r].auto) LISTS[r].lights.forEach(l => {
+    if (!l.auto) return;
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(130), new THREE.MeshBasicMaterial({ color: 0xff9a2e, depthTest: false }));
+    m.position.set(l.x, -l.y, -l.z); m.renderOrder = 12;
     levelMarks.add(m);
   });
+  for (const o of OPENS) {
+    const geo2 = new THREE.BufferGeometry().setFromPoints([0, 1, 2, 0, 2, 3].map(i => scenePoint(o.corners[i])));
+    const panel = new THREE.Mesh(geo2, new THREE.MeshBasicMaterial({ color: o.jump < 0.5 ? 0x3ccf6a : o.jump < 1.5 ? 0xf0c419 : 0xff3a3a, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
+    panel.renderOrder = 9;
+    levelMarks.add(panel);
+  }
   const target = gizmoTarget();
   gizmo.visible = !!target;
   if (target) gizmo.position.set(target.x, -target.y, -target.z);
   if (target && !selStand) { $('rlint').value = target.intensity; $('rlrad').value = target.radius; }
   const here = selLevel ? selLevel.room : standIn ? standIn.room : null, f = v => v.toFixed(1);
   const opens = OPENS.filter(o => here === null || o.rooms.includes(here)).slice(0, 8);
-  $('opensv').textContent = !OPENS.length ? 'Openings: no room changed.' : 'Openings, an object\'s light either side (level ' + (here === null ? 'every changed room' : 'room ' + here) + '): ' +
-    opens.map(o => o.rooms[0] + '|' + o.rooms[1] + ' ' + f(o.after[0]) + '|' + f(o.after[1]) + (o.fill !== null ? ' (fill in ' + o.fill + ')' : '') + ', was ' + f(o.was[0]) + '|' + f(o.was[1])).join('; ');
+  const changes = ADJUST.filter(a => here === null || opens.some(o => o.rooms.includes(a.room))).map(a => a.light < 0 ? 'room ' + a.room + ' has no light near the opening' :
+    'room ' + a.room + "'s light " + (a.light + 1) + ' ' + a.was + ' -> ' + a.now + (a.short ? ' (as far as it goes)' : ''));
+  $('opensv').textContent = !OPENS.length ? 'Openings: no room changed.' : 'Openings ' + (here === null ? '' : 'of room ' + here + ' ') + '(an object\'s light either side at the middle; the worst jump across it): ' +
+    opens.map(o => o.rooms[0] + '|' + o.rooms[1] + ' ' + f(o.mid[0]) + '|' + f(o.mid[1]) + ' jump ' + f(o.jump) + ' (was ' + f(o.wasJump) + ')').join('; ') + (changes.length ? ' \u00b7 ' + changes.join(', ') : '');
   if (selLevel) $('rlamb').value = 8191 - roomLightsOf(selLevel.room).ambient;
   levelLabels();
   markStand();
@@ -1252,10 +1287,10 @@ $('rlambreset').onclick = () => {
 $('rlreset').onclick = () => { if (!selLevel || !RL[selLevel.room]) return; remember(); delete RL[selLevel.room]; selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true); };
 $('lgo').onclick = () => { const l = gizmoTarget(); if (l) cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, Math.min(6000, l.radius))); };
 $('lon').onchange = () => relight(true);
-$('blend').onchange = () => relight(true);
-const blendLabel = () => { $('blendrv').textContent = (+$('blendr').value / 1024).toFixed(1) + ' blocks'; };
-$('blendr').oninput = () => { blendLabel(); relightSoon(); };
-blendLabel();
+$('soften').onchange = $('jumps').onchange = () => relight(true);
+const softenLabel = () => { $('softenpv').textContent = $('softenp').value + '%'; };
+$('softenp').oninput = () => { softenLabel(); relightSoon(); };
+softenLabel();
 $('lshow').onchange = () => { lightMarks.visible = $('lshow').checked; };
 $('lsave').onclick = () => {
   const a = document.createElement('a');
@@ -1349,7 +1384,7 @@ function toolState() {
     camera: { x: Math.round(cam.position.x), y: Math.round(-cam.position.y), z: Math.round(-cam.position.z),
               yaw: Math.round(yaw / (2 * Math.PI) * 65536) & 0xFFFF, pitch: Math.round(pitch * 1000) / 1000 },
     controls, selectedTexture: picked, stepsTexture: shownStep, clicked, clickedText: $('clicked').textContent,
-    meter: $('meter').textContent, fitted: $('fitted').textContent, roomEdits: RL, roomLists: LISTS, openings: OPENS, selectedLight: selLevel, standIn, standText: $('standv').textContent,
+    meter: $('meter').textContent, fitted: $('fitted').textContent, roomEdits: RL, roomLists: LISTS, openings: OPENS.map(o => ({ ...o, corners: undefined })), softened: ADJUST, selectedLight: selLevel, standIn, standText: $('standv').textContent,
     curves: S, curveEdited: past.length > 0,
     lightCorners: Array.from(litOf, (v, k) => v === lightOf[k] ? null : [...cornerPos[k], lightOf[k], v, $('fit').checked && drawnOf ? drawnOf[k] : v]).filter(Boolean).slice(0, 500),
   };
@@ -1377,7 +1412,7 @@ $('lload').onchange = () => {
     const j = JSON.parse(t);
     if (j.level && j.level !== D.level) throw new Error(j.level + "'s lights, not " + D.level + "'s");
     remember(); RL = {}; selLevel = null;
-    for (const r in j.rooms || {}) { RL[r] = { ambient: j.rooms[r].ambient, lights: j.rooms[r].lights.filter(l => !l.fill) }; tidyRoom(r); }
+    for (const r in j.rooms || {}) if (!j.rooms[r].auto) { RL[r] = { ambient: j.rooms[r].ambient, lights: j.rooms[r].lights.filter(l => !l.fill) }; tidyRoom(r); }
     saveAll(); relight(true);
   }).catch(e => { $('rlsel').textContent = 'Could not load: ' + e.message; });
   $('lload').value = '';

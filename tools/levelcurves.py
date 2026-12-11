@@ -323,6 +323,8 @@ def build(data_dir, psx_dir, out_path, spot):
     bare = lambda ls: [[l[k] for k in ("x", "y", "z", "intensity", "radius")] for l in ls]
     user_edits = {}
     for r, v in lightfix.load_rooms(LEVEL).items():
+        if v.get("auto"):
+            continue        # a neighbour the tool softened, not the user's
         own = [l for l in v["lights"] if not l.get("fill")]
         if v["ambient"] != lvl.rooms[r].ambient or bare(own) != bare(lvl.rooms[r].lights):
             user_edits[r] = {"ambient": v["ambient"], "lights": own}
@@ -333,7 +335,8 @@ def build(data_dir, psx_dir, out_path, spot):
     curve_line = next(line for line in open(os.path.join(os.path.dirname(HERE), "saturn", "render.cpp")) if "kObjectCurve[PS1_BASE + 1] =" in line)
     object_curve = [int(v) for v in curve_line.split("{")[1].split("}")[0].split(",")]
     data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "vroom": vroom,
-            "openings": {r.index: [[o, *[sum(r.x * (k == 0) + r.z * (k == 2) + v[k] for v in verts) / len(verts) for k in range(3)]] for o, _, verts in r.portals]
+            "openings": {r.index: [[o, *[sum(r.x * (k == 0) + r.z * (k == 2) + v[k] for v in verts) / len(verts) for k in range(3)],
+                                    [[r.x + v[0], v[1], r.z + v[2]] for v in verts]] for o, _, verts in r.portals]
                          for r in lvl.rooms if r.index not in spare},
             "roomBox": {r.index: [r.x, r.y_top, r.z, r.x + r.x_sectors * 1024, r.y_bottom, r.z + r.z_sectors * 1024] for r in lvl.rooms if r.index not in spare},
             "roomLights": room_lights, "ps1RoomLights": ps1_lights, "roomEdits": user_edits, "objectCurve": object_curve,
