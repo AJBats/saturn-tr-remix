@@ -19,11 +19,11 @@
    "y": 1097,
    "z": 17449,
    "radius": 4224,
-   "amount": 9.75,
+   "amount": 5,
    "length": 0,
    "yaw": 90,
    "tilt": 0,
-   "kind": "lift"
+   "kind": "add"
   }
  ]
 }
