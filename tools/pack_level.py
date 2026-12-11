@@ -110,7 +110,8 @@ TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: droppe
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
 SPARSE_EMPTY = 0.8
 MASK_RING = 1           # sectors round a dip whose plane tiles are masks too
-MASK_DEEP = 256         # a sector more of them for each this much deeper the dip goes
+MASK_DEEP = 256         # a ceiling's: a sector more of them for each this much deeper the dip goes
+MASK_SLOPE = 8          # a floor's: sight lines to its hidden faces as flat as 1 in this, the tiles they cross
 FACE_TEXTURE_MAX = 0x3FFF
 DETAIL_UNIT = 256   # Texture.reserved: full-res offset / DETAIL_UNIT + 1
 ROOM_TABLES = 3     # a room texture's colour tables: full res, half, quarter (saturn/detail.h)
@@ -558,10 +559,12 @@ def take_masks(lvl, heights):
                 continue
             room.dip_quads = getattr(room, "dip_quads", []) + dips[4]
             room.dip_triangles = getattr(room, "dip_triangles", []) + dips[3]
-            # the tiles a sight line to the dip can cross: further off the deeper it goes
+            # the tiles a sight line to the dip's hidden faces can cross: further off the deeper it goes. On a floor
+            # 1 in 8 is Lara's camera some 600 over it and 6 sectors off; past that, a sliver a pixel or two high.
+            # A ceiling is seen from further below, more steeply
             deep = max([abs(room.vertices[i][1] - height) for f in dips[4] for i in f[:4]] +
                        [abs(room.vertices[i][1] - height) for f in dips[3] for i in f[:3]] + [0])
-            ring = MASK_RING + (deep + MASK_DEEP - 1) // MASK_DEEP - 1
+            ring = max(MASK_RING, (deep * MASK_SLOPE + 1023) // 1024) if under else                 MASK_RING + (deep + MASK_DEEP - 1) // MASK_DEEP - 1
             for x0, z0, x1, z1 in boxes:
                 print(f"{lvl.name}: room {room.index}: a dip {'down' if under else 'up'} at sectors "
                       f"x {x0 >> 10}-{(x1 - 1) >> 10} z {z0 >> 10}-{(z1 - 1) >> 10}, {deep} deep")
