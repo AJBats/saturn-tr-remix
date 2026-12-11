@@ -124,7 +124,9 @@ One switch (room 9) flips 36 rooms. What changes, by the level's data:
 
 So the flood splits in two: under water it's the lightest the hall gets, and from above the water it's the heaviest, because of the surface. With the plane, the wet floor gone from under the surface: above the water VDP1 33.0 -> 24.0 ms, 22-23 -> 30 fps; under water VDP1 10.5 ms (Mednafen).
 
-**Colour.** The game tints a face for water if its room is wet or the camera is under water, with red fading by distance. So a flooded floor is tinted from above the water too, and the dry ceiling over it only with the camera under. Two sets of line colours sit in CRAM, wet and dry, the table's 7-bit index the depth in steps of 256, and a word for each line picks a set: the floor's lines one, the ceiling's another, the horizon between them. A frame rewrites only the words between the last horizon and this one.
+**Colour.** The game tints a face for water if its room is wet or the camera is under water, with red fading by distance. So a flooded floor is tinted from above the water too, and the dry ceiling over it only with the camera under.
+
+**Fog, since 2026-12-11.** Without roll each line of the plane is one depth, so the fog (and under water the red's fade) darkens it line by line: colour offset A, which only RBG0 takes, set again at each line where it changes, from SCU timer 0's interrupt (`system.cpp` atLines, before the pads' read on the same timer). The frame works out those lines from each set's coefficient reads (`plane.cpp` fogLines) and keeps them at least 3 apart (fogThin: near the horizon, where the fog changes on every line, the middle line's value). Before, a line colour screen added the fog back and a constant offset took 14 off: VDP2 cuts each channel at 31 in the add, so any colour past 17 of 31 lost its top, 87% of the Colosseum's sand red pinned. Saturn, Cistern spot: 29.9 fps as before, the CPUs about 1.0 ms more a frame (the same code with the fog lines off is within 0.2 ms of main). Mednafen shows the offsets a line early against its own coefficients, a step of 8 off on the fog's lines.
 
 ## In the game
 
@@ -163,7 +165,6 @@ A works in Mednafen first time. B is the fallback if the Saturn disagrees.
 - **Light per 16 x 16 tile**, not gouraud per pixel. You couldn't tell in the Cistern. The valley's steps are every second level.
 - **No caustics on plane floors.**
 - **Far fog stops at 14 steps:** past 15,872 units a tile takes no more off, where a polygon goes on down to level 0 (`renderer/roomproject.s`: light and fog together stop at shade 31). A brightly lit far tile is a few steps brighter than its polygon was, a dim one a little darker.
-- **Bright colours clip:** 2.4% of the valley's floor colours lose some brightness near the camera (1.8% of the Cistern's ceiling).
 - **What's below can show through**, above. **Items in pits aren't hidden by the rim.**
 - **Black becomes dim floor in rare spots**, where the game draws no face at all. In the hall, 420 to 477 pixels at about 10 of 255. More in the open: the valley's holes need looking at, and there it can be a false tile.
 - **No camera roll.** TR's camera has none.

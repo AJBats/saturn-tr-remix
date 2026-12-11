@@ -67,6 +67,12 @@ void smpcClock(uint8_t out[7]);
 // Calls fn from an interrupt at that line of every field (SCU timer 0).
 void onLine(uint32_t line, void (*fn)());
 
+// Before it, each field: fn(i) from the same interrupt in the hblank before lines[i], for i from 0 to
+// count - 1, the lines ascending and above onLine's (line 0's from onLine's interrupt the field before).
+// A call late for its line comes at once. Set from the vblank-in interrupt or with its own masked;
+// lines must stay as they are till the next set (count 0, nullptr: none).
+void atLines(const uint8_t* lines, uint32_t count, void (*fn)(uint32_t i));
+
 // Calls fn from the vblank-in interrupt, each field (nullptr stops).
 void onVblank(void (*fn)());
 

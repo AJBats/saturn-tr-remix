@@ -80,6 +80,11 @@ static volatile uint32_t gFieldsShown = 2; // vblank-ins since the last change
 static volatile uint32_t gPlotsAsked;      // vdp1Plot calls
 static volatile uint32_t gPlotsStarted;    // plots started: the one drawing or last drawn
 static void (*volatile gOnLine)();
+static uint32_t gOnLineCompare;             // T0C for onLine's call
+static const uint8_t* volatile gLines;      // atLines': the field's lines, ...
+static volatile uint32_t gLineCount;        // ... how many ...
+static void (*volatile gAtLine)(uint32_t i);    // ... their call
+static uint32_t gLineNext;                  // the next of them; gLineCount: onLine's is next
 static void (*volatile gOnVblank)();
 static uint32_t gSmpcCommands;
 static volatile bool gEraseFrames;  // vdp1EraseFrames
@@ -281,11 +286,29 @@ extern "C" void vblankOutHandler()
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_OUT);
 }
 
+// Timer 0 at each of atLines' lines, then at onLine's; there the next field's line 0 too.
 extern "C" void lineHandler()
 {
+    const uint32_t count = gLineCount;
+    const uint8_t* lines = gLines;
+    uint32_t i = gLineNext;
+    if (i < count)
+    {
+        do {
+            gAtLine(i++);
+        } while (i < count && lines[i] <= vdp2Line() + 1);   // their hblank passed: the timer won't meet them
+        gLineNext = i;
+        SCU_T0C = i < count ? lines[i] : gOnLineCompare;
+        return;
+    }
     traceBegin(TRACE_IRQ, TR_IRQ_LINE);
     gOnLine();
     traceEnd(TRACE_IRQ, TR_IRQ_LINE);
+    for (i = 0; i < count && !lines[i]; i++) {
+        gAtLine(i);
+    }
+    gLineNext = i;
+    SCU_T0C = i < count ? lines[i] : gOnLineCompare;    // met after the vblank's end sets the count to 0
 }
 
 extern "C" void spriteEndHandler()
@@ -506,10 +529,27 @@ uint32_t smpcCommands()
 void onLine(uint32_t line, void (*fn)())
 {
     gOnLine = fn;
+    gOnLineCompare = line + 1;
+    gLineNext = gLineCount;
     SCU_T0C = line + 1;     // timer 0 counts the lines' hblanks from the display's first
     SCU_T1MD = T1MD_TENB;
     BIOS_SET_SINT(VECTOR_TIMER0, lineEntry);
     BIOS_CHG_SCUIM(~SCU_IMS_TIMER0, 0);
+}
+
+void atLines(const uint8_t* lines, uint32_t count, void (*fn)(uint32_t i))
+{
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    if ((sr & 0xF0) < LINE_LEVEL) {
+        asm volatile("ldc %0, sr" : : "r"((sr & ~0xF0) | LINE_LEVEL));
+    }
+    gAtLine = fn;
+    gLines = lines;
+    gLineCount = count;
+    gLineNext = count;      // onLine's call next, which starts them
+    SCU_T0C = gOnLineCompare;
+    asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
 // The SMPC's status (INTBACK without peripheral data, which needs no vblank:

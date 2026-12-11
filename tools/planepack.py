@@ -156,12 +156,23 @@ def plan_for(level):
     return plan
 
 
+def corner_light(room, v):
+    """A corner's light as the packer gives VDP1 it (pack_level.py's rooms' vertices): with FINE_LIGHT in
+    quarters or eighths of a level, cornerfit's where it fitted one, else its level."""
+    level = v[3] & 31
+    if os.environ.get('FINE_LIGHT') != '1':
+        return level
+    q = int(os.environ.get('FINE_STEPS', '4'))
+    fine = getattr(room, 'fine', {}).get(v, level)
+    return 31 - max(0, min(31 * q, round((31 - fine) * q))) / q
+
+
 def corners_of(room, q):
     """A quad's corners: world x, y, z, level."""
     out = []
     for i in q[:4]:
         v = room.vertices[i]
-        out.append((room.x + v[0], v[1], room.z + v[2], v[3] & 31))
+        out.append((room.x + v[0], v[1], room.z + v[2], corner_light(room, v)))
     return out
 
 
