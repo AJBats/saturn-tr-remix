@@ -94,9 +94,8 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <span class="note">How each texture's steps split by channel as it darkens: grey takes the same off red, green and blue (warm textures go red); the others keep each texture's own colour, its brightness still the curve's, and lean its shadow toward a blue grey by as much as said. "Saturn: grey left, tint right" under Show sets them side by side. Take off: how many of the tint's steps each colour loses, with any tint, grey too. 100% is the tint as it is; 120% takes a fifth more off that colour (less of it, and darker), 80% a fifth fewer (more of it). Nothing changes at full light or above.</span></div>
 <div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
 <label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label></div>
-<div class="row"><label><input type="checkbox" id="lastword"> <b>3. Your lights have the last word</b></label>
-<label><input type="checkbox" id="floor"> <b>4. Black in the deepest dark</b></label> <label>where the PS1's brightest texel is under <input type="range" id="floort" min="0.5" max="4" step="0.25" value="1.5"> <span id="floortv"></span></label></div>
-<div class="row"><span class="note">3: the adjustment (2) leaves alone every corner a hand-placed light changes, so a light's result stands as placed (tools/cornerfit.py with LIGHTS_LAST=1). 4: where the PS1 draws a texture's brightest texel under this (of 31), the Saturn takes the texture all the way to black; above it the curve as it is (the tool only for now). Off: the game now.</span></div>
+<div class="row"><label><input type="checkbox" id="floor"> <b>4. Black in the deepest dark</b></label> <label>where the PS1's brightest texel is under <input type="range" id="floort" min="0.5" max="4" step="0.25" value="1.5"> <span id="floortv"></span></label></div>
+<div class="row"><span class="note">4: where the PS1 draws a texture's brightest texel under this (of 31), the Saturn takes the texture all the way to black; above it the curve as it is (the tool only for now). Off: the game now.</span></div>
 </div>
 <div class="tab" data-tab="lights" hidden>
 <div class="row"><b>Lights</b>
@@ -108,9 +107,10 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label>turn <input type="range" id="lyaw" min="0" max="180" step="5" value="0"> <span id="lyawv"></span></label>
 <label>tilt <input type="range" id="ltilt" min="-90" max="90" step="5" value="0"> <span id="ltiltv"></span></label>
 <button id="ldel">Delete</button><button id="lgo">Look at it</button><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
-<label><input type="checkbox" id="lon" checked> Lights on (L)</label><label><input type="checkbox" id="lshow" checked> Show where</label></div>
+<label><input type="checkbox" id="lon" checked> Lights on (L)</label><label><input type="checkbox" id="lshow" checked> Show where</label>
+<label><input type="checkbox" id="lastword"> <b>Lights over the corner adjustment</b></label></div>
 <div class="row" id="lights"></div>
-<div class="row"><span class="note">Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. Drag the selected light's arrows to move it (red x, green up, blue z); length stretches it into a line, turned from the z axis toward x and tilted up, its reach a tube round that line. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div>
+<div class="row"><span class="note">Each corner a light changes shows a dot: blue darker, orange brighter, red where the corner adjustment (Shading, 2) moved it back against the light; "Lights over the corner adjustment" leaves those corners as the lights set them (tools/cornerfit.py, LIGHTS_LAST=1). Lights added to the level's own light on the Saturn's side (the PS1's keeps its own), as the packer adds them (tools/lightfix.py, saturn/lights/&lt;level&gt;.json): strongest at the light, nothing at its radius; Lift shadows by how dark a corner is (dark corners rise, lit ones stay), Add light the same everywhere. Drag the selected light's arrows to move it (red x, green up, blue z); length stretches it into a line, turned from the z axis toward x and tilted up, its reach a tube round that line. A light reaches its room and the rooms joined to it by an opening within its radius. The sliders change the selected light, or the next one placed. Light reaches only face corners, a block apart on floors: keep lights wide. Save lights file downloads this level's lights as the game takes them.</span></div>
 </div>
 <div class="tab" data-tab="places" hidden>
 <div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span></div>
@@ -575,6 +575,8 @@ function showFit(f) {
   faceCorners.forEach(c => SIX.forEach(() => { c.forEach((k, i) => { a.array[n * 4 + i] = f.now[k]; }); n++; }));
   a.needsUpdate = true; meterAt = 0;
   $('fitted').textContent = f.text;
+  drawnOf = f.now;
+  markCorners();
 }
 const spot = new Map(), cornerOf = D.verts.map(v => { const k = [v[0], v[1], v[2], v[3]].join(); if (!spot.has(k)) spot.set(k, spot.size); return spot.get(k); });
 const lightOf = new Float64Array(spot.size), litOf = new Float64Array(spot.size), heldOf = new Float64Array(spot.size);
@@ -1009,11 +1011,17 @@ function relight(draw) {
   litWas.set(litOf);
   litOf.set(lightOf);
   const lit = geo.attributes.lit, coarse = geo.attributes.coarse;
+  lightHits = LIGHTS.map(() => 0);
   if ($('lon').checked && LIGHTS.length) {
     const scopes = LIGHTS.map(reach);
     for (let k = 0; k < litOf.length; k++) {
       let add = 0;
-      LIGHTS.forEach((l, j) => { if (cornerRooms[k].some(r => scopes[j].has(r))) add += gain(l, cornerPos[k], lightOf[k]); });
+      LIGHTS.forEach((l, j) => {
+        if (!cornerRooms[k].some(r => scopes[j].has(r))) return;
+        const g = gain(l, cornerPos[k], lightOf[k]);
+        add += g;
+        if (Math.round(g * 8)) lightHits[j]++;
+      });
       if (add) litOf[k] = Math.max(0, Math.min(255, Math.round((lightOf[k] + add) * 8))) / 8;
     }
   }
@@ -1025,15 +1033,35 @@ function relight(draw) {
   lit.needsUpdate = coarse.needsUpdate = true;
   shadowFaces = shadowOf(); moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
   faceCorners.forEach((c, f) => { if (c.some(k => litOf[k] !== litWas[k])) aim[f] = aimOf(D.faces[f], f); });
-  markLights();
+  markLights(); markCorners();
   meterAt = 0;
   if (draw) shadeView();
+}
+// a dot at every corner the lights change, coloured by what is drawn there: the corner adjustment's result once it has run
+let lightHits = [], drawnOf = null;
+const cornerDots = new THREE.Group();
+function markCorners() {
+  cornerDots.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); });
+  cornerDots.clear();
+  const mats = { dark: new THREE.MeshBasicMaterial({ color: 0x4aa8ff }), bright: new THREE.MeshBasicMaterial({ color: 0xffa040 }), back: new THREE.MeshBasicMaterial({ color: 0xff3030 }) };
+  const ball = new THREE.SphereGeometry(45, 10, 6);
+  let used = false;
+  for (let k = 0; k < litOf.length; k++) {
+    if (litOf[k] === lightOf[k]) continue;
+    const drawn = $('fit').checked && drawnOf ? drawnOf[k] : litOf[k];
+    const kind = Math.abs(drawn - litOf[k]) > 0.3 && Math.sign(drawn - litOf[k]) !== Math.sign(litOf[k] - lightOf[k]) ? 'back' : litOf[k] < lightOf[k] ? 'dark' : 'bright';
+    const dot = new THREE.Mesh(ball, mats[kind]);
+    dot.position.copy(scenePoint(cornerPos[k]));
+    cornerDots.add(dot);
+    used = true;
+  }
+  if (!used) { ball.dispose(); Object.values(mats).forEach(m => m.dispose()); }
 }
 const relightSoon = () => { if (!relightAt) relightAt = requestAnimationFrame(() => { relightAt = 0; relight(true); }); };
 // where they are: a dot each (seen through walls); the selected one's reach as a wire ball, or a tube round its line,
 // and arrows to drag it by
 const lightMarks = new THREE.Group(), lightDots = new THREE.Group(), gizmo = new THREE.Group();
-lightMarks.add(lightDots, gizmo);
+lightMarks.add(lightDots, gizmo, cornerDots);
 scene.add(lightMarks);
 [[new THREE.Vector3(1, 0, 0), 0xff4a4a], [new THREE.Vector3(0, 1, 0), 0x4ade4a], [new THREE.Vector3(0, 0, 1), 0x4a8cff]].forEach(([axis, color]) => {
   const m = new THREE.MeshBasicMaterial({ color, depthTest: false });
@@ -1077,7 +1105,7 @@ function markLights() {
   LIGHTS.forEach((l, i) => {
     const b = document.createElement('button');
     b.textContent = (i + 1) + '. room ' + l.room + ': ' + (l.kind === 'lift' ? 'lift ' : 'add ') + (l.amount >= 0 ? '+' : '') + l.amount.toFixed(2) + ', ' +
-      (l.radius / 1024).toFixed(1) + ' blocks' + (l.length ? ', ' + (l.length / 1024).toFixed(1) + ' long' : '');
+      (l.radius / 1024).toFixed(1) + ' blocks' + (l.length ? ', ' + (l.length / 1024).toFixed(1) + ' long' : '') + ' \u00b7 ' + (lightHits[i] || 0) + ' corners';
     b.className = i === selLight ? 'on' : '';
     b.onclick = () => selectLight(i === selLight ? -1 : i);
     $('lights').append(b);
@@ -1186,7 +1214,8 @@ function toolState() {
               yaw: Math.round(yaw / (2 * Math.PI) * 65536) & 0xFFFF, pitch: Math.round(pitch * 1000) / 1000 },
     controls, selectedTexture: picked, stepsTexture: shownStep, clicked, clickedText: $('clicked').textContent,
     meter: $('meter').textContent, fitted: $('fitted').textContent, selectedLight: selLight, lights: LIGHTS,
-    curves: S, curveEdited: past.length > 0,
+    curves: S, curveEdited: past.length > 0, lightHits,
+    lightCorners: Array.from(litOf, (v, k) => v === lightOf[k] ? null : [...cornerPos[k], lightOf[k], v, $('fit').checked && drawnOf ? drawnOf[k] : v]).filter(Boolean).slice(0, 500),
   };
 }
 let stateSent = '', stateBusy = false;
