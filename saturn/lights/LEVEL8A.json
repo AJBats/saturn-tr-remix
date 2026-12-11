@@ -16,20 +16,20 @@
      "x": 26624,
      "y": 1279,
      "z": 17408,
-     "intensity": 3744,
+     "intensity": 4256,
      "radius": 2048,
      "fill": true
     }
    ]
   },
   "3": {
-   "ambient": 6463,
+   "ambient": 7424,
    "lights": [
     {
      "x": 27136,
      "y": 1536,
      "z": 17920,
-     "intensity": 768,
+     "intensity": 3392,
      "radius": 3495,
      "orig": 0
     }
@@ -50,7 +50,7 @@
      "x": 24575,
      "y": 2816,
      "z": 15872,
-     "intensity": 2688,
+     "intensity": 1952,
      "radius": 2048,
      "fill": true
     }
