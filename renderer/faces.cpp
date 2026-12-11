@@ -1551,6 +1551,35 @@ bool facesFloorDipDrawn()
     return gDipBox[0] <= gDipBox[2];
 }
 
+#define MASK_TRUST      1000    // a corner's screen place trusted no further off (facesroom.s .LnearTrust)
+
+int32_t facesFloorMasksNear(const FaceRoom &room, RoomQuad* masks, int32_t count)
+{
+    int32_t kept = 0;
+    for (int32_t i = 0; i < count; i++)
+    {
+        bool keep = false;
+        int32_t x0 = 0x7FFF, y0 = 0x7FFF, x1 = -0x7FFF, y1 = -0x7FFF;
+        for (int32_t k = 0; k < 4; k++)
+        {
+            const Vertex* v = corner(room.vertices, masks[i].indices[k]);
+            if ((v->clip & CLIP_PLANE) || v->x > MASK_TRUST || v->x < -MASK_TRUST || v->y > MASK_TRUST || v->y < -MASK_TRUST)
+                keep = true;
+            x0 = min(x0, int32_t(v->x));
+            y0 = min(y0, int32_t(v->y));
+            x1 = max(x1, int32_t(v->x));
+            y1 = max(y1, int32_t(v->y));
+        }
+        if (keep || (x0 <= gDipBox[2] && x1 >= gDipBox[0] && y0 <= gDipBox[3] && y1 >= gDipBox[1]))
+        {
+            const RoomQuad q = masks[i];
+            masks[i] = masks[kept];
+            masks[kept++] = q;
+        }
+    }
+    return kept;
+}
+
 void facesFloorMasks(int32_t first, int32_t end)
 {
     if (first == end || gMaskCount == MASKS_MAX)

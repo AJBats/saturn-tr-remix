@@ -620,7 +620,7 @@ static void slaveRooms(void*)
                 part.facing[k] = 0;
             }
             part.quads += part.quadsCount + after[0];
-            part.quadsCount = after[2];
+            part.quadsCount = uint16_t(facesFloorMasksNear(part, part.quads, after[2]));
             part.trianglesCount = 0;
             const int32_t masks = facesSlot(gRoomList.link);
             facesRoom(part, gRoomRun);
