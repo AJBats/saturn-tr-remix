@@ -432,9 +432,11 @@ void frameNextDrop()
 }
 
 // The list's slots between the rooms and the draws (the draws' from gMeshFirst), for a frame whose rooms
-// start before its draws are known, from the rooms' jobs and the last frame's draws: the rooms as many as
-// their faces (and the shimmers the slave made last frame, and what facesUnderFloor adds), the draws the
-// rest, if both fit so; else each as many as last frame's and a quarter more, and half what's spare.
+// start before its draws are known, from the rooms' jobs and the last frame's draws. The draws need about
+// last frame's and a quarter more; the rooms about their faces (and the shimmers the slave made last frame,
+// and what facesUnderFloor adds), or if both can't fit so, last frame's and a quarter more. Each then gets
+// half what's spare. Neither is a bound: a jump in draws (issue 428), and a room face near the camera is
+// drawn in up to 16 pieces (facesRoomNear, issue 433). A full share ends its list: what's left is not drawn.
 #define UNDER_FLOOR_LEFT    32      // faces.cpp SHIMMER_ROOM_LEFT
 static void listShare()
 {
@@ -446,9 +448,9 @@ static void listShare()
     {
         const int32_t guess = usedRooms + usedRooms / 4 + 32 + shimmers;
         rooms = guess < rooms ? guess : rooms;
-        const int32_t spare = slots - rooms - meshes;
-        rooms = spare >= 0 ? rooms + spare / 2 : int32_t(int64_t(slots) * rooms / (rooms + meshes));
     }
+    const int32_t spare = slots - rooms - meshes;
+    rooms = spare >= 0 ? rooms + spare / 2 : int32_t(int64_t(slots) * rooms / (rooms + meshes));
     gMeshFirst = 1 + rooms;
 }
 
