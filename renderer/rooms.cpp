@@ -42,8 +42,7 @@ static_assert(offsetof(RoomsContext, verticesTop) == 152 && offsetof(RoomsContex
               offsetof(RoomsContext, boxes) == 168 && offsetof(RoomsContext, boxCount) == 172 &&
               offsetof(RoomsContext, solid) == 176 && offsetof(RoomsContext, solidCount) == 180 &&
               offsetof(RoomsContext, divFrom) == 184 && offsetof(RoomsContext, zTop) == 188 &&
-              offsetof(RoomsContext, reach) == 192 && offsetof(RoomsContext, faded) == 196 &&
-              offsetof(RoomsContext, tinyBack) == 200,
+              offsetof(RoomsContext, reach) == 192 && offsetof(RoomsContext, faded) == 196,
               "rooms.s's RoomsContext");
 static_assert(sizeof(BoxSeen) == 40 && offsetof(BoxSeen, near) == 8 && offsetof(BoxSeen, lo) == 12 &&
               offsetof(BoxSeen, hi) == 24 && offsetof(BoxSeen, area) == 36 && sizeof(SolidBox) == 28,
@@ -76,12 +75,9 @@ static uint8_t gUnderOnly[2][UNDER_LISTED + 1];     // two deep, as the jobs: th
 // so that a walk made again for the same frame steps no further. Kept cache-through: the walks
 // alternate between the CPUs.
 #define FADE_ROOMS      64      // rooms fading at once, kept
-#define FADE_FORGET     30      // ticks a fading room the walks don't come to keeps its fade
 struct FadeRoom
 {
     uint8_t room, fade;
-    uint8_t idle;               // ticks since a walk came to it
-    uint8_t pad;
 };
 struct FadeSet
 {
@@ -156,7 +152,6 @@ void roomsInit(const RoomsLevel &level)
 void roomsFade(int32_t ticks)
 {
     gFadeTicks = ticks;
-    gCtx.tinyBack = ticks ? gCtx.tiny * 2 : gCtx.tiny;
 }
 
 const uint16_t* roomsFades()
@@ -261,7 +256,6 @@ const RoomGeometry* roomsGeometryTable()
 void roomsTiny(int32_t pixels)
 {
     gCtx.tiny = pixels;
-    gCtx.tinyBack = gFadeTicks ? pixels * 2 : pixels;
 }
 
 void roomsView(const int32_t camera[3], const int32_t view[12], const int32_t viewport[4], uint32_t cameraRoom)
@@ -383,31 +377,21 @@ static void fadeAfter(int32_t set)
             {
                 gFaded[room] = 0xFF;    // listed twice: once
                 rooms[count].room = uint8_t(room);
-                rooms[count].idle = 0;
                 rooms[count++].fade = uint8_t(step < ROOM_FADE_DARK ? step : ROOM_FADE_DARK);
             }
         }
         // fading: through a window past tiny, lighter; through tiny ones alone, darker; not come
-        // to (out of sight a frame or two, or behind a room faded black), as it was, forgotten
-        // after FADE_FORGET ticks
+        // to, done
         const int32_t was_count = was->count;
         for (int32_t i = 0; i < was_count; i++)
         {
             const uint32_t room = was->rooms[i].room;
             int32_t fade = was->rooms[i].fade;
-            int32_t idle = 0;
-            if (gReach[room] & REACH_CLEAR) {
-                fade -= step;
-            } else if (gReach[room] & REACH_TINY) {
-                fade += step;
-            } else {
-                idle = was->rooms[i].idle + elapsed;
-            }
+            fade = gReach[room] & REACH_CLEAR ? fade - step : gReach[room] & REACH_TINY ? fade + step : 0;
             fade = fade < 0 ? 0 : fade > ROOM_FADE_DARK ? ROOM_FADE_DARK : fade;
-            if (fade && idle <= FADE_FORGET && count < FADE_ROOMS)
+            if (fade && count < FADE_ROOMS)
             {
                 rooms[count].room = uint8_t(room);
-                rooms[count].idle = uint8_t(idle);
                 rooms[count++].fade = uint8_t(fade);
             }
         }

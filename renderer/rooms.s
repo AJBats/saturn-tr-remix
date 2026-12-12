@@ -59,8 +59,7 @@
 !
 ! A tiny window is noted (REACH_TINY) and entered all the same while the room
 ! beyond isn't faded black, so that it darkens before it goes; any other window
-! entered is noted REACH_CLEAR. A window under +200's pixels into a room fading
-! is tiny too: it comes back only through a clearly larger one.
+! entered is noted REACH_CLEAR.
 !
 ! A portal whose window lies in a box's rectangle and whose corners are all past
 ! the box's sides that face the camera isn't entered: whatever is seen through it
@@ -112,7 +111,6 @@
     .equ    R_Z_TOP,        188
     .equ    R_REACH,        192
     .equ    R_FADED,        196
-    .equ    R_TINY_BACK,    200
     .equ    REACH_CLEAR,    1       ! rooms.h's
     .equ    REACH_TINY,     2
     .equ    ROOM_FADE_DARK, 16
@@ -702,20 +700,9 @@
     mulu.w  r5, r6
     sts     macl, r5
     cmp/hs  r0, r5
-    bf      .Ltiny
-    ! no smaller than twice tiny, or the room beyond not fading: past tiny
-    mov.l   @(R_TINY_BACK,gbr), r0
-    cmp/hs  r0, r5
-    bt      21f
-    mov.w   @r9, r0
-    extu.w  r0, r6
-    mov.l   @(R_FADED,gbr), r0
-    mov.b   @(r0,r6), r0
-    tst     r0, r0
     bt      21f
     ! tiny: noted; entered all the same while the room beyond isn't faded black (rooms.h
     ! roomsFade), else not entered
-.Ltiny:
     mov.w   @r9, r0
     extu.w  r0, r6
     mov.l   @(R_REACH,gbr), r0
