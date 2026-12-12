@@ -202,16 +202,11 @@ static void lightEase(PoseLit &lit, uint32_t item, uint32_t tick, const int32_t*
     }
 }
 
-// An item's light darkened as its room fades: shade added, its range no more than leaves every
-// side within 8191.
-static void lightFade(PoseLit &lit, int32_t shade)
+// An item's light darkened as its room fades: every side fade / ROOM_FADE_DARK of the way to black.
+static void lightFade(PoseLit &lit, int32_t fade)
 {
-    int32_t ambient = lit.ambient + shade;
-    ambient = ambient < 8191 ? ambient : 8191;
-    lit.ambient = ambient;
-    if (lit.range > 8191 - ambient) {
-        lit.range = 8191 - ambient;
-    }
+    lit.ambient += ((8191 - lit.ambient) * fade) >> 4;
+    lit.range = (lit.range * (ROOM_FADE_DARK - fade)) >> 4;
 }
 
 // Items first .. first + count - 1's light as poseLightAsm left it in ctx->lit: eased, and faded with
@@ -231,9 +226,9 @@ static void lightsAdjust(PoseContext* ctx, uint32_t first, uint32_t count)
         }
         if (fades && !item.lara)
         {
-            const int32_t shade = fades[gRooms[first + i].room];
-            if (shade) {
-                lightFade(lit, shade);
+            const int32_t fade = fades[gRooms[first + i].room];
+            if (fade) {
+                lightFade(lit, fade);
             }
         }
     }
@@ -470,11 +465,11 @@ void poseStatics()
     {
         for (uint32_t i = 0; i < gStaticCount; i++)
         {
-            const int32_t shade = fades[gStatics[i].room];
-            if (shade)
+            const int32_t fade = fades[gStatics[i].room];
+            if (fade)
             {
                 DrawXform &out = gOut[gStatics[i].draw];
-                out.ambient = out.ambient + shade < 8191 ? out.ambient + shade : 8191;
+                out.ambient += ((8191 - out.ambient) * fade) >> 4;
             }
         }
     }

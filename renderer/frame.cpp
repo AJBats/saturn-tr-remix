@@ -534,6 +534,7 @@ static void slaveRooms(void*)
         }
         verticesRoom(i, wait, from);
     };
+    const uint16_t* fades = roomsFadesOf(gFrameRooms);
     for (uint32_t i = 0; i < gFrameRoomCount; i++)
     {
         if (work && i >= projected && i && shared->drawListDone && verticesRoomMasters(i)) {
@@ -587,6 +588,9 @@ static void slaveRooms(void*)
 #ifdef HW_LOG
         gRoomSlots[i][0] = slot;
 #endif
+        if (fades && fades[gFrameRooms[i].room]) {
+            roomsFadeVertices(gFrameRooms[i], fades[gFrameRooms[i].room]);
+        }
         facesRoom(gFrameRooms[i], gRoomRun);
 #ifndef RENDER_LAB
         facesFloorRoom(gFrameRooms[i], gFrameCmds, slot, facesSlot(gRoomList.link));

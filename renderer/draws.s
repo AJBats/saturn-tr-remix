@@ -1501,14 +1501,16 @@
     bt      .LspriteLit
     add     #-2, r0
     mov.w   @(r0,r3), r0
-    extu.w  r0, r0
-    add     r0, r1
+    extu.w  r0, r3                  ! its fade, of 16: the shade that much of the way to 8191
     mov     #32, r0
     shll8   r0
-    add     #-1, r0                 ! 8191
-    cmp/gt  r0, r1
-    bf      .LspriteLit
-    mov     r0, r1
+    add     #-1, r0
+    sub     r1, r0
+    mulu.w  r0, r3
+    sts     macl, r0
+    shlr2   r0
+    shlr2   r0
+    add     r0, r1
 .LspriteLit:
     VDP1COORD r4
     VDP1COORD r5

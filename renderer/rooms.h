@@ -70,6 +70,8 @@ struct RoomsContext
     uint8_t* reach;             // +192 by room: how the walk came to it, REACH_* (0 between walks)
     const uint8_t* faded;       // +196 by room: its fade (roomsFade); a tiny window into one faded
                                 //      ROOM_FADE_DARK is filled, not entered
+    int32_t tinyBack;           // +200 a window under so many pixels into a room fading is tiny all the
+                                //      same: it comes back only through a clearly larger one
 };
 
 // How the walk came to a room (RoomsContext.reach): through a window of roomsTiny's pixels or
@@ -172,15 +174,20 @@ void roomsTiny(int32_t pixels);
 // Rooms past tiny windows fade, over ticks game ticks each way (0: none, as the original: a room
 // found only through tiny windows is cut at once). A room the walk finds only through windows
 // under roomsTiny's pixels is still entered while it darkens, its window filled only once it is
-// black; one it finds again through a larger window starts black and lightens. A room seen only
-// through rooms fading is as dark as the lightest way to it. What stands in a room darkens with
-// it (roomsFades), Lara apart.
+// black; one it finds again through a window twice that starts black and lightens (between the
+// two, a room fading goes on darkening, one lit stays lit). A room the walk doesn't come to keeps
+// its fade a second. A room seen only through rooms fading is as dark as the lightest way to it. What stands in a room darkens with it (roomsFades), Lara
+// apart. Darkening is a step of ROOM_FADE_DARK of the way to black, every shade alike.
 void roomsFade(int32_t ticks);
 
-// The frame's fades by room (its walk's): the shade each adds to what stands in the room
-// (0 .. 8191, the light's scale; 0: none); none at all if no room fades. Cache-through: either
-// CPU reads it.
+// The frame's fades by room (its walk's), 0 .. ROOM_FADE_DARK; none at all if no room fades. And a
+// walk's, by its jobs (roomsJobs, roomsJobsAhead). Cache-through: either CPU reads them.
 const uint16_t* roomsFades();
+const uint16_t* roomsFadesOf(const FaceRoom* jobs);
+
+// A room's vertices as projected darkened by its fade: each shade fade / ROOM_FADE_DARK of the way
+// to black (127).
+void roomsFadeVertices(const FaceRoom &room, int32_t fade);
 
 // The game tick the frame's walk was made at (the caustics' phase).
 uint32_t roomsTick();
