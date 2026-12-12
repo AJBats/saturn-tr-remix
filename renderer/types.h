@@ -307,8 +307,24 @@ struct RoomLevel
 };
 
 // RoomLevel.flags: entered from a room with tiles of a floor on VDP2 by a doorway with its foot at the floor's
-// height, it goes on under the floor: a tunnel's mouth (pack_level.py take_doorways).
+// height, it goes on under the floor: a tunnel's mouth (pack_level.py take_floor_rooms).
 #define ROOM_DOORWAY    2
+// ... wholly under that floor: the walk enters it through any window, however small, as nothing would
+// show in its stead but the floor (rooms.s ROOM_PAST_FLOOR)
+#define ROOM_UNDER      4
+
+// The rooms a walk saw only through a floor's openings and doorways (rooms.h roomsUnderOnly), each with the
+// openings it was seen through, and those openings: each a room over the floor and a portal of it.
+#define UNDER_LISTED    8
+#define UNDER_OPENINGS  8
+struct UnderOnly
+{
+    uint8_t count, openings;
+    uint8_t rooms[UNDER_LISTED];
+    uint8_t through[UNDER_LISTED];          // a bit for each of the openings
+    uint8_t from[UNDER_OPENINGS];
+    const int16_t* portal[UNDER_OPENINGS];  // as rooms.s reads it: to, normal, corners
+};
 
 // A portal (as rooms.s reads it: to, normal, corners, int16_t each) out of room 'from' over a floor on VDP2 at
 // height y, that what lies past it shows only through: an opening at the floor's height into a room wholly

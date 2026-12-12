@@ -378,11 +378,12 @@ void facesRoom(const FaceRoom &room, RoomRun &run);
 
 // A floor on VDP2 and what lies under it. VDP1 paints in front of VDP2, so a face past the floor
 // would paint over it where a polygon floor used to hide it. From above the floor, a room wholly
-// under it shows only through the openings at the floor's height, and a room past a doorway with its foot
-// at that height only through the doorway. facesFloorRoom notes such a room's commands as its faces are
-// made; facesUnderFloor, the buckets joined, finds the openings and doorways on the frame, as the rows
-// they cover in each of its columns, and keeps those commands to them: a face that misses them is left
-// out, one partly in them is drawn clipped to those rows.
+// under it shows only through the openings at the floor's height, a room past a doorway with its foot
+// at that height only through the doorway, and a dip in it only through its mouth. facesFloorRoom and
+// facesFloorDipRoom note those commands as they're made; facesUnderFloor, the buckets joined, finds the
+// openings, doorways and mouths each was seen through on the frame, as the rows they cover in each of
+// its columns, and keeps those commands to them: a face that misses them is left out, one partly in
+// them is drawn clipped to those rows.
 #define FACES_NO_FLOOR  0x7FFFFFFF
 
 // Water's sparkle as a few flat shimmers. The level has no quads for it: a room's table (RoomGeometry.water)
@@ -438,8 +439,17 @@ void facesShimmersReset();
 int32_t facesShimmersFrame(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const RoomGeometry* geometry,
                            CommandList &list, uint32_t frame);
 void facesFloorSet(int32_t y);          // the level's floor, or FACES_NO_FLOOR
-void facesFloorBegin(const uint8_t* under);      // rooms.h roomsUnderOnly's
+// Its dips' mouths (saturn/plane.h PlaneDip), the ceiling's height or FACES_NO_FLOOR.
+struct FloorDip
+{
+    uint8_t room, ceiling;
+    int16_t box[4];     // world x0 z0 x1 z1 / 8
+};
+void facesFloorDips(const FloorDip* dips, int32_t count, int32_t ceilingY);
+void facesFloorBegin(const UnderOnly* under);    // rooms.h roomsUnderOnly's
 void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end);
+// A room's dip's commands, first to end: kept to its mouth, and the masks round it drawn there.
+void facesFloorDipRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end);
 // A dip's commands (and a room's under the floor, facesFloorRoom); then, if there were any this frame, the masks': they're drawn as colour 0 inside the box
 // round the dips' (facesUnderFloor, when the buckets are joined).
 void facesFloorDip(const Command* cmds, int32_t first, int32_t end);
@@ -448,8 +458,7 @@ bool facesFloorDipDrawn();
 // box this frame (none outside it, never split); then their commands, first to end, noted for masksDraw.
 void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list);
 void facesFloorMasks(int32_t first, int32_t end);
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const void* portals, CommandList &list,
-                     Command* cmds);
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds);
 
 // A face's shading in facesroom.s.
 enum RoomShading { SHADING_WATER = -1, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };

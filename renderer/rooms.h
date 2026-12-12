@@ -170,9 +170,8 @@ const BoxSeen* roomsBoxes(const FaceRoom* jobs, int32_t &count);
 // show only through them. A room past one that the walk also reached some other way, down through the air of
 // a room the floor's height crosses, can show anywhere on the frame, as can every room when the walk kept too
 // few of its entries to tell.
-#define UNDER_LISTED    8       // the most such rooms kept (faces.cpp UNDER_MAX)
 void roomsFloorSet(int32_t y);
-const uint8_t* roomsUnderOnly(const FaceRoom* jobs);      // by a walk's jobs: their count, then the rooms
+const UnderOnly* roomsUnderOnly(const FaceRoom* jobs);    // by a walk's jobs
 
 // The walk's context, for checks.
 RoomsContext& roomsContext();

@@ -1179,6 +1179,10 @@ void renderLevelInit()
     gSceneSwept = gLevelID == LVL_TR1_3A || planeLevel();
     render::facesFloorSet(planeFloorY());
     render::roomsFloorSet(planeFloorY());
+    int32_t dips;
+    const PlaneDip* dip = planeDips(dips);
+    static_assert(sizeof(PlaneDip) == sizeof(render::FloorDip), "faces.h FloorDip");
+    render::facesFloorDips((const render::FloorDip*)dip, dips, planeCeilingY());
     vdp1EraseFrames(gSceneSwept);
     *uncached(&render::gFacesVoidWay) = gSceneSwept ? render::FACE_VOIDS_NONE : render::FACE_VOIDS_BOXED;
 

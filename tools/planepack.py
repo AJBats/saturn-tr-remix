@@ -72,7 +72,9 @@ TABLE_AT = 0x57D00          # saturn/plane.cpp: where bank B0's room for the .PL
 NAMES_AT = 0x60000          # saturn/plane.cpp
 B1_END = 0x7FF00            # saturn/plane.cpp
 NO_ORIGIN = -32768          # saturn/plane.cpp: a set's map repeats
-INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8
+FOG_LEVELS = 32             # saturn/plane.cpp: the room shades' levels of fog
+DIPS = 8                    # ... PLANE_DIPS: each a room's dip, its mouth (pack_level.py take_masks)
+INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
 
 
 class Plan:
@@ -245,7 +247,7 @@ def openings(lvl, height):
 
 def doorways(lvl, height, plane_rooms):
     """The sectors just past each doorway with its foot at a floor at this height, out of a room with the plane's
-    tiles into one without them that goes on under the floor (pack_level.py take_doorways): the tunnel's first."""
+    tiles into one without them that goes on under the floor (pack_level.py take_floor_rooms): the tunnel's first."""
     out = set()
     for room in lvl.rooms:
         if room.index not in plane_rooms or room.y_top >= height - 2:
@@ -826,6 +828,19 @@ def write_art(base, lvl, textures, tiled):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
             r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
             cram[p * 16 + i] = (bl << 10) | (g << 5) | r
+    # each set's fog (saturn/plane.cpp fogWrite): the steps a room shade takes off a texel when the fog takes its
+    # light down so many levels, by its texture's curve from its own light, on average over the set's tiles; the
+    # colour offset takes them off every pixel of a line alike
+    fog = []
+    for s in range(len(SETS)):
+        keys = [key for key in lit if key[0] == s]
+        steps = [0]
+        for f in range(1, FOG_LEVELS):
+            off = sum(add_at(adds(tex_of[k]), lit[k]) - add_at(adds(tex_of[k]), max(lit[k] - f, 0)) for k in keys)
+            steps.append(min(31, max(steps[-1], round(off / len(keys)))) if keys else min(31, f))
+        fog.append(steps)
+        if keys:
+            print(f"{lvl.name}: the {SETS[s]}'s fog, steps off by level: {steps}")
     groups_of = {tex: colour_groups(picture(tex), textures.sources[tex][1]) for tex in {k[0] for k in painting}}
     for (tex, low), p in rung_of.items():
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
@@ -898,6 +913,12 @@ def write_art(base, lvl, textures, tiled):
         f.write(info)
         f.write(bytes(maps))
         f.write(struct.pack('>4h', *origins))
+        f.write(bytes(v for steps in fog for v in steps))
+        dips = getattr(lvl, 'plane_dips', [])
+        if len(dips) > DIPS:
+            raise ValueError(f'{len(dips)} rooms\' dips, room for {DIPS}')
+        for room, ceiling, x0, z0, x1, z1 in dips + [(0xFF, 0, 0, 0, 0, 0)] * (DIPS - len(dips)):
+            f.write(struct.pack('>2B4h', room, int(ceiling), x0 >> 3, z0 >> 3, x1 >> 3, z1 >> 3))
     with open(base + '.PLN', 'wb') as f:
         f.write(bytes(names))
     print(f'plane art: {len(images)} pictures, {len(cells) // 1024} KB cells, {pages} pages of names '

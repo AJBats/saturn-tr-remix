@@ -1494,17 +1494,22 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
 
 #ifndef RENDER_LAB
 
-#define UNDER_MAX       8
+#define UNDER_MAX       12
+#define DIPS_MAX        8
 #define OPENING_NEAR    (1 << 8)
 #define OPENING_BAND    8       // an outline kept to x and y within this times z of the view's middle: 2048 pixels
 #define OPENING_LIMIT   32000
 #define COLUMN_SHIFT    4
 #define COLUMNS         ((FRAME_WIDTH >> COLUMN_SHIFT) + 1)
 
-static int32_t gFloorY = FACES_NO_FLOOR;
-static struct { int16_t first, end; } gUnder[UNDER_MAX];    // the commands of the rooms under the floor
+static int32_t gFloorY = FACES_NO_FLOOR, gCeilingY = FACES_NO_FLOOR;
+// the commands of the rooms under the floor and the dips, each with what it shows through: the openings
+// (UnderOnly's) and the dips' mouths, a bit each
+static struct { int16_t first, end; uint8_t through, dips; } gUnder[UNDER_MAX];
 static int32_t gUnderCount;
-static const uint8_t* gUnderOnly;       // the rooms seen only through the openings: their count, then them
+static const UnderOnly* gUnderOnly;     // the rooms seen only through the openings, and those
+static FloorDip gDips[DIPS_MAX];
+static int32_t gDipCount;
 #define MASKS_MAX       8
 static struct { int16_t first, end; } gMasks[MASKS_MAX];    // the commands of the masks round dips
 static int32_t gMaskCount;
@@ -1517,7 +1522,16 @@ void facesFloorSet(int32_t y)
     gFloorY = y;
 }
 
-void facesFloorBegin(const uint8_t* under)
+void facesFloorDips(const FloorDip* dips, int32_t count, int32_t ceilingY)
+{
+    gDipCount = count < DIPS_MAX ? count : DIPS_MAX;
+    for (int32_t i = 0; i < gDipCount; i++) {
+        gDips[i] = dips[i];
+    }
+    gCeilingY = ceilingY;
+}
+
+void facesFloorBegin(const UnderOnly* under)
 {
     gUnderOnly = under;
     gUnderCount = 0;
@@ -1605,24 +1619,38 @@ static void masksDraw(CommandList &list, Command* cmds)
     }
 }
 
-// Is the room one the walk saw only through the floor's openings and doorways (rooms.h roomsUnderOnly)?
-static bool underListed(uint32_t room)
-{
-    int32_t k = gUnderOnly[0];
-    while (k && gUnderOnly[k] != room) {
-        k--;
-    }
-    return k != 0;
-}
-
 void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
 {
-    if (first == end || !underListed(room.room) || gUnderCount == UNDER_MAX)
+    int32_t k = gUnderOnly->count - 1;
+    while (k >= 0 && gUnderOnly->rooms[k] != room.room) {
+        k--;
+    }
+    if (first == end || k < 0 || gUnderCount == UNDER_MAX)
         return;
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);
+    gUnder[gUnderCount].through = gUnderOnly->through[k];
+    gUnder[gUnderCount].dips = 0;
     gUnderCount++;
     facesFloorDip(cmds, first, end);    // the masks round its openings drawn there
+}
+
+void facesFloorDipRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
+{
+    if (first == end)
+        return;
+    facesFloorDip(cmds, first, end);
+    uint32_t dips = 0;
+    for (int32_t d = 0; d < gDipCount; d++) {
+        dips |= gDips[d].room == room.room ? 1 << d : 0;
+    }
+    if (!dips || gUnderCount == UNDER_MAX)
+        return;
+    gUnder[gUnderCount].first = int16_t(first);
+    gUnder[gUnderCount].end = int16_t(end);
+    gUnder[gUnderCount].through = 0;
+    gUnder[gUnderCount].dips = uint8_t(dips);
+    gUnderCount++;
 }
 
 // a * b / c by the divider, its 64 bit dividend
@@ -1941,33 +1969,51 @@ static void columnsOpening(const FaceRoom &room, const int16_t* corners, int32_t
     }
 }
 
-// The rows the floor's openings and doorways cover; false if the camera isn't above the floor.
-static bool columnsMake(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const void* portals)
+static const FaceRoom* frameRoom(const FaceRoom* rooms, uint32_t count, uint32_t room)
 {
-    if (rooms[0].camera[1] + level[rooms[0].room].yTop >= gFloorY)
-        return false;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (rooms[i].room == room)
+            return &rooms[i];
+    }
+    return nullptr;
+}
+
+// The rows these openings (a bit each of UnderOnly's) and dips' mouths (gDips') cover; false if the camera's
+// on their far side, in a dip or under the floor, or an opening's room isn't the frame's: then all can show.
+static bool columnsMake(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, uint32_t through, uint32_t dips)
+{
+    const int32_t y = rooms[0].camera[1] + level[rooms[0].room].yTop;
     for (int32_t c = 0; c < COLUMNS; c++)
     {
         gColumnTop[c] = gColumnLeft[c] = 0x7FFF;
         gColumnBottom[c] = gColumnRight[c] = -0x7FFF;
     }
-    for (uint32_t i = 0; i < count; i++)
+    if (through && y >= gFloorY)
+        return false;
+    for (int32_t o = 0; o < gUnderOnly->openings; o++)
     {
-        const FaceRoom &room = rooms[i];
-        const RoomLevel &r = level[room.room];
-        if (r.yTop >= gFloorY - 2)
+        if (!(through & (1 << o)))
             continue;
-        const int16_t* p = (const int16_t*)portals + r.first * 16;  // Portal: to, normal, corners
-        if (underListed(room.room))
+        const FaceRoom* room = frameRoom(rooms, count, gUnderOnly->from[o]);
+        if (!room)
+            return false;
+        columnsOpening(*room, gUnderOnly->portal[o] + 4, level[room->room].yTop);
+    }
+    for (int32_t d = 0; d < gDipCount; d++)
+    {
+        if (!(dips & (1 << d)))
             continue;
-        for (uint32_t k = 0; k < r.portals; k++, p += 16)
-        {
-            // only into a room kept to them: a doorway the camera looks out of, seen from its far side,
-            // covers the frame
-            if (underListed(uint16_t(p[0])) && floorOpening(p, level, room.room, gFloorY)) {
-                columnsOpening(room, p + 4, r.yTop);
-            }
-        }
+        const FloorDip &dip = gDips[d];
+        const int32_t at = dip.ceiling ? gCeilingY : gFloorY;
+        const FaceRoom* room = frameRoom(rooms, count, dip.room);
+        if (!room || (dip.ceiling ? y <= at : y >= at))
+            return false;
+        const RoomLevel &r = level[dip.room];
+        const int16_t x0 = int16_t((dip.box[0] << 3) - (r.x << 8)), x1 = int16_t((dip.box[2] << 3) - (r.x << 8));
+        const int16_t z0 = int16_t((dip.box[1] << 3) - (r.z << 8)), z1 = int16_t((dip.box[3] << 3) - (r.z << 8));
+        const int16_t corners[12] = { x0, int16_t(at), z0, x1, int16_t(at), z0, x1, int16_t(at), z1, x0, int16_t(at), z1 };
+        columnsOpening(*room, corners, r.yTop);
     }
     return true;
 }
@@ -2026,14 +2072,26 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
     }
 }
 
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const void* portals, CommandList &list,
-                     Command* cmds)
+// Each set of commands kept to what it shows through, those that show through the same together.
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds)
 {
     masksDraw(list, cmds);
-    if (!gUnderCount || !columnsMake(rooms, count, level, portals))
-        return;
-    for (int32_t i = 0; i < gUnderCount; i++) {
-        underRoom(list, cmds, gUnder[i].first, gUnder[i].end);
+    uint32_t done = 0;
+    for (int32_t i = 0; i < gUnderCount; i++)
+    {
+        if (done & (1 << i))
+            continue;
+        const uint32_t through = gUnder[i].through, dips = gUnder[i].dips;
+        const bool kept = columnsMake(rooms, count, level, through, dips);
+        for (int32_t j = i; j < gUnderCount; j++)
+        {
+            if (gUnder[j].through != through || gUnder[j].dips != dips)
+                continue;
+            done |= 1 << j;
+            if (kept) {
+                underRoom(list, cmds, gUnder[j].first, gUnder[j].end);
+            }
+        }
     }
 }
 

@@ -601,7 +601,7 @@ static void slaveRooms(void*)
             part.trianglesCount = after[1];
             const int32_t dip = facesSlot(gRoomList.link);
             facesRoom(part, gRoomRun);
-            facesFloorDip(gFrameCmds, dip, facesSlot(gRoomList.link));
+            facesFloorDipRoom(gFrameRooms[i], gFrameCmds, dip, facesSlot(gRoomList.link));
         }
 #endif
 #ifdef HW_LOG
@@ -959,7 +959,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         *nearLast = facesLink(gFrameEnd);
     }
 #ifndef RENDER_LAB
-    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsPortalTable(), gRoomList, gFrameCmds);
+    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds);
 #endif
 #ifdef HW_LOG
     paintRoom();

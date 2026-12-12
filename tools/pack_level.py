@@ -110,8 +110,6 @@ TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: droppe
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
 SPARSE_EMPTY = 0.8
 MASK_RING = 1           # sectors round a dip whose plane tiles are masks too
-MASK_DEEP = 256         # a ceiling's: a sector more of them for each this much deeper the dip goes
-MASK_SLOPE = 8          # a floor's: sight lines to its hidden faces as flat as 1 in this, the tiles they cross
 FACE_TEXTURE_MAX = 0x3FFF
 DETAIL_UNIT = 256   # Texture.reserved: full-res offset / DETAIL_UNIT + 1
 ROOM_TABLES = 3     # a room texture's colour tables: full res, half, quarter (saturn/detail.h)
@@ -515,12 +513,17 @@ def take_masks(lvl, heights, rims=0):
     the rooms as quads too, at the ends of their lists, room.masks of them, and draw as colour 0 where the
     dip's faces were drawn (faces.cpp facesFloorMasks), which shows the plane through: a floor or ceiling
     face's place in the draw order, VDP2's pixels. The dip's faces go before them: room.dip_quads,
-    dip_triangles. heights: the plane's {'floor': y, 'ceiling': y}, either None.
+    dip_triangles. The dip's faces are kept to its mouth on the frame as a room under the floor is to its
+    opening (faces.cpp facesFloorDipRoom): lvl.plane_dips, each room's (room, ceiling, mouth x0 z0 x1 z1),
+    the mouth a dip's sectors across all the rooms it lies in. So a ring of masks round it is enough, for the
+    mouth's edges between its rows on the frame and what's drawn whole there. heights: the plane's
+    {'floor': y, 'ceiling': y}, either None.
 
     rims (planes.txt): so many sectors of the floor's tiles round each opening into a room under it, and each
-    doorway into one that goes on under it (take_doorways, before this), are masks too. faces.cpp keeps such a
+    doorway into one that goes on under it (take_floor_rooms, before this), are masks too. faces.cpp keeps such a
     room to its openings by boxes on the frame, which reach past their edges, and draws its items whole."""
     wanted = {}     # (set, sector x, sector z) -> (room, texture, corners)
+    lvl.plane_dips = []
     for kind in ("floor", "ceiling"):
         height = heights.get(kind)
         if height is None:
@@ -534,6 +537,7 @@ def take_masks(lvl, heights, rims=0):
                     zs = [c[2] + room.z for c in corners]
                     tiles[(min(xs) >> 10, min(zs) >> 10)] = (room, tex, corners)
         rooms = {id(t[0]): t[0] for t in tiles.values()}
+        mouths = []     # (room, box) of this set
         for room in rooms.values():
             boxes = []
             dips = {4: [], 3: []}
@@ -563,13 +567,10 @@ def take_masks(lvl, heights, rims=0):
                 continue
             room.dip_quads = getattr(room, "dip_quads", []) + dips[4]
             room.dip_triangles = getattr(room, "dip_triangles", []) + dips[3]
-            # the tiles a sight line to the dip's hidden faces can cross: further off the deeper it goes. On a floor
-            # 1 in 8 is Lara's camera some 600 over it and 6 sectors off; past that, a sliver a pixel or two high.
-            # A ceiling is seen from further below, more steeply
             deep = max([abs(room.vertices[i][1] - height) for f in dips[4] for i in f[:4]] +
                        [abs(room.vertices[i][1] - height) for f in dips[3] for i in f[:3]] + [0])
-            ring = max(MASK_RING, (deep * MASK_SLOPE + 1023) // 1024) if under else \
-                MASK_RING + (deep + MASK_DEEP - 1) // MASK_DEEP - 1
+            ring = MASK_RING
+            mouths += [(room, b) for b in boxes]
             for x0, z0, x1, z1 in boxes:
                 print(f"{lvl.name}: room {room.index}: a dip {'down' if under else 'up'} at sectors "
                       f"x {x0 >> 10}-{(x1 - 1) >> 10} z {z0 >> 10}-{(z1 - 1) >> 10}, {deep} deep")
@@ -577,6 +578,20 @@ def take_masks(lvl, heights, rims=0):
                     for sz in range((z0 >> 10) - ring, ((z1 - 1) >> 10) + ring + 1):
                         if (sx, sz) in tiles:
                             wanted[(kind, sx, sz)] = tiles[(sx, sz)]
+        # a dip's mouth: its boxes and those they meet in other rooms, as one
+        for room, box in mouths:
+            mouth = list(box)
+            grown = True
+            while grown:
+                grown = False
+                for _, q in mouths:
+                    if mouth[0] <= q[2] and q[0] <= mouth[2] and mouth[1] <= q[3] and q[1] <= mouth[3] and \
+                            [min(mouth[0], q[0]), min(mouth[1], q[1]), max(mouth[2], q[2]), max(mouth[3], q[3])] != mouth:
+                        mouth = [min(mouth[0], q[0]), min(mouth[1], q[1]), max(mouth[2], q[2]), max(mouth[3], q[3])]
+                        grown = True
+            lvl.plane_dips.append((room.index, not under, *mouth))
+            print(f"{lvl.name}: room {room.index}: the dip's faces kept to its mouth, x {mouth[0]}-{mouth[2]} "
+                  f"z {mouth[1]}-{mouth[3]}")
         if not under or not rims:
             continue
         # an opening into a room under the floor, a portal at its height; a doorway with its foot at it
@@ -612,18 +627,23 @@ def take_masks(lvl, heights, rims=0):
         print(f"{lvl.name}: {len(wanted)} of the plane's tiles also masks")
 
 
-ROOM_DOORWAY = 2        # a room's flags (types.h ROOM_DOORWAY)
+ROOM_DOORWAY = 2        # a room's flags (types.h ROOM_DOORWAY, ROOM_UNDER)
+ROOM_UNDER = 4
 
 
-def take_doorways(lvl, heights):
+def take_floor_rooms(lvl, heights):
     """A doorway with its foot at the floor's height out of a room with the plane's tiles, into a room that goes on
     under the floor: a tunnel's mouth, a ramp down beyond it. Its faces past the doorway reach under the floor on
     the frame, drawn whole, and VDP2 there is in front of nothing; so the room is kept to the doorway on the frame,
     as one under the floor is to its opening (faces.cpp underRoom), and those past it too: room.doorway, its flags'
-    ROOM_DOORWAY. heights: the plane's {'floor': y, 'ceiling': y}, either None."""
+    ROOM_DOORWAY. A room wholly under the floor, room.under, ROOM_UNDER: the walk enters it through any window,
+    however small (rooms.s), for only the floor would show in its stead. heights: the plane's
+    {'floor': y, 'ceiling': y}, either None."""
     height = heights.get("floor")
     if height is None:
         return
+    for room in lvl.rooms:
+        room.under = min((v[1] for v in room.vertices), default=room.y_top) >= height - 2
     for room in lvl.rooms:
         if room.y_top >= height - 2 or max((v[1] for v in room.vertices), default=height) <= height + 2 or \
                 getattr(room, "plane_faces", None):
@@ -1249,7 +1269,8 @@ class Packer:
                 zf = (((m["z"] - room.z) & 0xFFFF) << 16) | (min(255, m["intensity"] >> 5) << 8) | flags
                 out.pack("2I", xy, zf)
 
-            flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0)
+            flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0) | \
+                (ROOM_UNDER if getattr(room, "under", False) else 0)
             infos.append(struct.pack(">4h4H4B4B6H8I",
                 room.x // 256, room.z // 256, y_bottom, y_top,
                 len(room.quads), len(room.triangles), len(room.vertices), len(room.sprites),
@@ -2167,7 +2188,7 @@ def main():
     if os.environ.get("SHIMMERS") != "0":
         take_water(lvl)
     if plan and os.environ.get("PLANES") != "0":
-        take_doorways(lvl, plan.heights)
+        take_floor_rooms(lvl, plan.heights)
         take_masks(lvl, plan.heights, plan.rims)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
