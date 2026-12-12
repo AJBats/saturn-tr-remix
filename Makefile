@@ -247,7 +247,7 @@ M68K_HEADERS := $(patsubst saturn/%.68k,$(BUILD)/gen/%_m68k.h,$(wildcard saturn/
 HEADERS := $(wildcard saturn/*.h openlara/*.h openlara/*/*.h renderer/*.h) $(DSP_HEADERS) $(M68K_HEADERS) \
 	$(BUILD)/gen/depth_hints.h $(BUILD)/gen/occluders.h $(FLAGS_FILE)
 
-.PHONY: all disc levels dspbench vdp1bench fogcard copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
+.PHONY: all disc levels dspbench vdp1bench fogcard huecard copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
 
 # keep intermediate files (0MAIN.BIN) produced through pattern rules
 .SECONDARY:
@@ -491,6 +491,32 @@ $(FOGCARD)/0MAIN.elf: $(patsubst %,$(FOGCARD)/obj/%.o,$(FOGCARD_SRC)) saturn/sat
 
 fogcard: $(FOGCARD)/disc/tomb.cue
 $(eval $(call DISC_RULE,$(FOGCARD),))
+
+# The hue rows test card (fogcard/huecard.cpp, tools/huerows.py): room textures as today, as the
+# PlayStation, and under hue rows with CRAM at 5 and 8 bits a channel; floors at coarser light steps.
+# A program of its own, on a disc of its own: make huecard. tools/huecard.py packs its data.
+HUECARD := build/huecard
+HUECARD_SRC := fogcard/huecard.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp
+HUECARD_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(HUECARD)/gen -ffunction-sections
+
+$(HUECARD)/gen/huetex.h: tools/huecard.py tools/huerows.py tools/pack_level.py tools/planepack.py tools/trsat.py
+	$(PY) tools/huecard.py $(DISC)/files/DATA $(PSXDATA) $@
+
+$(HUECARD)/obj/fogcard/huecard.cpp.o: $(HUECARD)/gen/huetex.h
+
+$(HUECARD)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(HUECARD_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(HUECARD)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(HUECARD_FLAGS) -c $< -o $@
+
+$(HUECARD)/0MAIN.elf: $(patsubst %,$(HUECARD)/obj/%.o,$(HUECARD_SRC)) saturn/saturn.ld
+	$(CXX) $(HUECARD_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+huecard: $(HUECARD)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(HUECARD),))
 
 # What a copy from low to high work RAM costs (copybench/bench.cpp): a program of its own, on a disc of
 # its own, on the DSP benchmark's start-up and its DMA loop: make copybench
