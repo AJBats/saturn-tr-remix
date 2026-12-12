@@ -443,10 +443,9 @@ void facesFloorRoom(const FaceRoom &room, const RoomLevel* level, int32_t first,
 // round the dips' (facesUnderFloor, when the buckets are joined).
 void facesFloorDip(const Command* cmds, int32_t first, int32_t end);
 bool facesFloorDipDrawn();
-// A room's masks that can fall in the dips' box this frame moved to the front of them: how many. One with a
-// corner nearer than the plane, or past where the screen's places are trusted, stays. The rest would only be
-// dropped once made (masksDraw), but their faces cost the making.
-int32_t facesFloorMasksNear(const FaceRoom &room, RoomQuad* masks, int32_t count);
+// A room's masks, its count of them from masks on, into the list as flat polygons where they fall in the dips'
+// box this frame (none outside it, never split); then their commands, first to end, noted for masksDraw.
+void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list);
 void facesFloorMasks(int32_t first, int32_t end);
 void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const void* portals, CommandList &list,
                      Command* cmds);

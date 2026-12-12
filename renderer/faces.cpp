@@ -1551,35 +1551,6 @@ bool facesFloorDipDrawn()
     return gDipBox[0] <= gDipBox[2];
 }
 
-#define MASK_TRUST      1000    // a corner's screen place trusted no further off (facesroom.s .LnearTrust)
-
-int32_t facesFloorMasksNear(const FaceRoom &room, RoomQuad* masks, int32_t count)
-{
-    int32_t kept = 0;
-    for (int32_t i = 0; i < count; i++)
-    {
-        bool keep = false;
-        int32_t x0 = 0x7FFF, y0 = 0x7FFF, x1 = -0x7FFF, y1 = -0x7FFF;
-        for (int32_t k = 0; k < 4; k++)
-        {
-            const Vertex* v = corner(room.vertices, masks[i].indices[k]);
-            if ((v->clip & CLIP_PLANE) || v->x > MASK_TRUST || v->x < -MASK_TRUST || v->y > MASK_TRUST || v->y < -MASK_TRUST)
-                keep = true;
-            x0 = min(x0, int32_t(v->x));
-            y0 = min(y0, int32_t(v->y));
-            x1 = max(x1, int32_t(v->x));
-            y1 = max(y1, int32_t(v->y));
-        }
-        if (keep || (x0 <= gDipBox[2] && x1 >= gDipBox[0] && y0 <= gDipBox[3] && y1 >= gDipBox[1]))
-        {
-            const RoomQuad q = masks[i];
-            masks[i] = masks[kept];
-            masks[kept++] = q;
-        }
-    }
-    return kept;
-}
-
 void facesFloorMasks(int32_t first, int32_t end)
 {
     if (first == end || gMaskCount == MASKS_MAX)
@@ -1602,7 +1573,10 @@ static void masksDraw(CommandList &list, Command* cmds)
             uint32_t* w = cmds[s].w;
             int32_t x0, y0, x1, y1;
             commandBox(w, x0, y0, x1, y1);
-            if (x0 > bx1 || x1 < bx0 || y0 > by1 || y1 < by0 || bx0 > bx1 || by0 > by1 || list.cmd == list.end)
+            const bool out = x0 > bx1 || x1 < bx0 || y0 > by1 || y1 < by0 || bx0 > bx1 || by0 > by1;
+            if (!out && x0 >= bx0 && x1 <= bx1 && y0 >= by0 && y1 <= by1)
+                continue;       // within the box: drawn where it lies
+            if (out || list.cmd == list.end)
             {
                 w[0] = (w[0] & 0xFFFF) | (CMD_SKIP_JUMP << 16);
                 continue;
@@ -1655,6 +1629,197 @@ static inline int32_t mulQ16(int32_t a, int32_t b)
     asm volatile("dmuls.l %2, %3\n\tsts mach, %0\n\tsts macl, %1\n\txtrct %0, %1"
                  : "=&r"(high), "=&r"(low) : "r"(a), "r"(b) : "macl", "mach");
     return low;
+}
+
+// --- the masks round a dip ----------------------------------------------------
+
+#define MASK_SLACK      32                  // px: a mask past the dips' box by no more is drawn whole, VDP1 clipping it
+#define MASK_NEAR       (NEAR_PLANE << 4)   // the near plane in 16ths of a unit
+#define MASK_POINTS     10                  // a quad cut at the near plane, then at the box's four edges
+
+static inline bool maskTrusted(const Vertex* v)
+{
+    return uint32_t(v->x + NEAR_TRUST) <= 2 * NEAR_TRUST && uint32_t(v->y + NEAR_TRUST) <= 2 * NEAR_TRUST;
+}
+
+// The polygon in's part on the inner side of a line of the box, along axis 0 (x) or 1 (y): where that
+// coordinate is at least 'at', side 1, or at most, side -1. Its corners into out: how many.
+NEAR_CODE static int32_t maskSide(const int32_t (*in)[2], int32_t n, int32_t (*out)[2], int32_t axis, int32_t at,
+                                  int32_t side)
+{
+    const int32_t other = axis ^ 1;
+    int32_t m = 0;
+    for (int32_t i = 0; i < n; i++)
+    {
+        const int32_t* p = in[i];
+        const int32_t* q = in[i + 1 == n ? 0 : i + 1];
+        const int32_t dp = (p[axis] - at) * side, dq = (q[axis] - at) * side;
+        if (dp >= 0)
+        {
+            out[m][0] = p[0];
+            out[m][1] = p[1];
+            m++;
+        }
+        if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0))
+        {
+            out[m][axis] = at;
+            out[m][other] = p[other] + mulDiv(q[other] - p[other], at - p[axis], q[axis] - p[axis]);
+            m++;
+        }
+    }
+    return m;
+}
+
+// A corner from the camera, in 16ths, on to the frame: as the rooms' projection, d = 256 / z.
+static inline void maskProject(const int32_t* v, int32_t* p)
+{
+    volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
+    divider[0] = v[2];          // DVSR
+    divider[1] = v[0] << 8;     // DVDNT: divides
+    p[0] = divider[1] + (FRAME_WIDTH >> 1);
+    divider[1] = v[1] << 8;
+    p[1] = divider[1] + (FRAME_HEIGHT >> 1);
+}
+
+// A mask's n corners on the frame into the list, as quads fanned from the first, in bucket depth.
+NEAR_CODE static void maskCommands(CommandList &list, const int32_t (*p)[2], int32_t n, int32_t depth)
+{
+    for (int32_t i = 1; i + 1 < n && list.cmd != list.end; i += 2)
+    {
+        uint32_t* w = list.cmd;
+        const int32_t k = i + 2 < n ? i + 2 : i + 1;
+        w[1] = pair(PMOD_NO_ECD_SPD, 0);
+        w[3] = pair(p[0][0], p[0][1]);
+        w[4] = pair(p[i][0], p[i][1]);
+        w[5] = pair(p[i + 1][0], p[i + 1][1]);
+        w[6] = pair(p[k][0], p[k][1]);
+        linked(list, (CMD_POLYGON | CMD_JUMP) << 16, depth);
+    }
+}
+
+// A mask whose corners only room space can place: from the camera, cut at the near plane, on to the frame;
+// 0 if it lies wholly outside the box's pyramid (box: its edges from the frame's centre). Its farthest corner
+// left in front of the camera to depth.
+NEAR_CODE static int32_t maskNear(const FaceRoom &room, const RoomQuad &q, const int32_t* box, int32_t (*p)[2],
+                                  int32_t &depth)
+{
+    int32_t v[4][3];
+    uint32_t outside = 0x1F;
+    for (int32_t k = 0; k < 4; k++)
+    {
+        const RoomVertex* r = room.points + q.indices[k] / sizeof(Vertex);
+        const int32_t vx = r->x * 4, vy = r->y * 4, vz = r->z * 4;
+        const int32_t x = dot3(room.m, vx, vy, vz, room.t[0]) >> 4;
+        const int32_t y = dot3(room.m + 3, vx, vy, vz, room.t[1]) >> 4;
+        const int32_t z = dot3(room.m + 6, vx, vy, vz, room.t[2]) >> 4;
+        v[k][0] = x;
+        v[k][1] = y;
+        v[k][2] = z;
+        // each side of the pyramid a half space: outside one with all four corners, outside it
+        outside &= (z < MASK_NEAR ? 1 : 0) | ((x << 8) < box[0] * z ? 2 : 0) | ((x << 8) > box[2] * z ? 4 : 0) |
+                   ((y << 8) < box[1] * z ? 8 : 0) | ((y << 8) > box[3] * z ? 16 : 0);
+    }
+    if (outside)
+        return 0;
+    int32_t n = 0, farthest = MASK_NEAR;
+    for (int32_t k = 0; k < 4; k++)
+    {
+        const int32_t* s = v[k];
+        const int32_t* e = v[(k + 1) & 3];
+        if (s[2] >= MASK_NEAR)
+        {
+            maskProject(s, p[n++]);
+            farthest = max(farthest, s[2]);
+        }
+        if ((s[2] >= MASK_NEAR) != (e[2] >= MASK_NEAR))
+        {
+            const int32_t along = MASK_NEAR - s[2], whole = e[2] - s[2];
+            const int32_t cut[3] = { s[0] + mulDiv(e[0] - s[0], along, whole), s[1] + mulDiv(e[1] - s[1], along, whole),
+                                     MASK_NEAR };
+            maskProject(cut, p[n++]);
+        }
+    }
+    depth = farthest >> 4;
+    return n;
+}
+
+// The masks of a room, the plane's tiles round a dip, as polygons for masksDraw to draw in colour 0. Only
+// where they fall matters: no texture, light or split. A mask in reach of the frame's coordinates stays whole
+// unless it reaches well past the box, then it's cut to the box; one with a corner nearer than the plane, or
+// past where the screen's places are trusted, is placed from room space and cut to the box. Pieces sort by
+// the mask's farthest corner.
+NEAR_CODE void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list)
+{
+    const int32_t bx0 = max(gDipBox[0], 0), by0 = max(gDipBox[1], 0);
+    const int32_t bx1 = min(gDipBox[2], FRAME_WIDTH - 1), by1 = min(gDipBox[3], FRAME_HEIGHT - 1);
+    if (bx0 > bx1 || by0 > by1)
+        return;
+    // a pixel wider each way for the pyramid, the projection rounding
+    const int32_t box[4] = { bx0 - 1 - (FRAME_WIDTH >> 1), by0 - 1 - (FRAME_HEIGHT >> 1),
+                             bx1 + 1 - (FRAME_WIDTH >> 1), by1 + 1 - (FRAME_HEIGHT >> 1) };
+    const int32_t sides[4][3] = { { 0, bx0, 1 }, { 0, bx1, -1 }, { 1, by0, 1 }, { 1, by1, -1 } };
+    for (int32_t i = 0; i < count; i++)
+    {
+        const RoomQuad &q = masks[i];
+        const Vertex* a = corner(room.vertices, q.indices[0]);
+        const Vertex* b = corner(room.vertices, q.indices[1]);
+        const Vertex* c = corner(room.vertices, q.indices[2]);
+        const Vertex* d = corner(room.vertices, q.indices[3]);
+        if (a->clip & b->clip & c->clip & d->clip & CLIP_EDGES)
+            continue;
+        int32_t depth = zMax(a, b, c, d);
+        if (depth >= gViewFar)
+            continue;       // reaching past the far plane: a fill behind everything, as facesroom.s has it
+        int32_t p[MASK_POINTS][2], r[MASK_POINTS][2];
+        int32_t n;
+        if (!((a->clip | b->clip | c->clip | d->clip) & CLIP_PLANE) && maskTrusted(a) && maskTrusted(b) &&
+            maskTrusted(c) && maskTrusted(d))
+        {
+            const int32_t x0 = min(min(a->x, b->x), min(c->x, d->x)), x1 = max(max(a->x, b->x), max(c->x, d->x));
+            const int32_t y0 = min(min(a->y, b->y), min(c->y, d->y)), y1 = max(max(a->y, b->y), max(c->y, d->y));
+            if (x0 > bx1 || x1 < bx0 || y0 > by1 || y1 < by0 || backface(a, b, c))
+                continue;
+            const Vertex* v[4] = { a, b, c, d };
+            for (int32_t k = 0; k < 4; k++)
+            {
+                p[k][0] = v[k]->x;
+                p[k][1] = v[k]->y;
+            }
+            n = 4;
+            if (x0 >= bx0 - MASK_SLACK && x1 <= bx1 + MASK_SLACK && y0 >= by0 - MASK_SLACK && y1 <= by1 + MASK_SLACK)
+            {
+                maskCommands(list, p, n, depth >> OT_SHIFT);
+                continue;
+            }
+        }
+        else
+        {
+            if (!roomQuadFacing(room, q))
+                continue;
+            n = maskNear(room, q, box, p, depth);
+        }
+        // cut at the box's sides it reaches past
+        int32_t x0 = 0x7FFFFFFF, y0 = 0x7FFFFFFF, x1 = -0x7FFFFFFF, y1 = -0x7FFFFFFF;
+        for (int32_t k = 0; k < n; k++)
+        {
+            x0 = min(x0, p[k][0]);
+            x1 = max(x1, p[k][0]);
+            y0 = min(y0, p[k][1]);
+            y1 = max(y1, p[k][1]);
+        }
+        const uint32_t past = (x0 < bx0 ? 1 : 0) | (x1 > bx1 ? 2 : 0) | (y0 < by0 ? 4 : 0) | (y1 > by1 ? 8 : 0);
+        int32_t (*from)[2] = p, (*to)[2] = r;
+        for (int32_t s = 0; s < 4 && n >= 3; s++)
+        {
+            if (!(past >> s & 1))
+                continue;
+            n = maskSide(from, n, to, sides[s][0], sides[s][1], sides[s][2]);
+            int32_t (*t)[2] = from;
+            from = to;
+            to = t;
+        }
+        maskCommands(list, from, n, depth >> OT_SHIFT);
+    }
 }
 
 // An edge of an opening's outline into the columns it crosses.
