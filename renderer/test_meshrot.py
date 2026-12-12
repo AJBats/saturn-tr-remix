@@ -57,7 +57,7 @@ def run(meshes, timing, prog, labels):
         for row, t in ((0, 'tx'), (1, 'ty'), (2, 'tz')):
             k += [4 * xf[t]] + [4 * r[row * 3 + c] for c in range(3)]
         light = [xf[a] * xf['range'] * -4 for a in ('lx', 'ly', 'lz')]
-        k += [((xf['ambient'] << 16) | 0xFFFF) - 128 * sum(light)] + light
+        k += [((xf['ambient'] << 16) | 0xFFFF) - 128 * sum(light)] + [4 * c for c in light]
         tail = [data >> 2, groups] + ([labels['normals'], 0, 10] if lit else [labels['coords'], 4, 6])
         for i, w in enumerate(k + tail):
             mem.write(rec + 4 * i, w)
@@ -66,13 +66,38 @@ def run(meshes, timing, prog, labels):
     for i in range(21):
         mem.write(rec + 4 * i, 0)       # the list's end
     dsp = DSP(prog, mem, timing)
-    for i, v in enumerate([65536, 0xFFFF, 0x1F00, 0xFF]):
+    for i, v in enumerate([65536, 0xFFFF, 0x7F00, 0xFF]):
         dsp.ram[1][24 + i] = v
     dsp.ram[2][10] = 1
     dsp.ram[3][20] = JOBS >> 2
     dsp.ram[3][21] = (OUT >> 2) - 8
     dsp.run(labels['start'])
     return dsp, mem, 'out_rot'
+
+
+def expected(mesh):
+    """Each vertex's two longwords as meshrot.dsp makes them: meshxform.s's place, the shade in quarter levels
+    (4 ambient + 3 less the light's product >> 12, its bits 8 .. 14)."""
+    out = []
+    xf = mesh['xf']
+    for i, (xy, zg) in enumerate(bench.expected(mesh)):
+        nx, ny, nz, _ = mesh['norms'][i]
+        nl = nx * xf['lx'] + ny * xf['ly'] + nz * xf['lz']
+        t4 = 4 * xf['ambient'] + 3 - ((nl * bench.s16(xf['range'])) >> 12)
+        out.append((xy, (zg & 0xFFFF0000) | (min(max(t4, 0), 0x7FFF) & 0x7F00)))
+    return out
+
+
+def check(meshes, mem, key):
+    bad = 0
+    for m, mesh in enumerate(meshes):
+        for i, (xy, zg) in enumerate(expected(mesh)):
+            got = (mem.read(mesh[key] + i * 8), mem.read(mesh[key] + i * 8 + 4))
+            if got != (xy, zg):
+                if bad < 5:
+                    print(f'  mesh {m} vertex {i}: got {got[0]:08X} {got[1]:08X}, want {xy:08X} {zg:08X}')
+                bad += 1
+    return bad
 
 
 def main():
@@ -96,7 +121,7 @@ def main():
                 dsp, mem, key = bench.run_v3(ms, timing)
             else:
                 dsp, mem, key = run(ms, timing, prog, labels)
-            bad = bench.check(ms, mem, key)
+            bad = bench.check(ms, mem, key) if name == 'v3' else check(ms, mem, key)
             sh2 = dsp.cycles * 2
             print(f'{name:6s} {timing:8s}: {sh2 / 28636:6.2f} ms, {sh2 / nv:6.1f} SH-2 cycles a vertex '
                   f'({dsp.executed} instructions, {dsp.stalls * 2 / 28636:.2f} ms waiting on DMA); '

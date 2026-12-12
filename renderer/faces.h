@@ -45,6 +45,7 @@ struct Material
 // tables (full res and two mip levels) side by side. slots 0 turns it off: every face then
 // takes global, the level's shades as they were.
 #define SHADE_DEEP          0x8000
+#define SHADE_PLAIN         128     // CommandList.shadeGouraud's plain colours, after the objects' quarter levels
 #define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
 #define REBASE_TEXTURES     288     // frame.h MAX_ROOM_TEXTURES
 #ifdef FINE_LIGHT
@@ -175,8 +176,9 @@ struct CommandList
     uint16_t* heads;        // +20 each bucket's last command added (link), 0 for none
     uint16_t* tails;        // +24 ... and its first, whose link the join sets
     const Material* materials;      // +28
-    const uint16_t* shadeGouraud;   // +32 shade 0 .. 31 to its entry: 32 for meshes and sprites, which may be
-                                    // SHADE_DEEP (gouraud colours or past them), then 32 plain gouraud colours
+    const uint16_t* shadeGouraud;   // +32 shade to its entry: 128 for meshes and sprites, by quarter levels, which
+                                    // may be SHADE_DEEP (gouraud colours or past them), then from SHADE_PLAIN 32
+                                    // plain gouraud colours by whole levels
     ShadeCache* shade;      // +36 the CPU's shaded colour tables, or none
     const uint8_t* shadeLevel;      // +40 shade 0 .. 31 to its gouraud level, for water
     const Sprite* sprites;  // +44 the level's, for a sprite's face
@@ -264,7 +266,7 @@ extern "C" void facesMeshAsm(const FaceSet* set, const Vertex* vertices, uint32_
 // A mesh's cards' corners placed in its projected vertices: each corner its
 // end moved across the line between the ends by the card's half width at
 // that end's depth (half * divTable[z >> 4] / 4096 pixels), the end's depth
-// and shade kept but for shade added to each (within 0 .. 31: the side of the
+// and shade kept but for shade added to each (within 0 .. 127: the side of the
 // segment the camera sees, verticesCardShade). Off the frame, the corners are
 // flagged and clamped as the projection does a vertex (unless the mesh lies
 // inside the frame: MESH_INSIDE, whose bound takes its cards in). A card with

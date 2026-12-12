@@ -268,7 +268,7 @@ _verticesFeedAsm:
     mov.l   r0, @(44, r6)
 
     ! the light: by its normals, when the DSP's arithmetic keeps a shade in
-    ! 0 .. 31 (ambient - range .. ambient + range within it) and the
+    ! 0 .. 127 (ambient - range .. ambient + range within 0 .. 8191) and the
     ! normals' +128 comes off within int32 (|lx| + |ly| + |lz| <= 512); else
     ! by its normals here (MESH_NORMALS), by its vertices' shades, or one
     ! shade for all. r14 range * -4, r9 the ambient, r10 r11 r12 the light
@@ -309,7 +309,9 @@ _verticesFeedAsm:
     cmp/gt  r1, r0
     bt      .Lunsafe
 
-    ! by the DSP: the light's coefficients; the first less 128 times their sum
+    ! by the DSP: the light's coefficients, range * -16 (the shade in quarter
+    ! levels: the DSP takes the first by 4); the first less 128 times their
+    ! sum by -4
     mov     #MESH_SHADED, r0
     mov.l   r0, @(J_SHADING, r4)
     mov     r10, r0
@@ -319,6 +321,7 @@ _verticesFeedAsm:
     add     #1, r9
     shll16  r9
     sts     macl, r0            ! (lx + ly + lz) * range
+    shll2   r14                 ! range * -16
     mul.l   r14, r10
     add     #-1, r9             ! ambient << 16 | 0xFFFF
     shll2   r0
@@ -357,20 +360,24 @@ _verticesFeedAsm:
     bra     .Lplain
     mov     #MESH_SHADES, r0
 
-.Lflat:                         ! one shade for all: clamp(int16((intensity + ambient) >> 8), 0, 31) << 8
+.Lflat:                         ! one shade for all, in quarter levels: clamp(int16((intensity + ambient) >> 6), 0, 127) << 6
     mov.l   @(J_PARTS, r4), r0
     mov.l   @(P_INTENSITY, r0), r0
     add     r0, r9
-    shlr8   r9
+    shlr2   r9
+    shlr2   r9
+    shlr2   r9
     exts.w  r9, r9
     cmp/pz  r9
     bt      1f
     mov     #0, r9
-1:  mov     #31, r0
+1:  mov     #127, r0
     cmp/gt  r0, r9
     bf      2f
     mov     r0, r9
-2:  shll8   r9
+2:  shll2   r9
+    shll2   r9
+    shll2   r9
     mov     #MESH_SHADED, r0
 
 .Lplain:                        ! r0 the shading, r9 the ambient; no light

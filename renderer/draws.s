@@ -1525,8 +1525,10 @@
     mov     r9, r0
     mov.w   r0, @(2,r7)
     mov     r1, r0
-    shlr8   r0
-    mov.b   r0, @(6,r7)             ! the shade >> 8
+    shlr2   r0
+    shlr2   r0
+    shlr2   r0
+    mov.b   r0, @(6,r7)             ! the shade >> 6: quarter levels
     mov     r10, r0
     mov.w   r0, @(8,r7)
     mov     r2, r0
@@ -1624,8 +1626,8 @@
     mov.w   r0, @r7
     mov.l   @(C_ARGS+4,r14), r0
     mov.w   r0, @(2,r7)
-    mov     #15, r0
-    mov.b   r0, @(6,r7)             ! its shade: VDP1's gouraud 16
+    mov     #62, r0
+    mov.b   r0, @(6,r7)             ! its shade: quarter level 62, the middle of level 15
     mov.l   @(C_ARGS+8,r14), r0
     mov.w   r0, @(8,r7)
     mov.l   @(C_ARGS+12,r14), r0

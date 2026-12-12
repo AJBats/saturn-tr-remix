@@ -10,7 +10,7 @@
 !   plane itself can't say on which side the vertex lies, so mp->exact
 !   works that vertex out from the mesh
 ! void meshShadesAsm(Vertex* v, int32 count, const uint8* shades, int32 ambient)
-!   each vertex's shade (ambient + its own << 5) >> 8, within 0 .. 31
+!   each vertex's shade in quarter levels, (ambient + its own << 5) >> 6, within 0 .. 127
 !
 ! MeshProject (vertices.h):
 !   +0  const uint16* nearTable 0x100000 / z by z, nearer than z 1024: exact
@@ -416,12 +416,12 @@ _meshShadesAsm:
     tst     r5, r5
     bt      9f
     add     #6, r4              ! the g byte
-    mov     #31, r3
+    mov     #127, r3
+    shll2   r7                  ! 4 ambient
 1:  mov.b   @r6+, r0
     extu.b  r0, r0
-    shll2   r0
-    shll2   r0
-    shll    r0
+    shll8   r0
+    shlr    r0                  ! its own << 7
     add     r7, r0
     shlr8   r0
     exts.w  r0, r0
