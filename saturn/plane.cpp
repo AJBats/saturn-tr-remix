@@ -56,7 +56,8 @@ extern "C" int32_t gFocalScale;
 #define CPU_ACCESS      0xEEEE
 #define CHCTLB_R0       0x0100      // RBG0: 16 colours, 2 x 2 cells
 #define PNCR_TWO_WORD   0x0000
-#define KTCTL_FIXED     0x1111      // coefficients, both sets: a line's, two words, kx = ky, the depth on top
+#define KTCTL_FIXED     0x0101      // coefficients, both sets: a line's, two words, kx = ky, the depth on top,
+                                    // not read as line colours (the line colour screen's is planeReady's one word)
 #define RBG0_PRIORITY   1           // under the picture (2) and the frames (6)
 #define RPMD_A          0
 #define RPMD_B          1
