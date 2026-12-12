@@ -37,6 +37,13 @@ namespace render {
 #define FACE_TEXTURE    0x3FFF
 enum { FACE_TYPE_SPRITE = 6, FACE_TYPE_FILL_S, FACE_TYPE_LINE_H, FACE_TYPE_LINE_V, FACE_TYPE_VOID = 11 };
 
+#ifdef OBJECT_FINE
+uint16_t gMeshShades[128];
+#ifndef DEPTH_STUDY
+static_assert(offsetof(CommandList, meshShades) == 72, "facesmesh.s SHADE reads CommandList.meshShades at 72");
+#endif
+#endif
+
 void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t first, int32_t end,
                    uint16_t* heads, uint16_t* tails, const Material* materials, const uint16_t* shadeGouraud,
                    const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites)
@@ -49,6 +56,9 @@ void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t
     list.shadeLevel = shadeLevel;
     list.shade = shade;
     list.sprites = sprites;
+#ifdef OBJECT_FINE
+    list.meshShades = gMeshShades;
+#endif
     memset(heads, 0, (OT_SIZE + 1) * sizeof(heads[0]));
     memset(tails, 0, (OT_SIZE + 1) * sizeof(tails[0]));
 }

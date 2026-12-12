@@ -269,7 +269,16 @@
 ! colour table for one shade at all four; r0, r5, r6
     .macro  SHADE
 prof_shade_s\@:                 ! the profile's parts (tools/profile_regions.py)
+    .ifdef  OBJECT_FINE
+    .ifdef  DEPTH_STUDY
+    mov     #76, r0
+    .else
+    mov     #72, r0
+    .endif
+    mov.l   @(r0, r13), r6      ! meshShades: a vertex's shade in quarter levels
+    .else
     mov.l   @(32, r13), r6      ! shadeGouraud
+    .endif
     mov.b   @(6, r1), r0
     extu.b  r0, r0
     add     r0, r0
@@ -328,6 +337,9 @@ prof_shade_e\@:
     .macro  WATER v
     mov.b   @(6, \v), r0
     extu.b  r0, r0
+    .ifdef  OBJECT_FINE
+    shlr2   r0                  ! quarter levels to whole
+    .endif
     mov.b   @(r0, r6), r5       ! the level
     mov.w   @(4, \v), r0
     sub     r14, r0             ! z - 1024
@@ -1619,7 +1631,11 @@ _facesMeshCardsAsm:
 ! shade (r0) added to each end's and its copy's, within 0 .. 31; r1, r2, r3
 .LcardShade:
     mov     r0, r1
+    .ifdef  OBJECT_FINE
+    mov     #127, r2            ! quarter levels
+    .else
     mov     #31, r2
+    .endif
     mov.w   @(6, r4), r0
     extu.w  r0, r3
     add     r5, r3              ! D

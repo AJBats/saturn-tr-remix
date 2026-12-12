@@ -186,7 +186,15 @@ struct CommandList
 #ifdef DEPTH_STUDY
     uintptr_t study;        // +72 a command at address a has its corners' depths at study + (a >> 1)
 #endif
+#ifdef OBJECT_FINE
+    const uint16_t* meshShades;     // +72 (+76 with DEPTH_STUDY) a mesh vertex's shade in quarter levels,
+                                    // 0 .. 127, to its entry (facesmesh.s SHADE): gMeshShades
+#endif
 };
+#ifdef OBJECT_FINE
+// Trial: the meshes' entries by shade in quarter levels (render.cpp objectShadeFine).
+extern uint16_t gMeshShades[128];
+#endif
 
 #ifdef DEPTH_STUDY
 // For tools/depthstudy.py: beside each room or mesh face's command, its corners A B C D as the command has
