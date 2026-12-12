@@ -38,7 +38,7 @@ for _k, _l, _n in (("vilcabamba", "LEVEL2", "City of Vilcabamba"), ("valley", "L
                    ("sanctuary", "LEVEL8C", "Sanctuary of the Scion"), ("mines", "LEVEL10A", "Natla's Mines"),
                    ("atlantis", "LEVEL10B", "Atlantis"), ("pyramid", "LEVEL10C", "The Great Pyramid")):
     SPOTS[_k] = (_l, _n, None, 2048, 4608)
-DARK_SHOWN = 10     # each level's darkest spots on its page (tools/darkspots.py)
+DARK_SHOWN = 20     # each level's darkest spots on its page, and its brightest (tools/darkspots.py)
 ORDER = ["caves", "vilcabamba", "valley", "qualopec", "damocles", "colosseum", "midas", "cistern", "tihocan", "pumas",
          "obelisk", "sanctuary", "mines", "atlantis", "pyramid"]
 # other places to stand: name, x, y, z, yaw
@@ -319,7 +319,10 @@ def build(data_dir, psx_dir, out_path, spot):
         methods["locked"] = ("One curve: your hand curve (the game now)", [list(locked)] * count)
     compared = compare(textures, verts, faces, rooms_of, methods)
     found = os.path.join(os.path.dirname(HERE), "build", "darkspots", "darkspots.json")
-    dark = [r for r in json.load(open(found)).get(LEVEL, []) if r["look"]][:DARK_SHOWN] if os.path.exists(found) else []
+    spots = json.load(open(found)).get(LEVEL, []) if os.path.exists(found) else []
+    dark = [r for r in spots if r["look"]][:DARK_SHOWN]
+    bright = [{"room": r["room"], "spot": r["bright"], "dark": r["dark"], "look": r["lookBright"]}
+              for r in sorted((r for r in spots if r.get("lookBright")), key=lambda r: -r["bright"])][:DARK_SHOWN]
     signed = lambda v: v - 65536 if v > 32767 else v
     # the user's own changes: the file's rooms without the fills the tool adds, rooms left as the level has them dropped
     bare = lambda ls: [[l[k] for k in ("x", "y", "z", "intensity", "radius")] for l in ls]
@@ -336,7 +339,7 @@ def build(data_dir, psx_dir, out_path, spot):
                   for p in psx.rooms if p.index not in spare}
     curve_line = next(line for line in open(os.path.join(os.path.dirname(HERE), "saturn", "render.cpp")) if "kObjectCurve[PS1_BASE + 1] =" in line)
     object_curve = [int(v) for v in curve_line.split("{")[1].split("}")[0].split(",")]
-    data = {"goto": GOTO.get(spot, []), "dark": dark, "level": LEVEL, "vroom": vroom,
+    data = {"goto": GOTO.get(spot, []), "dark": dark, "bright": bright, "level": LEVEL, "vroom": vroom,
             "openings": {r.index: [[o, *[sum(r.x * (k == 0) + r.z * (k == 2) + v[k] for v in verts) / len(verts) for k in range(3)],
                                     [[r.x + v[0], v[1], r.z + v[2]] for v in verts]] for o, _, verts in r.portals]
                          for r in lvl.rooms if r.index not in spare},
