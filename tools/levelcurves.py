@@ -14,7 +14,7 @@ import json
 import os
 import sys
 
-os.environ.update(PS1_LIGHTING="1", PS1_PALETTE="1", CRUNCH_LAB="1", NO_HAND_CURVES="1")
+os.environ.update(PS1_LIGHTING="1", PS1_PALETTE="1", NO_HAND_CURVES="1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np  # noqa: E402
 import pack_level  # noqa: E402
@@ -193,7 +193,8 @@ def build(data_dir, psx_dir, out_path, spot):
     pack_level.ps1_light(lvl, psx)
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)
-    table.room_art()
+    if pack_level.crunch_lab():
+        table.room_art()
     count = len(lvl.room_textures)
     angle = LARA[3] / 65536 * 2 * np.pi
     point = np.array([LARA[0] + AHEAD * np.sin(angle), LARA[2] + AHEAD * np.cos(angle)])

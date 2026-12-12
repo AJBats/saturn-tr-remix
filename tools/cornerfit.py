@@ -25,7 +25,8 @@ MOVES = np.array([0, -8, -4, -2, -1, 1, 2, 4, 8]) / 8 if STEPS_A_LEVEL == 8 else
 def fit(lvl, psx, name):
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)
-    table.room_art()
+    if pack_level.crunch_lab():
+        table.room_art()
     corner_of, light, faces = {}, [], []
     out = []
     for room in lvl.rooms:
