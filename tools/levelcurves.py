@@ -326,8 +326,8 @@ def build(data_dir, psx_dir, out_path, spot):
         if v.get("auto"):
             continue        # a neighbour the tool softened, not the user's
         own = [l for l in v["lights"] if not l.get("fill")]
-        if v["ambient"] != lvl.rooms[r].ambient or bare(own) != bare(lvl.rooms[r].lights):
-            user_edits[r] = {"ambient": v["ambient"], "lights": own}
+        if v["ambient"] != lvl.rooms[r].ambient or bare(own) != bare(lvl.rooms[r].lights) or v.get("darken"):
+            user_edits[r] = {"ambient": v["ambient"], "lights": own, **({"darken": v["darken"]} if v.get("darken") else {})}
     room_lights = {r.index: {"ambient": r.ambient, "lights": [{k: l[k] for k in ("x", "y", "z", "intensity", "radius")} for l in r.lights]}
                    for r in lvl.rooms if r.index not in spare}
     ps1_lights = {p.index: {"ambient": p.ambient, "lights": [dict(x=l[0], y=l[1], z=l[2], intensity=signed(l[3]), radius=l[4]) for l in p.lights]}

@@ -34,7 +34,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 #floortv{display:inline-block;width:4ch;font-variant-numeric:tabular-nums}
 #shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
 #rlroom{display:inline-block;width:22ch}
-#rlintv,#rlambv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#rlradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
+#rlintv,#rlambv,#rldarkv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#rlradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
 #softenpv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #rlsel,#standv,#opensv{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
 #lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
@@ -108,6 +108,7 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <label>reach <input type="range" id="rlrad" min="256" max="16384" step="128" value="4096"> <span id="rlradv"></span></label>
 <button id="rldel">Delete light</button><button id="rlone">Reset light</button><button id="lgo">Look at it</button></div>
 <div class="row"><b id="rlroom">The room's base light</b> <label><input type="range" id="rlamb" min="0" max="8191" step="32" value="256"> <span id="rlambv"></span></label>
+<label title="Takes this many light levels (of 31) off the room's walls, floor and ceiling only; Lara and the objects in it go darker by its lights and base light. The corner adjustment leaves these corners as set.">Darken its surfaces <input type="range" id="rldark" min="0" max="8" step="0.25" value="0"> <span id="rldarkv"></span></label>
 <button id="rlambreset">Reset base light</button><button id="rlreset">Reset the room</button><span class="note">the whole room's, under every light: it lights all of the room and every object in it alike</span></div>
 <div class="row"><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
 <label><input type="checkbox" id="lon" checked> Changes on (L)</label><label><input type="checkbox" id="lshow" checked> Show lights</label>
@@ -632,7 +633,7 @@ function fitCorners() {
   for (let round = 0; round < 6; round++) {
     let changed = 0;
     for (const k of moving) {
-      if (lastWord && litOf[k] !== lightOf[k]) continue;     // option 3: a hand-placed light's corner stays
+      if ((lastWord && litOf[k] !== lightOf[k]) || darkOf[k]) continue;     // option 3: a hand-placed light's corner stays; a darkened room's always
       const was = now[k];
       let best = was, least = facesOf[k].reduce((a, n) => a + miss(n), 0);
       for (const m of moves) {
@@ -1008,7 +1009,7 @@ const packedOf = r => LISTS[r] || D.roomLights[r] || { ambient: 8191, lights: []
 function finalLists() {
   const out = {}, opens = [], adjust = [];
   if ($('lon').checked) {
-    for (const r in RL) if (D.roomLights[r]) out[r] = { ambient: RL[r].ambient, lights: RL[r].lights.map(l => ({ ...l })) };
+    for (const r in RL) if (D.roomLights[r]) out[r] = { ambient: RL[r].ambient, lights: RL[r].lights.map(l => ({ ...l })), ...(RL[r].darken ? { darken: RL[r].darken } : {}) };
     if ($('soften').checked) {
       const s = +$('softenp').value / 100;
       for (const r of Object.keys(RL).map(Number)) {
@@ -1062,7 +1063,7 @@ for (const r in RL) if (D.roomLights[r] && RL[r].lights.length === D.roomLights[
 // a room back to the level's own is no longer a change
 function tidyRoom(r) {
   const o = D.roomLights[r], n = RL[r], bare = l => [l.x, l.y, l.z, l.intensity, l.radius];
-  if (n && n.ambient === o.ambient && JSON.stringify(n.lights.map(bare)) === JSON.stringify(o.lights.map(bare))) delete RL[r];
+  if (n && !n.darken && n.ambient === o.ambient && JSON.stringify(n.lights.map(bare)) === JSON.stringify(o.lights.map(bare))) delete RL[r];
 }
 // the brightness, 0 .. 8191, an object at p takes from a room's lights: its base, plus half its brightest light
 // there, in the packed precision; continuous in p (lightfix.object_bright)
@@ -1093,17 +1094,19 @@ function objectLevel(r, p, list) {
   return 31 - (Math.max(0, Math.min(8191, dark)) >> 8);
 }
 // every corner's light with the changes on, then everything that reads it: the view, the fit's faces and aims
-const litWas = new Float64Array(litOf.length);
+const litWas = new Float64Array(litOf.length), darkOf = new Uint8Array(litOf.length);     // darkOf: a darkened room's, kept as set
 function relight(draw) {
   litWas.set(litOf);
   litOf.set(lightOf);
+  darkOf.fill(0);
   const lists = finalLists(), changed = new Set(Object.keys(lists).map(Number));
   if (changed.size) {
     for (let k = 0; k < litOf.length; k++) {
       const q = Math.min(...cornerRooms[k]);         // a shared corner takes its first room's, as the corner fit keeps one
       if (!changed.has(q)) continue;
-      const add = (objectBright(lists[q], cornerPos[k]) - objectBright(D.roomLights[q], cornerPos[k])) / 256;
+      const add = (objectBright(lists[q], cornerPos[k]) - objectBright(D.roomLights[q], cornerPos[k])) / 256 - (lists[q].darken || 0);
       litOf[k] = Math.max(0, Math.min(255, Math.floor((lightOf[k] + add) * 8 + 0.5))) / 8;
+      if (lists[q].darken) darkOf[k] = 1;
     }
   }
   const lit = geo.attributes.lit, coarse = geo.attributes.coarse;
@@ -1197,7 +1200,7 @@ function markLevel() {
     'room ' + a.room + "'s light " + (a.light + 1) + ' ' + a.was + ' -> ' + a.now + (a.short ? ' (as far as it goes)' : ''));
   $('opensv').textContent = !OPENS.length ? 'Openings: no room changed.' : 'Openings ' + (here === null ? '' : 'of room ' + here + ' ') + '(an object\'s light either side at the middle; the worst jump across it): ' +
     opens.map(o => o.rooms[0] + '|' + o.rooms[1] + ' ' + f(o.mid[0]) + '|' + f(o.mid[1]) + ' jump ' + f(o.jump) + ' (was ' + f(o.wasJump) + ')').join('; ') + (changes.length ? ' \u00b7 ' + changes.join(', ') : '');
-  if (selLevel) $('rlamb').value = 8191 - roomLightsOf(selLevel.room).ambient;
+  if (selLevel) { $('rlamb').value = 8191 - roomLightsOf(selLevel.room).ambient; $('rldark').value = (RL[selLevel.room] && RL[selLevel.room].darken) || 0; }
   levelLabels();
   markStand();
 }
@@ -1219,6 +1222,7 @@ function levelLabels() {
   $('rlintv').textContent = $('rlint').value;
   $('rlradv').textContent = (+$('rlrad').value / 1024).toFixed(1) + ' blocks';
   $('rlambv').textContent = $('rlamb').value;
+  $('rldarkv').textContent = (+$('rldark').value).toFixed(2);
   $('rlroom').textContent = selLevel ? 'Room ' + selLevel.room + "'s base light" : "The room's base light";
   const r = selLevel ? selLevel.room : null;
   $('rlsel').textContent = r === null ? 'No light selected: click a diamond, or "Click places a light".'
@@ -1254,9 +1258,10 @@ function editLevel(id) {      // only what the slider moved changes: the rest ke
   if (l && id === 'rlint') l.intensity = +$('rlint').value;
   if (l && id === 'rlrad') l.radius = +$('rlrad').value;
   if (id === 'rlamb') room.ambient = 8191 - +$('rlamb').value;
+  if (id === 'rldark') { if (+$('rldark').value) room.darken = +$('rldark').value; else delete room.darken; }
   tidyRoom(selLevel.room); saveAll(); relightSoon();
 }
-['rlint', 'rlrad', 'rlamb'].forEach(id => { $(id).oninput = () => editLevel(id); $(id).onchange = () => { sliderHeld = false; }; });
+['rlint', 'rlrad', 'rlamb', 'rldark'].forEach(id => { $(id).oninput = () => editLevel(id); $(id).onchange = () => { sliderHeld = false; }; });
 $('rldel').onclick = () => {
   if (!selLevel || selLevel.i < 0) return;
   remember();

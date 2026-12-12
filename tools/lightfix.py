@@ -1,6 +1,6 @@
 """lightfix.py: the level's own lights as changed in the curve tool (tools/levelcurves.html, Lights), saved per level
 as saturn/lights/<LEVEL>.json {"level", "rooms": {room: {"ambient", "lights": [{"x", "y", "z", "intensity",
-"radius"}]}}}, each changed room's whole list. OPEN_ISSUES 398. The Remix set only (PS1_LIGHTING); Original keeps
+"radius"}], "darken"}}}, each changed room's whole list. OPEN_ISSUES 398. The Remix set only (PS1_LIGHTING); Original keeps
 the retail lights.
 
 They light Lara and every object as the game does (object.h draw, pose.s poseLightAsm): the room's brightest light at
@@ -8,7 +8,9 @@ the object, halved with the room's base light. And a change lights the room's su
 moves by what an object standing at it would gain or lose by its room's light; a corner several rooms share (at an
 opening) takes its first room's, as the corner fit (tools/cornerfit.py) keeps one light for it. The curve tool softens
 the step a change makes at an opening by raising or lowering the neighbour's own lights there (saved as that room's
-list, marked "auto"), adding none. Corners of rooms not changed stay as baked.
+list, marked "auto"), adding none. A room's "darken" (levels of 31) takes that much more off its surfaces' corners
+alone, not off Lara or the objects (its lights do that), and the corner fit leaves those corners as they are: for the
+rooms meant to be very dark. Corners of rooms not changed stay as baked.
 levelcurves.html relights its view by the same sums.
 """
 import json
@@ -44,10 +46,11 @@ def object_bright(lights, ambient, p):
     return base + top / 2
 
 
-def relight_rooms(lvl, psx, rooms):
+def relight_rooms(lvl, psx, rooms, darkened=None):
     """Moves the rooms' corners by the changed lights (before apply_rooms puts the lists in place): the Saturn's
-    light (after pack_level.ps1_light) and the PlayStation's 8-bit one the corner fit reads, kept in step. Returns
-    the corners whose light changed, as (room, vertex) pairs."""
+    light (after pack_level.ps1_light) and the PlayStation's 8-bit one the corner fit reads, kept in step, and a
+    room's darken off its own. Returns the corners whose light changed, as (room, vertex) pairs; the darkened ones
+    go in darkened (a set) too."""
     touched = set()
     if not rooms:
         return touched
@@ -62,16 +65,20 @@ def relight_rooms(lvl, psx, rooms):
         if q not in rooms:
             return 0.0
         now, was = rooms[q], lvl.rooms[q]
-        return (object_bright(now["lights"], now["ambient"], p) - object_bright(was.lights, was.ambient, p)) / 256
+        return (object_bright(now["lights"], now["ambient"], p) - object_bright(was.lights, was.ambient, p)) / 256             - float(now.get("darken", 0))
 
     adds = {key: change(min(rs), key[:3]) for key, rs in shared.items() if min(rs) in rooms}
+    dark = {key for key, rs in shared.items() if min(rs) in rooms and rooms[min(rs)].get("darken")}
     for room in lvl.rooms:
         theirs = psx.rooms[room.index].vertices
         paired = len(theirs) == len(room.vertices)
         for i, v in enumerate(room.vertices):
-            add = adds.get((room.x + v[0], v[1], room.z + v[2], v[3] & 31))
+            key = (room.x + v[0], v[1], room.z + v[2], v[3] & 31)
+            add = adds.get(key)
             if add is None:
                 continue
+            if darkened is not None and key in dark:
+                darkened.add((room.index, i))       # kept as set, the black ones too
             held = v[3] & 31
             same = paired and tuple(theirs[i][:3]) == tuple(v[:3])       # as levelcurves.py takes the corner's light
             before = theirs[i][3] / 8 if same and abs(theirs[i][3] / 8 - held) <= 1 else held

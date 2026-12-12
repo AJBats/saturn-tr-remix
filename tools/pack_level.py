@@ -2079,11 +2079,13 @@ def main():
         psx = trpsx.load(sys.argv[4], name)
         ps1_light(lvl, psx)
         rooms = lightfix.load_rooms(name)      # the rooms' own lights as changed in the curve tool (saturn/lights/)
-        touched = lightfix.relight_rooms(lvl, psx, rooms)         # their change on the rooms' corners
+        darkened = set()
+        touched = lightfix.relight_rooms(lvl, psx, rooms, darkened)   # their change on the rooms' corners
         lightfix.apply_rooms(lvl, rooms)                          # and the lists, for Lara and the objects
         if os.environ.get("FINE_LIGHT") == "1":
             import cornerfit
-            keep = touched if os.environ.get("LIGHTS_LAST") == "1" else ()      # the curve tool's option 3
+            # the curve tool's option 3 keeps every changed corner; a darkened room's always stay
+            keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
