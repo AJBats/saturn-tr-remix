@@ -8,7 +8,7 @@
      "x": 28160,
      "y": 896,
      "z": 15872,
-     "intensity": 3776,
+     "intensity": 2912,
      "radius": 5120,
      "orig": 0,
      "auto": true
@@ -17,27 +17,27 @@
    "auto": true
   },
   "3": {
-   "ambient": 7424,
+   "ambient": 7103,
    "lights": [
     {
      "x": 27136,
      "y": 1536,
      "z": 17920,
-     "intensity": 2272,
+     "intensity": 768,
      "radius": 3495,
      "orig": 0
     }
    ]
   },
   "11": {
-   "ambient": 7600,
+   "ambient": 7487,
    "lights": [
     {
      "x": 22016,
      "y": 3072,
      "z": 15872,
      "intensity": 3839,
-     "radius": 3072,
+     "radius": 469,
      "orig": 0
     }
    ]
