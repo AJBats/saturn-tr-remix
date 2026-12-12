@@ -205,21 +205,103 @@ def load_game_art(data_dir, psx_dir, name):
 # register 1), the pixels VDP2 darkens. Row 0 is black throughout (black texels: red can't brighten
 # it); rows 1 .. HUES the level's hues. The rows go in the plane's colours (the .PLC), which load to
 # CRAM with the floor's, kept below CRAM_FIRST.
+#
+# The light the rows follow below the neutral light (PS1_BASE, a colour as it is) is the level's
+# curve: a factor of every colour at whole lights 0 .. PS1_BASE. With HUE_CURVE=ps1 the PlayStation's
+# own, light / PS1_BASE. Otherwise as bright as the level is today: the least concave curve never
+# darker than its rooms' mean brightness under gouraud's add (the level's hand curve, planepack's
+# LEVEL_CURVES, else each texture's rebase_curve), textures weighted by face area. Concave, as a
+# curve that held flat and then fell would keep bright texels up and drop them all at once; never
+# under the mean, so where texels going black pull today's mean down (the dark end) the curve keeps
+# on its line instead. Above the neutral light, the PlayStation's: light / PS1_BASE. The game reads
+# each room shade's step code (faces.cpp) from CODES_AT, a code a word after the rows: no pixel
+# reads them there.
 HUES = 24
 CRAM_FIRST = 768
 PR_CALC = 0x2000
+PS1_BASE = 13                                   # planepack.PS1_BASE
+HUE_CODE0 = 40                                  # renderer/faces.cpp: the neutral light's step code
+ROOM_SHADES = 128                               # a room shade a quarter of a light, distance darkness and all
+CODES_AT = CRAM_FIRST + (HUES + 1) * ENTRIES    # saturn/render.cpp HUE_CODES_AT
+LUMA = np.array([77, 150, 29]) / 256
 
 
 def enabled(level_name):
     return os.environ.get("PS1_LIGHTING") == "1" and level_name in os.environ.get("HUE_ROWS", "").split(",")
 
 
-class LevelRows:
-    """A level's hue rows: hues, each colour's palette number (word), the CRAM they take."""
+def face_areas(lvl):
+    """Each room texture's face area in the level, in blocks (1024 x 1024 units)."""
+    area = np.zeros(len(lvl.room_textures))
+    for room in lvl.rooms:
+        P = np.array([v[:3] for v in room.vertices], float)
+        for ids, t in [(q[:4], q[4]) for q in room.quads] + [((r[0], r[1], r[2], r[2]), r[3]) for r in room.triangles]:
+            if t >= len(area):
+                continue
+            a, b, c, d = P[list(ids)]
+            area[t] += (np.linalg.norm(np.cross(b - a, c - a)) + np.linalg.norm(np.cross(c - a, d - a))) / 2 / 1024 ** 2
+    return area
 
-    def __init__(self, hues):
+
+def light_curve(lvl, table):
+    """The factor of every colour at whole lights 0 .. PS1_BASE (see above)."""
+    if os.environ.get("HUE_CURVE") == "ps1":
+        return [light / PS1_BASE for light in range(PS1_BASE + 1)]
+    import planepack
+    from texart import texels_of
+    hand = planepack.level_curve(lvl.name)
+    area = face_areas(lvl)
+    mean = np.zeros(PS1_BASE + 1)
+    for t, rt in enumerate(lvl.room_textures):
+        pixels, colours = table.sources[t][:2]
+        w, h = rt["w"] * 2, rt["h"] * 2
+        if not area[t] or pixels is None or len(pixels) != w * h // 2:
+            continue
+        counts = np.bincount(texels_of(pixels, w, h).ravel(), minlength=16) * np.array([c != 0 for c in colours])
+        if not counts.sum():
+            continue
+        C = np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in colours], float)
+        curve = hand or planepack.rebase_curve(list(colours), counts.tolist())
+        for light in range(PS1_BASE + 1):
+            mean[light] += area[t] * (np.clip(C - curve[light], 0, 31) @ LUMA) @ (counts / counts.sum())
+    mean = mean / mean[PS1_BASE]
+    mean[0] = 0.0
+    hull = []                                   # the upper hull of (light, mean), left to right
+    for p in enumerate(mean):
+        while len(hull) >= 2 and (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0]) <= \
+                (p[1] - hull[-2][1]) * (hull[-1][0] - hull[-2][0]):
+            hull.pop()
+        hull.append(p)
+    xs, ys = zip(*hull)
+    return [float(np.interp(light, xs, ys)) for light in range(PS1_BASE + 1)]
+
+
+def step_codes(curve):
+    """Each room shade's step code (renderer/faces.cpp): HUE_CODE0 less 4 x the entries its factor
+    moves a colour, 255 for black; shade s at light (124 - s) / 4."""
+    out = []
+    for s in range(ROOM_SHADES):
+        light = (124 - s) / 4
+        f = light / PS1_BASE if light >= PS1_BASE else float(np.interp(light, range(PS1_BASE + 1), curve))
+        out.append(255 if f <= 0 else max(0, min(254, math.floor(HUE_CODE0 - 4 * steps(f) + 0.5))))
+    return out
+
+
+class LevelRows:
+    """A level's hue rows: hues, each colour's palette number (word), the CRAM they take, the
+    level's light curve (factors at whole lights 0 .. PS1_BASE) and its step codes."""
+
+    def __init__(self, hues, curve):
         self.hues = hues
         self.words = {}
+        self.curve = curve
+        self.codes = step_codes(curve)
+
+    def factor(self, light):
+        """The factor of a colour at a light (0 .. 31, PS1_BASE neutral)."""
+        if light >= PS1_BASE:
+            return light / PS1_BASE
+        return float(np.interp(max(light, 0.0), range(PS1_BASE + 1), self.curve))
 
     def word(self, colour):
         """The palette number a colour (RGB 555, its top bit whatever) draws as at the neutral light."""
@@ -231,18 +313,26 @@ class LevelRows:
         return self.words[c]
 
     def cram(self):
-        """CRAM entry -> RGB 555 colour, the black row's included."""
+        """CRAM entry -> word: the rows' RGB 555 colours, the black row's included, then the step codes."""
+        import planepack
+        if CODES_AT + ROOM_SHADES > planepack.BLACK_PALETTE * 16:
+            raise ValueError("hue rows: no room for the step codes before the black palette")
         out = {CRAM_FIRST + n: 0 for n in range(ENTRIES)}
         for j, hue in enumerate(self.hues):
             for n, v in enumerate(cram5(hue)):
                 out[CRAM_FIRST + (1 + j) * ENTRIES + n] = v
+        for s, code in enumerate(self.codes):
+            out[CODES_AT + s] = code
         return out
 
 
 def apply(lvl, table, tables=3, table_bytes=32):
     """The level's room colour tables (each texture's 'tables', full res and its mip levels) rewritten
     as palette numbers on hue rows fitted to its rooms and objects; the rows."""
-    rows = LevelRows(level_hues(lvl, table, HUES))
+    curve = light_curve(lvl, table)
+    rows = LevelRows(level_hues(lvl, table, HUES), curve)
+    print(f"{lvl.name}: hue light curve ({os.environ.get('HUE_CURVE') or 'today'}) at lights 0 .. {PS1_BASE}: "
+          + " ".join(f"{f:.3f}" for f in curve))
     done = set()
     for i in range(len(lvl.room_textures)):
         colr = table.sources[i][2]

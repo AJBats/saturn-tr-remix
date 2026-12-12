@@ -115,8 +115,9 @@ struct HueShading
     const uint16_t* const* byCode;      // +8 as byShade, by step code
 };
 extern HueShading gHue asm("_gHue");
-// The tables in 'memory' (HUE_BYTES), gHue on them; nullptr: off.
-void facesHueInit(uint8_t* memory);
+// The tables in 'memory' (HUE_BYTES), gHue on them, from codes: each room shade's step code, the
+// level's (tools/huerows.py step_codes). memory nullptr: off.
+void facesHueInit(uint8_t* memory, const uint8_t* codes);
 
 // A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)

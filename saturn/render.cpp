@@ -1144,6 +1144,7 @@ static void rebaseInit(uint32 count)
 // screen, black, inserted under the sprites (its table plane.cpp writes). Other pixels, RGB ones
 // among them, stay at priority 6 and aren't mixed.
 #define HUE_CRAM_FIRST      768         // tools/huerows.py CRAM_FIRST
+#define HUE_CODES_AT        1568        // tools/huerows.py CODES_AT: each room shade's step code, a word each
 #define HUE_PIXEL_MASK      0xE000      // a pixel on hue rows: top bit clear, priority bit 13 set
 #define HUE_PIXEL           0x2000
 #define SPCTL_TYPE4         0x0004      // sprite type 4: PR 14-13, CC 12-10, DC 9-0
@@ -1191,7 +1192,12 @@ static void hueCapture(uint16_t* pixels, uint32_t count)
 static void hueInit(uint32 count)
 {
     const bool on = gPs1Colours && PS1_LIGHTING && planeLevel() && hueLevel(count);
-    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr);
+    uint8 codes[ROOM_SHADES];
+    const volatile uint16* cram = (const volatile uint16*)VDP2_CRAM + HUE_CODES_AT;
+    for (int32 s = 0; on && s < ROOM_SHADES; s++) {
+        codes[s] = uint8(cram[s]);
+    }
+    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, codes);
     VDP2_SPCTL = SPCTL_SPCLMD | (on ? SPCTL_TYPE4 | SPCTL_CALC_PRI5 : 0);
     VDP2_CRAOFB = on ? CRAOFB_SPRITE_ROWS : 0;
     for (int32 n = 0; n < 4; n++) {

@@ -273,21 +273,14 @@ const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 
 // Hue rows (faces.h HueShading). A step code is 4 x the entries a light lies below light 1.1^10
 // (in units of the light that leaves a colour table as it is, PS1_BASE 13): HUE_CODE0 the neutral
-// light, 255 black. Each shade's (its light in quarters of a level, 124 - shade, fog and all):
-// round(HUE_CODE0 - 4 log1.1((124 - shade) / 52)).
+// light, 255 black. Each shade's is the level's (tools/huerows.py step_codes, its light curve).
 const uint8_t gHueStrengths[HUE_STRENGTHS] = { 31, 20, 13, 8, 5, 3, 2, 1 };
 #define HUE_CODE0   40
 static const int16_t kHueStrengthCodes[HUE_STRENGTHS] = { -1, -20, -38, -58, -78, -99, -116, -145 };    // 4 log1.1(s / 32)
-static const uint8_t kHueCodes[ROOM_SHADES] = {
-    4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 9, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16,
-    16, 17, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 24, 24, 25, 25, 26, 26, 27, 28, 28, 29, 29, 30, 31,
-    31, 32, 33, 33, 34, 35, 35, 36, 37, 38, 38, 39, 40, 41, 42, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
-    55, 57, 58, 59, 60, 62, 63, 65, 66, 68, 69, 71, 72, 74, 76, 78, 80, 82, 85, 87, 89, 92, 95, 98, 102, 105, 109,
-    114, 119, 124, 131, 138, 148, 160, 177, 206, 255, 255, 255, 255 };
-static_assert(ROOM_SHADES == 128, "kHueCodes: a shade a quarter of a level");
+static_assert(ROOM_SHADES == 128, "tools/huerows.py ROOM_SHADES: a shade a quarter of a level");
 HueShading gHue asm("_gHue");
 
-void facesHueInit(uint8_t* memory)
+void facesHueInit(uint8_t* memory, const uint8_t* levelCodes)
 {
     if (!memory)
     {
@@ -320,13 +313,13 @@ void facesHueInit(uint8_t* memory)
     }
     for (int32_t s = 0; s < ROOM_SHADES; s++)
     {
-        codes[s] = kHueCodes[s];
+        codes[s] = levelCodes[s];
         for (int32_t b = 0; b < HUE_STRENGTHS; b++) {
-            byShade[b * ROOM_SHADES + s] = byCode[b * HUE_CODES + kHueCodes[s]];
+            byShade[b * ROOM_SHADES + s] = byCode[b * HUE_CODES + codes[s]];
         }
     }
     for (int32_t s = 0; s < ROOM_SHADES; s++) {
-        shadeRows[s] = byShade + (codeRows[kHueCodes[s]] - byCode) / HUE_CODES * ROOM_SHADES;
+        shadeRows[s] = byShade + (codeRows[codes[s]] - byCode) / HUE_CODES * ROOM_SHADES;
     }
     gHue.byShade = shadeRows;
     gHue.code = codes;
