@@ -614,10 +614,21 @@ def add_at(adds, level):
     return adds[lo] + (adds[hi] - adds[lo]) * (level - lo)
 
 
+# A level on hue rows (tools/huerows.py) lights its floor as its walls: the PlayStation's multiply.
+MULTIPLY = False
+
+
+def lit_channel(v, adds, level):
+    """A channel of 31 at a light level: the texture's adds, or MULTIPLY's v x level / PS1_BASE."""
+    if MULTIPLY:
+        return max(0, min(31, round(v * level / PS1_BASE)))
+    return max(0, min(31, round(v + add_at(adds, level))))
+
+
 def painted_palette(colours, groups, low, adds):
     """A painted tile's 16 colours: colour 0 at its middle rung, then each rung's groups."""
     def lit(c, level):
-        return [max(0, min(31, round(v + add_at(adds, level)))) for v in c]
+        return [lit_channel(v, adds, level) for v in c]
     out = [lit(rgb(colours[0]), low + PAINT_LADDER[1])]
     for rung in PAINT_LADDER:
         out += [lit(g, low + rung) for g in groups]
@@ -662,6 +673,11 @@ def cells_of(rows):
                     for x in range(x0, x0 + 8, 2):
                         out.append((row[x] << 4) | row[x + 1])
     return bytes(out)
+
+
+def hue_first():
+    import huerows
+    return huerows.CRAM_FIRST
 
 
 def write_art(base, lvl, textures, tiled):
@@ -735,10 +751,15 @@ def write_art(base, lvl, textures, tiled):
             return tex_of[key], int(v + 1 - (BAYER[mz % 4][mx % 4] + 0.5) / 16)
         return tex_of[key], int(v + 0.5)
 
-    # the light's steps: as fine as the palettes allow with every sector plain
+    # the light's steps: as fine as the palettes allow with every sector plain; on a level on hue
+    # rows, the palettes below the rows' CRAM
+    global MULTIPLY
+    hue = getattr(textures, 'hue', None)
+    MULTIPLY = hue is not None
+    limit = min(BLACK_PALETTE, hue_first() // 16) if hue else BLACK_PALETTE
     for step in range(1, LEVELS):
         used = {level_of(key, step) for key in lit}
-        if len(used) <= BLACK_PALETTE:
+        if len(used) <= limit:
             break
     else:
         raise ValueError('too many palettes')
@@ -766,7 +787,7 @@ def write_art(base, lvl, textures, tiled):
     for key in order:
         more = rungs | {(key[0], low) for low in tile_lows(key[4])}
         trial = set(painting) | {key}
-        if len(more) <= BLACK_PALETTE - len(used) and                 TILE_BYTES + (len(plain_images(trial)) + len(trial)) * TILE_BYTES * 16 <= room:
+        if len(more) <= limit - len(used) and                 TILE_BYTES + (len(plain_images(trial)) + len(trial)) * TILE_BYTES * 16 <= room:
             painting.append(key)
             rungs = more
     left = len(order) - len(painting)
@@ -791,11 +812,17 @@ def write_art(base, lvl, textures, tiled):
         k = round(add_at(adds(tex), kq * step))
         for i, c in enumerate(textures.sources[tex][1]):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
-            r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
+            if MULTIPLY:
+                r, g, bl = [lit_channel(v, None, kq * step) for v in (r, g, bl)]
+            else:
+                r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
             cram[p * 16 + i] = (bl << 10) | (g << 5) | r
     groups_of = {tex: colour_groups(picture(tex), textures.sources[tex][1]) for tex in {k[0] for k in painting}}
     for (tex, low), p in rung_of.items():
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
+    if hue:
+        for at, colour in hue.cram().items():
+            cram[at] = colour
 
     # the cells: a blank tile first
     cells = bytearray(TILE_BYTES)

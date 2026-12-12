@@ -389,10 +389,19 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     VDP2_PRIR = RBG0_PRIORITY;
 }
 
+// The line colour screen's table (single colour): black, CRAM 768, the hue rows' black row (render.cpp
+// hueInit inserts it under the sprites on a level on hue rows). Past the names and items, before the
+// back screen's colour.
+#define LINE_COLOUR_ADDR    0x7FFFC
+#define LINE_COLOUR_CRAM    768
+
 void planeReady()
 {
     if (!gLevel)
         return;
+    REG16(VDP2_VRAM + LINE_COLOUR_ADDR) = LINE_COLOUR_CRAM;
+    VDP2_LCTAU = (LINE_COLOUR_ADDR >> 17) & 7;
+    VDP2_LCTAL = (LINE_COLOUR_ADDR >> 1) & 0xFFFF;
     waitVblank();
     VDP2_RAMCTL = RAMCTL_RBG0;
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = NO_ACCESS;

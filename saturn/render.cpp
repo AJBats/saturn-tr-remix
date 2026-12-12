@@ -1008,7 +1008,7 @@ static void rebaseInit(uint32 count)
 #ifdef NO_REBASE
     return;
 #endif
-    if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
+    if (lo > hi || !gPs1Colours || !PS1_LIGHTING || render::gHue.byShade)
         return;
     static uint16 ps1[PS1_BASE][32];
     for (int32 l = 0; l < PS1_BASE; l++)
@@ -1110,6 +1110,73 @@ static void rebaseInit(uint32 count)
     r.slots = slots;
 }
 
+// Hue rows (faces.h HueShading, tools/huerows.py): a level whose room colour tables hold palette
+// numbers, every entry with the top bit clear and priority bit 13 set. VDP2 reads them as sprite type
+// 4 from CRAM HUE_CRAM_FIRST on (the rows the plane's colours bring, plane.cpp), and darkens those
+// pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with the line colour
+// screen, black, inserted under the sprites (its table plane.cpp writes). Other pixels, RGB ones
+// among them, stay at priority 6 and aren't mixed.
+#define HUE_CRAM_FIRST      768         // tools/huerows.py CRAM_FIRST
+#define HUE_PIXEL_MASK      0xE000      // a pixel on hue rows: top bit clear, priority bit 13 set
+#define HUE_PIXEL           0x2000
+#define SPCTL_TYPE4         0x0004      // sprite type 4: PR 14-13, CC 12-10, DC 9-0
+#define SPCTL_CALC_PRI5     0x1500      // colour calculation where the priority number is 5
+#define CCCTL_SPCCEN        0x0040      // colour calculation on sprites, by ratio, the top image's
+#define LNCLEN_SPLCEN       0x0020      // the line colour screen inserted under the sprites
+#define CRAOFB_SPRITE_ROWS  0x0030      // sprite colour RAM offset 3: CRAM 768 on (RBG0's 0)
+#define VDP2_CCRS(n)        REG16(0x25F80100 + 2 * (n))
+
+static bool hueLevel(uint32 count)
+{
+    for (uint32 i = 0; i < count; i++)
+    {
+        const render::RoomMaterial &m = render::gRoomMaterials[i];
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
+            continue;
+        const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
+        for (int32 c = 0; c < 16; c++)
+        {
+            if ((table[c] & HUE_PIXEL_MASK) != HUE_PIXEL)
+                return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+// The scene behind the inventory (screen.cpp screenCapture) is the frame buffer's words in VDP2's
+// RGB bitmap: its pixels on hue rows to the colours VDP2 shows for them.
+static void hueCapture(uint16_t* pixels, uint32_t count)
+{
+    volatile uint16* p = uncached(pixels);
+    const volatile uint16* cram = (const volatile uint16*)VDP2_CRAM + HUE_CRAM_FIRST;
+    for (uint32 i = 0; i < count; i++)
+    {
+        const uint32 w = p[i];
+        if ((w & HUE_PIXEL_MASK) != HUE_PIXEL)
+            continue;
+        const uint32 c = cram[w & 0x3FF], k = render::gHueStrengths[(w >> 10) & 7];
+        p[i] = uint16(0x8000 | ((((c >> 10) & 31) * k) >> 5) << 10 | ((((c >> 5) & 31) * k) >> 5) << 5 |
+                      (((c & 31) * k) >> 5));
+    }
+}
+
+static void hueInit(uint32 count)
+{
+    const bool on = gPs1Colours && PS1_LIGHTING && planeLevel() && hueLevel(count);
+    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr);
+    VDP2_SPCTL = SPCTL_SPCLMD | (on ? SPCTL_TYPE4 | SPCTL_CALC_PRI5 : 0);
+    VDP2_CRAOFB = on ? CRAOFB_SPRITE_ROWS : 0;
+    for (int32 n = 0; n < 4; n++) {
+        VDP2_CCRS(n) = uint16((31 - render::gHueStrengths[2 * n + 1]) << 8 | (31 - render::gHueStrengths[2 * n]));
+    }
+    VDP2_LNCLEN = on ? LNCLEN_SPLCEN : 0;
+    VDP2_CCCTL = on ? CCCTL_SPCCEN : 0;
+    screenSpriteCalc(on);
+    screenCaptureConvert(on ? hueCapture : nullptr);
+    crashLog("HUE", on);
+}
+
 // The steps texture i's shade takes off, as the face stage will draw it.
 static int32 shadeDarkness(uint32 i, int32 shade)
 {
@@ -1127,7 +1194,7 @@ static void roomsDarkInit(uint32 count)
     {
         render::RoomMaterial &m = render::gRoomMaterials[i];
         int32 from = 63;
-        if (((m.w1 >> 16) & 3) != 3)
+        if (((m.w1 >> 16) & 3) != 3 && !render::gHue.byShade)  // hue rows: no face goes black for it
         {
             int32 brightest = 0;
             for (int32 level = 0; level <= m.mips; level++)
@@ -1338,6 +1405,7 @@ void renderLevelInit()
     f.meshesByDepth = isCutsceneLevel();
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
+    hueInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 

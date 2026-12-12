@@ -62,12 +62,13 @@
     .equ    RUN_POINTS,     352
     .equ    RUN_FULL_OUT,   356
     .equ    RUN_SHADE_OF,   360
+    .equ    RUN_HUE,        364     ! faces.h HueShading, or 0
     .ifdef FINE_COMPACT
-    .equ    RUN_COMPACT,    364
-    .equ    RUN_CONV,       368
-    .equ    RUN_STUDY,      372
+    .equ    RUN_COMPACT,    368
+    .equ    RUN_CONV,       372
+    .equ    RUN_STUDY,      376
     .else
-    .equ    RUN_STUDY,      364
+    .equ    RUN_STUDY,      368
     .endif
     .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
@@ -941,6 +942,15 @@
 .LTailShade\sfx:
     cmp/pz  r13
     bf      .Lwater\sfx
+    mov.l   @(RUN_HUE, gbr), r0
+    tst     r0, r0
+    bt      .LTailGrey\sfx
+    mov.l   @r0, r8             ! hue rows: by shade
+    bsr     .LhueRow
+    nop
+    bra     .Ltable\sfx
+    nop
+.LTailGrey\sfx:
     TEXTURE_SHADES
     mov     r13, r0
     cmp/eq  #SHADING_PLAIN, r0
@@ -1431,6 +1441,37 @@ _facesRoomAsm:
 .LgreyStep:     .short  1057        ! (1 << 10) | (1 << 5) | 1
     .align 2
 
+    ! a face on hue rows (faces.h HueShading): corners r1, r2, r3, r7 to their gouraud colours,
+    ! each its shade's (or step code's) word in the row r8 gives for the least of the four, the
+    ! brightest corner, whose strength the face takes. r0, r6, r8
+.LhueRow:
+    mov.b   @(6, r1), r0
+    extu.b  r0, r6
+    mov.b   @(6, r2), r0
+    extu.b  r0, r0
+    cmp/hs  r6, r0
+    bt      1f
+    mov     r0, r6
+1:  mov.b   @(6, r3), r0
+    extu.b  r0, r0
+    cmp/hs  r6, r0
+    bt      2f
+    mov     r0, r6
+2:  mov.b   @(6, r7), r0
+    extu.b  r0, r0
+    cmp/hs  r6, r0
+    bt      3f
+    mov     r0, r6
+3:  shll2   r6
+    mov     r6, r0
+    mov.l   @(r0, r8), r6
+    SHADE_TABLE r1
+    SHADE_TABLE r2
+    SHADE_TABLE r3
+    SHADE_TABLE r7
+    rts
+    nop
+
     ! corners r1, r2, r3, r7 whose shades take more than gouraud's 16 steps:
     ! facesmesh.s facesDeep writes the command's colour table and its gouraud
     ! table. r0, r6 (r1 .. r5, r7 kept)
@@ -1765,6 +1806,20 @@ _facesRoomAsm:
     .endif
     .endm
 
+! the same on hue rows: its shade's step code, r6 the codes by shade (faces.h HueShading); r0, r5
+    .macro  HUE_STEPS v, at
+    mov     r15, r5
+    add     #\at, r5
+    mov.l   @\v, r0
+    mov.l   r0, @r5
+    mov.l   @(4, \v), r0
+    mov.l   r0, @(4, r5)
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    mov.b   @(r0, r6), r0
+    mov.b   r0, @(6, r5)
+    .endm
+
 ! v's place held near the frame, its last word kept, to the stack at 'at'; r0, r6
     .macro  HOLD v, at
     mov.w   @\v, r0
@@ -1992,11 +2047,23 @@ _facesRoomNear:
     add     #-32, r15
     mov.l   @(RUN_PIECE_W1, gbr), r0
     mov.l   r0, @(4, r9)
+    mov.l   @(RUN_HUE, gbr), r0
+    tst     r0, r0
+    bt      .LnearGreySteps
+    mov.l   @(4, r0), r6        ! hue rows: each shade's step code
+    HUE_STEPS r1, 0
+    HUE_STEPS r2, 8
+    HUE_STEPS r3, 16
+    HUE_STEPS r7, 24
+    bra     .LnearStepsDone
+    nop
+.LnearGreySteps:
     TEXTURE_SHADES
     STEPS   r1, 0
     STEPS   r2, 8
     STEPS   r3, 16
     STEPS   r7, 24
+.LnearStepsDone:
     mov     r15, r1
     mov     r15, r2
     add     #8, r2
@@ -2589,6 +2656,20 @@ _facesRoomNear:
     mov.l   @(RUN_PLAIN, gbr), r0
     cmp/pz  r0
     bf      8f
+    mov.l   @(RUN_HUE, gbr), r0
+    tst     r0, r0
+    bt      .LnearDrawGrey
+    .ifdef FINE_LIGHT
+    mov.l   @(8, r0), r8        ! hue rows: by step code
+    .else
+    mov.l   @r0, r8
+    .endif
+    mov.l   .LnearHueRow, r0
+    jsr     @r0
+    nop
+    bra     6f
+    nop
+.LnearDrawGrey:
     .ifdef FINE_LIGHT
     mov.l   .LnearStepShades, r6
     SHADE_TABLE r1
@@ -2638,5 +2719,6 @@ _facesRoomNear:
 .LnearStepShades: .long _gStepShades
     .endif
 .LnearDeep:     .long   .LdeepStub
+.LnearHueRow:   .long   .LhueRow
 .LnearWater:    .long   .LwaterShade
 

@@ -93,6 +93,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import huerows  # noqa: E402
 import sfx  # noqa: E402
 import texart  # noqa: E402
 import trpsx  # noqa: E402
@@ -622,6 +623,7 @@ class TextureTable:
         self.lvl = lvl
         self.sub = bytearray(whole_textures(lvl))
         self.mips = {}      # (full-res offset, factor) -> a mip level's 4-bit texels (room_art)
+        self.hue = None     # the level's hue rows (tools/huerows.py), its room tables on them
         self.blob = bytearray()
         self.obj_off = self.add_segment(lvl.object_tex_data)
         self.room_off = self.add_segment(b"".join(lvl.room_tex_qtr[self.room_lut(t):self.room_lut(t) + TABLE_BYTES]
@@ -960,8 +962,10 @@ class TextureTable:
         """Each entry: srca, colr, size, attr, mean colour, full-res key, 0
         (Texture.pad), and 0 for the game to fill (Texture.contrast)."""
         out = []
-        for e, (pixels, colors, lut, end_codes) in zip(self.entries, self.sources):
+        for i, (e, (pixels, colors, lut, end_codes)) in enumerate(zip(self.entries, self.sources)):
             mean = texture_average(pixels, colors, e[3] & TEX_ATTR_AKILL, end_codes)
+            if self.hue and i < len(self.lvl.room_textures):
+                mean = self.hue.word(mean)      # its palette number: a face without its texture
             attr = e[3]
             if attr & TEX_ATTR_AKILL and pixels is not None and empty_share(pixels) >= SPARSE_EMPTY:
                 attr |= TEX_ATTR_SPARSE
@@ -1639,6 +1643,8 @@ class Packer:
             self.textures.room_art()
         if self.object_art:
             self.textures.object_art()
+        if huerows.enabled(lvl.name):
+            self.textures.hue = huerows.apply(lvl, self.textures, ROOM_TABLES, TABLE_BYTES)
         self.textures.drop_unread()
         out.raw(self.textures.pack())
         textures_count = len(self.textures.entries)

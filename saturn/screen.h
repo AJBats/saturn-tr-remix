@@ -82,4 +82,10 @@ uint32_t screenPictures();
 // overlay's text (the trace's playback page), and shown again.
 void screenFramesHidden(bool hidden);
 
+// A level on hue rows (render.cpp hueInit): the frames' pixels VDP2 darkens at priority register 1
+// (priority 5, under the rest's 6), and the scene screenCapture takes turned to the colours shown by
+// convert (none: as they are).
+void screenSpriteCalc(bool on);
+void screenCaptureConvert(void (*convert)(uint16_t* pixels, uint32_t count));
+
 #endif

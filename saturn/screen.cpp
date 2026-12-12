@@ -156,9 +156,23 @@ static void showLayers()
     }
 }
 
+static uint16_t gSpritePriorityA = SPRITE_PRIORITY;  // registers 0 and 1 (screenSpriteCalc)
+static void (*gCaptureConvert)(uint16_t* pixels, uint32_t count);
+
 static void showFrames()
 {
-    VDP2_PRISA = VDP2_PRISB = VDP2_PRISC = VDP2_PRISD = SPRITE_PRIORITY;
+    VDP2_PRISA = gSpritePriorityA;
+    VDP2_PRISB = VDP2_PRISC = VDP2_PRISD = SPRITE_PRIORITY;
+}
+
+void screenSpriteCalc(bool on)
+{
+    gSpritePriorityA = on ? (SPRITE_PRIORITY & 0x00FF) | 0x0500 : SPRITE_PRIORITY;
+}
+
+void screenCaptureConvert(void (*convert)(uint16_t* pixels, uint32_t count))
+{
+    gCaptureConvert = convert;
 }
 
 static bool gFadeInDue;         // the next frames shown are a level's first
@@ -441,6 +455,11 @@ void screenCapture(void* scratch, uint32_t scratchSize)
     {
         uint32_t size = (y + lines < SCREEN_HEIGHT ? lines : SCREEN_HEIGHT - y) * lineBytes;
         dmaCopy((const void*)(VDP1_FB + y * lineBytes), uint32_t(scratch), size);
+        if (gCaptureConvert)
+        {
+            dmaWait();
+            gCaptureConvert((uint16_t*)scratch, size / 2);
+        }
         dmaCopy(scratch, VDP2_VRAM + y * lineBytes, size);
     }
     dmaWait();

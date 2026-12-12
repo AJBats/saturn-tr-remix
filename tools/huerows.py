@@ -25,6 +25,7 @@ A row's entries in CRAM are rounded to 5 bits a channel (CRAM's 2048-colour mode
 import contextlib
 import io
 import math
+import os
 import struct
 
 import numpy as np
@@ -194,3 +195,64 @@ def load_game_art(data_dir, psx_dir, name):
         table.ps1_art(psx)
         table.room_art()
     return lvl, table
+
+
+# --- in the game (tools/pack_level.py, tools/planepack.py, saturn/render.cpp) --------------------
+#
+# A level on hue rows (HUE_ROWS, a list of levels, with PS1_LIGHTING: the Remix set) has every room
+# texture's colour tables as palette numbers: sprite type 4, colour number (10 bits) row << 5 |
+# entry, from CRAM_FIRST (the sprite colour RAM offset, 3 x 256); priority bit 13 set (priority
+# register 1), the pixels VDP2 darkens. Row 0 is black throughout (black texels: red can't brighten
+# it); rows 1 .. HUES the level's hues. The rows go in the plane's colours (the .PLC), which load to
+# CRAM with the floor's, kept below CRAM_FIRST.
+HUES = 24
+CRAM_FIRST = 768
+PR_CALC = 0x2000
+
+
+def enabled(level_name):
+    return os.environ.get("PS1_LIGHTING") == "1" and level_name in os.environ.get("HUE_ROWS", "").split(",")
+
+
+class LevelRows:
+    """A level's hue rows: hues, each colour's palette number (word), the CRAM they take."""
+
+    def __init__(self, hues):
+        self.hues = hues
+        self.words = {}
+
+    def word(self, colour):
+        """The palette number a colour (RGB 555, its top bit whatever) draws as at the neutral light."""
+        c = colour & 0x7FFF
+        if c not in self.words:
+            from texart import to_rgb
+            row, entry = place(to_rgb([c]), self.hues)
+            self.words[c] = PR_CALC | ((1 + int(row[0])) << 5 | int(entry[0]) if entry[0] else 0)
+        return self.words[c]
+
+    def cram(self):
+        """CRAM entry -> RGB 555 colour, the black row's included."""
+        out = {CRAM_FIRST + n: 0 for n in range(ENTRIES)}
+        for j, hue in enumerate(self.hues):
+            for n, v in enumerate(cram5(hue)):
+                out[CRAM_FIRST + (1 + j) * ENTRIES + n] = v
+        return out
+
+
+def apply(lvl, table, tables=3, table_bytes=32):
+    """The level's room colour tables (each texture's 'tables', full res and its mip levels) rewritten
+    as palette numbers on hue rows fitted to its rooms and objects; the rows."""
+    rows = LevelRows(level_hues(lvl, table, HUES))
+    done = set()
+    for i in range(len(lvl.room_textures)):
+        colr = table.sources[i][2]
+        if colr is None or colr in done:
+            continue
+        done.add(colr)
+        for level in range(tables):
+            at = colr + level * table_bytes
+            colours = struct.unpack_from(">16H", table.blob, at)
+            struct.pack_into(">16H", table.blob, at, *[rows.word(c) for c in colours])
+    print(f"{lvl.name}: room colour tables on {HUES} hue rows ({len(rows.words)} colours), CRAM {CRAM_FIRST} .. "
+          f"{CRAM_FIRST + (HUES + 1) * ENTRIES - 1}")
+    return rows

@@ -270,6 +270,68 @@ void facesStepShades()
 #endif
 uint8_t gRebaseClassOf[REBASE_SLOTS];
 const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
+
+// Hue rows (faces.h HueShading). A step code is 4 x the entries a light lies below light 1.1^10
+// (in units of the light that leaves a colour table as it is, PS1_BASE 13): HUE_CODE0 the neutral
+// light, 255 black. Each shade's (its light in quarters of a level, 124 - shade, fog and all):
+// round(HUE_CODE0 - 4 log1.1((124 - shade) / 52)).
+const uint8_t gHueStrengths[HUE_STRENGTHS] = { 31, 20, 13, 8, 5, 3, 2, 1 };
+#define HUE_CODE0   40
+static const int16_t kHueStrengthCodes[HUE_STRENGTHS] = { -1, -20, -38, -58, -78, -99, -116, -145 };    // 4 log1.1(s / 32)
+static const uint8_t kHueCodes[ROOM_SHADES] = {
+    4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 9, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16,
+    16, 17, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 24, 24, 25, 25, 26, 26, 27, 28, 28, 29, 29, 30, 31,
+    31, 32, 33, 33, 34, 35, 35, 36, 37, 38, 38, 39, 40, 41, 42, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
+    55, 57, 58, 59, 60, 62, 63, 65, 66, 68, 69, 71, 72, 74, 76, 78, 80, 82, 85, 87, 89, 92, 95, 98, 102, 105, 109,
+    114, 119, 124, 131, 138, 148, 160, 177, 206, 255, 255, 255, 255 };
+static_assert(ROOM_SHADES == 128, "kHueCodes: a shade a quarter of a level");
+HueShading gHue asm("_gHue");
+
+void facesHueInit(uint8_t* memory)
+{
+    if (!memory)
+    {
+        gHue = HueShading{};
+        return;
+    }
+    uint16_t* byCode = (uint16_t*)memory;                       // [strength][code]
+    uint16_t* byShade = byCode + HUE_STRENGTHS * HUE_CODES;     // [strength][shade]
+    const uint16_t** codeRows = (const uint16_t**)(byShade + HUE_STRENGTHS * ROOM_SHADES);
+    const uint16_t** shadeRows = codeRows + HUE_CODES;
+    uint8_t* codes = (uint8_t*)(shadeRows + ROOM_SHADES);
+    for (int32_t b = 0; b < HUE_STRENGTHS; b++)
+    {
+        for (int32_t c = 0; c < HUE_CODES; c++)
+        {
+            // the entries from the strength's light to the code's, rounded; black stays black
+            const int32_t q = HUE_CODE0 - c - kHueStrengthCodes[b];
+            const int32_t red = c == HUE_CODES - 1 ? 0 : max(0, min(31, 16 + ((q + 2 + 1024) >> 2) - 256));
+            byCode[b * HUE_CODES + c] = uint16_t((16 + b) << 10 | 16 << 5 | red);
+        }
+    }
+    for (int32_t c = 0; c < HUE_CODES; c++)
+    {
+        // the weakest strength no darker than the code's light (the brightest: the first)
+        int32_t b = 0;
+        while (b + 1 < HUE_STRENGTHS && kHueStrengthCodes[b + 1] >= HUE_CODE0 - c) {
+            b++;
+        }
+        codeRows[c] = byCode + b * HUE_CODES;
+    }
+    for (int32_t s = 0; s < ROOM_SHADES; s++)
+    {
+        codes[s] = kHueCodes[s];
+        for (int32_t b = 0; b < HUE_STRENGTHS; b++) {
+            byShade[b * ROOM_SHADES + s] = byCode[b * HUE_CODES + kHueCodes[s]];
+        }
+    }
+    for (int32_t s = 0; s < ROOM_SHADES; s++) {
+        shadeRows[s] = byShade + (codeRows[kHueCodes[s]] - byCode) / HUE_CODES * ROOM_SHADES;
+    }
+    gHue.byShade = shadeRows;
+    gHue.code = codes;
+    gHue.byCode = codeRows;
+}
 uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A room face's table past 16 steps of span, by its texture.
@@ -795,6 +857,23 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[6] = d->xy;
     const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
     Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
+    if (gHue.byShade && shading != SHADE_WATER)
+    {
+        // hue rows: the strength the brightest corner takes, each corner's red (facesroom.s .LhueRow)
+#ifdef FINE_LIGHT
+        const uint16_t* const* rows = flags & FACE_STEPS ? gHue.byCode : gHue.byShade;
+#else
+        const uint16_t* const* rows = gHue.byShade;
+#endif
+        const uint16_t* row = rows[min(min(a->g, b->g), min(c->g, d->g))];
+        list.grd[0] = uint32_t(row[a->g]) << 16 | row[b->g];
+        list.grd[1] = uint32_t(row[c->g]) << 16 | row[d->g];
+#ifdef DEPTH_STUDY
+        depthStudy(list, a, b, c, d);
+#endif
+        linked(list, w[0], depth);
+        return;
+    }
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
           flags & FACE_STEPS ? gStepShades :
@@ -1400,7 +1479,16 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     uint32_t w[3];
     roomMaterial(t, flags, w);
 #ifdef FINE_LIGHT
-    if (!(flags & FACE_WATER))
+    if (!(flags & FACE_WATER) && gHue.byShade)
+    {
+        // hue rows: their step codes, the light in entries
+        a.v.g = gHue.code[a.v.g];
+        b.v.g = gHue.code[b.v.g];
+        c.v.g = gHue.code[c.v.g];
+        d.v.g = gHue.code[d.v.g];
+        flags |= FACE_STEPS;
+    }
+    else if (!(flags & FACE_WATER))
     {
         const uint16_t* shades = roomShades(w[1]);
         a.v.g = stepCode(shades[a.v.g]);
@@ -2290,6 +2378,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
+              offsetof(RoomRun, hue) == 364 && sizeof(HueShading) == 12 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2395,6 +2484,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
 #endif
     run.shadeGouraud = (const uint16_t*)&gShadeRebase;
     run.shadeOf = gRebaseShadeOf;
+    run.hue = gHue.byShade ? &gHue : nullptr;
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;
     run.list = &list;

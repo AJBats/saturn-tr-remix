@@ -94,6 +94,29 @@ extern const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 #define REBASE_PICKS        15
 extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
+// Hue rows (tools/huerows.py, render.cpp hueInit): a level whose room colour tables hold palette
+// numbers on rows of a hue each, 10% brighter an entry, which VDP2 darkens again by one of 8
+// strengths (its colour calculation, sprite type 4's ratio bits: the bottom of gouraud's blue
+// field). A face takes the strength its brightest corner's light needs (the weakest no darker than
+// it), and each corner's red moves its texels along their rows by the rest of its light: a gouraud
+// word (16 + strength) << 10 | 16 << 5 | red. No shaded copies, no deep tables. byShade nullptr: the
+// level isn't on hue rows.
+#define HUE_STRENGTHS   8
+#define HUE_CODES       256         // near pieces' step codes: 4 x entries below the brightest light's
+#define HUE_BYTES       (HUE_STRENGTHS * (HUE_CODES + ROOM_SHADES) * 2 + (HUE_CODES + ROOM_SHADES) * 4 + ROOM_SHADES)
+extern const uint8_t gHueStrengths[HUE_STRENGTHS];  // each strength in 32nds of the colour kept
+struct HueShading
+{
+    const uint16_t* const* byShade;     // +0 by a face's brightest corner's shade: its strength's row,
+                                        //    a gouraud word a shade
+    const uint8_t* code;                // +4 each shade's step code, for near pieces (they share the
+                                        //    light between corners in entries, as VDP1 does)
+    const uint16_t* const* byCode;      // +8 as byShade, by step code
+};
+extern HueShading gHue asm("_gHue");
+// The tables in 'memory' (HUE_BYTES), gHue on them; nullptr: off.
+void facesHueInit(uint8_t* memory);
+
 // A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
 // the rest (facesroom.s .LdeepStub).
@@ -508,12 +531,13 @@ struct RoomRun
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
     const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
+    const HueShading* hue;      // +364 &gHue on a level on hue rows, else none
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +364 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +368 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +368 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +372 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +364 the list's (+372 with FINE_COMPACT)
+    uintptr_t study;            // +368 the list's (+376 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;
