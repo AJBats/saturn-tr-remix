@@ -110,9 +110,6 @@ endif
 ifdef HW_BENCH_AT
 CFLAGS  += -DHW_BENCH_AT=$(HW_BENCH_AT)    # testing, with HW_LOG: the bench page (its table and the master's profile) by itself after this many frames
 endif
-ifeq ($(OBJECT_FINE),1)
-CFLAGS  += -DOBJECT_FINE -Wa,--defsym,OBJECT_FINE=1    # trial: mesh vertices' light in quarter levels (vertices.cpp meshFine, render.cpp objectShadeFine)
-endif
 ifeq ($(OBJECT_CAP16),1)
 CFLAGS  += -DOBJECT_CAP16    # testing (issue 398): objects' shades no more than 16 steps down, no darkened tables
 endif

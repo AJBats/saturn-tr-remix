@@ -533,32 +533,6 @@ static uint16 objectShade(int32 g, int32 now)
     return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
 }
 
-#ifdef OBJECT_FINE
-// The object curve's steps off at a whole light (negative: brighter).
-static int32 curveSteps(int32 light)
-{
-    return light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light]);
-}
-
-// Trial: a mesh vertex's entry by its shade in quarter levels, q 0 .. 127 (vertices.cpp meshFine). A whole
-// level's steps stand at its middle, shade 256 g + 128; a quarter's middle, 64 q + 32, lies at g = q / 4 - 0.375
-// in those terms, its steps between its two nearest levels'.
-static uint16 objectShadeFine(int32 q, int32 now)
-{
-#if !defined(NO_REBASE) && !defined(NO_OBJECT_REBASE)
-    if (gPs1Colours && PS1_LIGHTING)
-    {
-        const int32 eighths = X_CLAMP(2 * q - 3, 0, 31 * 8);
-        const int32 g = eighths >> 3, part = eighths & 7;
-        const int32 a = curveSteps(31 - g), b = curveSteps(31 - X_MIN(g + 1, 31));
-        const int32 down = ((a * (8 - part) + b * part + 4) >> 3) - now;
-        return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
-    }
-#endif
-    return objectShade(q >> 2, now);
-}
-#endif
-
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
 static void shadesBuild(int32 now)
 {
@@ -569,11 +543,6 @@ static void shadesBuild(int32 now)
         gShadeGouraud[g] = objectShade(g, now);
         gShadeGouraud[32 + g] = (c << 10) | (c << 5) | c;
     }
-#ifdef OBJECT_FINE
-    for (int32 q = 0; q < 128; q++) {
-        render::gMeshShades[q] = objectShadeFine(q, now);
-    }
-#endif
 }
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's

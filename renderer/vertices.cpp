@@ -617,41 +617,6 @@ static void meshNormals(const MeshJob &job)
     }
 }
 
-#ifdef OBJECT_FINE
-// Trial: each vertex's shade in quarter levels, 0 .. 127 (faces.h CommandList.meshShades), by the game's
-// arithmetic as the DSP, meshNormals and meshShadesAsm work it out in whole levels.
-static void meshFine(const MeshJob &job)
-{
-    const DrawXform &x = *job.xform;
-    const int32_t count = job.parts->count;
-    if (job.shading == MESH_SHADES)
-    {
-        for (int32_t k = 0; k < count; k++) {
-            job.out[k].g = clamp((x.ambient + (int32_t(job.parts->shades[k]) << 5)) >> 6, 0, 127);
-        }
-    }
-    else if (job.parts->normals && x.range)
-    {
-        int32_t lx, ly, lz;
-        meshLight(x, lx, ly, lz);
-        for (int32_t k = 0; k < count; k++)
-        {
-            int32_t n[3];
-            jobNormal(job, k, n);
-            int32_t dot = int16_t(n[0] * lx + n[1] * ly + n[2] * lz) * int16_t(x.range);
-            job.out[k].g = clamp((x.ambient - int16_t(uint32_t(dot) >> 14)) >> 6, 0, 127);
-        }
-    }
-    else
-    {
-        const uint8_t g = uint8_t(clamp(x.ambient >> 6, 0, 127));
-        for (int32_t k = 0; k < count; k++) {
-            job.out[k].g = g;
-        }
-    }
-}
-#endif
-
 // Job i's vertices projected in place and shaded (mp's divide table and
 // exact set).
 static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, int32_t i)
@@ -669,15 +634,11 @@ static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, i
     {
         meshProjectAsm(job.out, job.parts->count, &mp);
     }
-#ifdef OBJECT_FINE
-    meshFine(job);
-#else
     if (job.shading == MESH_SHADES) {
         meshShadesAsm(job.out, job.parts->count, job.parts->shades, job.xform->ambient);
     } else if (job.shading == MESH_NORMALS) {
         meshNormals(job);
     }
-#endif
 }
 
 // --- stage 2 in pieces, for a frame's stages run together -----------------

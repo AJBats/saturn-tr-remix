@@ -288,11 +288,7 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
     }
     vertices = (const Vertex*)((const uint8_t*)vertices - set->back);
     if (set->cards) {
-#ifdef OBJECT_FINE
-        facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i) * 4);
-#else
         facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i));
-#endif
     }
     if (mode & MESH_ON_TOP)
     {
