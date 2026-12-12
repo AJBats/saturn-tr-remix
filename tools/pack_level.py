@@ -93,6 +93,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import lightfix  # noqa: E402
 import sfx  # noqa: E402
 import texart  # noqa: E402
 import trpsx  # noqa: E402
@@ -2097,10 +2098,17 @@ def main():
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
-        ps1_light(lvl, trpsx.load(sys.argv[4], name))
+        psx = trpsx.load(sys.argv[4], name)
+        ps1_light(lvl, psx)
+        rooms = lightfix.load_rooms(name)      # the rooms' own lights as changed in the curve tool (saturn/lights/)
+        darkened = set()
+        touched = lightfix.relight_rooms(lvl, psx, rooms, darkened)   # their change on the rooms' corners
+        lightfix.apply_rooms(lvl, rooms)                          # and the lists, for Lara and the objects
         if os.environ.get("FINE_LIGHT") == "1":
             import cornerfit
-            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, trpsx.load(sys.argv[4], name), name)):
+            # the curve tool's option 3 keeps every changed corner; a darkened room's always stay
+            keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
+            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
     borrow_title_glyphs(lvl, data_dir)

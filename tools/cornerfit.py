@@ -2,7 +2,9 @@
 light, and round shadow edges moved so that a face drawn whole, its steps off falling evenly between its
 corners as VDP1's gouraud does, lies nearest the PlayStation's picture, whose light falls evenly.
 
-fit(lvl, psx, name) -> per room {(x, y, z, color16): light 0 .. 31 in steps of a level}, after pack_level.ps1_light.
+fit(lvl, psx, name, keep) -> per room {(x, y, z, color16): light 0 .. 31 in steps of a level}, after pack_level.ps1_light;
+keep: (room, vertex) pairs whose corners stay where they are (the hand-placed lights' with LIGHTS_LAST=1, the curve
+tool's option 3).
 """
 import collections
 import os
@@ -22,11 +24,11 @@ STEPS_A_LEVEL = int(os.environ.get("FINE_STEPS", "4"))
 MOVES = np.array([0, -8, -4, -2, -1, 1, 2, 4, 8]) / 8 if STEPS_A_LEVEL == 8 else np.array([0, -4, -2, -1, 1, 2, 4]) / 4
 
 
-def fit(lvl, psx, name):
+def fit(lvl, psx, name, keep=()):
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)
     table.room_art()
-    corner_of, light, faces = {}, [], []
+    corner_of, light, faces, kept = {}, [], [], set()
     out = []
     for room in lvl.rooms:
         theirs = psx.rooms[room.index].vertices
@@ -39,6 +41,8 @@ def fit(lvl, psx, name):
                 corner_of[key] = len(light)
                 light.append(fine)
             ids.append(corner_of[key])
+            if (room.index, i) in keep:
+                kept.add(corner_of[key])
         out.append(ids)
         for q in [q for q in room.quads if q[4] < len(lvl.room_textures)]:
             faces.append((q[4], [ids[i] for i in q[:4]]))
@@ -79,7 +83,7 @@ def fit(lvl, psx, name):
         for k in set(faces[n][1]):
             of[k].append(n)
     now = np.round(light * STEPS_A_LEVEL) / STEPS_A_LEVEL
-    moving = sorted({k for n in shadow for k in faces[n][1]})
+    moving = sorted({k for n in shadow for k in faces[n][1]} - kept)
     before = np.mean([miss(n, now, True) for n in shadow]) if shadow else 0
     for _ in range(6):
         changed = 0
