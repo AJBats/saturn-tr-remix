@@ -432,25 +432,26 @@ void frameNextDrop()
 }
 
 // The list's slots between the rooms and the draws (the draws' from gMeshFirst), for a frame whose rooms
-// start before its draws are known, from the rooms' jobs and the last frame's draws. The draws need about
-// last frame's and a quarter more; the rooms about their faces (and the shimmers the slave made last frame,
-// and what facesUnderFloor adds), or if both can't fit so, last frame's and a quarter more. Each then gets
-// half what's spare. Neither is a bound: a jump in draws (issue 428), and a room face near the camera is
-// drawn in up to 16 pieces (facesRoomNear, issue 433). A full share ends its list: what's left is not drawn.
+// start before its draws are known. Each is guessed from the last frame's, as many and a quarter more and
+// 32, the rooms no more than their faces (with, in both, the shimmers the slave made last frame and what
+// facesUnderFloor adds), and gets half what's spare. The rooms get their faces' count instead if that is
+// more and fits beside the draws' guess, as a sudden view of many rooms needs. That count is no bound:
+// a room face near the camera is drawn in up to 16 pieces (facesRoomNear), so where it is close to what
+// the rooms use, half the spare is theirs (issue 433). A full share ends its list: the rest isn't drawn.
 #define UNDER_FLOOR_LEFT    32      // faces.cpp SHIMMER_ROOM_LEFT
 static void listShare()
 {
     const int32_t slots = MAX_CMDS - 2, shimmers = *uncached(&gSlaveShimmers);
     const int32_t usedMeshes = *uncached(&gMeshesUsed), usedRooms = *uncached(&gRoomsUsed);
     const int32_t meshes = usedMeshes + usedMeshes / 4 + 32 + shimmers;
-    int32_t rooms = verticesRoomFaces() + shimmers + UNDER_FLOOR_LEFT;
-    if (rooms + meshes > slots)
-    {
-        const int32_t guess = usedRooms + usedRooms / 4 + 32 + shimmers;
-        rooms = guess < rooms ? guess : rooms;
-    }
+    const int32_t faces = verticesRoomFaces() + shimmers + UNDER_FLOOR_LEFT;
+    const int32_t guess = usedRooms + usedRooms / 4 + 32 + shimmers;
+    int32_t rooms = guess < faces ? guess : faces;
     const int32_t spare = slots - rooms - meshes;
     rooms = spare >= 0 ? rooms + spare / 2 : int32_t(int64_t(slots) * rooms / (rooms + meshes));
+    if (rooms < faces && faces + meshes <= slots) {
+        rooms = faces;
+    }
     gMeshFirst = 1 + rooms;
 }
 
