@@ -85,6 +85,8 @@
 #               tall square pillar, to climb the block and then the pillar
 #   khamoon-stack the same room, Lara on the block in the trench, three pulls from drawing
 #               the other block over it
+#   khamoon-panther-pit LEVEL8A, room 55, the dark panther pit: where lighting is compared with
+#               the PS1 and retail (the user's pick); its six panthers moved off to room 5
 #   valley-under LEVEL3A, room 31: a polygon from under the ground showing at the lower right
 #   valley-dip  LEVEL3A, room 56: a dip in the floor beside the plane, painting over it (issue 283)
 #   valley-music LEVEL3A, room 56, on the trigger that wakes the T-rex and asks for his music
@@ -165,6 +167,7 @@ case "${1:-ledge}" in
     zoo-raptors) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@30:39424:3584:42496,32@30:39424:3584:42496,34@30:39424:3584:42496,57@30:39424:3584:42496,42@60:48640:3584:14848,43@60:49664:3584:13824,56@60:50688:3584:15360 ;;
     khamoon-block) level=LEVEL8A id=LVL_TR1_8A start=3@26724:2304:17920 yaw=0xC000 place=1@3:26112:2304:17920 ;;
     khamoon-stack) level=LEVEL8A id=LVL_TR1_8A start=3@26112:2304:15460 yaw=0x8000 place=9@3:26112:3328:15872,1@3:26112:2304:14848 ;;
+    khamoon-panther-pit) level=LEVEL8A id=LVL_TR1_8A start=55@56057:7424:33241 yaw=0xC488 place=67@5:31232:-1408:22016,68@5:31232:-1408:22016,87@5:31232:-1408:22016,88@5:31232:-1408:22016,91@5:31232:-1408:22016,92@5:31232:-1408:22016 ;;
     at)         level=$AT_LEVEL id=$AT_ID start=$AT_START yaw=$AT_YAW trigger=${AT_TRIGGER:-} place=${AT_PLACE:-} ;;   # anywhere, from a tool
     colosseum-pool) level=LEVEL5 id=LVL_TR1_5 start=4@79360:-256:40448 yaw=0x4000 ;;
     colosseum-arena) level=LEVEL5 id=LVL_TR1_5 start=65@41472:-768:49664 yaw=0x6B62 ;;
