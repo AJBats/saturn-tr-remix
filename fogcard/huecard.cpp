@@ -1,15 +1,21 @@
 // The hue rows test card (make huecard, tools/huecard.py, tools/huerows.py): room textures drawn by
 // VDP1 under a light falling from 16 (left) to 0 (right), a level a quad, four ways one under
 // another, to judge on the Saturn: the PlayStation's multiply with its dither (a picture worked out
-// by tools/huecard.py), the game's shading today, and hue rows with CRAM at 5 and at 8 bits a
-// channel. Then floor pages: a floor texture lit as the VDP2 floor is, a flat light a tile, in
-// today's steps and in the coarser ones the hue rows' CRAM would leave the floors. A program of its
-// own, on a disc of its own; the pages turn every 8 seconds.
+// by tools/huecard.py), the game's shading today, hue rows, and hue rows with VDP2's colour
+// calculation darkening each quad. Then floor pages: a floor texture lit as the VDP2 floor is, a
+// flat light a tile, in today's steps and in the coarser ones the hue rows' CRAM would leave the
+// floors. A program of its own, on a disc of its own; the pages turn every 8 seconds.
 //
 // Hue rows: a quad's colour table holds palette numbers (row << 5 | entry, MSB 0), which VDP1 writes
-// to the frame buffer and VDP2 looks up in CRAM; gouraud's red field moves a texel along its row
-// (green and blue at 16 add nothing to the row number). CRAM runs in its 1024-colour mode, 8 bits a
-// channel; the 5-bit strips' entries have their low 3 bits 0, as the 2048-colour mode shows them.
+// to the frame buffer and VDP2 looks up in CRAM (its 2048-colour mode); gouraud's red field moves a
+// texel along its row (green at 16 adds nothing to the row number).
+//
+// VDP2's darkening: sprite type 4 reads a palette pixel as priority bits 14-13, colour calculation
+// ratio bits 12-10 (the bottom of gouraud's blue field) and a 10-bit colour number. Pixels with
+// priority bit 13 (priority register 1, priority 5) are mixed with the line colour screen, black,
+// inserted under the sprites: kept in the share their ratio register gives, 31/32 down to 1/32, at
+// 8 bits a channel. A quad's blue, 16 + n, picks ratio register n for every pixel of it. Other
+// pixels (priority register 0, priority 6, RGB pixels too) aren't mixed.
 
 #include "platform.h"
 #include "hw.h"
@@ -25,7 +31,13 @@ struct HueQuad
 
 #define PAGE_SECONDS    8
 #define TEXT_PITCH      512         // VDP2's text bitmap: pixels a line
-#define RAMCTL_CRAM_RGB8 0x2000     // CRAM as 1024 colours of 8 bits a channel
+#define RAMCTL_CRAM_2048 0x1000     // CRAM as 2048 colours of 5 bits a channel
+#define SPCTL_TYPE4     0x0004      // sprite type 4: PR 14-13, CC 12-10, DC 9-0
+#define SPCTL_CALC_PRI5 0x1500      // colour calculation where the priority number is 5 (SPCCCS 1, SPCCN 5)
+#define CCCTL_SPCCEN    0x0040      // colour calculation on sprites, by ratio, the top image's
+#define LNCLEN_SPLCEN   0x0020      // the line colour screen inserted under the sprites
+#define LINE_COLOUR_ADDR 0x7FFFC    // its table, one word: a CRAM address (single colour)
+#define VDP2_CCRS(n)    REG16(0x25F80100 + 2 * (n))
 #define PMOD_RGB16      (5 << 3)    // colour mode 5: 16-bit RGB pixels
 
 // VDP1 VRAM: the list, each command's gouraud, this page's tables, its picture, the textures (each as
@@ -130,13 +142,10 @@ static void lightTick(int32_t light)
 
 static void page(int32_t p)
 {
-    // this page's CRAM: 32 bits an entry, blue in the high half
+    // this page's CRAM (its entry 0 black: the line colour)
     volatile uint16_t* cram = (volatile uint16_t*)VDP2_CRAM;
-    for (int32_t i = gCramStart[p]; i < gCramStart[p + 1]; i++)
-    {
-        const int32_t e = i - gCramStart[p];
-        cram[2 * e] = uint16_t(gCram[i] >> 16);
-        cram[2 * e + 1] = uint16_t(gCram[i]);
+    for (int32_t i = gCramStart[p]; i < gCramStart[p + 1]; i++) {
+        cram[i - gCramStart[p]] = gCram[i];
     }
     // its tables, a quad's 16 one after another, and its picture
     volatile uint16_t* tables = (volatile uint16_t*)(VDP1_VRAM + VRAM_TABLES);
@@ -173,7 +182,7 @@ static void page(int32_t p)
     gList[1].ya = 0;
     gCommand = 2;
     const uint32_t texels = VRAM_TEXELS + gPageTexture[p] * TEXTURE_BYTES;
-    for (int32_t s = 0; s < STRIPS; s++)
+    for (int32_t s = 0; s < gStripCount[p]; s++)
     {
         const int32_t y = STRIP_Y + s * STRIP_STEP;
         for (int32_t q = 0; q < QUADS; q++)
@@ -209,8 +218,18 @@ int main()
     VDP1_EWLR = 0;
     VDP1_EWRR = (352 / 8) << 9 | 223;
     VDP1_FBCR = 0;              // ...and the buffers changed every field
-    VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD | RAMCTL_CRAM_RGB8;
+    VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD | RAMCTL_CRAM_2048;
     VDP2_CRAOFB = 0;            // sprite palette numbers from CRAM's start
+    VDP2_SPCTL = SPCTL_SPCLMD | SPCTL_TYPE4 | SPCTL_CALC_PRI5;
+    VDP2_PRISA = 5 << 8 | 6;    // priority register 1 (the darkened pixels) 5, register 0 6
+    for (int32_t n = 0; n < 4; n++) {
+        VDP2_CCRS(n) = uint16_t(gRatios[2 * n + 1] << 8 | gRatios[2 * n]);
+    }
+    REG16(VDP2_VRAM + LINE_COLOUR_ADDR) = 0;
+    VDP2_LCTAU = (LINE_COLOUR_ADDR >> 17) & 7;
+    VDP2_LCTAL = (LINE_COLOUR_ADDR >> 1) & 0xFFFF;
+    VDP2_LNCLEN = LNCLEN_SPLCEN;
+    VDP2_CCCTL = CCCTL_SPCCEN;
     uploadTextures();
     page(0);
     VDP1_PTMR = 2;              // plotted every field
