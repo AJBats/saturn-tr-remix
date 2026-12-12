@@ -248,7 +248,7 @@ struct PoseItem
     uint8_t weapon;
     uint8_t matrix;         // the frame's matrix it is drawn under, + 1 (draw.h drawNodesLerp's); 0: placed
                             // and turned by its pos and angle (drawModel's)
-    uint16_t item;          // its index in the level (0xFFFF: none), what its light eases by (pose.h poseEase)
+    uint16_t item;          // its index in the level (0xFFFF: none), what its light eases by (pose.h PoseEased)
     PoseArm arms[2];        // Lara's right and left
 };
 

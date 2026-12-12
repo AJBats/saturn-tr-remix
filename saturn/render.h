@@ -53,14 +53,6 @@ void renderTexturesShifted();
 
 
 #ifdef HW_LOG
-// Rooms past tiny windows fade over so many game ticks each way (0: cut at once, as the original),
-// items' light eases each tick a 1/ease of the way to the game's (0: none): renderer/rooms.h
-// roomsFade, pose.h poseEase. Kept from level to level.
-void renderFadeSet(int32 ticks);
-int32 renderFade();
-void renderEaseSet(int32 ease);
-int32 renderEase();
-
 // The debug page's stamps (renderer/rooms.h roomsHideWith, roomsListCopy, frame.h
 // framePaintRoom).
 typedef void (*RenderHide)(const int32_t camera[3], const int32_t view[12], uint32_t cameraRoom, uint8_t* hidden);

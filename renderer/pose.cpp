@@ -25,6 +25,10 @@ static_assert(sizeof(PoseItem) == 104 && offsetof(PoseItem, extraCount) == 46 &&
               offsetof(PoseItem, weapon) == 68 && offsetof(PoseItem, matrix) == 69 &&
               offsetof(PoseItem, arms) == 72 && sizeof(PoseArm) == 16,
               "pose.s's PoseItem");
+static_assert(offsetof(PoseContext, fades) == 200 && offsetof(PoseContext, eased) == 204 &&
+              offsetof(PoseContext, tick) == 208 && offsetof(PoseItem, item) == 70 &&
+              offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 && sizeof(PoseEased) == 8,
+              "pose.s's fades and eased light");
 
 // The plan's prices, cycles at the ledge (Mednafen): an item's light, a drawn
 // matrix.
@@ -49,24 +53,6 @@ static uint32_t gFlashCount;
 static const PoseMesh* gGivenMeshes;
 static uint32_t gGivenMeshCount;
 static const PoseLit* gGivenLights;
-
-// The frame's fades by room (rooms.h roomsFades) and game tick, cache-through: the slave poses too.
-static const uint16_t* gFrameFades;
-static uint32_t gFrameTick;
-
-// Each item's light as last eased (poseEase), by its index in the level, cache-through: either CPU
-// poses an item. Its light's ambient, and its direction in the world times its range.
-#define EASED_ITEMS     320     // openlara MAX_ITEMS
-#define EASED_GAP       8       // ticks since an item was last lit past which it isn't eased
-struct Eased
-{
-    int16_t ambient;
-    int16_t w[3];
-    uint16_t tick;              // the tick it was lit at | 0x8000; 0: never
-    uint16_t pad;
-};
-static Eased gEased[EASED_ITEMS];
-static int32_t gEase;           // poseEase's
 
 int32_t poseDrawn(const PoseItem &item)
 {
@@ -103,135 +89,12 @@ void poseInit(const PoseLevel &level)
     // the slave's: its own stack and scratch
     gSlaveCtx = gCtx;
     gSlaveCtx.stack = gSlaveStack;
-    // no light eased yet in the level
-    for (uint32_t i = 0; i < EASED_ITEMS; i++) {
-        uncached(&gEased[i])->tick = 0;
+    // no light eased yet in the level; cache-through, as either CPU poses an item
+    gCtx.eased = uncached(level.eased);
+    for (uint32_t i = 0; i < POSE_EASED_ITEMS; i++) {
+        gCtx.eased[i].w[0] = POSE_EASED_NONE;
     }
-}
-
-void poseEase(int32_t ease)
-{
-    gEase = ease;
-}
-
-static uint32_t isqrt(uint32_t v)
-{
-    uint32_t r = 0;
-    for (uint32_t bit = 1u << 30; bit; bit >>= 2)
-    {
-        if (v >= r + bit)
-        {
-            v -= r + bit;
-            r = (r >> 1) + bit;
-        }
-        else
-        {
-            r >>= 1;
-        }
-    }
-    return r;
-}
-
-// The view's rows (with the focal scale on x and y) times a world direction u (2^14 long), each
-// over the row's length squared: the direction pose.s gives the light (lightToView), and back.
-static void lightToView(const int32_t* m, const int32_t u[3], int16_t view[3])
-{
-    for (int32_t j = 0; j < 3; j++)
-    {
-        const int32_t* row = m + 4 * j;
-        int32_t dot = row[0] * u[0] + row[1] * u[1] + row[2] * u[2];
-        uint32_t length = 0;
-        for (int32_t k = 0; k < 3; k++) {
-            length += uint32_t((row[k] >> 2) * (row[k] >> 2));
-        }
-        length >>= 10;
-        int32_t v = length ? dot / int32_t(length) : 0;
-        view[j] = int16_t(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
-    }
-}
-
-static void lightToWorld(const int32_t* m, const int16_t view[3], int32_t u[3])
-{
-    for (int32_t k = 0; k < 3; k++) {
-        u[k] = (view[0] * m[k] + view[1] * m[4 + k] + view[2] * m[8 + k]) >> 14;
-    }
-}
-
-// An item's light eased toward the game's for it this frame (lit): each tick since it was last lit
-// a 1/gEase of the way, the rest of it once that comes to nothing. Lit as the game's once there.
-static void lightEase(PoseLit &lit, uint32_t item, uint32_t tick, const int32_t* m)
-{
-    Eased* e = uncached(&gEased[item]);
-    int32_t u[3];
-    lightToWorld(m, lit.view, u);
-    int32_t target[4] = { lit.ambient, (u[0] * lit.range) >> 14, (u[1] * lit.range) >> 14, (u[2] * lit.range) >> 14 };
-    const uint32_t was = e->tick;
-    const uint32_t elapsed = (tick - was) & 0x7FFF;
-    e->tick = uint16_t(tick | 0x8000);
-    int32_t s[4] = { e->ambient, e->w[0], e->w[1], e->w[2] };
-    if (!was || elapsed > EASED_GAP)
-    {
-        for (int32_t k = 0; k < 4; k++) {
-            s[k] = target[k];
-        }
-    }
-    for (uint32_t t = 0; t < elapsed; t++)
-    {
-        for (int32_t k = 0; k < 4; k++)
-        {
-            const int32_t d = target[k] - s[k];
-            const int32_t step = d / gEase;
-            s[k] += step ? step : d;
-        }
-    }
-    e->ambient = int16_t(s[0]);
-    e->w[0] = int16_t(s[1]);
-    e->w[1] = int16_t(s[2]);
-    e->w[2] = int16_t(s[3]);
-    if (s[0] == target[0] && s[1] == target[1] && s[2] == target[2] && s[3] == target[3])
-        return;
-    lit.ambient = s[0];
-    const int32_t range = int32_t(isqrt(uint32_t(s[1] * s[1] + s[2] * s[2] + s[3] * s[3])));
-    lit.range = range;
-    if (range)
-    {
-        for (int32_t k = 0; k < 3; k++) {
-            u[k] = (s[1 + k] << 14) / range;
-        }
-        lightToView(m, u, lit.view);
-    }
-}
-
-// An item's light darkened as its room fades: every side fade / ROOM_FADE_DARK of the way to black.
-static void lightFade(PoseLit &lit, int32_t fade)
-{
-    lit.ambient += ((8191 - lit.ambient) * fade) >> 4;
-    lit.range = (lit.range * (ROOM_FADE_DARK - fade)) >> 4;
-}
-
-// Items first .. first + count - 1's light as poseLightAsm left it in ctx->lit: eased, and faded with
-// their rooms (Lara never).
-static void lightsAdjust(PoseContext* ctx, uint32_t first, uint32_t count)
-{
-    const uint16_t* fades = *uncached(&gFrameFades);
-    const uint32_t tick = *uncached(&gFrameTick);
-    for (uint32_t i = 0; i < count; i++)
-    {
-        const PoseItem &item = gItems[first + i];
-        if (item.matrix)
-            continue;
-        PoseLit &lit = ctx->lit[i];
-        if (gEase && item.item < EASED_ITEMS) {
-            lightEase(lit, item.item, tick, ctx->stack[0].m);
-        }
-        if (fades && !item.lara)
-        {
-            const int32_t fade = fades[gRooms[first + i].room];
-            if (fade) {
-                lightFade(lit, fade);
-            }
-        }
-    }
+    gSlaveCtx.eased = gCtx.eased;
 }
 
 void poseMatrices(const PoseMatrix* matrices, const PoseLit* lights)
@@ -282,8 +145,8 @@ void poseUse(const DrawList &list)
     gFlashCount = list.flashCount;
     gGivenMeshes = list.meshes;
     gGivenMeshCount = list.meshCount;
-    *uncached(&gFrameFades) = roomsFades();
-    *uncached(&gFrameTick) = roomsTick();
+    gCtx.fades = gSlaveCtx.fades = roomsFades();
+    gCtx.tick = gSlaveCtx.tick = int32_t(roomsTick());
 }
 
 // common.cpp's arithmetic: mul16 multiplies the low halves (MULS.W), sar is
@@ -373,7 +236,6 @@ void poseItems(int32_t cpu, uint32_t first, uint32_t count)
     ctx->lit = gLit + first;
     ctx->rooms = gRooms + first;
     poseLightAsm(gItems + first, count, ctx);
-    lightsAdjust(ctx, first, count);
     if (gGivenLights)
     {
         for (uint32_t i = 0; i < count; i++)
@@ -461,18 +323,6 @@ void poseDrop(uint32_t first, uint32_t count)
 void poseStatics()
 {
     poseStaticsAsm(gStatics, gStaticCount, &gCtx);
-    if (const uint16_t* fades = *uncached(&gFrameFades))
-    {
-        for (uint32_t i = 0; i < gStaticCount; i++)
-        {
-            const int32_t fade = fades[gStatics[i].room];
-            if (fade)
-            {
-                DrawXform &out = gOut[gStatics[i].draw];
-                out.ambient += ((8191 - out.ambient) * fade) >> 4;
-            }
-        }
-    }
 }
 
 void poseGiven()

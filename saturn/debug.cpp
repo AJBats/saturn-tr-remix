@@ -45,22 +45,6 @@ struct Option
 
 static const char* const kOnOff[] = { "Off", "On" };
 static const char* const kTrace[] = { "Off", "Stages", "Detail" };
-// Rooms past tiny windows: fade ticks (render.h renderFadeSet); items' light: ease (renderEaseSet)
-static const char* const kFade[] = { "Off", "4 ticks", "8 ticks", "16 ticks" };
-static const int32 kFadeTicks[] = { 0, 4, 8, 16 };
-static const char* const kEase[] = { "Off", "1/2", "1/3", "1/4", "1/6" };
-static const int32 kEaseBy[] = { 0, 2, 3, 4, 6 };
-
-template <int32 N>
-static int32 optionOf(const int32 (&values)[N], int32 value)
-{
-    for (int32 i = 0; i < N; i++)
-    {
-        if (values[i] == value)
-            return i;
-    }
-    return 0;
-}
 static bool gHolesShown;        // what rooms' fills fill and what nothing draws, magenta
 
 static bool gShowStats;
@@ -85,16 +69,10 @@ static const Option gOptions[] = {
     { "Invincible", kOnOff, 2,
         [] { return int32(gInvincible); },
         [](int32 v) { gInvincible = v; } },
-    { "Room fade", kFade, 4,
-        [] { return optionOf(kFadeTicks, renderFade()); },
-        [](int32 v) { renderFadeSet(kFadeTicks[v]); } },
-    { "Light ease", kEase, 5,
-        [] { return optionOf(kEaseBy, renderEase()); },
-        [](int32 v) { renderEaseSet(kEaseBy[v]); } },
 };
 
 enum { OPTION_STATS,
-       OPTION_TRACE, OPTION_HOLES, OPTION_INVINCIBLE, OPTION_FADE, OPTION_EASE,
+       OPTION_TRACE, OPTION_HOLES, OPTION_INVINCIBLE,
        OPTION_COUNT };
 static_assert(OPTION_COUNT == sizeof(gOptions) / sizeof(gOptions[0]), "an OPTION_ for each option");
 

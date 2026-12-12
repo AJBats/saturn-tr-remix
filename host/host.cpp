@@ -338,6 +338,7 @@ void renderShadows() {}
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index) {}
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
 void renderObjectsRoom(int32 room) {}
+void renderLevelLow() {}
 void renderGlyph(int32 vx, int32 vy, int32 index) {}
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index) {}
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z) {}

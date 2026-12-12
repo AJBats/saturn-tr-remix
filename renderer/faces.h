@@ -434,10 +434,11 @@ extern "C" int32_t facesShimmersBornAsm(ShimmerSheet* sheet, const uint8_t* sect
 extern "C" int32_t facesShimmersDrawAsm(ShimmerSheet* sheet, const void* lives, const uint8_t* runs, const uint32_t* w1);
 // Before either CPU comes to them; then, each CPU as its faces are done: this frame's new shimmers, and all that
 // are alive into its list, a generation at a time, what the other hasn't taken. The master's draw after the rooms'
-// faces in a bucket as the slave's do. Returns the commands this CPU made.
+// faces in a bucket as the slave's do. None are born in a room fading (fades, by room: rooms.h roomsFadesOf), so
+// its water goes still as it darkens. Returns the commands this CPU made.
 void facesShimmersReset();
 int32_t facesShimmersFrame(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const RoomGeometry* geometry,
-                           CommandList &list, uint32_t frame);
+                           const uint8_t* fades, CommandList &list, uint32_t frame);
 void facesFloorSet(int32_t y);          // the level's floor, or FACES_NO_FLOOR
 void facesFloorBegin(const uint8_t* under);      // rooms.h roomsUnderOnly's
 void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end);

@@ -1490,27 +1490,10 @@
     cmp/gt  r0, r1
     bf      2f
     mov     r0, r1
-    ! darkened as its room fades (rooms.h roomsFades): the call's args[4], the room + 1 (0 none)
-2:  mov.l   @(C_ARGS+16,r14), r0
+    ! darkened as its room fades (rooms.h roomsFades): .LspriteFade
+2:  mov.l   @(D_FADES,gbr), r0
     tst     r0, r0
-    bt      .LspriteLit
-    add     r0, r0
-    mov     r0, r3
-    mov.l   @(D_FADES,gbr), r0
-    tst     r0, r0
-    bt      .LspriteLit
-    add     #-2, r0
-    mov.w   @(r0,r3), r0
-    extu.w  r0, r3                  ! its fade, of 16: the shade that much of the way to 8191
-    mov     #32, r0
-    shll8   r0
-    add     #-1, r0
-    sub     r1, r0
-    mulu.w  r0, r3
-    sts     macl, r0
-    shlr2   r0
-    shlr2   r0
-    add     r0, r1
+    bf      .LspriteFade
 .LspriteLit:
     VDP1COORD r4
     VDP1COORD r5
@@ -1564,6 +1547,29 @@
     lds.l   @r15+, pr
     rts
     nop
+
+    ! the shade r1 its fade (by the fades at r0) of ROOM_FADE_DARK of the way to 8191: the call's
+    ! args[4] its room + 1 (0 none); r0 r3
+.LspriteFade:
+    mov     r0, r3
+    mov.l   @(C_ARGS+16,r14), r0
+    tst     r0, r0
+    bt      .LspriteLit
+    add     #-1, r3
+    mov.b   @(r0,r3), r0
+    tst     r0, r0
+    bt      .LspriteLit
+    mov     r0, r3
+    mov     #32, r0
+    shll8   r0
+    add     #-1, r0
+    sub     r1, r0
+    mulu.w  r0, r3
+    sts     macl, r0
+    shlr2   r0
+    shlr    r0
+    bra     .LspriteLit
+    add     r0, r1
 
     .align  1
 .Ldiv_last2: .word  1280

@@ -68,8 +68,8 @@ struct RoomsContext
     const uint16_t* divFrom;    // +184 the divide table from its entry 32 (z 512)
     int32_t zTop;               // +188 z >> 18 at the far plane, less 32
     uint8_t* reach;             // +192 by room: how the walk came to it, REACH_* (0 between walks)
-    const uint8_t* faded;       // +196 by room: its fade (roomsFade); a tiny window into one faded
-                                //      ROOM_FADE_DARK is filled, not entered
+    const uint8_t* faded;       // +196 by room: its fade (0 between walks); a tiny window into one
+                                //      faded ROOM_FADE_DARK is filled, not entered
 };
 
 // How the walk came to a room (RoomsContext.reach): through a window of roomsTiny's pixels or
@@ -77,12 +77,16 @@ struct RoomsContext
 #define REACH_CLEAR     1
 #define REACH_TINY      2
 
-// A room's fade in steps, from 0 (as lit) to ROOM_FADE_DARK (black).
-#define ROOM_FADE_DARK  16
+// A room's fade, from 0 (as lit) to ROOM_FADE_DARK (black): a step a game tick.
+#define ROOM_FADE_DARK  8
 
 extern "C" void roomsSeenAsm(RoomsContext* ctx);
 extern "C" void roomsBoxesAsm(RoomsContext* ctx);
 extern "C" void roomsJobsAsm(RoomsContext* ctx);
+
+// A room's vertices as projected, darkened by its fade (1 .. ROOM_FADE_DARK): each shade
+// fade / ROOM_FADE_DARK of the way to black (127).
+extern "C" void roomsFadeAsm(Vertex* vertices, int32_t count, int32_t fade);
 
 // The rooms want over more vertices than there are: those showing least, by
 // their windows' size, dropped until they fit (roomsJobsAsm's); never the camera's.
@@ -169,23 +173,16 @@ void roomsFar(int32_t far);
 // as it is. 0: every window entered.
 void roomsTiny(int32_t pixels);
 
-// Rooms past tiny windows fade, over ticks game ticks each way (0: none, as the original: a room
-// found only through tiny windows is cut at once). A room the walk finds only through windows
-// under roomsTiny's pixels is still entered while it darkens, its window filled only once it is
-// black; one it finds again through a larger window starts black and lightens. A room seen only
-// through rooms fading is as dark as the lightest way to it. What stands in a room darkens with
-// it (roomsFades), Lara apart. Darkening is a step of ROOM_FADE_DARK of the way to black, every
-// shade alike.
-void roomsFade(int32_t ticks);
+// Rooms past tiny windows fade, where the original cut them at once. A room the walk finds only
+// through windows under roomsTiny's pixels is still entered while it darkens, a step a game tick,
+// its window filled only once it is black; one it finds again through a larger window starts
+// black and lightens. A room seen only through rooms fading is as dark as the darkest room on the
+// lightest way the walk came to it. What stands in a room darkens with it (roomsFades), Lara apart.
 
 // The frame's fades by room (its walk's), 0 .. ROOM_FADE_DARK; none at all if no room fades. And a
 // walk's, by its jobs (roomsJobs, roomsJobsAhead). Cache-through: either CPU reads them.
-const uint16_t* roomsFades();
-const uint16_t* roomsFadesOf(const FaceRoom* jobs);
-
-// A room's vertices as projected darkened by its fade: each shade fade / ROOM_FADE_DARK of the way
-// to black (127).
-void roomsFadeVertices(const FaceRoom &room, int32_t fade);
+const uint8_t* roomsFades();
+const uint8_t* roomsFadesOf(const FaceRoom* jobs);
 
 // The game tick the frame's walk was made at (the caustics' phase).
 uint32_t roomsTick();
