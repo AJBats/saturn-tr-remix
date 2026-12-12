@@ -21,17 +21,34 @@ canvas{display:block;max-width:100%}#curve{background:#0c0d10;cursor:crosshair;t
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 textarea{width:100%;height:70px;background:#0c0d10;color:var(--text);border:1px solid var(--line);font:11px ui-monospace,monospace}
 td{padding:1px 8px 1px 0}#count b{font-size:18px}
+#count{min-height:340px}
+#meter{display:inline-block;width:300px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#fitted{display:inline-block;width:560px;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+#clicked,#picked{display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.4em}
+#picked{width:auto;flex:1;min-width:0}
+#mrv,#mgv,#mbv{display:inline-block;width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+#lightv{display:inline-block;width:2ch;text-align:right;font-variant-numeric:tabular-nums}
+#msg{display:inline-block;min-width:8ch}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:8px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.tabs button.on{border-color:var(--accent);color:var(--accent)}.tabpanels{min-height:230px}.tab[hidden]{display:none}
+#floortv{display:inline-block;width:4ch;font-variant-numeric:tabular-nums}
+#shared{display:inline-block;width:300px;white-space:nowrap;overflow:hidden;margin-left:auto}
+#rlroom{display:inline-block;width:22ch}
+#rlintv,#rlambv,#rldarkv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#rlradv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}
+#softenpv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
+#rlsel,#standv,#opensv{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+#lradv,#llenv{display:inline-block;width:8ch;font-variant-numeric:tabular-nums}#lyawv{display:inline-block;width:11ch;font-variant-numeric:tabular-nums}#ltiltv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}#lamtv{display:inline-block;width:5ch;text-align:right;font-variant-numeric:tabular-nums}
 #steps{order:3;margin:12px 16px 0}#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}#charts canvas{width:100%;background:#0c0d10;border-radius:4px}
 .pick{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.pick div{flex:none;cursor:pointer;border:2px solid var(--line);border-radius:4px;padding:2px;font-size:11px;text-align:center}.pick div.on{border-color:var(--accent)}.pick canvas{width:56px;height:56px;image-rendering:pixelated}
 #cmp{order:2;margin:0 16px 12px}#cmp table{border-collapse:collapse;font-variant-numeric:tabular-nums}#cmp th{text-align:left;color:var(--dim);font-weight:600;padding:3px 14px 3px 0;white-space:nowrap}#cmp td{padding:2px 14px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#cmp td.n{text-align:right}#cmp .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
 #ladder{overflow:auto;max-height:820px;margin-top:10px}#ladder table{border-collapse:collapse;font-variant-numeric:tabular-nums}#ladder th{text-align:left;color:var(--dim);font-weight:600;white-space:nowrap;position:sticky;top:0;background:var(--panel);padding:4px 12px 4px 0}#ladder td{padding:2px 8px 2px 0;border-top:1px solid var(--line);white-space:nowrap}#ladder canvas{image-rendering:pixelated;border:1px solid #333}#ladder tr.used td:first-child{font-weight:700;color:#f0c419}#ladder tr.here td{background:#2b3442}
 </style></head><body>
 <header><select id="level" title="Another level: its page, built beside this one"></select><b id="title"></b> Start from
-<button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Every pixel (the rule before)</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
+<button data-p="own">Each its own: now</button><button data-p="rgb">First fix</button><button data-p="pixel">Each its own: every pixel (tried 12-11)</button><button data-p="bright">Brightest pixels</button><button data-p="trial" class="caves">Last trial: four textures</button>
 <button data-p="luma">Each its own: PS1 brightness (the game now)</button><button data-p="oneLuma">One curve: PS1 brightness</button>
 <button data-p="one">One curve, best fit</button><button data-p="gouraud">One curve, before all this</button>
 <button data-p="locked" id="plocked">In the game now</button><button data-p="cap12">Cap at 12</button><button data-p="line12">Straight to 12</button><button data-p="line27">Straight to 27</button>
-<span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button></header>
+<span style="width:12px"></span><button id="undo">Undo</button><button id="redo">Redo</button><span id="shared" class="note"></span></header>
 <section id="cmp"><h2>Against the PS1's brightness, and the faces that need the rebase (the whole level, every room face at its own corner lights)</h2>
 <div class="row"><b>Seen from</b><select id="dist"></select><span class="note" id="cmpnote"></span></div>
 <div class="grid"><div><table id="cmpT"></table></div><div><table id="cmpR"></table></div></div></section>
@@ -53,22 +70,62 @@ td{padding:1px 8px 1px 0}#count b{font-size:18px}
 <section><h2>Export / import</h2><textarea id="json"></textarea><div class="row" style="margin:6px 0 0"><button id="copy">Copy</button><button id="load">Load from box</button><span class="note" id="msg"></span></div></section>
 </div><div>
 <section><h2>The corner, live</h2><canvas id="view"></canvas>
+<div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
+<div class="row"><b id="clicked">Click a surface: its texture, and the light the PS1 draws it at there.</b></div>
+<div class="row"><span id="fitted" class="note"></span></div>
+<div class="tabs" id="tabs-view"><button data-t="view" class="on">View</button><button data-t="shading">Shading</button><button data-t="lights">Lights</button><button data-t="places">Places</button>
+<span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture. P flips the palette, L the lights.</span></div>
+<div class="tabpanels">
+<div class="tab" data-tab="view">
 <div class="row" style="margin-top:6px"><b>Faces</b><select id="pieces"><option value="0">Split up close, as the game</option><option value="1">All whole</option><option value="2">All split in 4</option></select>
 <b>Lights</b><select id="fine"><option value="0">The game's whole levels</option><option value="1">Finer: eighths of a level</option><option value="2" selected>Finer: quarters of a level (the game now)</option></select>
 <label><input type="checkbox" id="fog" checked> Distance darkness</label>
 <label><input type="checkbox" id="cut" checked> Cut at 20 blocks</label>
 <b>Show</b><select id="show"><option value="0">PS1 left, Saturn right</option><option value="1">Saturn only</option><option value="2">PS1 only</option><option value="3">Saturn: rebase off left, on right</option><option value="4">Brightness against the PS1: grey within a step, red brighter, blue darker</option><option value="5">Saturn: grey left, tint right</option></select>
 <label><input type="checkbox" id="deep"> Mark pixels the rebase darkens</label></div>
+<div class="row"><label><input type="checkbox" id="satpal"> <b>The Saturn's own palette (retail)</b></label>
+<span class="note">The Saturn's side in the retail Saturn colours and pictures (lit at the PS1's base, as the game holds every colour), each texture's curves fitted to them; the PS1's side stays the PS1's. P flips it too.</span></div>
+<div class="row"><label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
+<label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label></div>
+</div>
+<div class="tab" data-tab="shading" hidden>
 <div class="row"><b>Tint</b><select id="tint"></select>
-<span class="note">How each texture's steps split by channel as it darkens: grey takes the same off red, green and blue (warm textures go red); the others keep each texture's own colour, its brightness still the curve's, and lean its shadow toward a blue grey by as much as said. "Saturn: grey left, tint right" under Show sets them side by side.</span></div>
+<b>Take off</b>
+<label>red <input type="range" id="mr" min="50" max="150" step="1" value="100"> <span id="mrv"></span></label>
+<label>green <input type="range" id="mg" min="50" max="150" step="1" value="100"> <span id="mgv"></span></label>
+<label>blue <input type="range" id="mb" min="50" max="150" step="1" value="100"> <span id="mbv"></span></label>
+<button id="m100">All 100%</button>
+<span class="note">How each texture's steps split by channel as it darkens: grey takes the same off red, green and blue (warm textures go red); the others keep each texture's own colour, its brightness still the curve's, and lean its shadow toward a blue grey by as much as said. "Saturn: grey left, tint right" under Show sets them side by side. Take off: how many of the tint's steps each colour loses, with any tint, grey too. 100% is the tint as it is; 120% takes a fifth more off that colour (less of it, and darker), 80% a fifth fewer (more of it). Nothing changes at full light or above.</span></div>
 <div class="row"><label><input type="checkbox" id="keep" checked> <b>1. Splits keep the whole face's shading (the game now)</b></label>
-<label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label> <span id="fitted" class="note"></span></div>
-<div class="row"><b id="meter"></b><span class="note">How this view differs from the PS1's, of 255. Minus: the Saturn is darker.</span></div>
-<div class="row"><b id="clicked">Click a surface: its texture, and the light the PS1 draws it at there.</b></div>
-<div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span>
-<label><input type="checkbox" id="wrong"> Mark textures in a joint of 3+ steps</label>
-<label><input type="checkbox" id="multi"> PS1 multiply on the texture cards</label>
-<span class="note">Drag to look. W A S D to move, Q E down and up, Shift faster. Click a surface to select its texture.</span></div></section>
+<label><input type="checkbox" id="fit" checked> <b>2. Corners adjusted to the PS1 (the game now)</b></label></div>
+<div class="row"><label><input type="checkbox" id="floor"> <b>4. Black in the deepest dark</b></label> <label>where the PS1's brightest texel is under <input type="range" id="floort" min="0.5" max="4" step="0.25" value="1.5"> <span id="floortv"></span></label></div>
+<div class="row"><span class="note">4: where the PS1 draws a texture's brightest texel under this (of 31), the Saturn takes the texture all the way to black; above it the curve as it is (the tool only for now). Off: the game now.</span></div>
+</div>
+<div class="tab" data-tab="lights" hidden>
+<div class="row"><b>The level's lights</b>
+<select id="lclick"><option value="pick">Click picks a texture</option><option value="level">Click places a light</option><option value="move">Click moves the selected light</option><option value="stand">Click places the object stand-in</option></select>
+<b>The selected light</b> <label>intensity <input type="range" id="rlint" min="0" max="8191" step="32" value="4096"> <span id="rlintv"></span></label>
+<label>reach <input type="range" id="rlrad" min="256" max="16384" step="128" value="4096"> <span id="rlradv"></span></label>
+<button id="rldel">Delete light</button><button id="rlone">Reset light</button><button id="lgo">Look at it</button></div>
+<div class="row"><b id="rlroom">The room's base light</b> <label><input type="range" id="rlamb" min="0" max="8191" step="32" value="256"> <span id="rlambv"></span></label>
+<label title="Takes this many light levels (of 31) off the room's walls, floor and ceiling only; Lara and the objects in it go darker by its lights and base light. The corner adjustment leaves these corners as set.">Darken its surfaces <input type="range" id="rldark" min="0" max="8" step="0.25" value="0"> <span id="rldarkv"></span></label>
+<button id="rlambreset">Reset base light</button><button id="rlreset">Reset the room</button><span class="note">the whole room's, under every light: it lights all of the room and every object in it alike</span></div>
+<div class="row"><button id="lsave">Save lights file</button><button id="lloadb">Load lights file</button><input type="file" id="lload" accept=".json,application/json" hidden>
+<label><input type="checkbox" id="lon" checked> Changes on (L)</label><label><input type="checkbox" id="lshow" checked> Show lights</label>
+<label><input type="checkbox" id="lastword"> Changes over the corner adjustment</label>
+<label><input type="checkbox" id="soften" checked> Soften with the neighbours' own lights</label> <label>by <input type="range" id="softenp" min="0" max="100" step="5" value="100"> <span id="softenpv"></span></label>
+<label><input type="checkbox" id="jumps"> Show every opening's jump</label></div>
+<div class="row"><span id="opensv" class="note"></span></div>
+<div class="row"><span id="rlsel" class="note"></span></div>
+<div class="row"><span id="standv" class="note"></span></div>
+<div class="row"><span class="note">Each room's own lights (diamonds: blue, green once its room is changed) and base light light Lara and every object as the game does, and a change to them lights the room's surfaces by the same rule: each corner moves by what an object standing at it would gain or lose (dots: blue darker, orange brighter, red where the corner adjustment, Shading 2, moved it back; "Changes over the corner adjustment" leaves those as set). Click a diamond to select it and drag its arrows. Soften: where a changed room meets a room you haven't changed, the tool raises (or lowers) that neighbour's own light that reaches the opening best, so an object crossing there takes the same light either side, adding no light (orange diamonds: lights it changed). A light can only go so bright, and a room with no light near the opening can't be helped: the openings show what is left, as see-through panels, green under half a level, yellow under a level and a half, red above. Click the stand-in to drag it with its own arrows. Reset light puts the selected light back as the level has it (one you placed goes); Undo and Redo (Ctrl+Z, Ctrl+Y) take back light changes as well as curve ones. Saved in saturn/lights/&lt;level&gt;.json, the Remix set only.</span></div>
+</div>
+<div class="tab" data-tab="places" hidden>
+<div class="row"><button id="home">Back to Lara's spot</button><span id="goto"></span></div>
+<div class="row" id="darkrow"><b>Darkest spots against the PS1</b> <span id="dark"></span>
+<span class="note">tools/darkspots.py: each room's darkest neighbourhood as the game draws it up close (its curves, its corners), against the PS1's, of 255; the room's whole mean in brackets.</span></div>
+</div>
+</div></section>
 <section><h2>Textures</h2><div class="row"><select id="scope"><option value="corner">Around this corner</option><option value="all">The whole level</option></select>
 Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv"></span>
 <span class="note">Click one to put it on the selected curve, again for its own. Border colour: its curve. Red: in a 3+ step joint.</span></div>
@@ -77,7 +134,12 @@ Light <input type="range" id="light" min="0" max="13" value="6"><span id="lightv
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script>
 window.addEventListener('error', e => { document.getElementById('count').textContent = 'Error: ' + e.message; });
-const D = /*DATA*/null, T = D.textures, B = D.base, $ = id => document.getElementById(id);
+const D = /*DATA*/null, B = D.base, $ = id => document.getElementById(id);
+// The Saturn's side in the Saturn's own palette and pictures (retail) or the PlayStation's, switched in place
+// (setPalette; ?palette=saturn starts on it), each texture's curves fitted to the colours it has; the
+// PlayStation's side always in its own (TP).
+const TP = D.textures, TS = D.texturesSat.map((x, t) => x.texels ? x : { ...x, texels: TP[t].texels });
+let SAT = new URLSearchParams(location.search).get('palette') === 'saturn', T = SAT ? TS : TP;
 const PICKS = { own: 'Now', rgb: 'First fix', pixel: 'Every pixel', bright: 'Brightest pixels', luma: 'PS1 brightness' };
 const PCOL = { own: '#8a929c', rgb: '#f0c419', pixel: '#58d6c9', bright: '#ff8fc7', luma: '#9be36b' };
 const GROUPS = ['A', 'B', 'C', 'D'], COL = { A: '#7cc4ff', B: '#f0a35e', C: '#c58cff', D: '#8fd18f', ...PCOL };
@@ -85,7 +147,7 @@ const GROUPS = ['A', 'B', 'C', 'D'], COL = { A: '#7cc4ff', B: '#f0a35e', C: '#c5
 // --- each texture's own curve, by how its steps are picked --------------------
 const DITHER = [[-4, 0, -3, 1], [2, -2, 3, -1], [-3, 1, -4, 0], [3, -1, 2, -2]], FULL = B * 8, CELL = DITHER.flat();
 const ps1Avg = (v, L) => { const e = Math.min(255, Math.floor(v * 8 * L / FULL)); return CELL.reduce((a, d) => a + (Math.max(0, Math.min(255, e + d)) >> 3), 0) / 16; };
-T.forEach(x => {
+new Set([...TP, ...TS]).forEach(x => {     // both palettes' textures
   const lum = c => (77 * c[0] + 150 * c[1] + 29 * c[2]) / 256, off = (c, d) => c.map(v => Math.max(0, v - d));
   const used = x.colors.map((c, i) => [c, x.use[i]]).filter(e => e[1] > 0).sort((a, b) => lum(b[0]) - lum(a[0]));
   // the brightest quarter of the texture's pixels, the brightest color at the least
@@ -108,8 +170,9 @@ T.forEach(x => {
 
 // --- the curves ---------------------------------------------------------------
 // each texture's mean brightness with d steps off
-const LUMA = T.map(x => Array.from({ length: 32 }, (_, d) => x.colors.reduce((s, c, i) =>
+const lumaOf = X => X.map(x => Array.from({ length: 32 }, (_, d) => x.colors.reduce((s, c, i) =>
   s + x.use[i] * (77 * Math.max(0, c[0] - d) + 150 * Math.max(0, c[1] - d) + 29 * Math.max(0, c[2] - d)), 0) / 256));
+let LUMA = lumaOf(T);
 // the one curve nearest every texture's PS1 fade, weighted by its faces, never lighter as light falls
 function bestFit() {
   const out = Array(B + 1).fill(0);
@@ -124,7 +187,7 @@ function bestFit() {
   }
   return out;
 }
-const FIT = bestFit();
+let FIT = bestFit();
 const anchor = (t, d) => ({ t, d, a: [0, 0], b: [0, 0] });
 function smooth(p) {
   p.forEach((q, i) => {
@@ -155,7 +218,7 @@ function fresh(name) {
   if (name === 'trial') c.A = from(D.trial, ALL);
   if (name === 'gouraud') c.A = from(D.gouraud, ALL);
   if (name === 'locked') c.A = from(D.locked, ALL);
-  if (name === 'oneLuma') c.A = from(D.oneLuma, ALL);
+  if (name === 'oneLuma') c.A = from(SAT ? D.oneLumaSat : D.oneLuma, ALL);
   if (name === 'cap12') c.A = from((D.locked || FIT).map(d => Math.min(d, 12)), ALL);
   if (name === 'line12' || name === 'line27') c.A = [anchor(0, 0), anchor(B, +name.slice(4))].map((q, i, p) => smooth(p)[i]);
   return { sel: 'A', curves: c, of: T.map((_, t) => name === 'own' ? 'own' : name === 'trial' ? (D.trialOf.includes(t) ? 'A' : 'own') : 'A') };
@@ -163,23 +226,32 @@ function fresh(name) {
 const KEY = 'level-curves-3' + (D.spot === 'caves' ? '' : '-2-' + D.spot);
 let S = fresh(D.locked ? 'locked' : 'luma'), dark = [], picked = null, C;
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.of.length === T.length) S = s; } catch (e) { /* none */ }
-const past = [], future = [], remember = () => { past.push(JSON.stringify(S)); future.length = 0; };
-function step(x, y) { if (!x.length) return; y.push(JSON.stringify(S)); S = JSON.parse(x.pop()); update(); }
+// undo and redo: the curves and the level's lights as changed (RL, with the lights further down), one step a change
+const snap = () => JSON.stringify({ S, RL });
+const past = [], future = [], remember = () => { past.push(snap()); future.length = 0; };
+function step(x, y) {
+  if (!x.length) return;
+  y.push(snap());
+  const j = JSON.parse(x.pop());
+  S = j.S; RL = j.RL;
+  if (selLevel && !roomLightsOf(selLevel.room).lights[selLevel.i]) selLevel = { room: selLevel.room, i: -1 };
+  saveAll(); relight(false); update();
+}
 
 // --- the tint: each texture's grey steps split by channel (issue 398, branch khamoon-hue's split_curve) ---
 // At d grey steps the texture keeps a share of its brightness (the eye's, luma); each channel then loses
 // what leaves its own mean at that share of the texture's mean, so the colour holds as it darkens. A cool
 // tint leans the colour it falls toward to a washed-out blue grey of the same brightness, by cool x (1 - share)
 // at each step, moving blue alone (red and green keep the texture's balance: no olive); green's whole steps
-// are the one either side that leaves green over red nearest the texture's. Above full light (d < 0) every
-// channel gains alike, as now.
+// are the one either side that leaves green over red nearest the texture's. Take off (the sliders) then scales
+// each channel's steps, grey's too. Above full light (d < 0) every channel gains alike, as now.
 const TINTS = [['grey', 'Grey: the same off every channel (the game now)', -1], ['keep', 'Each keeps its own colour', 0],
   ['cool25', 'Keeps its colour, shadows a little cooler (0.25)', 0.25], ['cool50', 'Keeps its colour, shadows cooler (0.5)', 0.5],
   ['cool75', 'Keeps its colour, shadows much cooler (0.75)', 0.75]];
 const COOLC = (() => { const c = [0.85, 0.95, 1.25], l = (77 * c[0] + 150 * c[1] + 29 * c[2]) / 256; return c.map(v => v / l); })();
 const tintCache = {};
 function tintTable(t, cool) {
-    const key = t + ',' + cool;
+    const key = t + ',' + cool + ',' + SAT;
     if (tintCache[key]) return tintCache[key];
     const x = T[t], w = x.use.map((u, i) => x.clear[i] ? 0 : u), sw = w.reduce((a, v) => a + v, 0) || 1;
     const meanOff = (k, d) => x.colors.reduce((a, c, i) => a + w[i] * Math.max(0, c[k] - d), 0) / sw;
@@ -190,7 +262,8 @@ function tintTable(t, cool) {
         const share = lumOff(d) / lum0, a = cool * (1 - share);
         const target = base.map((b, k) => share * ((1 - a) * b + a * lum0 * COOLC[k]));
         target[0] = share * base[0]; target[1] = share * base[1];
-        const exact = target.map((g, k) => { let lo = -15, hi = 31; for (let n = 0; n < 30; n++) { const m = (lo + hi) / 2; if (meanOff(k, m) > g) lo = m; else hi = m; } return hi; });
+        const solve = (k, g) => { let lo = -15, hi = 31; for (let n = 0; n < 30; n++) { const m = (lo + hi) / 2; if (meanOff(k, m) > g) lo = m; else hi = m; } return hi; };
+        const exact = target.map((g, k) => solve(k, g));
         const r = [Math.round(exact[0]), Math.round(exact[1]), Math.round(exact[2])];
         if (base[0] > 0 && base[1] > 0) {
             const red = meanOff(0, r[0]), want = base[1] / base[0];
@@ -205,21 +278,30 @@ function tintTable(t, cool) {
     }
     return tintCache[key] = out;
 }
-// the steps off red, green and blue at grey d (fractional between whole steps) for texture t, by the tint chosen
+// the steps off red, green and blue at grey d (fractional between whole steps) for texture t, by the tint
+// chosen and the Take off sliders
+const TAKE = ['mr', 'mg', 'mb'];
+const takes = () => TAKE.map(k => +$(k).value / 100);
 function tinted(t, d, which) {
-    const cool = TINTS.find(e => e[0] === (which || $('tint').value))[2];
-    if (cool < 0 || d <= 0) return [d, d, d];
-    const tab = tintTable(t, cool), i = Math.min(30, Math.floor(d)), f = Math.min(1, d - i);
-    return [0, 1, 2].map(k => tab[i][k] * (1 - f) + tab[Math.min(31, i + 1)][k] * f);
+    if (d <= 0) return [d, d, d];
+    const cool = TINTS.find(e => e[0] === (which || $('tint').value))[2], m = takes();
+    let s = [d, d, d];
+    if (cool >= 0) {
+        const tab = tintTable(t, cool), i = Math.min(30, Math.floor(d)), f = Math.min(1, d - i);
+        s = [0, 1, 2].map(k => tab[i][k] * (1 - f) + tab[Math.min(31, i + 1)][k] * f);
+    }
+    return s.map((v, k) => v * m[k]);
 }
+// the tint and sliders leave the game's grey as it is
+const plainGrey = () => $('tint').value === 'grey' && takes().every(v => v === 1);
 const add = (t, l) => l >= B ? Math.min(l - B, 15) : -dark[t][l];     // what a light adds to each channel
 const drawn = (c, a) => Math.max(0, Math.min(31, c + a));
 function count() {
   let all = 0, near = 0;
   const bad = new Set(), worst = {};
-  for (const [a, b, ls, c, n] of D.joints) {
+  for (const [a, b, ls, c, n] of SAT ? D.satJoints : D.joints) {
     let w = 0;
-    for (const l of ls) for (const [x, y] of D.pairs[a + ',' + b]) {
+    for (const l of ls) for (const [x, y] of (SAT ? D.satPairs : D.pairs)[a + ',' + b]) {
       const p = drawn(x, add(a, l)), q = drawn(y, add(b, l));
       if (Math.max(p, q) >= 6) w = Math.max(w, Math.abs(p - q) - Math.abs(x - y));
     }
@@ -234,7 +316,7 @@ function count() {
 
 // --- the texture cards --------------------------------------------------------
 function paint(cv, t, l, multi) {
-  const x = T[t], a = add(t, l), ta = l >= B ? [a, a, a] : tinted(t, -a).map(v => -Math.round(v));
+  const x = multi ? TP[t] : T[t], a = add(t, l), ta = l >= B ? [a, a, a] : tinted(t, -a).map(v => -Math.round(v));
   cv.width = x.w; cv.height = x.h;
   const g = cv.getContext('2d'), im = g.createImageData(x.w, x.h);
   for (let i = 0; i < x.w * x.h; i++) {
@@ -351,38 +433,44 @@ CV.onpointerup = () => { drag = null; };
 const R = new THREE.WebGLRenderer({ canvas: $('view'), preserveDrawingBuffer: true }), scene = new THREE.Scene();
 R.setClearColor(0x000000, 1);
 const cam = new THREE.PerspectiveCamera(60, 1, 30, 60000);
-const AN = 16, AR = Math.ceil(T.length / AN), atlasData = new Uint8Array(AN * 64 * AR * 64 * 4);
-T.forEach((x, t) => {
-  for (let i = 0; i < x.w * x.h; i++) {
-    const n = parseInt(x.texels[i], 16), o = (((t / AN | 0) * 64 + (i / x.w | 0)) * AN * 64 + t % AN * 64 + i % x.w) * 4;
-    for (let k = 0; k < 3; k++) atlasData[o + k] = x.colors[n][k] * 8;
-    atlasData[o + 3] = x.clear[n] ? 0 : 255;
-  }
-});
-const atlas = new THREE.DataTexture(atlasData, AN * 64, AR * 64, THREE.RGBAFormat);
-atlas.magFilter = atlas.minFilter = THREE.NearestFilter; atlas.needsUpdate = true;
+const AN = 16, AR = Math.ceil(T.length / AN);
+function makeAtlas(X) {
+  const data = new Uint8Array(AN * 64 * AR * 64 * 4);
+  X.forEach((x, t) => {
+    for (let i = 0; i < x.w * x.h; i++) {
+      const n = parseInt(x.texels[i], 16), o = (((t / AN | 0) * 64 + (i / x.w | 0)) * AN * 64 + t % AN * 64 + i % x.w) * 4;
+      for (let k = 0; k < 3; k++) data[o + k] = x.colors[n][k] * 8;
+      data[o + 3] = x.clear[n] ? 0 : 255;
+    }
+  });
+  const a = new THREE.DataTexture(data, AN * 64, AR * 64, THREE.RGBAFormat);
+  a.magFilter = a.minFilter = THREE.NearestFilter; a.needsUpdate = true;
+  return a;
+}
+const atlasP = makeAtlas(TP), atlasS = makeAtlas(TS);       // the PlayStation's palette, the Saturn's
+const atlas = SAT ? atlasS : atlasP;
 // the steps off by texture (row) and light in eighths (column), the curve's own in between
 const curveData = new Float32Array(256 * T.length * 4), curveTex = new THREE.DataTexture(curveData, 256, T.length, THREE.RGBAFormat, THREE.FloatType);
 curveTex.magFilter = curveTex.minFilter = THREE.NearestFilter;
 const mat = new THREE.ShaderMaterial({
-  uniforms: { m: { value: atlas }, curves: { value: curveTex }, rows: { value: T.length }, tint: { value: 0 }, multi: { value: 0 }, off: { value: 0 }, heat: { value: 0 }, deep: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
-  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted; attribute vec2 st; attribute float tex; attribute float mark;
+  uniforms: { m: { value: atlas }, mp: { value: atlasP }, curves: { value: curveTex }, rows: { value: T.length }, tint: { value: 0 }, multi: { value: 0 }, off: { value: 0 }, heat: { value: 0 }, deep: { value: 0 }, fog: { value: 1 }, fine: { value: 0 }, pieces: { value: 0 }, keep: { value: 0 }, cut: { value: 1 }, fit: { value: 0 } }, side: THREE.BackSide,
+  vertexShader: `attribute vec4 c0, c1, c2, c3, coarse, fitted, lit; attribute vec2 st; attribute float tex; attribute float mark;
     uniform float fog, fit, fine; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     void main() {
       vec4 z = -vec4((modelViewMatrix * vec4(c0.xyz, 1.0)).z, (modelViewMatrix * vec4(c1.xyz, 1.0)).z, (modelViewMatrix * vec4(c2.xyz, 1.0)).z, (modelViewMatrix * vec4(c3.xyz, 1.0)).z);
       vec4 off = fog > 0.5 ? clamp((z - 12288.0) / 256.0, 0.0, 31.0) : vec4(0.0);
-      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = fit > 0.5 ? fitted : fine > 0.5 ? vec4(c0.w, c1.w, c2.w, c3.w) : coarse;
+      P = max(vec4(c0.w, c1.w, c2.w, c3.w) - off, 0.0); L = fit > 0.5 ? fitted : fine > 0.5 ? lit : coarse;     // the Saturn's: the lights on, P the PS1's own
       L = max(L - (fine > 0.5 ? off : floor(off)), 0.0);
       far = max(max(z.x, z.y), max(z.z, z.w));
       u = uv; q = st; row = tex; k = mark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }`,
-  fragmentShader: `uniform sampler2D m, curves; uniform float rows, tint, multi, off, heat, deep, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
+  fragmentShader: `uniform sampler2D m, mp, curves; uniform float rows, tint, multi, off, heat, deep, fine, pieces, keep, cut; varying vec2 u, q; varying vec4 P, L; varying float far, row, k;
     vec3 steps(float l) { vec4 s = texture2D(curves, vec2((floor(l * 8.0 + 0.5) + 0.5) / 256.0, (floor(row + 0.5) + 0.5) / rows)); return tint > 0.5 ? s.rgb : vec3(s.a); }
     float mixed(vec4 v, vec2 p) { return mix(mix(v.x, v.y, p.x), mix(v.w, v.z, p.x), p.y); }
     float grid() { return fine > 1.5 ? 4.0 : 8.0; }
     float lightAt(vec4 v, vec2 p) { float l = mixed(v, p); return fine > 0.5 ? floor(l * grid() + 0.5) / grid() : floor(l + 0.01); }
     void main() {
-      vec4 t = texture2D(m, u);
+      vec4 t = multi > 0.5 ? texture2D(mp, u) : texture2D(m, u);
       if (t.a < 0.5 || (cut > 0.5 && far > 20480.0)) discard;     // a face goes whole when any corner is past it, on both machines
       vec3 c = floor(t.rgb * 255.0 / 8.0 + 0.01);
       float e = mod(gl_FragCoord.x, 4.0), f = mod(gl_FragCoord.y, 4.0);
@@ -418,7 +506,7 @@ const mat = new THREE.ShaderMaterial({
 const NV = D.faces.length * 6, geo = new THREE.BufferGeometry(), SIX = [0, 1, 2, 0, 2, 3];
 const aMark = new Float32Array(NV);
 {
-  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], fitted: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const A = { position: [3], uv: [2], c0: [4], c1: [4], c2: [4], c3: [4], coarse: [4], fitted: [4], lit: [4], st: [2], tex: [1] }, st = [[0, 0], [1, 0], [1, 1], [0, 1]];
   for (const name in A) A[name].push(new Float32Array(NV * A[name][0]));
   let n = 0;
   D.faces.forEach(f => {
@@ -428,7 +516,7 @@ const aMark = new Float32Array(NV);
       put('position', [v[0], -v[1], -v[2]]);
       put('uv', [(t % AN * 64 + st[j][0] * (x.w - 0.02) + 0.01) / (AN * 64), ((t / AN | 0) * 64 + st[j][1] * (x.h - 0.02) + 0.01) / (AR * 64)]);
       vs.forEach((w, i) => put('c' + i, [w[0], -w[1], -w[2], w[4]]));
-      put('coarse', vs.map(w => w[3])); put('fitted', vs.map(w => w[3])); put('st', st[j]); put('tex', [t]);
+      put('coarse', vs.map(w => w[3])); put('fitted', vs.map(w => w[3])); put('lit', vs.map(w => w[4])); put('st', st[j]); put('tex', [t]);
       n++;
     });
   });
@@ -444,21 +532,41 @@ function home(to) {
   yaw = a / 65536 * 2 * Math.PI; pitch = -0.12;
   cam.position.set(x - Math.sin(yaw) * 1300, -(y - 1050), -(z - Math.cos(yaw) * 1300));
 }
+// a dark spot's place to look from: the eye itself there, yaw (of 65536) and pitch (radians) toward the spot
+function lookFrom([x, y, z, a, p]) {
+  yaw = a / 65536 * 2 * Math.PI; pitch = p;
+  cam.position.set(x, -y, -z);
+}
 const dir = () => new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
-function shadeView() {
+// option 4: the PS1's brightest texel of a texture at each light in eighths (its own palette), and the most a channel
+// of the Saturn's texture holds (the steps that take it all to black)
+const ps1TopOf = new Map();
+function ps1Top(t) {
+  const x = TP[t];
+  if (!ps1TopOf.has(x)) {
+    const used = x.colors.filter((c, i) => x.use[i] > 0 && !x.clear[i]);
+    ps1TopOf.set(x, Float32Array.from({ length: B * 8 + 1 }, (_, L) => Math.max(0, ...used.map(c => Math.max(...c.map(v => ps1Avg(v, L)))))));
+  }
+  return ps1TopOf.get(x);
+}
+const topOf = x => Math.max(0, ...x.colors.filter((c, i) => x.use[i] > 0 && !x.clear[i]).flat());
+function shadeView(now) {
+  takeLabels();     // the sliders' values as the browser may have kept them
   const mark = $('wrong').checked, group = {};
   let n = 0;
   D.faces.forEach(f => SIX.forEach(() => { aMark[n++] = mark && C.bad.has(f[4]) ? 1 : 0; }));
   geo.attributes.mark.needsUpdate = true;
   GROUPS.forEach(g => group[g] = Array.from({ length: 256 }, (_, i) => i >= B * 8 ? -Math.min(i / 8 - B, 15) : Math.max(0, Math.min(31, at(S.curves[g], B - i / 8)))));
-  // the tint side by side wants the chosen tint even when the select says grey: the last other one
-  const tintOn = $('tint').value !== 'grey' ? $('tint').value : $('show').value === '5' ? (lastTint || 'cool25') : null;
+  // the tint side by side, when the choice leaves the game's grey as it is: the last other tint
+  const tintOn = plainGrey() && $('show').value === '5' ? (lastTint || 'cool25') : $('tint').value;
+  const floorOn = $('floor').checked, floorT = +$('floort').value;
   T.forEach((x, t) => {
-    const g = group[S.of[t]], d = dark[t];
+    const g = group[S.of[t]], d = dark[t], top = floorOn ? topOf(x) : 0, pt = floorOn ? ps1Top(t) : null;
     for (let i = 0; i < 256; i++) {
       const l = i >> 3, r = (i & 7) / 8;
-      const grey = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
-      const rgb = tintOn ? tinted(t, grey, tintOn) : [grey, grey, grey];
+      let grey = g ? (i & 7 || i >= B * 8 ? g[i] : d[l]) : i >= B * 8 ? -Math.min(i / 8 - B, 15) : d[l] * (1 - r) + d[l + 1] * r;
+      if (floorOn && i < B * 8 && pt[i] < floorT) grey = Math.max(grey, top);     // option 4: black where the PS1 is
+      const rgb = tinted(t, grey, tintOn);
       curveData.set([rgb[0], rgb[1], rgb[2], grey], (t * 256 + i) * 4);
     }
   });
@@ -466,29 +574,52 @@ function shadeView() {
   for (const k of ['fog', 'cut', 'keep', 'fit']) mat.uniforms[k].value = +$(k).checked;
   for (const k of ['fine', 'pieces']) mat.uniforms[k].value = +$(k).value;
   clearTimeout(fitSoon);
-  if ($('fit').checked) { $('fitted').textContent = 'adjusting...'; fitSoon = setTimeout(fitCorners, 300); } else $('fitted').textContent = '';
+  if (!$('fit').checked) { $('fitted').textContent = ''; return; }
+  const key = fitKey(), kept = fitKept.get(key);
+  if (kept) showFit(kept);
+  else if (now === true) fitCorners();       // a palette switch: the fit before the view draws again
+  else { $('fitted').textContent = 'adjusting...'; fitSoon = setTimeout(fitCorners, 300); }
 }
 // --- the corners' lights, moved so that whole faces lie nearest the PS1's picture -----
 // a corner is every vertex of one place and light; the ones round a face with a dark corner
 // (light 4 or under) and 3 lights across move, for all the faces they are in
 let fitSoon = null;
+// the fit depends on the palette, the curves and the light grid: one kept for each that has been fitted
+const fitKept = new Map(), fitKey = () => JSON.stringify([SAT, S.of, S.curves, $('fine').value, $('lon').checked ? RL : {}, $('soften').checked, $('softenp').value, $('lastword').checked, $('floor').checked ? +$('floort').value : null]);
+function showFit(f) {
+  const a = geo.attributes.fitted;
+  let n = 0;
+  faceCorners.forEach(c => SIX.forEach(() => { c.forEach((k, i) => { a.array[n * 4 + i] = f.now[k]; }); n++; }));
+  a.needsUpdate = true; meterAt = 0;
+  $('fitted').textContent = f.text;
+  drawnOf = f.now;
+  markCorners();
+}
 const spot = new Map(), cornerOf = D.verts.map(v => { const k = [v[0], v[1], v[2], v[3]].join(); if (!spot.has(k)) spot.set(k, spot.size); return spot.get(k); });
-const lightOf = new Float64Array(spot.size);
-D.verts.forEach((v, i) => { lightOf[cornerOf[i]] = v[4]; });
+const lightOf = new Float64Array(spot.size), litOf = new Float64Array(spot.size), heldOf = new Float64Array(spot.size);
+const cornerPos = [], cornerRooms = Array.from(lightOf, () => []);
+D.verts.forEach((v, i) => {
+  const k = cornerOf[i];
+  lightOf[k] = litOf[k] = v[4]; heldOf[k] = v[3]; cornerPos[k] = [v[0], v[1], v[2]];
+  if (!cornerRooms[k].includes(D.vroom[i])) cornerRooms[k].push(D.vroom[i]);
+});
 const faceCorners = D.faces.map(f => [0, 1, 2, 3].map(i => cornerOf[f[i]])), facesOf = Array.from(lightOf, () => []);
 faceCorners.forEach((c, n) => new Set(c).forEach(k => facesOf[k].push(n)));
-const shadowFaces = faceCorners.map((c, n) => n).filter(n => { const l = faceCorners[n].map(k => lightOf[k]); return Math.min(...l) <= 4.5 && Math.max(...l) - Math.min(...l) >= 3; });
-const moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
+// the faces the fit moves, by the corners' light with the lights on (tools/cornerfit.py, after tools/lightfix.py)
+const shadowOf = () => faceCorners.map((c, n) => n).filter(n => { const l = faceCorners[n].map(k => litOf[k]); return Math.min(...l) <= 4.5 && Math.max(...l) - Math.min(...l) >= 3; });
+let shadowFaces = shadowOf(), moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
 const SAMPLES = [];
 for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) { const a = x / 4, b = y / 4; SAMPLES.push([(1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b]); }
-const bright = T.map(x => Float64Array.from({ length: 233 }, (_, i) => x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.max(0, Math.min(31, v - (i / 4 - 18))), 0) / 3, 0) * 255 / 31));
-const aim = D.faces.map((f, n) => {
-  const x = T[f[4]], l = faceCorners[n].map(k => lightOf[k]);
+const brightOf = X => X.map(x => Float64Array.from({ length: 233 }, (_, i) => x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.max(0, Math.min(31, v - (i / 4 - 18))), 0) / 3, 0) * 255 / 31));
+let bright = brightOf(T);
+const aimOf = (f, n) => {      // the PS1's picture of the face, by the corners' light with the lights on
+  const x = TP[f[4]], l = faceCorners[n].map(k => litOf[k]);
   return SAMPLES.map(w => { const q = w[0] * l[0] + w[1] * l[1] + w[2] * l[2] + w[3] * l[3]; return x.colors.reduce((m, c, k) => m + x.use[k] * c.reduce((a, v) => a + Math.min(31, v * q / B), 0) / 3, 0) * 255 / 31; });
-});
+};
+let aim = D.faces.map(aimOf);
 function fitCorners() {
   const grid = { 0: 1, 1: 8, 2: 4 }[$('fine').value], moves = grid === 8 ? [-1, -0.5, -0.25, -0.125, 0.125, 0.25, 0.5, 1] : grid === 4 ? [-1, -0.5, -0.25, 0.25, 0.5, 1] : [-3, -2, -1, 1, 2, 3];
-  const now = lightOf.map(l => Math.min(31, Math.round(l * grid) / grid));
+  const now = litOf.map(l => Math.min(31, Math.round(l * grid) / grid)), lastWord = $('lastword').checked;
   const miss = (n, abs) => {
     const t = D.faces[n][4], b = bright[t], s = faceCorners[n].map(k => curveData[(t * 256 + Math.round(now[k] * 8)) * 4 + 3]), g = aim[n];
     let e = 0;
@@ -502,6 +633,7 @@ function fitCorners() {
   for (let round = 0; round < 6; round++) {
     let changed = 0;
     for (const k of moving) {
+      if ((lastWord && litOf[k] !== lightOf[k]) || darkOf[k]) continue;     // option 3: a hand-placed light's corner stays; a darkened room's always
       const was = now[k];
       let best = was, least = facesOf[k].reduce((a, n) => a + miss(n), 0);
       for (const m of moves) {
@@ -516,17 +648,17 @@ function fitCorners() {
     }
     if (!changed) break;
   }
-  const a = geo.attributes.fitted;
-  let n = 0;
-  faceCorners.forEach(c => SIX.forEach(() => { c.forEach((k, i) => { a.array[n * 4 + i] = now[k]; }); n++; }));
-  a.needsUpdate = true; meterAt = 0;
-  const gone = moving.filter(k => Math.abs(now[k] - lightOf[k]) > 0.6).length;
-  $('fitted').textContent = shadowFaces.length + ' shadow faces, drawn whole: off by ' + before.toFixed(1) + ' before, ' + off().toFixed(1) + ' adjusted; ' + gone + ' corners moved';
+  const gone = moving.filter(k => Math.abs(now[k] - litOf[k]) > 0.6).length;
+  const f = { now, text: shadowFaces.length + ' shadow faces, drawn whole: off by ' + before.toFixed(1) + ' before, ' + off().toFixed(1) + ' adjusted; ' + gone + ' corners moved' };
+  fitKept.set(fitKey(), f);
+  showFit(f);
 }
 const keys = {};
 addEventListener('keydown', e => {
   if (/TEXTAREA|SELECT/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
+  if (k === 'p' && !e.repeat && !e.ctrlKey && !e.metaKey) { setPalette(!SAT); return; }
+  if (k === 'l' && !e.repeat && !e.ctrlKey && !e.metaKey) { $('lon').checked = !$('lon').checked; relight(true); return; }
   if (e.ctrlKey || e.metaKey) {
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); step(past, future); }
     else if (k === 'y' || k === 'z') { e.preventDefault(); step(future, past); }
@@ -536,15 +668,17 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => delete keys[e.key.toLowerCase()]);
 addEventListener('blur', () => { for (const k in keys) delete keys[k]; });
-let look = null;
-$('view').onpointerdown = e => { look = [e.clientX, e.clientY, 0]; $('view').setPointerCapture(e.pointerId); };
+let look = null, arrowDrag = null, levelAt = 0;
+$('view').onpointerdown = e => { if (grabArrow(e)) return; look = [e.clientX, e.clientY, 0]; $('view').setPointerCapture(e.pointerId); };
 $('view').onpointermove = e => {
+  if (arrowDrag) return dragArrow(e);
   if (!look) return;
   const x = e.clientX - look[0], y = e.clientY - look[1];
   look = [e.clientX, e.clientY, look[2] + Math.abs(x) + Math.abs(y)];
   yaw -= x * 0.004; pitch = Math.max(-1.5, Math.min(1.5, pitch + y * 0.004));
 };
 $('view').onpointerup = e => {
+  if (arrowDrag) { arrowDrag = null; if (selStand) { restand(); return; } if (selLevel) tidyRoom(selLevel.room); saveAll(); markLevel(); return; }
   if (look && look[2] < 4) {
     const r = $('view').getBoundingClientRect();
     clickAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
@@ -555,10 +689,12 @@ $('view').onpointerup = e => {
 // picked, and the light the PS1 draws it at there, the distance darkness taken off, on the light slider
 let clicked = null;
 function clickAt(px, py) {
-  const show = $('show').value, split = show === '0' || show === '3', ray = new THREE.Raycaster();
+  const show = $('show').value, split = show === '0' || show === '3' || show === '5', ray = new THREE.Raycaster();
   ray.setFromCamera({ x: (split ? (px * 2) % 1 : px) * 2 - 1, y: 1 - py * 2 }, cam);
+  if (pickMark(ray)) return;
   const h = ray.intersectObject(mesh)[0];
   if (!h) return;
+  if ($('lclick').value !== 'pick') return placeLevel(h, ray);
   const f = D.faces[h.faceIndex / 2 | 0], P = geo.attributes.position, S = geo.attributes.st;
   const at = i => new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)), ids = [h.face.a, h.face.b, h.face.c];
   const w = new THREE.Triangle(...ids.map(at)).getBarycoord(h.point, new THREE.Vector3()).toArray();
@@ -570,6 +706,13 @@ function clickAt(px, py) {
   });
   const lerp = (a, b, t) => a + (b - a) * t, mixed = k => lerp(lerp(corners[0][k], corners[1][k], st[0]), lerp(corners[3][k], corners[2][k], st[0]), st[1]);
   clicked = { tex: f[4], lit: mixed('lit'), own: mixed('own'), off: mixed('off') };
+  // and the Saturn's side there: the face's corner lights as it draws them (the lights on, the fit's, less distance), the steps off
+  // each corner's light gives, and the steps where the click landed (whole face, as when drawn whole)
+  const n = h.faceIndex / 2 | 0, L = $('fit').checked ? geo.attributes.fitted : $('fine').value !== '0' ? geo.attributes.lit : geo.attributes.coarse;
+  const sat = [0, 1, 2, 3].map(i => Math.max(0, L.array[n * 6 * 4 + i] - corners[i].off)), stepsAt = l => curveData[(f[4] * 256 + Math.max(0, Math.min(255, Math.round(l * 8)))) * 4 + 3];
+  const satSteps = sat.map(stepsAt);
+  clicked.saturn = { corners: sat, cornerSteps: satSteps, steps: lerp(lerp(satSteps[0], satSteps[1], st[0]), lerp(satSteps[3], satSteps[2], st[0]), st[1]),
+                     ps1Corners: corners.map(c => c.own), room: D.vroom[f[0]], face: n };
   picked = steps = f[4];
   $('light').value = Math.round(Math.min(B, clicked.lit));
   $('clicked').textContent = 'Texture ' + clicked.tex + ' here: the PS1 draws it at light ' + clicked.lit.toFixed(2) + ' of ' + B + ' (x' + Math.round(clicked.lit * 8) + '/' + FULL + ')' +
@@ -588,7 +731,10 @@ function frame() {
   cam.lookAt(cam.position.clone().add(d));
   const show = $('show').value, both = show === '0' || show === '3' || show === '5', draw = (x, wide, multi, off, tint) => {
     mat.uniforms.multi.value = multi; mat.uniforms.off.value = off || 0; mat.uniforms.heat.value = show === '4' ? 1 : 0;
-    mat.uniforms.tint.value = tint === undefined ? ($('tint').value !== 'grey' ? 1 : 0) : tint;
+    lightMarks.visible = $('lshow').checked && !multi;      // the lights on the Saturn's side only
+    standMarks.children.forEach(o => { o.visible = (o.userData.side === 'ps1') === !!multi; });
+    gizmo.scale.setScalar(cam.position.distanceTo(gizmo.position) * 0.16);       // the arrows the same size on screen
+    mat.uniforms.tint.value = tint === undefined ? 1 : tint;
     mat.uniforms.deep.value = +$('deep').checked;
     R.setViewport(x, 0, wide, h); R.setScissor(x, 0, wide, h); R.render(scene, cam);
   };
@@ -603,10 +749,13 @@ function frame() {
 let meterAt = 0;
 const MW = 240, MH = 160, small = new THREE.WebGLRenderTarget(MW, MH), bufs = [0, 1].map(() => new Uint8Array(MW * MH * 4));
 function meter() {
+  const marks = lightMarks.visible;
+  lightMarks.visible = standMarks.visible = false;
   mat.uniforms.off.value = mat.uniforms.heat.value = mat.uniforms.deep.value = 0;
-  mat.uniforms.tint.value = $('tint').value !== 'grey' ? 1 : 0;
+  mat.uniforms.tint.value = 1;
   [0, 1].forEach(i => { mat.uniforms.multi.value = i; R.setRenderTarget(small); R.setScissorTest(false); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(small, 0, 0, MW, MH, bufs[i]); });
   R.setRenderTarget(null);
+  lightMarks.visible = marks; standMarks.visible = true;
   let bias = 0, off = 0, n = 0;
   for (let i = 0; i < MW * MH * 4; i++) if (i % 4 < 3) { const d = bufs[0][i] - bufs[1][i]; bias += d; off += Math.abs(d); n++; }
   $('meter').textContent = 'Saturn ' + (bias / n >= 0 ? '+' : '') + (bias / n).toFixed(1) + ' on average, off by ' + (off / n).toFixed(1);
@@ -621,13 +770,13 @@ const ps1C = (c, L, x, y) => c.map(v => {
   const e = Math.min(255, Math.floor(v * 8 * L / FULL));
   return Math.max(0, Math.min(255, e + ($('dither').checked ? DITHER[y & 3][x & 3] : 0))) >> 3;
 });
-function mean(t, f) { const m = [0, 0, 0]; T[t].colors.forEach((c, i) => f(c).forEach((v, k) => { m[k] += v * T[t].use[i]; })); return m; }
+function mean(t, f, X = T) { const m = [0, 0, 0]; X[t].colors.forEach((c, i) => f(c).forEach((v, k) => { m[k] += v * X[t].use[i]; })); return m; }
 const satMean = (t, d) => mean(t, c => satT(t, c, d));
 const ps1Mean = (t, L) => mean(t, c => {
   const m = [0, 0, 0];
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) ps1C(c, L, x, y).forEach((v, k) => { m[k] += v / 16; });
   return m;
-});
+}, TP);
 const miss = (a, b) => a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0);
 function chart(id, title, n, xs, f, ticks, deep, dots) {
   const g = $(id).getContext('2d'), W = 620, H = 300, x = i => 34 + i / (n - 1) * (W - 48), y = v => H - 54 - v / 31 * (H - 86);
@@ -661,11 +810,11 @@ function bitmap(w, h, cssW, cssH, f) {
   return cv;
 }
 const sum3 = c => c[0] + c[1] + c[2];
-function swatches(t, f) {
-  const order = T[t].colors.filter((c, i) => T[t].use[i] > 0).sort((a, b) => sum3(b) - sum3(a));
+function swatches(t, f, X = T) {
+  const order = X[t].colors.filter((c, i) => X[t].use[i] > 0).sort((a, b) => sum3(b) - sum3(a));
   return bitmap(16 * 8, 8, 160, 24, (x, y) => order[x >> 3] && f(order[x >> 3], x, y));
 }
-const tile = (t, f, size) => bitmap(T[t].w, T[t].h, size, size, (x, y) => f(T[t].colors[parseInt(T[t].texels[y * T[t].w + x], 16)], x, y));
+const tile = (t, f, size, X = T) => bitmap(X[t].w, X[t].h, size, size, (x, y) => f(X[t].colors[parseInt(X[t].texels[y * X[t].w + x], 16)], x, y));
 const num = m => m.map(v => v.toFixed(1)).join(' / ');
 // every texture in use, the nearest the camera first (its nearest corner), sorted when asked
 let pickOrder = null, shownStep = null;
@@ -691,7 +840,7 @@ function drawSteps() {
     });
   });
   $('pick').scrollLeft = keepLeft; shownStep = t;
-  chart('chS', 'Saturn, texture ' + t + ': grey steps taken off, 0 to 31' + ($('tint').value !== 'grey' ? ', split by the tint' : ''), 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
+  chart('chS', 'Saturn, texture ' + t + ': grey steps taken off, 0 to 31' + (plainGrey() ? '' : ', split by the tint and Take off'), 32, i => i, i => satMean(t, i), [0, 4, 8, 12, 16, 20, 24, 28, 31], 16,
     cols.flatMap((k, n) => T[t][k].map(d => [d, PCOL[k], 6 + n * 8])));
   chart('chP', 'PS1, texture ' + t + ': every light, ' + FULL + ' down to 0', FULL + 1, i => FULL - i, i => ps1Mean(t, FULL - i),
     Array.from({ length: B + 1 }, (_, i) => i * 8), null, []);
@@ -716,7 +865,7 @@ function drawSteps() {
     });
     const ps1 = () => {
       cell('x' + r.L + '/' + FULL);
-      cell(swatches(t, (c, x, y) => ps1C(c, r.L, x, y))); cell(tile(t, (c, x, y) => ps1C(c, r.L, x, y), 48)); cell(num(ladP[r.L]));
+      cell(swatches(t, (c, x, y) => ps1C(c, r.L, x, y), TP)); cell(tile(t, (c, x, y) => ps1C(c, r.L, x, y), 48, TP)); cell(num(ladP[r.L]));
     };
     tr.className = (r.used ? 'used' : '') + (r.here ? ' here' : '');
     if (two) cell(r.name);
@@ -731,7 +880,7 @@ const CMP = D.compare;
 CMP.distances.forEach((d, i) => $('dist').insertAdjacentHTML('beforeend', '<option value="' + i + '">' + (d ? 'at least ' + (d / 1024).toFixed(0) + ' blocks: ' + (d - 12288) / 256 + ' lights off by distance' : 'up close: lights only') + '</option>'));
 function drawCompare() {
   const i = +$('dist').value, M = CMP.methods;
-  $('cmpnote').textContent = 'A face needs the rebase when it darkens its texture\'s brightest quarter of pixels by ' + D.visible + ' steps of 31 or more. "Off": the mean brightness difference from the PS1, either way; bias: + Saturn brighter. Room score: blocks\u00b2 of face times steps darkened. Lara stands in room ' + D.room + '.';
+  $('cmpnote').textContent = (SAT ? 'These figures are the PS1 palette\'s. ' : '') + 'A face needs the rebase when it darkens its texture\'s brightest quarter of pixels by ' + D.visible + ' steps of 31 or more. "Off": the mean brightness difference from the PS1, either way; bias: + Saturn brighter. Room score: blocks\u00b2 of face times steps darkened. Lara stands in room ' + D.room + '.';
   $('cmpT').innerHTML = '<tr><th>Curves</th><th>Off from PS1</th><th>Bias</th><th>Faces that need it</th><th>Share of the area</th><th>Rooms</th></tr>' +
     M.map(([k, title]) => { const r = CMP.rows[k][i]; return '<tr><td>' + title + '</td><td class="n">' + r.abs.toFixed(2) + '</td><td class="n">' + (r.bias >= 0 ? '+' : '') + r.bias.toFixed(2) + '</td><td class="n">' + r.faces + '</td><td class="n">' + r.share + '%</td><td class="n">' + r.rooms.length + '</td></tr>'; }).join('');
   const score = {}, order = new Map();
@@ -744,7 +893,7 @@ function drawCompare() {
 $('dist').onchange = drawCompare;
 
 // --- everything ---------------------------------------------------------------
-function update() {
+function update(now) {
   const c = {};
   GROUPS.forEach(g => c[g] = sample(S.curves[g]));
   dark = T.map((t, i) => PICKS[S.of[i]] ? t[S.of[i]] : c[S.of[i]]);
@@ -768,7 +917,7 @@ function update() {
     curves: Object.fromEntries(GROUPS.filter(g => S.of.includes(g)).map(g => [g, { points: S.curves[g], darkness: c[g] }])),
     textures: Object.fromEntries(S.of.map((g, t) => [t, g]).filter(x => x[1] !== 'own')),
   });
-  drawCurve(); drawCards(); shadeView(); drawSteps();
+  drawCurve(); drawCards(); shadeView(now); drawSteps();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* no storage */ }
 }
 document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { remember(); S = fresh(b.dataset.p); update(); });
@@ -778,10 +927,29 @@ $('home').onclick = () => { home(); sortByView(); drawSteps(); };
 $('resort').onclick = () => { sortByView(); drawSteps(); };
 D.goto.forEach(g => { const b = document.createElement('button'); b.textContent = g[0]; b.onclick = () => { home(g.slice(1)); sortByView(); drawSteps(); }; $('goto').append(b, ' '); });
 if (!D.locked) $('plocked').remove();
-['fog', 'cut', 'fine', 'pieces', 'keep', 'fit'].forEach(i => $(i).onchange = update);
+['fog', 'cut', 'fine', 'pieces', 'keep', 'fit', 'lastword', 'floor'].forEach(i => $(i).onchange = update);
+const floorLabel = () => { $('floortv').textContent = (+$('floort').value).toFixed(2); };
+$('floort').oninput = () => { floorLabel(); if ($('floor').checked) shadeView(); };
+floorLabel();
+// the tabs under the view: one set of controls at a time, the view and its readouts always in sight
+let tab = 'view';
+function showTab(t) {
+  tab = t;
+  document.querySelectorAll('#tabs-view button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  document.querySelectorAll('.tab').forEach(p => { p.hidden = p.dataset.tab !== t; });
+  try { localStorage.setItem('levelcurves-tab', t); } catch (e) { /* no storage */ }
+}
+document.querySelectorAll('#tabs-view button').forEach(b => { b.onclick = () => showTab(b.dataset.t); });
+try { const t = localStorage.getItem('levelcurves-tab'); if (t && document.querySelector('.tab[data-tab="' + t + '"]')) showTab(t); } catch (e) { /* no storage */ }
 TINTS.forEach(([k, n]) => $('tint').insertAdjacentHTML('beforeend', '<option value="' + k + '">' + n + '</option>'));
 let lastTint = null;
 $('tint').onchange = () => { if ($('tint').value !== 'grey') lastTint = $('tint').value; update(); };
+let takeAt = 0;
+function takeLabels() { TAKE.forEach(k => { $(k + 'v').textContent = $(k).value + '%'; }); }
+const retake = () => { takeLabels(); if (!takeAt) takeAt = requestAnimationFrame(() => { takeAt = 0; drawCards(); shadeView(); drawSteps(); }); };
+TAKE.forEach(k => { $(k).oninput = retake; });
+$('m100').onclick = () => { TAKE.forEach(k => { $(k).value = 100; }); retake(); };
+takeLabels();
 $('show').onchange = update;
 $('scope').onchange = () => { buildCards(); update(); };
 $('light').oninput = () => { drawCards(); drawSteps(); };
@@ -801,10 +969,457 @@ for (const k in PICKS) $('cols').insertAdjacentHTML('beforeend', '<label style="
 for (const k in PICKS) $('col-' + k).onchange = drawSteps;
 $('title').textContent = D.name + ' curves';
 D.spots.forEach(([k, n]) => $('level').insertAdjacentHTML('beforeend', '<option value="' + k + '"' + (k === D.spot ? ' selected' : '') + '>' + n + '</option>'));
-$('level').onchange = () => { location.href = 'levelcurves_' + $('level').value + '.html'; };
+$('level').onchange = () => { location.href = 'levelcurves_' + $('level').value + '.html' + (SAT ? '?palette=saturn' : ''); };
+// the Saturn's side to the other palette, in place: everything worked out from its colours again, then the
+// corner fit (kept, or worked out now, before the view draws again)
+function setPalette(sat) {
+  SAT = sat; T = SAT ? TS : TP;
+  $('satpal').checked = SAT;
+  LUMA = lumaOf(T); FIT = bestFit(); bright = brightOf(T);
+  mat.uniforms.m.value = SAT ? atlasS : atlasP;
+  try { history.replaceState(null, '', location.pathname + (SAT ? '?palette=saturn' : '') + location.hash); } catch (e) { /* a file page may refuse */ }
+  update(true); drawCompare();
+}
+$('satpal').checked = SAT;
+$('satpal').onchange = () => setPalette($('satpal').checked);
 if (D.spot !== 'caves') document.querySelectorAll('.caves').forEach(b => b.remove());
 ['mode', 'dither', 'lift', 'onlyDark'].forEach(i => $(i).onchange = drawSteps);
 if (location.hash) S = fresh(location.hash.slice(1).split(',')[0]);
-const at0 = +(location.hash.split(',')[1] || 0);
-home(at0 ? D.goto[at0 - 1].slice(1) : null); buildCards(); update(); drawCompare(); frame();
+// --- the level's own lights: each room's list and its base light (ambient). They light Lara and every object as the
+// game does (the room's brightest light at the object, halved with its base: object.h, pose.s), and a change to them
+// lights the room's corners by the same rule: a corner moves by what an object at it would gain or lose, by each of
+// its rooms' light, averaged over them (tools/lightfix.py relight_rooms, the same sums) ----------------------------
+const LKEY = 'levelcurves-rooms-' + D.spot, LBASE = JSON.stringify(D.roomEdits || {});
+let RL = JSON.parse(LBASE), selLevel = null, standIn = null, relightAt = 0;
+try { const s = JSON.parse(localStorage.getItem(LKEY)); if (s && s.base === LBASE && s.rooms) RL = s.rooms; } catch (e) { /* no storage */ }
+const saveAll = () => { try { localStorage.setItem(LKEY, JSON.stringify({ base: LBASE, rooms: RL })); } catch (e) { /* no storage */ } };
+const roomLightsOf = r => ($('lon').checked && RL[r]) || D.roomLights[r] || { ambient: 8191, lights: [] };
+// each room's lights as they are to be packed: the changed rooms' own, and where a changed room meets a room not changed
+// at an opening, that neighbour's own lights raised or lowered so an object at the opening's middle takes the changed
+// side's light (by the soften share): to raise, its light that reaches the opening best goes up (to 8160 at most); to
+// lower, each light brighter there than wanted comes down. OPENS: every opening measured (its middle and corners), an
+// object's light either side and the worst jump, as the level has it and as packed; ADJUST: what the tool changed
+let LISTS = {}, OPENS = [], ADJUST = [];
+const reachAt = (l, p) => {
+  const reach = Math.min(255, l.radius >> 8) << 8, att = reach * reach / 4096, dist = ((p[0] - l.x) ** 2 + (p[1] - l.y) ** 2 + (p[2] - l.z) ** 2) / 4096;
+  return dist + att ? att / (dist + att) : 0;
+};
+const packedI = l => Math.min(255, Math.max(0, l.intensity) >> 5) << 5;
+const packedOf = r => LISTS[r] || D.roomLights[r] || { ambient: 8191, lights: [] };
+function finalLists() {
+  const out = {}, opens = [], adjust = [];
+  if ($('lon').checked) {
+    for (const r in RL) if (D.roomLights[r]) out[r] = { ambient: RL[r].ambient, lights: RL[r].lights.map(l => ({ ...l })), ...(RL[r].darken ? { darken: RL[r].darken } : {}) };
+    if ($('soften').checked) {
+      const s = +$('softenp').value / 100;
+      for (const r of Object.keys(RL).map(Number)) {
+        for (const [n, x, y, z] of D.openings[r] || []) {
+          if (!D.roomLights[n] || RL[n]) continue;        // the rooms you changed keep their lights as you set them
+          const o = [x, y, z], a = objectBright(out[r], o), room0 = out[n] || D.roomLights[n], b = objectBright(room0, o), t = b + s * (a - b);
+          if (Math.abs(t - b) < 32) continue;
+          const room = out[n] || (out[n] = { ambient: D.roomLights[n].ambient, lights: D.roomLights[n].lights.map((l, i) => ({ ...l, orig: i })), auto: true });
+          const want = 2 * (t - (8191 - ((room.ambient >> 5) << 5)));       // the brightest light's share wanted at the opening
+          if (t > b) {
+            let best = null;
+            room.lights.forEach((l, i) => { const f = reachAt(l, o); if (!best || f > best[2]) best = [l, i, f]; });
+            if (best && best[2] > 0) {
+              const I = Math.min(8160, Math.ceil(want / best[2] / 32) * 32);
+              if (I > packedI(best[0])) { adjust.push({ room: n, light: best[1], was: best[0].intensity, now: I, short: I === 8160 && 8160 * best[2] < want }); best[0].intensity = I; best[0].auto = true; }
+            } else adjust.push({ room: n, light: -1, short: true });
+          } else room.lights.forEach((l, i) => {
+            const f = reachAt(l, o);
+            if (packedI(l) * f <= Math.max(0, want)) return;
+            const I = Math.max(0, Math.floor(Math.max(0, want) / f / 32) * 32);
+            adjust.push({ room: n, light: i, was: l.intensity, now: I, short: want < 0 });
+            l.intensity = I; l.auto = true;
+          });
+        }
+      }
+    }
+  }
+  // the openings measured: every one in the level when asked, else those of the rooms the lists change
+  const seen = new Set(), rooms = $('jumps').checked ? Object.keys(D.openings).map(Number) : Object.keys(out).map(Number);
+  for (const r of rooms) {
+    for (const [n, x, y, z, corners] of D.openings[r] || []) {
+      if (!D.roomLights[n]) continue;
+      const key = Math.min(r, n) + ',' + Math.max(r, n) + ',' + [x, y, z].map(Math.round).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pts = [[x, y, z], ...corners], side = (q, list) => pts.map(p => objectBright(list(q), p) / 256);
+      const now = [r, n].map(q => side(q, q2 => out[q2] || D.roomLights[q2])), was = [r, n].map(q => side(q, q2 => D.roomLights[q2]));
+      const worst = sides => Math.max(...pts.map((_, i) => Math.abs(sides[0][i] - sides[1][i])));
+      opens.push({ rooms: [r, n], at: [x, y, z].map(Math.round), corners, mid: [now[0][0], now[1][0]], wasMid: [was[0][0], was[1][0]], jump: worst(now), wasJump: worst(was) });
+    }
+  }
+  LISTS = out; OPENS = opens; ADJUST = adjust;
+  return out;
+}
+const editRoom = r => {
+  if (!RL[r]) RL[r] = { ambient: D.roomLights[r].ambient, lights: D.roomLights[r].lights.map((l, i) => ({ ...l, orig: i })) };
+  return RL[r];
+};
+// lights saved before they kept their own: the same count as the level's, each taken as the one in its place
+for (const r in RL) if (D.roomLights[r] && RL[r].lights.length === D.roomLights[r].lights.length) RL[r].lights.forEach((l, i) => { if (l.orig === undefined) l.orig = i; });
+// a room back to the level's own is no longer a change
+function tidyRoom(r) {
+  const o = D.roomLights[r], n = RL[r], bare = l => [l.x, l.y, l.z, l.intensity, l.radius];
+  if (n && !n.darken && n.ambient === o.ambient && JSON.stringify(n.lights.map(bare)) === JSON.stringify(o.lights.map(bare))) delete RL[r];
+}
+// the brightness, 0 .. 8191, an object at p takes from a room's lights: its base, plus half its brightest light
+// there, in the packed precision; continuous in p (lightfix.object_bright)
+function objectBright(room, p) {
+  const base = 8191 - ((room.ambient >> 5) << 5);
+  if (!room.lights.length) return base;
+  let top = 0;
+  for (const l of room.lights) {
+    const reach = Math.min(255, l.radius >> 8) << 8, att = reach * reach / 4096;
+    const dist = ((p[0] - l.x) ** 2 + (p[1] - l.y) ** 2 + (p[2] - l.z) ** 2) / 4096;
+    top = Math.max(top, dist + att ? (Math.min(255, Math.max(0, l.intensity) >> 5) << 5) * att / (dist + att) : 0);
+  }
+  return base + top / 2;
+}
+// an object's light at p as the game works it out (whole numbers, as object.h's sums): its level, 0 .. 31
+function objectLevel(r, p, list) {
+  const room = list || roomLightsOf(r), ambient = (room.ambient >> 5) << 5, base = 8191 - ambient;
+  let dark = ambient;
+  if (room.lights.length) {
+    let brightest = 0;
+    for (const l of room.lights) {
+      const dist = Math.floor(((p[0] - l.x) ** 2 + (p[1] - l.y) ** 2 + (p[2] - l.z) ** 2) / 4096);
+      const reach = Math.min(255, l.radius >> 8) << 8, att = Math.floor(reach * reach / 4096);
+      brightest = Math.max(brightest, Math.trunc((Math.min(255, Math.max(0, l.intensity) >> 5) << 5) * att / (dist + att || 1)) + base);
+    }
+    dark = 8191 - ((brightest + base) >> 1);
+  }
+  return 31 - (Math.max(0, Math.min(8191, dark)) >> 8);
+}
+// every corner's light with the changes on, then everything that reads it: the view, the fit's faces and aims
+const litWas = new Float64Array(litOf.length), darkOf = new Uint8Array(litOf.length);     // darkOf: a darkened room's, kept as set
+function relight(draw) {
+  litWas.set(litOf);
+  litOf.set(lightOf);
+  darkOf.fill(0);
+  const lists = finalLists(), changed = new Set(Object.keys(lists).map(Number));
+  if (changed.size) {
+    for (let k = 0; k < litOf.length; k++) {
+      const q = Math.min(...cornerRooms[k]);         // a shared corner takes its first room's, as the corner fit keeps one
+      if (!changed.has(q)) continue;
+      const add = (objectBright(lists[q], cornerPos[k]) - objectBright(D.roomLights[q], cornerPos[k])) / 256 - (lists[q].darken || 0);
+      litOf[k] = Math.max(0, Math.min(255, Math.floor((lightOf[k] + add) * 8 + 0.5))) / 8;
+      if (lists[q].darken) darkOf[k] = 1;
+    }
+  }
+  const lit = geo.attributes.lit, coarse = geo.attributes.coarse;
+  let n = 0;
+  faceCorners.forEach(c => SIX.forEach(() => {
+    c.forEach((k, i) => { lit.array[n * 4 + i] = litOf[k]; coarse.array[n * 4 + i] = litOf[k] === lightOf[k] ? heldOf[k] : Math.min(31, (Math.round(litOf[k] * 8) + 4) >> 3); });
+    n++;
+  }));
+  lit.needsUpdate = coarse.needsUpdate = true;
+  shadowFaces = shadowOf(); moving = [...new Set(shadowFaces.flatMap(n => faceCorners[n]))];
+  faceCorners.forEach((c, f) => { if (c.some(k => litOf[k] !== litWas[k])) aim[f] = aimOf(D.faces[f], f); });
+  markLevel(); markCorners();
+  meterAt = 0;
+  if (draw) shadeView();
+}
+const relightSoon = () => { if (!relightAt) relightAt = requestAnimationFrame(() => { relightAt = 0; relight(true); }); };
+// what the view marks: each level light as a diamond (blue, green once its room is changed, white selected, its reach
+// a wire ball), arrows to drag the selected one by, a dot on every corner the changes move, the object stand-in
+const lightMarks = new THREE.Group(), levelMarks = new THREE.Group(), gizmo = new THREE.Group(), cornerDots = new THREE.Group(), standMarks = new THREE.Group();
+lightMarks.add(levelMarks, gizmo, cornerDots);
+scene.add(lightMarks, standMarks);
+[[new THREE.Vector3(1, 0, 0), 0xff4a4a], [new THREE.Vector3(0, 1, 0), 0x4ade4a], [new THREE.Vector3(0, 0, 1), 0x4a8cff]].forEach(([axis, color]) => {
+  const m = new THREE.MeshBasicMaterial({ color, depthTest: false });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 8), m), head = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.28, 12), m);
+  shaft.position.y = 0.4; head.position.y = 0.94;
+  shaft.renderOrder = head.renderOrder = 20;
+  shaft.userData.axis = head.userData.axis = axis;
+  const arrow = new THREE.Group();
+  arrow.add(shaft, head);
+  arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+  gizmo.add(arrow);
+});
+const scenePoint = p => new THREE.Vector3(p[0], -p[1], -p[2]);
+const dispose = g => { g.children.forEach(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); g.clear(); };
+let selStand = false;
+const gizmoTarget = () => selStand ? standIn : selLevel && selLevel.i >= 0 ? roomLightsOf(selLevel.room).lights[selLevel.i] : null;
+// the room a point is in: the one it was in while it stays inside, else the first whose box holds it
+function roomAt(p, was) {
+  const inside = r => { const b = D.roomBox[r]; return b && p[0] >= b[0] && p[0] <= b[3] && p[1] >= b[1] && p[1] <= b[4] && p[2] >= b[2] && p[2] <= b[5]; };
+  if (inside(was)) return was;
+  for (const r in D.roomBox) if (inside(r)) return +r;
+  return was;
+}
+// the stand-in after a move: its room by its middle, and its floor the surface straight below (the face's corners, the
+// nearest weighing most)
+function restand() {
+  standIn.room = roomAt([standIn.x, standIn.y - 512, standIn.z], standIn.room);
+  const ray = new THREE.Raycaster(new THREE.Vector3(standIn.x, -(standIn.y - 512), -standIn.z), new THREE.Vector3(0, -1, 0)), h = ray.intersectObject(mesh)[0];
+  if (h) standIn.corners = floorCorners(h);
+  markLevel();
+}
+function floorCorners(h) {
+  const n = h.faceIndex / 2 | 0, f = D.faces[n], P = [0, 1, 2, 3].map(i => D.verts[f[i]]);
+  const w = P.map(v => 1 / (1 + Math.hypot(v[0] - h.point.x, v[2] + h.point.z))), sw = w.reduce((a, v) => a + v, 0);
+  return faceCorners[n].map((k, i) => [k, w[i] / sw]);
+}
+function markLevel() {
+  dispose(levelMarks);
+  for (const r in D.roomLights) {
+    roomLightsOf(r).lights.forEach((l, i) => {
+      const on = selLevel && selLevel.room === +r && selLevel.i === i;
+      const m = new THREE.Mesh(new THREE.OctahedronGeometry(110), new THREE.MeshBasicMaterial({ color: on ? 0xffffff : RL[r] && $('lon').checked ? 0x5cf0d0 : 0x3fb0ff, depthTest: false }));
+      m.position.set(l.x, -l.y, -l.z); m.renderOrder = 11; m.userData.level = { room: +r, i };
+      levelMarks.add(m);
+      if (on) {
+        const ball = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(Math.max(256, l.radius), 16, 10)), new THREE.LineBasicMaterial({ color: 0x5cf0d0, transparent: true, opacity: 0.18 }));
+        ball.position.copy(m.position);
+        levelMarks.add(ball);
+      }
+    });
+  }
+  for (const r in LISTS) if (LISTS[r].auto) LISTS[r].lights.forEach(l => {
+    if (!l.auto) return;
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(130), new THREE.MeshBasicMaterial({ color: 0xff9a2e, depthTest: false }));
+    m.position.set(l.x, -l.y, -l.z); m.renderOrder = 12;
+    levelMarks.add(m);
+  });
+  for (const o of OPENS) {
+    const geo2 = new THREE.BufferGeometry().setFromPoints([0, 1, 2, 0, 2, 3].map(i => scenePoint(o.corners[i])));
+    const panel = new THREE.Mesh(geo2, new THREE.MeshBasicMaterial({ color: o.jump < 0.5 ? 0x3ccf6a : o.jump < 1.5 ? 0xf0c419 : 0xff3a3a, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
+    panel.renderOrder = 9;
+    levelMarks.add(panel);
+  }
+  const target = gizmoTarget();
+  gizmo.visible = !!target;
+  if (target) gizmo.position.set(target.x, -target.y, -target.z);
+  if (target && !selStand) { $('rlint').value = target.intensity; $('rlrad').value = target.radius; }
+  const here = selLevel ? selLevel.room : standIn ? standIn.room : null, f = v => v.toFixed(1);
+  const opens = OPENS.filter(o => here === null || o.rooms.includes(here)).slice(0, 8);
+  const changes = ADJUST.filter(a => here === null || opens.some(o => o.rooms.includes(a.room))).map(a => a.light < 0 ? 'room ' + a.room + ' has no light near the opening' :
+    'room ' + a.room + "'s light " + (a.light + 1) + ' ' + a.was + ' -> ' + a.now + (a.short ? ' (as far as it goes)' : ''));
+  $('opensv').textContent = !OPENS.length ? 'Openings: no room changed.' : 'Openings ' + (here === null ? '' : 'of room ' + here + ' ') + '(an object\'s light either side at the middle; the worst jump across it): ' +
+    opens.map(o => o.rooms[0] + '|' + o.rooms[1] + ' ' + f(o.mid[0]) + '|' + f(o.mid[1]) + ' jump ' + f(o.jump) + ' (was ' + f(o.wasJump) + ')').join('; ') + (changes.length ? ' \u00b7 ' + changes.join(', ') : '');
+  if (selLevel) { $('rlamb').value = 8191 - roomLightsOf(selLevel.room).ambient; $('rldark').value = (RL[selLevel.room] && RL[selLevel.room].darken) || 0; }
+  levelLabels();
+  markStand();
+}
+function markCorners() {
+  dispose(cornerDots);
+  const mats = { dark: new THREE.MeshBasicMaterial({ color: 0x4aa8ff }), bright: new THREE.MeshBasicMaterial({ color: 0xffa040 }), back: new THREE.MeshBasicMaterial({ color: 0xff3030 }) };
+  const ball = new THREE.SphereGeometry(45, 10, 6);
+  for (let k = 0; k < litOf.length; k++) {
+    if (litOf[k] === lightOf[k]) continue;
+    const drawn = $('fit').checked && drawnOf ? drawnOf[k] : litOf[k];
+    const kind = Math.abs(drawn - litOf[k]) > 0.3 && Math.sign(drawn - litOf[k]) !== Math.sign(litOf[k] - lightOf[k]) ? 'back' : litOf[k] < lightOf[k] ? 'dark' : 'bright';
+    const dot = new THREE.Mesh(ball, mats[kind]);
+    dot.position.copy(scenePoint(cornerPos[k]));
+    cornerDots.add(dot);
+  }
+}
+let drawnOf = null;
+function levelLabels() {
+  $('rlintv').textContent = $('rlint').value;
+  $('rlradv').textContent = (+$('rlrad').value / 1024).toFixed(1) + ' blocks';
+  $('rlambv').textContent = $('rlamb').value;
+  $('rldarkv').textContent = (+$('rldark').value).toFixed(2);
+  $('rlroom').textContent = selLevel ? 'Room ' + selLevel.room + "'s base light" : "The room's base light";
+  const r = selLevel ? selLevel.room : null;
+  $('rlsel').textContent = r === null ? 'No light selected: click a diamond, or "Click places a light".'
+    : 'Room ' + r + (RL[r] ? ' (changed)' : '') + ': ' + roomLightsOf(r).lights.length + ' lights, base light ' + (8191 - roomLightsOf(r).ambient) + (selLevel.i >= 0 ? '; light ' + (selLevel.i + 1) + ' selected' : '') +
+      ' · ' + Object.keys(RL).length + ' rooms changed in all';
+}
+// the stand-in: a Lara-sized post where it was put, lit as an object there, the PS1's on its side by the PS1's own lights
+const STAND = [22, 16, 12];
+const standSat = lv => { const d = lv >= B ? -Math.min(lv - B, 15) : D.objectCurve[Math.floor(lv)]; return STAND.map(c => Math.max(0, Math.min(31, c - d)) / 31); };
+const standPs1 = lv => STAND.map(c => Math.min(31, c * lv / B) / 31);
+function markStand() {
+  dispose(standMarks);
+  if (!standIn) { $('standv').textContent = 'Object stand-in: "Click places the object stand-in", then click a floor.'; return; }
+  const p = [standIn.x, standIn.y - 512, standIn.z];        // an item is lit at its box's middle
+  const sat = objectLevel(standIn.room, p, packedOf(standIn.room)), was = objectLevel(standIn.room, p, D.roomLights[standIn.room]), ps1 = objectLevel(standIn.room, p, D.ps1RoomLights[standIn.room]);
+  [[standSat(sat), 'sat'], [standPs1(ps1), 'ps1']].forEach(([rgb, side]) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(150, 150, 1024, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb) }));
+    post.position.set(standIn.x, -(standIn.y - 512), -standIn.z); post.userData.side = side; post.userData.stand = true;
+    if (selStand) post.material.color.lerp(new THREE.Color(1, 1, 1), 0.15);
+    standMarks.add(post);
+  });
+  const L = $('fit').checked && drawnOf ? drawnOf : litOf, floor = standIn.corners.reduce((a, [k, w]) => a + L[k] * w, 0), floorPs1 = standIn.corners.reduce((a, [k, w]) => a + lightOf[k] * w, 0);
+  $('standv').textContent = 'Object stand-in, room ' + standIn.room + ': lit at level ' + sat + (sat !== was ? ' (' + was + ' before the changes)' : '') + ', the PS1 ' + ps1 +
+    '; the floor under it ' + floor.toFixed(2) + ' on the Saturn, ' + floorPs1.toFixed(2) + ' on the PS1 (13: the textures\' own colours)';
+}
+function selectLevel(sel) { selLevel = sel; selStand = false; markLevel(); }
+let sliderHeld = false;
+function editLevel(id) {      // only what the slider moved changes: the rest keeps its exact value
+  levelLabels();
+  if (!selLevel) return;
+  if (!sliderHeld) { remember(); sliderHeld = true; }      // one undo step a drag
+  const room = editRoom(selLevel.room), l = room.lights[selLevel.i];
+  if (l && id === 'rlint') l.intensity = +$('rlint').value;
+  if (l && id === 'rlrad') l.radius = +$('rlrad').value;
+  if (id === 'rlamb') room.ambient = 8191 - +$('rlamb').value;
+  if (id === 'rldark') { if (+$('rldark').value) room.darken = +$('rldark').value; else delete room.darken; }
+  tidyRoom(selLevel.room); saveAll(); relightSoon();
+}
+['rlint', 'rlrad', 'rlamb', 'rldark'].forEach(id => { $(id).oninput = () => editLevel(id); $(id).onchange = () => { sliderHeld = false; }; });
+$('rldel').onclick = () => {
+  if (!selLevel || selLevel.i < 0) return;
+  remember();
+  editRoom(selLevel.room).lights.splice(selLevel.i, 1);
+  tidyRoom(selLevel.room); selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true);
+};
+// the selected light back as the level has it (one placed here goes); undo puts the change back
+$('rlone').onclick = () => {
+  const l = gizmoTarget();
+  if (!l || !RL[selLevel.room]) return;
+  remember();
+  const r = selLevel.room, orig = l.orig !== undefined ? D.roomLights[r].lights[l.orig] : null;
+  if (orig && ['x', 'y', 'z', 'intensity', 'radius'].every(k => l[k] === orig[k])) {
+    past.pop();
+    $('rlsel').textContent = 'Light ' + (selLevel.i + 1) + ' is already as the level has it' + (RL[r].ambient !== D.roomLights[r].ambient ? "; what changed is room " + r + "'s base light (Reset base light)." : '.');
+    return;
+  }
+  if (orig) Object.assign(l, orig, { orig: l.orig });
+  else { RL[r].lights.splice(selLevel.i, 1); selLevel = { room: r, i: -1 }; }
+  tidyRoom(r); saveAll(); relight(true);
+};
+$('rlambreset').onclick = () => {
+  if (!selLevel || !RL[selLevel.room] || RL[selLevel.room].ambient === D.roomLights[selLevel.room].ambient) return;
+  remember();
+  RL[selLevel.room].ambient = D.roomLights[selLevel.room].ambient;
+  tidyRoom(selLevel.room); saveAll(); relight(true);
+};
+$('rlreset').onclick = () => { if (!selLevel || !RL[selLevel.room]) return; remember(); delete RL[selLevel.room]; selLevel = { room: selLevel.room, i: -1 }; saveAll(); relight(true); };
+$('lgo').onclick = () => { const l = gizmoTarget(); if (l) cam.position.set(l.x, -l.y, -l.z).addScaledVector(dir(), -Math.max(1500, Math.min(6000, l.radius))); };
+$('lon').onchange = () => relight(true);
+$('soften').onchange = $('jumps').onchange = () => relight(true);
+const softenLabel = () => { $('softenpv').textContent = $('softenp').value + '%'; };
+$('softenp').oninput = () => { softenLabel(); relightSoon(); };
+softenLabel();
+$('lshow').onchange = () => { lightMarks.visible = $('lshow').checked; };
+$('lsave').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ level: D.level, rooms: LISTS }, null, 1) + '\n'], { type: 'application/json' }));
+  a.download = D.level + '.json'; a.click();
+};
+// a click on a light's diamond picks it
+function pickMark(ray) {
+  if (!$('lshow').checked) return false;
+  const h = ray.intersectObjects([...levelMarks.children.filter(o => o.type === 'Mesh' && o.userData.level), ...standMarks.children], false)[0];
+  if (!h) return false;
+  if (h.object.userData.stand) { selLevel = null; selStand = true; markLevel(); }
+  else selectLevel(h.object.userData.level);
+  return true;
+}
+// a click on a surface in the modes that put things: a light in the face's room, the selected light moved there, or
+// the stand-in on it (its floor light the face's corners', nearest weighing most)
+function placeLevel(h, ray) {
+  const f = D.faces[h.faceIndex / 2 | 0], room = D.vroom[f[0]], mode = $('lclick').value;
+  if (mode === 'stand') {
+    standIn = { room, x: Math.round(h.point.x), y: Math.round(-h.point.y), z: Math.round(-h.point.z), corners: floorCorners(h) };
+    selLevel = null; selStand = true;
+    markLevel();
+    return;
+  }
+  const p = h.point.clone().addScaledVector(ray.ray.direction, -256), at = { x: Math.round(p.x), y: Math.round(-p.y), z: Math.round(-p.z) };
+  if (mode === 'move' && !gizmoTarget()) return;
+  remember();
+  if (mode === 'move') {
+    Object.assign(editRoom(selLevel.room).lights[selLevel.i], at);
+  } else {
+    const r = editRoom(room);
+    r.lights.push({ ...at, intensity: +$('rlint').value, radius: +$('rlrad').value });
+    selLevel = { room, i: r.lights.length - 1 };
+  }
+  saveAll(); relight(true);
+}
+// the pointer over the view: where in it (the half it is in when the view is split) and that half's size
+function viewPoint(e) {
+  const r = $('view').getBoundingClientRect(), show = $('show').value, split = show === '0' || show === '3' || show === '5';
+  const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+  return { ndc: { x: (split ? (px * 2) % 1 : px) * 2 - 1, y: 1 - py * 2 }, w: split ? r.width / 2 : r.width, h: r.height,
+           saturn: !(show === '2' || (show === '0' && px < 0.5)) };     // a half the lights are drawn in
+}
+// a press on one of the selected light's arrows starts dragging it along that axis: the pointer's travel along the
+// arrow as drawn on the screen, in world units
+function grabArrow(e) {
+  if (!gizmoTarget() || !$('lshow').checked) return false;
+  const v = viewPoint(e), ray = new THREE.Raycaster();
+  if (!v.saturn) return false;
+  ray.setFromCamera(v.ndc, cam);
+  const hit = ray.intersectObjects(gizmo.children, true)[0];
+  if (!hit) return false;
+  if (!selStand) { remember(); editRoom(selLevel.room); }
+  const l = gizmoTarget(), from = new THREE.Vector3(l.x, -l.y, -l.z), axis = hit.object.userData.axis, L = 500;
+  const onScreen = p => { const q = p.clone().project(cam); return [(q.x + 1) / 2 * v.w, (1 - q.y) / 2 * v.h]; };
+  const a = onScreen(from), b = onScreen(from.clone().addScaledVector(axis, L));
+  arrowDrag = { axis, from, x: e.clientX, y: e.clientY, s: [b[0] - a[0], b[1] - a[1]], L };
+  $('view').setPointerCapture(e.pointerId);
+  return true;
+}
+function dragArrow(e) {
+  const d = arrowDrag, n = d.s[0] ** 2 + d.s[1] ** 2;
+  if (n < 1e-6) return;
+  const p = d.from.clone().addScaledVector(d.axis, ((e.clientX - d.x) * d.s[0] + (e.clientY - d.y) * d.s[1]) / n * d.L), l = gizmoTarget();
+  l.x = Math.round(p.x); l.y = Math.round(-p.y); l.z = Math.round(-p.z);
+  if (selStand) { if (!levelAt) levelAt = requestAnimationFrame(() => { levelAt = 0; restand(); }); }
+  else relightSoon();
+}
+markLevel();
+D.dark.forEach((d, i) => {
+  const b = document.createElement('button');
+  b.textContent = (i + 1) + '. room ' + d.room + ': ' + d.spot + ' (' + d.dark + ')';
+  b.onclick = () => { lookFrom(d.look); sortByView(); drawSteps(); };
+  $('dark').append(b, ' ');
+});
+if (!D.dark.length) $('darkrow').remove();
+const place = location.hash.split(',')[1] || '', placeDark = place[0] === 'd' ? D.dark[+place.slice(1) - 1] : null;
+if (placeDark) lookFrom(placeDark.look); else home(+place ? D.goto[+place - 1].slice(1) : null);
+relight(false);
+buildCards(); update(); drawCompare(); frame();
+
+// --- what is set here, for Claude: every control, the curves, the camera, the selection, the lights, sent to
+// tools/curveserve.py (<curves dir>/state/<spot>.json) whenever it changes, when the page came from it ---------
+const SERVED = location.protocol.startsWith('http');
+function toolState() {
+  const controls = {};
+  document.querySelectorAll('input[id], select[id]').forEach(el => { if (el.type !== 'file') controls[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+  return {
+    level: D.level, spot: D.spot, name: D.name, palette: SAT ? 'saturn' : 'ps1', tab, address: location.pathname + location.search + location.hash,
+    camera: { x: Math.round(cam.position.x), y: Math.round(-cam.position.y), z: Math.round(-cam.position.z),
+              yaw: Math.round(yaw / (2 * Math.PI) * 65536) & 0xFFFF, pitch: Math.round(pitch * 1000) / 1000 },
+    controls, selectedTexture: picked, stepsTexture: shownStep, clicked, clickedText: $('clicked').textContent,
+    meter: $('meter').textContent, fitted: $('fitted').textContent, roomEdits: RL, roomLists: LISTS, openings: OPENS.map(o => ({ ...o, corners: undefined })), softened: ADJUST, selectedLight: selLevel, standIn, standText: $('standv').textContent,
+    curves: S, curveEdited: past.length > 0,
+    lightCorners: Array.from(litOf, (v, k) => v === lightOf[k] ? null : [...cornerPos[k], lightOf[k], v, $('fit').checked && drawnOf ? drawnOf[k] : v]).filter(Boolean).slice(0, 500),
+  };
+}
+let stateSent = '', stateBusy = false;
+function sendState() {
+  if (!SERVED || stateBusy) return;
+  const now = JSON.stringify(toolState());
+  if (now === stateSent) return;
+  stateBusy = true;
+  fetch('state?spot=' + D.spot, { method: 'POST', body: JSON.stringify({ ...JSON.parse(now), sent: new Date().toISOString() }) })
+    .then(r => { if (!r.ok) throw new Error(r.status); stateSent = now; $('shared').textContent = 'Claude sees this page (' + new Date().toLocaleTimeString() + ')'; })
+    .catch(() => { $('shared').textContent = 'Not reaching tools/curveserve.py'; })
+    .finally(() => { stateBusy = false; });
+}
+$('shared').textContent = SERVED ? 'Claude sees this page' : 'Opened from disk: Claude cannot see it';
+['input', 'change', 'pointerup', 'keyup'].forEach(k => document.addEventListener(k, () => setTimeout(sendState, 150), true));
+setInterval(sendState, 1000);
+sendState();
+$('lloadb').onclick = () => $('lload').click();
+$('lload').onchange = () => {
+  const file = $('lload').files[0];
+  if (!file) return;
+  file.text().then(t => {
+    const j = JSON.parse(t);
+    if (j.level && j.level !== D.level) throw new Error(j.level + "'s lights, not " + D.level + "'s");
+    remember(); RL = {}; selLevel = null;
+    for (const r in j.rooms || {}) if (!j.rooms[r].auto) { RL[r] = { ambient: j.rooms[r].ambient, lights: j.rooms[r].lights.filter(l => !l.fill) }; tidyRoom(r); }
+    saveAll(); relight(true);
+  }).catch(e => { $('rlsel').textContent = 'Could not load: ' + e.message; });
+  $('lload').value = '';
+};
 </script></body></html>
