@@ -362,26 +362,6 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
-### 433. Khamoon room 17: near walls left undrawn, the old frame shows through (issue 428's share too small)
-*Kind: correctness · Size: Mednafen, 20,987 px undrawn at the spot; the trial fix costs about 7 ms of VDP1 there (Mednafen, the Saturn not measured) · Fix: small (one line), plus the checks below*
-
-- **The user, 2026-12-11, Mednafen**, branch `pixel-curves` (its debug disc; main does it too): City of Khamoon (`LEVEL8A`), Lara in room 17 at 22911, 1280, 15661 facing 0xBFF2, the camera in room 17 at 24458, 704, 15672. Looking down the corridor toward the doorway, the near walls have gaps where the last frame shows through (a hall of mirrors). Overlay: `rooms 1  rv 38  mv 356  cmds 217  meshes 17  vdp1 42  cpu 21  fps 30`. "rooms 1" is right: the missing pieces are room 17's own walls.
-- **Reproduced on main** (5337f1c): a disc starting Lara there (`LARA_START=17@22911:1280:15661`, `START_YAW=0xBFF2`; recipe `build/issue433/build_kh17.sh` in the main checkout, run from a worktree's root). At frame 2400, 20,987 px undrawn (magenta in `build/issue433/compare_2400.png`, left). Walking west the count falls to 0 as the near walls pass behind the camera.
-- **Cause: a regression from issue 428's fix** (3964f39, merged ed0377f). `listShare()` (`renderer/frame.cpp`) gives the rooms their faces' count, plus the shimmers and `UNDER_FLOOR_LEFT` (32), when both shares fit: 62 slots here. A face near the camera is split into 4 pieces (16 when tiled) by `_facesRoomNear` (`facesroom.s`, about line 1810), so a room close to its walls needs more commands than it has faces; here the rooms' share filled at the 21st quad. `facesRoomNear` then returns -1, and `.LfaceClose` (`facesroom.s`, about line 631) branches to `.LdoneNear` (about line 1666), which ends the room: the rest of room 17's faces are never drawn. 428's commit called the count "a loose upper bound"; the near split breaks it.
-- Not issues 251, 259 or 267.
-- **A trial fix** (in `../trs_kh17main`, uncommitted, beside temporary logging in `faces.cpp` and `facesroom.s`; the whole diff in `build/issue433/trial_fix_and_logging.diff`): when both shares fit, the rooms get half the spare too, as `listShare()` already does when they don't:
-
-  ```cpp
-  else
-  {
-      rooms += (slots - rooms - meshes) / 2;
-  }
-  ```
-
-  Mednafen, at the spot and along the walk west: 0 px undrawn at every frame (`compare_2400.png`, right), `cmds` 221 -> 248, CPU 19 to 20%, 30 fps. VDP1 41% -> 63% of the frame, about 7 ms more: the near wall that was missing, now drawn. A Mednafen figure (memory: Saturn VDP1 about 0.8 x Mednafen).
-- **Before merging a fix:** the draws' share gets smaller. Re-run issue 428's check (`tools/hwtest.sh caves-bridge`: the bridge drawn at every frame of the sweep, the draws' share never full) and the Cistern, and measure this spot on the Saturn.
-- **Optional:** a debug-only count of rooms cut short by a full list, on the overlay, so a cut shows as a number rather than a hall of mirrors.
-
 ### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
 *Kind: picture · Size: Lost Valley, a few px at a dip from 4 sectors off; the fix measured 0.65 ms of the slave a frame on the Saturn · Fix: medium*
 
@@ -1344,6 +1324,32 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 433. Khamoon room 17: near walls left undrawn, the old frame shows through (issue 428's share too small)
+*Closed 2026-12-11: listShare guesses both shares from last frame's with half the spare each and gives the rooms their faces' count when that is more and fits (687e3a8, branch issue433). Mednafen: the spot drawn whole, no share full in 428's bridge sweep or two Cistern sweeps; Saturn at the spot 29.9 fps, VDP1 12.3 -> 18.1 ms (the missing wall drawn).*
+
+*Kind: correctness · Size: Mednafen, 20,987 px undrawn at the spot; the trial fix costs about 7 ms of VDP1 there (Mednafen, the Saturn not measured) · Fix: small (one line), plus the checks below*
+
+- **The user, 2026-12-11, Mednafen**, branch `pixel-curves` (its debug disc; main does it too): City of Khamoon (`LEVEL8A`), Lara in room 17 at 22911, 1280, 15661 facing 0xBFF2, the camera in room 17 at 24458, 704, 15672. Looking down the corridor toward the doorway, the near walls have gaps where the last frame shows through (a hall of mirrors). Overlay: `rooms 1  rv 38  mv 356  cmds 217  meshes 17  vdp1 42  cpu 21  fps 30`. "rooms 1" is right: the missing pieces are room 17's own walls.
+- **Reproduced on main** (5337f1c): a disc starting Lara there (`LARA_START=17@22911:1280:15661`, `START_YAW=0xBFF2`; recipe `build/issue433/build_kh17.sh` in the main checkout, run from a worktree's root). At frame 2400, 20,987 px undrawn (magenta in `build/issue433/compare_2400.png`, left). Walking west the count falls to 0 as the near walls pass behind the camera.
+- **Cause: a regression from issue 428's fix** (3964f39, merged ed0377f). `listShare()` (`renderer/frame.cpp`) gives the rooms their faces' count, plus the shimmers and `UNDER_FLOOR_LEFT` (32), when both shares fit: 62 slots here. A face near the camera is split into 4 pieces (16 when tiled) by `_facesRoomNear` (`facesroom.s`, about line 1810), so a room close to its walls needs more commands than it has faces; here the rooms' share filled at the 21st quad. `facesRoomNear` then returns -1, and `.LfaceClose` (`facesroom.s`, about line 631) branches to `.LdoneNear` (about line 1666), which ends the room: the rest of room 17's faces are never drawn. 428's commit called the count "a loose upper bound"; the near split breaks it.
+- Not issues 251, 259 or 267.
+- **A trial fix** (in `../trs_kh17main`, uncommitted, beside temporary logging in `faces.cpp` and `facesroom.s`; the whole diff in `build/issue433/trial_fix_and_logging.diff`): when both shares fit, the rooms get half the spare too, as `listShare()` already does when they don't:
+
+  ```cpp
+  else
+  {
+      rooms += (slots - rooms - meshes) / 2;
+  }
+  ```
+
+  Mednafen, at the spot and along the walk west: 0 px undrawn at every frame (`compare_2400.png`, right), `cmds` 221 -> 248, CPU 19 to 20%, 30 fps. VDP1 41% -> 63% of the frame, about 7 ms more: the near wall that was missing, now drawn. A Mednafen figure (memory: Saturn VDP1 about 0.8 x Mednafen).
+- **Before merging a fix:** the draws' share gets smaller. Re-run issue 428's check (`tools/hwtest.sh caves-bridge`: the bridge drawn at every frame of the sweep, the draws' share never full) and the Cistern, and measure this spot on the Saturn.
+- **Optional:** a debug-only count of rooms cut short by a full list, on the overlay, so a cut shows as a number rather than a hall of mirrors.
+- **The fix (branch `issue433`, ../trs_cmp, 687e3a8):** not the trial's half the spare in every frame. That took slots from the draws where the rooms' faces' count is loose: at 428's bridge sweep the rooms' share 1,365 for 354 used, the draws' least margin 179 -> 74 slots. Now both shares are guessed from last frame's (a quarter more and 32, the rooms no more than their faces) with half the spare each, as the tight case always was, and the rooms get their faces' count instead when that is more and fits beside the draws' guess (main's rule, which a sudden view of many rooms needs). At this spot the count is close to what the rooms use, so half the spare is theirs.
+- **Checked, Mednafen** (`build/issue433/sharecheck.py`, its runs beside it, main checkout: each frame at `frameUpload`, both shares and their use): the spot and 150 frames walking west, neither share full, rooms 35..89 used of 799..820, 0 magenta px with Holes on in every picture (main: the rooms' 62 full in 27 frames, 20,987 px at the first). 300-frame look sweeps at hwtest spots, no share full in any; least slots left, main -> fix: `caves-bridge` rooms 479 -> 524, draws 147 -> 176; `cistern` rooms 150 -> 154, draws 37 -> 67; `cistern-flood-down` rooms 277 -> 442, draws 275 -> 216. (The frames differ a little between builds, so these are each run's tightest frame, not one frame.)
+- **Checked, Saturn** (hwtrace, `build/issue433/kh17main.json` and `kh17fix.json`, the spot disc with `HW_TRACE_AT=240`, Lara standing): main and fix both 29.9 fps (45 frames); VDP1 12.33 -> 18.06 ms a frame, the slave's rooms 2.52 -> 4.10 ms: the near wall that was missing, now drawn. Code +60 bytes (`slaveRooms`), the level arena unchanged.
+- The optional overlay count is not done.
 
 ### 426. Recording builds draw no shadow under Lara
 *Closed 2026-12-09 (see git log): not the recording switches. Since 0ae0800 (merged to main in c5f2c41) every build, plain ones included, gave every shadow (Lara's and every creature's) a floor of 256: the list-room check added to draws.s .Lshadow (ROOM, which takes r0 and r1) ran after the floor was read into r1, so the floor stored was ROOM's 256. Room is now checked before the floor is read. Mednafen at hwtest zoo-crocs, frame 2200: the four shadows (Lara, three crocodiles) at floor 256 before, -1280 after (the floor they stand on), and drawn at their feet. Code size unchanged (draws.s 3532 bytes).*
