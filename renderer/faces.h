@@ -378,10 +378,11 @@ void facesRoom(const FaceRoom &room, RoomRun &run);
 
 // A floor on VDP2 and what lies under it. VDP1 paints in front of VDP2, so a face past the floor
 // would paint over it where a polygon floor used to hide it. From above the floor, a room wholly
-// under it shows only through the openings at the floor's height. facesFloorRoom notes such a room's
-// commands as its faces are made; facesUnderFloor, the buckets joined, finds the openings on the
-// frame, as the rows they cover in each of its columns, and keeps those commands to them: a face
-// that misses them is left out, one partly in them is drawn clipped to those rows.
+// under it shows only through the openings at the floor's height, and a room past a doorway with its foot
+// at that height only through the doorway. facesFloorRoom notes such a room's commands as its faces are
+// made; facesUnderFloor, the buckets joined, finds the openings and doorways on the frame, as the rows
+// they cover in each of its columns, and keeps those commands to them: a face that misses them is left
+// out, one partly in them is drawn clipped to those rows.
 #define FACES_NO_FLOOR  0x7FFFFFFF
 
 // Water's sparkle as a few flat shimmers. The level has no quads for it: a room's table (RoomGeometry.water)

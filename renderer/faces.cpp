@@ -1495,7 +1495,8 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
 #ifndef RENDER_LAB
 
 #define UNDER_MAX       8
-#define OPENING_NEAR    (80 << 8)
+#define OPENING_NEAR    (1 << 8)
+#define OPENING_BAND    8       // an outline kept to x and y within this times z of the view's middle: 2048 pixels
 #define OPENING_LIMIT   32000
 #define COLUMN_SHIFT    4
 #define COLUMNS         ((FRAME_WIDTH >> COLUMN_SHIFT) + 1)
@@ -1509,6 +1510,7 @@ static struct { int16_t first, end; } gMasks[MASKS_MAX];    // the commands of t
 static int32_t gMaskCount;
 static int32_t gDipBox[4];      // x0 y0 x1 y1, round what's drawn under the floor this frame: dips, rooms under it
 static int16_t gColumnTop[COLUMNS], gColumnBottom[COLUMNS]; // the rows the openings cover, column by column
+static int16_t gColumnLeft[COLUMNS], gColumnRight[COLUMNS]; // and the first and last of its x they cover
 
 void facesFloorSet(int32_t y)
 {
@@ -1603,13 +1605,19 @@ static void masksDraw(CommandList &list, Command* cmds)
     }
 }
 
-void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
+// Is the room one the walk saw only through the floor's openings and doorways (rooms.h roomsUnderOnly)?
+static bool underListed(uint32_t room)
 {
     int32_t k = gUnderOnly[0];
-    while (k && gUnderOnly[k] != room.room) {
+    while (k && gUnderOnly[k] != room) {
         k--;
     }
-    if (first == end || !k || gUnderCount == UNDER_MAX)
+    return k != 0;
+}
+
+void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
+{
+    if (first == end || !underListed(room.room) || gUnderCount == UNDER_MAX)
         return;
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);
@@ -1828,7 +1836,7 @@ NEAR_CODE void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, 
     }
 }
 
-// An edge of an opening's outline into the columns it crosses.
+// An edge of an opening's or doorway's outline into the columns it crosses.
 static void columnsEdge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
     if (x0 > x1)
@@ -1855,55 +1863,76 @@ static void columnsEdge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         if (yb + 1 > gColumnBottom[c]) {
             gColumnBottom[c] = int16_t(min(yb + 1, OPENING_LIMIT));
         }
+        gColumnLeft[c] = int16_t(min(int32_t(gColumnLeft[c]), xa - 1));
+        gColumnRight[c] = int16_t(max(int32_t(gColumnRight[c]), xb + 1));
     }
 }
 
-// An opening's corners, in the room's coordinates, onto the frame and into the columns.
+// The part of an outline, in the view's coordinates, on the kept side of one of the view's sides: 0 to 3,
+// x and y within OPENING_BAND times z of its middle; 4, z at least OPENING_NEAR.
+static int32_t openingSide(int32_t (*in)[3], int32_t n, int32_t (*out)[3], int32_t side)
+{
+    const int32_t axis = side >> 1, sign = side & 1 ? -1 : 1;
+    int32_t m = 0;
+    for (int32_t i = 0; i < n; i++)
+    {
+        const int32_t* a = in[i];
+        const int32_t* b = in[i + 1 == n ? 0 : i + 1];
+        const int32_t da = side == 4 ? a[2] - OPENING_NEAR : OPENING_BAND * a[2] - sign * a[axis];
+        const int32_t db = side == 4 ? b[2] - OPENING_NEAR : OPENING_BAND * b[2] - sign * b[axis];
+        if (da >= 0)
+        {
+            out[m][0] = a[0];
+            out[m][1] = a[1];
+            out[m][2] = a[2];
+            m++;
+        }
+        if ((da >= 0) != (db >= 0))
+        {
+            for (int32_t k = 0; k < 3; k++) {
+                out[m][k] = a[k] + mulDiv(b[k] - a[k], da, da - db);
+            }
+            m++;
+        }
+    }
+    return m;
+}
+
+// 256 v / z rounded down, as the rooms' vertices are (z > 0): the outline's edges on the faces' own
+static inline int32_t openingProject(int32_t v, int32_t z)
+{
+    const int64_t n = int64_t(v) * 256 - (v < 0 ? z - 1 : 0);
+    volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
+    divider[0] = z;                 // DVSR
+    divider[4] = int32_t(n >> 32);  // DVDNTH
+    divider[5] = int32_t(n);        // DVDNTL: divides
+    return divider[5];
+}
+
+// An opening's or doorway's corners, in the room's coordinates, onto the frame and into the columns. What
+// lies past it shows through all of it in front of the camera, however near: a doorway the camera stands
+// in covers the frame.
 static void columnsOpening(const FaceRoom &room, const int16_t* corners, int32_t yTop)
 {
-    int32_t v[4][3];
+    int32_t v[2][4 + 5][3];
     for (int32_t i = 0; i < 4; i++)
     {
-        const int32_t px = corners[3 * i] >> 6, py = (corners[3 * i + 1] - yTop) >> 6, pz = corners[3 * i + 2] >> 6;
-        v[i][0] = dot3(room.m, px, py, pz, room.t[0]);
-        v[i][1] = dot3(room.m + 3, px, py, pz, room.t[1]);
-        v[i][2] = dot3(room.m + 6, px, py, pz, room.t[2]);
+        // to the unit: a doorway's plane lies a unit short of the sector's edge (1023), which >> 6 would
+        // put 63 units off, its outline a few pixels inside the faces' near the camera
+        const int32_t px = corners[3 * i], py = corners[3 * i + 1] - yTop, pz = corners[3 * i + 2];
+        for (int32_t k = 0; k < 3; k++) {
+            v[0][i][k] = room.t[k] + (dot3(room.m + 3 * k, px, py, pz, 0) >> 6);
+        }
     }
-    int32_t x[8], y[8];
-    int32_t n = 0;
-    for (int32_t i = 0; i < 4; i++)
+    int32_t n = 4;
+    for (int32_t side = 0; side < 5; side++) {
+        n = openingSide(v[side & 1], n, v[~side & 1], side);
+    }
+    int32_t x[4 + 5], y[4 + 5];
+    for (int32_t i = 0; i < n; i++)
     {
-        const int32_t* a = v[i];
-        const int32_t* b = v[(i + 1) & 3];
-        int32_t cut[3];
-        const int32_t* out[2];
-        int32_t m = 0;
-        if (a[2] >= OPENING_NEAR) {
-            out[m++] = a;
-        }
-        if ((a[2] >= OPENING_NEAR) != (b[2] >= OPENING_NEAR))
-        {
-            const int32_t along = OPENING_NEAR - a[2], whole = b[2] - a[2];
-            cut[0] = a[0] + mulDiv(b[0] - a[0], along, whole);
-            cut[1] = a[1] + mulDiv(b[1] - a[1], along, whole);
-            cut[2] = OPENING_NEAR;
-            out[m++] = cut;
-        }
-        for (int32_t k = 0; k < m; k++)
-        {
-            volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
-            divider[0] = out[k][2] >> 8;    // DVSR
-            divider[1] = 1 << 20;           // DVDNT: divides
-            const int32_t dd = divider[1];
-            int32_t vx = out[k][0] >> 8, vy = out[k][1] >> 8;
-            vx = vx < -32767 ? -32767 : vx > 32767 ? 32767 : vx;
-            vy = vy < -32767 ? -32767 : vy > 32767 ? 32767 : vy;
-            const int32_t sx = ((vx * dd) >> 12) + (FRAME_WIDTH >> 1);
-            const int32_t sy = ((vy * dd) >> 12) + (FRAME_HEIGHT >> 1);
-            x[n] = sx < -OPENING_LIMIT ? -OPENING_LIMIT : sx > OPENING_LIMIT ? OPENING_LIMIT : sx;
-            y[n] = sy < -OPENING_LIMIT ? -OPENING_LIMIT : sy > OPENING_LIMIT ? OPENING_LIMIT : sy;
-            n++;
-        }
+        x[i] = openingProject(v[1][i][0], v[1][i][2]) + (FRAME_WIDTH >> 1);
+        y[i] = openingProject(v[1][i][1], v[1][i][2]) + (FRAME_HEIGHT >> 1);
     }
     for (int32_t i = 0; n >= 3 && i < n; i++)
     {
@@ -1912,15 +1941,15 @@ static void columnsOpening(const FaceRoom &room, const int16_t* corners, int32_t
     }
 }
 
-// The rows the openings at the floor's height cover; false if the camera isn't above the floor.
+// The rows the floor's openings and doorways cover; false if the camera isn't above the floor.
 static bool columnsMake(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const void* portals)
 {
     if (rooms[0].camera[1] + level[rooms[0].room].yTop >= gFloorY)
         return false;
     for (int32_t c = 0; c < COLUMNS; c++)
     {
-        gColumnTop[c] = 0x7FFF;
-        gColumnBottom[c] = -0x7FFF;
+        gColumnTop[c] = gColumnLeft[c] = 0x7FFF;
+        gColumnBottom[c] = gColumnRight[c] = -0x7FFF;
     }
     for (uint32_t i = 0; i < count; i++)
     {
@@ -1929,11 +1958,13 @@ static bool columnsMake(const FaceRoom* rooms, uint32_t count, const RoomLevel* 
         if (r.yTop >= gFloorY - 2)
             continue;
         const int16_t* p = (const int16_t*)portals + r.first * 16;  // Portal: to, normal, corners
+        if (underListed(room.room))
+            continue;
         for (uint32_t k = 0; k < r.portals; k++, p += 16)
         {
-            const int32_t y = p[5];
-            if ((((const uint8_t*)p)[2] & 12) == 4 && y >= gFloorY - 2 && y <= gFloorY + 2 &&   // its normal's on y
-                level[uint16_t(p[0])].yTop >= gFloorY - 2) {
+            // only into a room kept to them: a doorway the camera looks out of, seen from its far side,
+            // covers the frame
+            if (underListed(uint16_t(p[0])) && floorOpening(p, level, room.room, gFloorY)) {
                 columnsOpening(room, p + 4, r.yTop);
             }
         }
@@ -1941,8 +1972,8 @@ static bool columnsMake(const FaceRoom* rooms, uint32_t count, const RoomLevel* 
     return true;
 }
 
-// A room's commands kept to the openings. Its slot becomes the clip, jumping to the face at the
-// list's end, which goes on where it went; so the buckets are joined by now.
+// A room's commands kept to the openings and doorways. Its slot becomes the clip, jumping to the face at
+// the list's end, which goes on where it went; so the buckets are joined by now.
 static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t end)
 {
     for (int32_t s = first; s < end; s++)
@@ -1956,17 +1987,21 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
         const int32_t fy0 = min(min(ay, by), min(cy, dy)), fy1 = max(max(ay, by), max(cy, dy));
         if (fx0 > fx1)
             continue;
-        int32_t top = 0x7FFF, bottom = -0x7FFF;
+        int32_t top = 0x7FFF, bottom = -0x7FFF, left = 0x7FFF, right = -0x7FFF;
         for (int32_t c = fx0 >> COLUMN_SHIFT; c <= fx1 >> COLUMN_SHIFT; c++)
         {
             top = min(top, gColumnTop[c]);
             bottom = max(bottom, gColumnBottom[c]);
+            left = min(left, gColumnLeft[c]);
+            right = max(right, gColumnRight[c]);
         }
-        if (top <= fy0 && bottom >= fy1)
+        if (top <= fy0 && bottom >= fy1 && left <= fx0 && right >= fx1)
             continue;       // all of it can show
         top = max(top, fy0);
         bottom = min(bottom, fy1);
-        if (top > bottom)
+        left = max(left, fx0);
+        right = min(right, fx1);
+        if (top > bottom || left > right)
         {
             w[0] = (w[0] & 0xFFFF) | (CMD_SKIP_JUMP << 16);     // none of it can
             continue;
@@ -1982,8 +2017,8 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
 #endif
         face[1] |= PMOD_USER_CLIP << 16;
         w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
-        w[3] = pair(fx0, max(top, 0));
-        w[5] = pair(fx1, min(bottom, FRAME_HEIGHT - 1));
+        w[3] = pair(left, max(top, 0));
+        w[5] = pair(right, min(bottom, FRAME_HEIGHT - 1));
         list.cmd += 8;
         list.grd += 2;
         list.link += sizeof(Command) >> 3;

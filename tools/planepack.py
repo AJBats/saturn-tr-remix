@@ -243,6 +243,27 @@ def openings(lvl, height):
     return out
 
 
+def doorways(lvl, height, plane_rooms):
+    """The sectors just past each doorway with its foot at a floor at this height, out of a room with the plane's
+    tiles into one without them that goes on under the floor (pack_level.py take_doorways): the tunnel's first."""
+    out = set()
+    for room in lvl.rooms:
+        if room.index not in plane_rooms or room.y_top >= height - 2:
+            continue
+        for to, normal, verts in room.portals:
+            other = lvl.rooms[to]
+            if normal[1] != 0 or abs(max(v[1] for v in verts) - height) > 2 or to in plane_rooms or \
+                    other.y_top >= height - 2 or max((v[1] for v in other.vertices), default=height) <= height + 2:
+                continue
+            axis, along = (0, 2) if normal[0] else (2, 0)
+            origin = (room.x, 0, room.z)
+            past = (verts[0][axis] + origin[axis] - (512 if normal[axis] > 0 else -512)) >> 10    # the normal's into room
+            cs = [v[along] + origin[along] for v in verts]
+            for c in range(min(cs) >> 10, (max(cs) - 1 >> 10) + 1):
+                out.add((past, c) if axis == 0 else (c, past))
+    return out
+
+
 def take_faces(lvl, plan):
     """The plane's faces out of lvl's rooms, with the vertices nothing else uses; each
     set's tiles, {(map x, map z) in sectors: Tile}, and the heights under 'heights'."""
@@ -318,6 +339,18 @@ def take_faces(lvl, plan):
                 if near:
                     tile = wanted[min(near)[2]][0]
                     wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
+
+        # past a doorway at the floor's height into a room that goes on under it, which VDP1 keeps to the
+        # doorway, the nearest tile of the floor, for the same reason: it shows only along the doorway's foot
+        if floor:
+            for sx, sz in sorted(doorways(lvl, height, {v[1] for v in wanted.values() if v[1] is not None})):
+                if (sx, sz) in wanted or not plan.within(sx, sz):
+                    continue
+                near = [(max(abs(x - sx), abs(z - sz)), abs(x - sx) + abs(z - sz), (x, z)) for x, z in wanted]
+                if near:
+                    tile = wanted[min(near)[2]][0]
+                    wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
+                    print(f'{lvl.name}: the sector past a doorway, x {sx} z {sz}, given the floor tile at {min(near)[2]}')
 
         # the map's spots: the first of two that differ takes one, the other stays a polygon
         def first(item):

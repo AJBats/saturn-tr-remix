@@ -224,14 +224,13 @@ void roomsFloorSet(int32_t y)
     gFloorY = y;
 }
 
-// The walk's rooms under the floor seen only through its openings (rooms.h roomsFloorSet).
+// The walk's rooms seen only through the floor's openings and doorways (rooms.h roomsFloorSet).
 static void underOnly(uint8_t* only)
 {
     only[0] = 0;
     if (gFloorY == 0x7FFFFFFF || gCtx.camera[1] >= gFloorY || gCtx.entryCount > ROOM_ENTRIES)
         return;
     const RoomLevel* level = gCtx.level;
-    const int32_t under = gFloorY - 2;
     // reached without an opening, from the camera's room on, till no more are
     uint8_t reached[MAX_LEVEL_ROOMS];
     memset(reached, 0, sizeof(reached));
@@ -242,11 +241,8 @@ static void underOnly(uint8_t* only)
         for (int32_t e = 0; e < gCtx.entryCount; e++)
         {
             const RoomEntry &entry = gEntries[e];
-            if (reached[entry.room] || !reached[entry.from])
-                continue;
-            const int16_t* p = (const int16_t*)entry.portal;    // Portal: to, normal, corners
-            if ((((const uint8_t*)p)[2] & 12) == 4 && uint32_t(p[5] - under) <= 4 &&     // its normal's on y
-                level[entry.from].yTop < under && level[entry.room].yTop >= under)
+            if (reached[entry.room] || !reached[entry.from] ||
+                floorOpening((const int16_t*)entry.portal, level, entry.from, gFloorY))
                 continue;
             reached[entry.room] = 1;
             more = true;
@@ -255,7 +251,7 @@ static void underOnly(uint8_t* only)
     for (int32_t i = 0; i < gCtx.listed; i++)
     {
         const uint32_t room = gList[i];
-        if (level[room].yTop >= under && !reached[room] && only[0] < UNDER_LISTED) {
+        if (!reached[room] && only[0] < UNDER_LISTED) {
             only[++only[0]] = uint8_t(room);
         }
     }

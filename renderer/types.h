@@ -306,6 +306,24 @@ struct RoomLevel
     uint32_t first;         // its first portal in RPRT
 };
 
+// RoomLevel.flags: entered from a room with tiles of a floor on VDP2 by a doorway with its foot at the floor's
+// height, it goes on under the floor: a tunnel's mouth (pack_level.py take_doorways).
+#define ROOM_DOORWAY    2
+
+// A portal (as rooms.s reads it: to, normal, corners, int16_t each) out of room 'from' over a floor on VDP2 at
+// height y, that what lies past it shows only through: an opening at the floor's height into a room wholly
+// under it, or a doorway with its foot at that height into a room that goes on under it.
+static inline bool floorOpening(const int16_t* p, const RoomLevel* level, uint32_t from, int32_t y)
+{
+    const RoomLevel &to = level[uint16_t(p[0])];
+    if (level[from].yTop >= y - 2)
+        return false;
+    if ((((const uint8_t*)p)[2] & 12) == 4)     // its normal's on y
+        return uint32_t(p[5] - (y - 2)) <= 4 && to.yTop >= y - 2;
+    const int32_t a = p[5] > p[8] ? p[5] : p[8], b = p[11] > p[14] ? p[11] : p[14];
+    return (to.flags & ROOM_DOORWAY) && uint32_t((a > b ? a : b) - (y - 2)) <= 4;
+}
+
 // A room queued: its window (x0 y0 x1 y1) and matrix (the view placed at the
 // room, Matrix's 12 int32).
 struct RoomSeen

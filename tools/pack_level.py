@@ -517,8 +517,9 @@ def take_masks(lvl, heights, rims=0):
     face's place in the draw order, VDP2's pixels. The dip's faces go before them: room.dip_quads,
     dip_triangles. heights: the plane's {'floor': y, 'ceiling': y}, either None.
 
-    rims (planes.txt): so many sectors of the floor's tiles round each opening into a room under it are masks
-    too. faces.cpp keeps such a room to its openings by boxes on the frame, which reach past their edges."""
+    rims (planes.txt): so many sectors of the floor's tiles round each opening into a room under it, and each
+    doorway into one that goes on under it (take_doorways, before this), are masks too. faces.cpp keeps such a
+    room to its openings by boxes on the frame, which reach past their edges, and draws its items whole."""
     wanted = {}     # (set, sector x, sector z) -> (room, texture, corners)
     for kind in ("floor", "ceiling"):
         height = heights.get(kind)
@@ -578,12 +579,15 @@ def take_masks(lvl, heights, rims=0):
                             wanted[(kind, sx, sz)] = tiles[(sx, sz)]
         if not under or not rims:
             continue
-        # an opening into a room under the floor, a portal at its height
+        # an opening into a room under the floor, a portal at its height; a doorway with its foot at it
         for room in lvl.rooms:
             if room.y_top >= height - 2:
                 continue
             for to, normal, verts in room.portals:
-                if normal[1] == 0 or abs(verts[0][1] - height) > 2 or lvl.rooms[to].y_top < height - 2:
+                opening = normal[1] != 0 and abs(verts[0][1] - height) <= 2 and lvl.rooms[to].y_top >= height - 2
+                doorway = normal[1] == 0 and abs(max(v[1] for v in verts) - height) <= 2 and \
+                    getattr(lvl.rooms[to], "doorway", False)
+                if not opening and not doorway:
                     continue
                 xs, zs = [v[0] + room.x for v in verts], [v[2] + room.z for v in verts]
                 x0, x1, z0, z1 = min(xs) >> 10, (max(xs) - 1) >> 10, min(zs) >> 10, (max(zs) - 1) >> 10
@@ -593,8 +597,8 @@ def take_masks(lvl, heights, rims=0):
                         if (sx, sz) in tiles and (kind, sx, sz) not in wanted:
                             wanted[(kind, sx, sz)] = tiles[(sx, sz)]
                             taken += 1
-                print(f"{lvl.name}: room {room.index}: an opening into room {to} at sectors x {x0}-{x1} z {z0}-{z1}, "
-                      f"{taken} more of the plane's tiles masks")
+                print(f"{lvl.name}: room {room.index}: {'an opening' if opening else 'a doorway'} into room {to} at "
+                      f"sectors x {x0}-{x1} z {z0}-{z1}, {taken} more of the plane's tiles masks")
     for key in sorted(wanted):
         room, tex, corners = wanted[key]
         order = []
@@ -606,6 +610,30 @@ def take_masks(lvl, heights, rims=0):
         room.masks = getattr(room, "masks", 0) + 1
     if wanted:
         print(f"{lvl.name}: {len(wanted)} of the plane's tiles also masks")
+
+
+ROOM_DOORWAY = 2        # a room's flags (types.h ROOM_DOORWAY)
+
+
+def take_doorways(lvl, heights):
+    """A doorway with its foot at the floor's height out of a room with the plane's tiles, into a room that goes on
+    under the floor: a tunnel's mouth, a ramp down beyond it. Its faces past the doorway reach under the floor on
+    the frame, drawn whole, and VDP2 there is in front of nothing; so the room is kept to the doorway on the frame,
+    as one under the floor is to its opening (faces.cpp underRoom), and those past it too: room.doorway, its flags'
+    ROOM_DOORWAY. heights: the plane's {'floor': y, 'ceiling': y}, either None."""
+    height = heights.get("floor")
+    if height is None:
+        return
+    for room in lvl.rooms:
+        if room.y_top >= height - 2 or max((v[1] for v in room.vertices), default=height) <= height + 2 or \
+                getattr(room, "plane_faces", None):
+            continue        # not across the floor's height, or on the plane itself: a dip in it, its masks round it
+        for to, normal, verts in room.portals:
+            other = lvl.rooms[to]
+            if normal[1] == 0 and abs(max(v[1] for v in verts) - height) <= 2 and other.y_top < height - 2 and \
+                    getattr(other, "plane_faces", None):
+                room.doorway = True
+                print(f"{lvl.name}: room {room.index}: a doorway from room {to} at the floor's height, under it beyond")
 
 
 def empty_share(pixels):
@@ -1221,12 +1249,12 @@ class Packer:
                 zf = (((m["z"] - room.z) & 0xFFFF) << 16) | (min(255, m["intensity"] >> 5) << 8) | flags
                 out.pack("2I", xy, zf)
 
-            water = room.flags & 1
+            flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0)
             infos.append(struct.pack(">4h4H4B4B6H8I",
                 room.x // 256, room.z // 256, y_bottom, y_top,
                 len(room.quads), len(room.triangles), len(room.vertices), len(room.sprites),
                 len(room.portals), len(room.lights), len(room.static_meshes), min(255, room.ambient >> 5),
-                room.x_sectors, room.z_sectors, room.alternate & 0xFF, water,
+                room.x_sectors, room.z_sectors, room.alternate & 0xFF, flags,
                 *facing,
                 quads, triangles, vertices, sprites, portals, sectors, lights, meshes))
 
@@ -2139,6 +2167,7 @@ def main():
     if os.environ.get("SHIMMERS") != "0":
         take_water(lvl)
     if plan and os.environ.get("PLANES") != "0":
+        take_doorways(lvl, plan.heights)
         take_masks(lvl, plan.heights, plan.rims)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
