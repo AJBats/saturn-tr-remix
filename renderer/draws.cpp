@@ -1,5 +1,6 @@
 // The draw list (draws.h): the frame's calls through draws.s.
 #include "draws.h"
+#include "rooms.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -19,9 +20,11 @@ static_assert(offsetof(DrawsContext, camera) == 60 && offsetof(DrawsContext, vie
               offsetof(DrawsContext, modelDrawn) == 228 && offsetof(DrawsContext, meshFar) == 232 &&
               offsetof(DrawsContext, given) == 236 && offsetof(DrawsContext, givenMax) == 244 &&
               offsetof(DrawsContext, divNear) == 248 && offsetof(DrawsContext, divScaled) == 252 &&
-              offsetof(DrawsContext, bare) == 256 && offsetof(DrawsContext, actors) == 260,
+              offsetof(DrawsContext, bare) == 256 && offsetof(DrawsContext, actors) == 260 &&
+              offsetof(DrawsContext, fades) == 264,
               "draws.s's DrawsContext");
 static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseLight) == 12 &&
+              offsetof(PoseItem, item) == 70 && offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 &&
               sizeof(PoseStatic) == 20 && sizeof(PoseShadow) == 8 && sizeof(Face) == 16 && sizeof(Vertex) == 8 &&
               sizeof(Sprite) == 16 && sizeof(HintedCall) == 8 && offsetof(ItemRecord, index) == 78 && sizeof(ItemRecord) == 80 &&
               sizeof(PoseFlash) == 12 && sizeof(PoseMesh) == 4,
@@ -160,6 +163,7 @@ void draws(const CallRecord* calls, uint32_t count, ItemRecord* items, int32_t f
     gCtx.calls = calls;
     gCtx.callCount = count;
     gCtx.items = items;
+    gCtx.fades = roomsFades();
     drawsRun(gCtx, gList, fills);
 }
 

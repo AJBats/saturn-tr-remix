@@ -248,7 +248,7 @@ struct PoseItem
     uint8_t weapon;
     uint8_t matrix;         // the frame's matrix it is drawn under, + 1 (draw.h drawNodesLerp's); 0: placed
                             // and turned by its pos and angle (drawModel's)
-    uint8_t pad[2];
+    uint16_t item;          // its index in the level (0xFFFF: none), what its light eases by (pose.h poseEase)
     PoseArm arms[2];        // Lara's right and left
 };
 
@@ -257,14 +257,16 @@ struct PoseLight
     int16_t roomX, roomZ;   // its room's place, in sectors
     uint8_t intensity;      // the item's own (0: lit by its room)
     uint8_t ambient;        // its room's
-    uint8_t lights, pad;    // its room's lights, from first in LGHT
+    uint8_t lights;         // its room's lights, from first in LGHT
+    uint8_t room;           // the room, what it fades with (rooms.h roomsFades)
     uint32_t first;
 };
 
 struct PoseStatic
 {
     uint16_t draw;          // DRAW's
-    uint8_t quadrant, pad;  // its quarter turn (STATIC_MESH_QUADRANT)
+    uint8_t quadrant;       // its quarter turn (STATIC_MESH_QUADRANT)
+    uint8_t room;           // its room, what it fades with (rooms.h roomsFades)
     int32_t intensity;      // STATIC_MESH_INTENSITY
     int32_t x, y, z;        // its place in the world
 };

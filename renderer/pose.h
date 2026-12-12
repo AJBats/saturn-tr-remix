@@ -82,6 +82,11 @@ struct PoseLevel
 void poseInit(const PoseLevel &level);
 void poseView(const int32_t camera[3], const int32_t view[12]);
 
+// Items' light eased from frame to frame: a step in it (another room's ambient, another light the
+// brightest) taken over a few ticks, each tick 1/ease of the way, so that it doesn't jump in one
+// frame (0: none, each frame the game's light).
+void poseEase(int32_t ease);
+
 // The frame's matrices items are drawn under (PoseItem.matrix), or none;
 // and the lights the game gave the items drawn under each, or none: then
 // they are lit by their intensity, as drawModel lights them.

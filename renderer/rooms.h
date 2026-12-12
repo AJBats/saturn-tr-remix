@@ -67,7 +67,18 @@ struct RoomsContext
     int32_t solidCount;         // +180
     const uint16_t* divFrom;    // +184 the divide table from its entry 32 (z 512)
     int32_t zTop;               // +188 z >> 18 at the far plane, less 32
+    uint8_t* reach;             // +192 by room: how the walk came to it, REACH_* (0 between walks)
+    const uint8_t* faded;       // +196 by room: its fade (roomsFade); a tiny window into one faded
+                                //      ROOM_FADE_DARK is filled, not entered
 };
+
+// How the walk came to a room (RoomsContext.reach): through a window of roomsTiny's pixels or
+// more (or one roomsTiny doesn't judge), through a tiny one.
+#define REACH_CLEAR     1
+#define REACH_TINY      2
+
+// A room's fade in steps, from 0 (as lit) to ROOM_FADE_DARK (black).
+#define ROOM_FADE_DARK  16
 
 extern "C" void roomsSeenAsm(RoomsContext* ctx);
 extern "C" void roomsBoxesAsm(RoomsContext* ctx);
@@ -157,6 +168,22 @@ void roomsFar(int32_t far);
 // pixels isn't entered: its window filled transparent, or under 16 pixels left
 // as it is. 0: every window entered.
 void roomsTiny(int32_t pixels);
+
+// Rooms past tiny windows fade, over ticks game ticks each way (0: none, as the original: a room
+// found only through tiny windows is cut at once). A room the walk finds only through windows
+// under roomsTiny's pixels is still entered while it darkens, its window filled only once it is
+// black; one it finds again through a larger window starts black and lightens. A room seen only
+// through rooms fading is as dark as the lightest way to it. What stands in a room darkens with
+// it (roomsFades), Lara apart.
+void roomsFade(int32_t ticks);
+
+// The frame's fades by room (its walk's): the shade each adds to what stands in the room
+// (0 .. 8191, the light's scale; 0: none); none at all if no room fades. Cache-through: either
+// CPU reads it.
+const uint16_t* roomsFades();
+
+// The game tick the frame's walk was made at (the caustics' phase).
+uint32_t roomsTick();
 
 // The level's solid boxes, seen afresh for each walk. What lies wholly behind one on the
 // frame isn't drawn: a portal isn't entered, room faces aren't made (faces.h facesRoom).

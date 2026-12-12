@@ -255,6 +255,40 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
     }
 }
 
+static int32 gObjectsRoom = -1;
+
+#define ROOM_FADE       8       // ticks a room past a tiny window takes to fade
+#define LIGHT_EASE      3       // an item's light goes a third of the way to the game's a tick
+
+static int32 gRoomFade = ROOM_FADE, gLightEase = LIGHT_EASE;
+
+void renderFadeSet(int32 ticks)
+{
+    gRoomFade = ticks;
+    render::roomsFade(ticks);
+}
+
+int32 renderFade()
+{
+    return gRoomFade;
+}
+
+void renderEaseSet(int32 ease)
+{
+    gLightEase = ease;
+    render::poseEase(ease);
+}
+
+int32 renderEase()
+{
+    return gLightEase;
+}
+
+void renderObjectsRoom(int32 room)
+{
+    gObjectsRoom = room;
+}
+
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
@@ -264,6 +298,7 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
         c->args[1] = vy;
         c->args[2] = vz;
         c->args[3] = vg;
+        c->args[4] = gObjectsRoom + 1;
     }
 }
 
@@ -1308,6 +1343,8 @@ void renderLevelInit()
     }
     render::frameFar(DRAW_FAR);
     render::roomsTiny(TINY_WINDOW);
+    render::roomsFade(gRoomFade);
+    render::poseEase(gLightEase);
 
     uint32 hints = 0;
     for (uint32 i = 0; i < sizeof(gDepthHints) / sizeof(gDepthHints[0]) && hints < MAX_LEVEL_HINTS; i++)

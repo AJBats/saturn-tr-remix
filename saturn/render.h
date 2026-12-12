@@ -34,6 +34,7 @@ void renderModel(const ItemObj* item);
 void renderModelUnder(const ItemObj* item);
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size);
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index);
+void renderObjectsRoom(int32 room);     // the room whose objects are drawn (-1 none): its sprites fade with it
 
 // Memory to borrow while nothing is drawn (videos between levels): the
 // frame's command buffer, at least size bytes. The list pending in it is
@@ -52,6 +53,14 @@ void renderTexturesShifted();
 
 
 #ifdef HW_LOG
+// Rooms past tiny windows fade over so many game ticks each way (0: cut at once, as the original),
+// items' light eases each tick a 1/ease of the way to the game's (0: none): renderer/rooms.h
+// roomsFade, pose.h poseEase. Kept from level to level.
+void renderFadeSet(int32 ticks);
+int32 renderFade();
+void renderEaseSet(int32 ease);
+int32 renderEase();
+
 // The debug page's stamps (renderer/rooms.h roomsHideWith, roomsListCopy, frame.h
 // framePaintRoom).
 typedef void (*RenderHide)(const int32_t camera[3], const int32_t view[12], uint32_t cameraRoom, uint8_t* hidden);
