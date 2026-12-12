@@ -362,6 +362,34 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 433. Khamoon room 17: near walls left undrawn, the old frame shows through (issue 428's share too small)
+*Kind: correctness · Size: Mednafen, 20,987 px undrawn at the spot; the trial fix costs about 7 ms of VDP1 there (Mednafen, the Saturn not measured) · Fix: small (one line), plus the checks below*
+
+- **The user, 2026-12-11, Mednafen**, branch `pixel-curves` (its debug disc; main does it too): City of Khamoon (`LEVEL8A`), Lara in room 17 at 22911, 1280, 15661 facing 0xBFF2, the camera in room 17 at 24458, 704, 15672. Looking down the corridor toward the doorway, the near walls have gaps where the last frame shows through (a hall of mirrors). Overlay: `rooms 1  rv 38  mv 356  cmds 217  meshes 17  vdp1 42  cpu 21  fps 30`. "rooms 1" is right: the missing pieces are room 17's own walls.
+- **Reproduced on main** (5337f1c): a disc starting Lara there (`LARA_START=17@22911:1280:15661`, `START_YAW=0xBFF2`; recipe `build/issue433/build_kh17.sh` in the main checkout, run from a worktree's root). At frame 2400, 20,987 px undrawn (magenta in `build/issue433/compare_2400.png`, left). Walking west the count falls to 0 as the near walls pass behind the camera.
+- **Cause: a regression from issue 428's fix** (3964f39, merged ed0377f). `listShare()` (`renderer/frame.cpp`) gives the rooms their faces' count, plus the shimmers and `UNDER_FLOOR_LEFT` (32), when both shares fit: 62 slots here. A face near the camera is split into 4 pieces (16 when tiled) by `_facesRoomNear` (`facesroom.s`, about line 1810), so a room close to its walls needs more commands than it has faces; here the rooms' share filled at the 21st quad. `facesRoomNear` then returns -1, and `.LfaceClose` (`facesroom.s`, about line 631) branches to `.LdoneNear` (about line 1666), which ends the room: the rest of room 17's faces are never drawn. 428's commit called the count "a loose upper bound"; the near split breaks it.
+- Not issues 251, 259 or 267.
+- **A trial fix** (in `../trs_kh17main`, uncommitted, beside temporary logging in `faces.cpp` and `facesroom.s`; the whole diff in `build/issue433/trial_fix_and_logging.diff`): when both shares fit, the rooms get half the spare too, as `listShare()` already does when they don't:
+
+  ```cpp
+  else
+  {
+      rooms += (slots - rooms - meshes) / 2;
+  }
+  ```
+
+  Mednafen, at the spot and along the walk west: 0 px undrawn at every frame (`compare_2400.png`, right), `cmds` 221 -> 248, CPU 19 to 20%, 30 fps. VDP1 41% -> 63% of the frame, about 7 ms more: the near wall that was missing, now drawn. A Mednafen figure (memory: Saturn VDP1 about 0.8 x Mednafen).
+- **Before merging a fix:** the draws' share gets smaller. Re-run issue 428's check (`tools/hwtest.sh caves-bridge`: the bridge drawn at every frame of the sweep, the draws' share never full) and the Cistern, and measure this spot on the Saturn.
+- **Optional:** a debug-only count of rooms cut short by a full list, on the overlay, so a cut shows as a number rather than a hall of mirrors.
+
+### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
+*Kind: picture · Size: Lost Valley, a few px at a dip from 4 sectors off; the fix measured 0.65 ms of the slave a frame on the Saturn · Fix: medium*
+
+- **Lost Valley's dips** (rooms 51 and 56, 256 deep, one ring of masks): from the camera about 4 sectors off (Lara at 51@40562:3584:29276, yaw 0xD5A4, camera settled) the dip's hidden faces show below the masks, grey specks in the ground, 404 px. Two rings (17 masks, 6 today) cover it, pixel for pixel: branch `plane-masks` (../trs_mainview), `MASK_SLOPE` 8, floors only (a ceiling's dip keeps its rule: the Caves vine room stays at 28 masks).
+- **The cost of two rings**, Saturn, `valley-dip` spot, the same binary with one ring or two: the slave's rooms 7.91 -> 8.69 ms a frame. Not the fog's interrupts (the slave's time is the same with them on, off, or touching no VDP2 register). Mednafen's profile: the 11 masks make 9 more commands, all dropped outside the dip's box, about 1,500 cycles each before that, mostly the near split in C (`facesRoomNear`, `nearProject`, `roomQuadNear`). Testing each mask against the dip's box first (`facesFloorMasksNear`, on `plane-masks`) brings it to 8.56: the masks nearest the camera stay, their corners too near to trust where they fall.
+- **Suggested next:** pick the masks in world space from where the camera is: a dip's hidden faces land on the floor no further toward the camera than its distance x depth / (height + depth), about a sector with the camera close, two rings from far off, where the masks are far and never split. Needs each dip's sector box and depth with its room.
+- **The Colosseum's pits** (`rims 2`): a small floor-coloured triangle in pit 0's corner where the polygons show black; pits 27 and 29 not looked at one by one.
+
 ### 429. XL2's two CPU vertex ideas, not yet tried here
 *Kind: speed · Size: estimated 1 to 2 ms a frame at the flooded Cistern pose, not measured · Fix: medium each*
 
@@ -799,6 +827,12 @@ over 14.6, at most 188 · Fix: medium, parked*
   The Colosseum and the Sanctuary may need it for their holes, as Lost Valley did.
 - Reported 2026-11-30 (playtest): the Colosseum has no sky, a hall of mirrors where it's open. That is this: LEVEL5
   has no vblank erase.
+- 2026-12-10, branch `colosseum-arena` (not on main): the arena's floor (y -768, x 37-51 z 34-59, 244 faces) on VDP2
+  makes the Colosseum a plane level, so an erase level. Mednafen, `colosseum-arena` looking up while turning: the smears
+  in the sky gone. Saturn, `colosseum-arena` standing, self-tracing discs, both 29.9 fps: VDP1 19.18 -> 10.59 ms a list,
+  the slave's rooms 15.91 -> 11.33 ms, its idle 2.86 -> 8.16; the master's draws unchanged (8.90 / 9.14). The floor
+  looks the same on the Saturn's capture. Not measured: the late-level east seats (issue 431), where the master is
+  the limit.
 - In a closed room one box round the fills (no erase) has more room at the line unless the box costs 3.06 ms or
   more, near the whole frame: Cistern room 103 with near-black faces skipped, 32.57 ms against a limit of 33.36 with the box, 30.87 against
   30.89 with the erase. So the erase is for open scenes, for their holes.
