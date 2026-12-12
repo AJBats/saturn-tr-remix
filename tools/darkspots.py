@@ -1,25 +1,29 @@
-"""darkspots.py: the rooms the game's shading leaves darkest against the PlayStation (OPEN_ISSUES 398), to pick
-where the level's light needs lifting.
+"""darkspots.py: the rooms the game's shading leaves darkest, and brightest, against the PlayStation (OPEN_ISSUES
+398), to pick where the level's light needs lifting or darkening by hand (the curve tool's lights and Darken).
 
 Every room face as the game draws it up close (no distance darkness): its corners' lights as the packer leaves them
-(the PlayStation's light, the level's lights as changed in the curve tool added (tools/lightfix.py), corners moved by tools/cornerfit.py), its texture's curve as the game makes it
+(the PlayStation's light, the level's lights as changed in the curve tool added (tools/lightfix.py), corners moved by
+tools/cornerfit.py but a darkened room's), the room art only with CRUNCH_LAB=1 as make packs it, its texture's curve as the game makes it
 (planepack.rebase_curve, the Caves' hand curve), the steps falling evenly between the corners as VDP1's gouraud
 does; the PlayStation's picture by its own light falling evenly, multiply and dither (levelcurves.ps1_mean). Both
 as the brightness the eye sees (luma), averaged over a 5 x 5 grid on the face and its texels, of 255 (minus: the
 Saturn darker). Dim faces only: the PlayStation's light on the face below its own colour's (PS1_BASE) on average;
 above it the PlayStation multiplies bright texels brighter than gouraud's one added amount can, a lit place's
-fault, not a dark one's. A room's spot is its darkest neighbourhood: around each face, the faces whose middles lie within
-1536 units of its middle, their mean difference weighted by area (2 blocks of face at least); rooms are ranked by
-their spot, the whole room's mean given beside. Rooms with under 4 blocks of face and the flipped map's rooms are
+fault, not a dark one's. A room's spots are its darkest and its brightest neighbourhood: around each face, the faces
+whose middles lie within 1536 units of its middle, their mean difference weighted by area (2 blocks of face at least);
+rooms are ranked by their darkest spot (and, for the brightest list, by their brightest), the whole room's mean given
+beside. Rooms with under 4 blocks of face and the flipped map's rooms are
 left out. Not modelled: faces past gouraud's 16 steps drawn on one table, near
 splits, fog.
 
     python -I tools/darkspots.py <DATA dir> <PSXDATA dir> [LEVEL ...]
-        build/darkspots/darkspots.json: every level's rooms, darkest spot first, each with a place to look from;
-        prints the game's darkest 20. tools/levelcurves.py then puts each level's darkest on its page.
+        build/darkspots/darkspots.json: every level's rooms, darkest spot first, each with a place to look from at
+        its darkest spot and at its brightest; prints the game's darkest 20 and brightest 20. tools/levelcurves.py
+        then puts each level's darkest and brightest on its page.
     python -I tools/darkspots.py page <curves dir>
-        <curves dir>/darkspots.html: the game's darkest 20, each a picture from its level's page (PS1 left, Saturn
-        right, taken by Edge headless) and a link that opens the page there. Build the level pages first.
+        <curves dir>/darkspots.html: the game's darkest 20 and brightest 20, each a picture from its level's page
+        (PS1 left, Saturn right, taken by Edge headless) and a link that opens the page there. Build the level pages
+        first.
 """
 import json
 import math
@@ -28,7 +32,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-os.environ.update(PS1_LIGHTING="1", PS1_PALETTE="1", CRUNCH_LAB="1", FINE_LIGHT="1")
+os.environ.update(PS1_LIGHTING="1", PS1_PALETTE="1", FINE_LIGHT="1")
 os.environ.pop("NO_HAND_CURVES", None)
 import numpy as np  # noqa: E402
 import trsat  # noqa: E402
@@ -117,11 +121,13 @@ def level(data_dir, psx_dir, name):
     pack_level.ps1_light(lvl, psx)
     # the PlayStation's own light for its side, then the hand-placed lights on the Saturn's (tools/lightfix.py)
     own = [[v[3] for v in room.vertices] for room in lvl.rooms], [[v[3] for v in r.vertices] for r in psx.rooms]
-    lightfix.relight_rooms(lvl, psx, lightfix.load_rooms(name))
-    fitted = cornerfit.fit(lvl, psx, name)
+    darkened = set()
+    lightfix.relight_rooms(lvl, psx, lightfix.load_rooms(name), darkened)
+    fitted = cornerfit.fit(lvl, psx, name, darkened)
     table = pack_level.TextureTable(lvl)
     table.ps1_art(psx)
-    table.room_art()
+    if pack_level.crunch_lab():
+        table.room_art()
     hand = planepack.level_curve(name)
     spare = {r.alternate for r in lvl.rooms}
     tables, rooms = {}, []
@@ -162,15 +168,19 @@ def level(data_dir, psx_dir, name):
             continue
         near = np.linalg.norm(mid[:, None] - mid[None], axis=2) <= NEAR
         around = near @ area
-        spot = np.where(around >= SPOT_AREA, (near @ (area * diff)) / np.maximum(around, 1e-9), np.inf)
-        worst = int(np.argmin(spot)) if np.isfinite(spot).any() else int(np.argmin(diff))
-        rooms.append({"room": room.index, "spot": round(float(spot[worst] if np.isfinite(spot[worst]) else diff[worst]), 1),
+        mean = np.where(around >= SPOT_AREA, (near @ (area * diff)) / np.maximum(around, 1e-9), np.nan)
+        ok = np.isfinite(mean)
+        worst = int(np.nanargmin(mean)) if ok.any() else int(np.argmin(diff))
+        best = int(np.nanargmax(mean)) if ok.any() else int(np.argmax(diff))
+        at = lambda k: float(mean[k] if ok[k] else diff[k])
+        rooms.append({"room": room.index, "spot": round(at(worst), 1), "bright": round(at(best), 1),
                       "dark": round(float(area @ diff / area.sum()), 1), "area": round(float(area.sum()), 1),
-                      "look": look_from(room, mid[worst])})
+                      "look": look_from(room, mid[worst]), "lookBright": look_from(room, mid[best])})
     return sorted(rooms, key=lambda r: r["spot"])
 
 
 EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+HAND = "LEVEL1"                     # the Caves: one hand curve for every texture (planepack.level_curve)
 VIEW = (540, 130, 1656, 688)        # the live view's box in a 1700 x 1300 shot of a level page
 
 
@@ -180,34 +190,47 @@ def page(curves):
     from PIL import Image
     found = json.load(open(os.path.join(OUT, "darkspots.json")))
     title = {n: (t, k) for n, t, k in LEVELS}
-    shown = {n: [r for r in rs if r["look"]] for n, rs in found.items()}
-    every = sorted(((r["spot"], n, i, r) for n, rs in shown.items() for i, r in enumerate(rs)), key=lambda e: e[0])[:20]
     pics = os.path.join(curves, "darkspots")
     os.makedirs(pics, exist_ok=True)
-    rows = []
-    for rank, (spot, n, i, r) in enumerate(every, 1):
-        name, key = title[n]
-        link = f"levelcurves_{key}.html#pixel,d{i + 1}"
-        shot = os.path.join(pics, f"{rank:02}.png")
-        url = "file:///" + os.path.abspath(os.path.join(curves, link)).replace(os.sep, "/")
-        subprocess.run([EDGE, "--headless=new", "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
-                        "--virtual-time-budget=15000", "--window-size=1700,1300", "--screenshot=" + os.path.abspath(shot), url],
-                       capture_output=True, timeout=180)
-        Image.open(shot).crop(VIEW).save(shot)
-        print(f"{rank:3}. {name} room {r['room']}: {spot}", flush=True)
-        rows.append(f'<div class="spot"><h2>{rank}. {html.escape(name)}, room {r["room"]}: {spot} of 255 '
-                    f'<span>(the room {r["dark"]}, {r["area"]} blocks of face)</span></h2>'
-                    f'<a href="{html.escape(link)}"><img src="darkspots/{rank:02}.png"></a></div>')
+    sections = []
+    changed = {n: set(lightfix.load_rooms(n)) for n in found}       # rooms the user's lights file changes
+    lists = [("darkest", "spot", "look", "d", 1, lambda n: n != HAND, 20), ("brightest", "bright", "lookBright", "b", -1, lambda n: n != HAND, 20),
+             ("darkest in the Caves", "spot", "look", "d", 1, lambda n: n == HAND, 5),
+             ("brightest in the Caves", "bright", "lookBright", "b", -1, lambda n: n == HAND, 5)]
+    for kind, key, look, mark, order, which, many in lists:
+        # a level page lists its rooms by the same order (tools/levelcurves.py), so a spot's number there is its place here
+        shown = {n: sorted([r for r in rs if r.get(look)], key=lambda r: order * r.get(key, r["spot"])) for n, rs in found.items() if which(n)}
+        every = sorted(((r.get(key, r["spot"]), n, i, r) for n, rs in shown.items() for i, r in enumerate(rs)),
+                       key=lambda e: order * e[0])[:many]
+        rows = []
+        for rank, (spot, n, i, r) in enumerate(every, 1):
+            name, level_key = title[n]
+            link = f"levelcurves_{level_key}.html#luma,{mark}{i + 1}"
+            shot = os.path.join(pics, f"{mark}{'c' if n == HAND else ''}{rank:02}.png")
+            url = "file:///" + os.path.abspath(os.path.join(curves, link)).replace(os.sep, "/")
+            subprocess.run([EDGE, "--headless=new", "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
+                            "--virtual-time-budget=15000", "--window-size=1700,1300", "--screenshot=" + os.path.abspath(shot), url],
+                           capture_output=True, timeout=180)
+            Image.open(shot).crop(VIEW).save(shot)
+            print(f"{kind} {rank:3}. {name} room {r['room']}: {spot}", flush=True)
+            rows.append(f'<div class="spot"><h2>{rank}. {html.escape(name)}, room {r["room"]}: {spot:+.1f} of 255 '
+                        f'<span>(the room {r["dark"]:+.1f}, {r["area"]} blocks of face)'
+                        f'{" &mdash; a room your lights file already changes" if r["room"] in changed[n] else ""}</span></h2>'
+                        f'<a href="{html.escape(link)}"><img src="darkspots/{os.path.basename(shot)}"></a></div>')
+        note = (' <span style="font-size:14px;color:#8a929c">(the Caves draw by your own hand curve, one for every '
+                'texture, so their difference is that curve&#39;s)</span>') if 'Caves' in kind else ''
+        sections.append(f'<h1>The {many} {kind} spots against the PS1{note}</h1>' + "".join(rows))
     with open(os.path.join(curves, "darkspots.html"), "w", encoding="utf-8") as f:
-        f.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Darkest spots against the PS1</title><style>'
-                'body{background:#15171a;color:#d8dde3;font:14px system-ui,sans-serif;margin:20px}h1{font-size:20px}'
+        f.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Spots against the PS1</title><style>'
+                'body{background:#15171a;color:#d8dde3;font:14px system-ui,sans-serif;margin:20px}h1{font-size:20px;margin-top:28px}'
                 'h2{font-size:15px;margin:18px 0 6px}h2 span{color:#8a929c;font-weight:normal}img{width:900px;display:block}'
-                'p{color:#9aa3ad;max-width:900px}</style></head><body><h1>The game&#39;s darkest 20 spots against the PS1</h1>'
+                'p{color:#9aa3ad;max-width:900px}</style></head><body>'
                 '<p>Every room face as the game draws it up close, against the PS1 at the same corner lights, as the '
-                'brightness the eye sees, of 255 (minus: the Saturn darker). A spot is a room&#39;s darkest neighbourhood '
-                '(faces within 1.5 blocks of one another). Each picture is its level&#39;s curve tool page there, PS1 left, '
+                'brightness the eye sees, of 255 (minus: the Saturn darker, plus: brighter), dim faces only (the PS1&#39;s '
+                'light below its own colour&#39;s). A spot is a room&#39;s darkest, or brightest, neighbourhood (faces '
+                'within 1.5 blocks of one another). Each picture is its level&#39;s curve tool page there, PS1 left, '
                 'Saturn right; click it to open the page at that spot and walk about (tools/darkspots.py).</p>'
-                + "".join(rows) + "</body></html>")
+                + "".join(sections) + "</body></html>")
     print(os.path.join(curves, "darkspots.html"))
 
 
@@ -226,6 +249,10 @@ def main():
     every = sorted(((r["spot"], n, r) for n, rs in found.items() for r in rs), key=lambda e: e[0])
     print(f"\nThe darkest 20 spots against the PlayStation, of 255 (minus: the Saturn darker), the room's own; face area:")
     for i, (d, n, r) in enumerate(every[:20], 1):
+        print(f"{i:3}. {title[n][0]:24} room {r['room']:3}  spot {d:6.1f}  room {r['dark']:6.1f}  {r['area']:6.1f} blocks")
+    bright = sorted(((r.get("bright", r["spot"]), n, r) for n, rs in found.items() for r in rs), key=lambda e: -e[0])
+    print(f"\nThe brightest 20 spots against the PlayStation, of 255 (plus: the Saturn brighter), the room's own; face area:")
+    for i, (d, n, r) in enumerate(bright[:20], 1):
         print(f"{i:3}. {title[n][0]:24} room {r['room']:3}  spot {d:6.1f}  room {r['dark']:6.1f}  {r['area']:6.1f} blocks")
     print(f"\n{path}")
 
