@@ -205,7 +205,8 @@ def page(curves):
         rows = []
         for rank, (spot, n, i, r) in enumerate(every, 1):
             name, level_key = title[n]
-            link = f"levelcurves_{level_key}.html#luma,{mark}{i + 1}"
+            # the level's own rule: the Caves' hand curve, else each texture's own (PS1 brightness)
+            link = f"levelcurves_{level_key}.html#{'locked' if planepack.level_curve(n) else 'luma'},{mark}{i + 1}"
             shot = os.path.join(pics, f"{mark}{'c' if n == HAND else ''}{rank:02}.png")
             url = "file:///" + os.path.abspath(os.path.join(curves, link)).replace(os.sep, "/")
             subprocess.run([EDGE, "--headless=new", "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
