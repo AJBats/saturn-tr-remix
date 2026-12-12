@@ -69,11 +69,11 @@ ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
 endif
 # The look, three switches that combine (tools/pack_level.py):
-#   CRUNCH_LAB=0    the room textures without the crunch lab's rework, in every level file
+#   CRUNCH_LAB=1    the room textures with the crunch lab's rework, in every level file
 #   PS1_PALETTE=0   the game's Lighting choice at PS1 keeps the Saturn's palette
 #   PS1_LIGHTING=0  ... and the Saturn's light levels
 # The Lighting choice at Saturn has neither of the last two; with both 0 the disc has no choice.
-CRUNCH_LAB ?= 1
+CRUNCH_LAB ?= 0
 PS1_PALETTE ?= 1
 PS1_LIGHTING ?= 1
 CFLAGS  += -DPS1_LIGHTING=$(PS1_LIGHTING)

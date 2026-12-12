@@ -172,7 +172,7 @@ case "${1:-ledge}" in
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}
-lab=${CRUNCH_LAB:-1} palette=${PS1_PALETTE:-1} lighting=${PS1_LIGHTING:-1}
+lab=${CRUNCH_LAB:-0} palette=${PS1_PALETTE:-1} lighting=${PS1_LIGHTING:-1}
 export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
 # the room corners' light in steps of a level as make packs it (the Makefile's FINE_LIGHT, FINE_STEPS), which
 # the game reads them in: the spot's level packed here too
