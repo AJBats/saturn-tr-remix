@@ -511,10 +511,10 @@ static int32 shadeLevel(int32 shade)
     return light * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE;
 }
 
-// The objects' one curve with the PlayStation's light (tools/objectcurve.py): the steps off at light
-// 0 .. PS1_BASE. One for them all, as a colour that two parts of a mesh share must be drawn alike on
-// both.
-static const uint8 kObjectCurve[PS1_BASE + 1] = { 25, 23, 18, 14, 12, 10, 8, 6, 5, 4, 3, 2, 1, 0 };
+// The objects' one curve with the PlayStation's light (tools/objectcurve.py --mean): the steps off at
+// light 0 .. PS1_BASE whose mean brightness is the PlayStation's. One for them all, as a colour that two
+// parts of a mesh share must be drawn alike on both.
+static const uint8 kObjectCurve[PS1_BASE + 1] = { 22, 15, 13, 11, 9, 8, 6, 5, 4, 4, 3, 2, 1, 0 };
 
 // Shade g's entry for a mesh or a sprite, now levels up.
 static uint16 objectShade(int32 g, int32 now)
