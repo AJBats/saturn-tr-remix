@@ -2466,11 +2466,12 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.tails = list.tails;
     // the level's shades as they stand (the ring's fade), beside the textures' (facesroom.s)
 #ifdef FINE_LIGHT
-    if (gShadeRebase.global[0] != list.shadeGouraud[32] || gShadeRebase.global[ROOM_SHADES * 5 / 8] != list.shadeGouraud[52])
+    if (gShadeRebase.global[0] != list.shadeGouraud[SHADE_PLAIN] ||
+        gShadeRebase.global[ROOM_SHADES * 5 / 8] != list.shadeGouraud[SHADE_PLAIN + 20])
 #endif
     {
         for (int32_t g = 0; g < ROOM_SHADES; g++) {
-            gShadeRebase.global[g] = list.shadeGouraud[32 + (g >> SHADE_FINE)];
+            gShadeRebase.global[g] = list.shadeGouraud[SHADE_PLAIN + (g >> SHADE_FINE)];
         }
 #ifdef FINE_COMPACT
         for (int32_t s = 0; s < 128; s++) {

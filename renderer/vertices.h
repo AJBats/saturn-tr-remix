@@ -75,7 +75,7 @@ inline void roomProjectReady(RoomProject &rp)
 
 // How a mesh is shaded: by the DSP (by its normals or one shade for all),
 // by each vertex's own shade (meshShadesAsm), or by its normals here, when
-// the light could take a shade out of 0 .. 31 on the DSP's arithmetic
+// the light could take a shade out of 0 .. 127 on the DSP's arithmetic
 // (never in TR1's levels so far).
 enum MeshShading { MESH_SHADED, MESH_SHADES, MESH_NORMALS };
 

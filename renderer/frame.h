@@ -64,7 +64,7 @@ extern RoomRun gRoomRun;
 
 // The level's for the faces: the meshes' faces (an offset table, then each
 // mesh's FaceSet), the materials, the textures, palette and sprites, the
-// shades' gouraud colours and levels (0 .. 31), the CPUs' caches of shaded
+// shades' gouraud colours (faces.h CommandList.shadeGouraud) and levels (0 .. 31), the CPUs' caches of shaded
 // colour tables (the master's, the slave's), the room texture cache's look
 // and pools, the room textures' count, the list's first command, the
 // vertices the walk places the rooms' in (split corners from the top down),

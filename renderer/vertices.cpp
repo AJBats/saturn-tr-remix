@@ -61,7 +61,7 @@ struct RoomDspJob
 struct MeshDspJob
 {
     int32_t k[16];              // 4t 4m 4m 4m a row; ambient << 16 | 0xFFFF less 128 times the
-                                // rest's sum, then l * range * -4
+                                // rest's sum / 4, then l * range * -16 (the DSP takes the first by 4)
     uint32_t src;               // its groups / 4
     int32_t groups;             // of 4 vertices; 0 ends the list
     uint32_t entry;             // where the DSP begins a group: at its normals, or its coordinates
@@ -287,7 +287,7 @@ int32_t verticesInsideOf(uint32_t draw)
 int32_t verticesCardShade(uint32_t draw)
 {
     const DrawXform &x = *gJobs[gJobOfDraw[draw]].xform;
-    return (((x.range * x.light[2]) >> 14) * 23) >> 14;     // 23 / 64 of the range, in shades (<< 8)
+    return (((x.range * x.light[2]) >> 14) * 23) >> 12;     // 23 / 64 of the range, in quarter levels (<< 6)
 }
 
 const char* verticesInit(const VerticesLevel &level)
@@ -582,7 +582,7 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
 // meshrot.dsp loaded and started on the jobs fed: the tick it started at.
 static uint32_t meshesDspStart()
 {
-    static const uint32_t md1[4] = { 65536, 0xFFFF, 0x1F00, 0xFF };
+    static const uint32_t md1[4] = { 65536, 0xFFFF, 0x7F00, 0xFF };
     static const uint32_t one = 1;
     const uint32_t md3[2] = { dspAddress(gDspJobs), dspAddress(gMeshVertices) - 8 };
     dspLoad(meshrot_dsp, MESHROT_DSP_COUNT);
@@ -602,18 +602,19 @@ void verticesDspStarts(uint32_t &rooms, uint32_t &meshes)
     meshes = *uncached(&gMeshesDspAt);
 }
 
-// A mesh's shades by its normals, the game's arithmetic (meshxform.s
-// .Lnormal), where the DSP's might leave 0 .. 31.
+// A mesh's shades by its normals in quarter levels, the DSP's arithmetic (gen_meshrot.py: 4 ambient + 3
+// less the light's product >> 12, >> 8), where the DSP's might leave 0 .. 127.
 static void meshNormals(const MeshJob &job)
 {
     int32_t lx, ly, lz;
     meshLight(*job.xform, lx, ly, lz);
+    const int32_t ambient = 4 * job.xform->ambient + 3;
     for (int32_t k = 0; k < job.parts->count; k++)
     {
         int32_t n[3];
         jobNormal(job, k, n);
         int32_t dot = int16_t(n[0] * lx + n[1] * ly + n[2] * lz) * int16_t(job.xform->range);
-        job.out[k].g = clamp(int16_t(uint32_t(job.xform->ambient - int16_t(uint32_t(dot) >> 14)) >> 8), 0, 31);
+        job.out[k].g = clamp((ambient - (dot >> 12)) >> 8, 0, 127);
     }
 }
 

@@ -19,7 +19,7 @@
 ! Vertex: int16 x, y; int16 z; uint8 g, clip.
 ! Material: uint32 w0 (control | jump << 16), w1, w2, flags (MAT_SHADEABLE 1).
 ! CommandList: +0 cmd, +4 end, +8 grd, +12 link, +16 grdLink, +20 heads,
-! +24 tails, +28 materials, +32 shadeGouraud (the meshes' half), +36 shade (ShadeCache, or 0),
+! +24 tails, +28 materials, +32 shadeGouraud (a vertex's shade 0 .. 127 to its entry), +36 shade (ShadeCache, or 0),
 ! +40 shadeLevel.
 ! ShadeCache: +0 frame, +4 copies (vram / 8), +8 vram, +12 miss(cache, key,
 ! slot), +16 keys[256], +1040 frames[256].
@@ -323,11 +323,12 @@ prof_shade_e\@:
     .endm
 
 ! corner v's gouraud colour under water in place (render.cpp waterGouraud):
-! its shade's level, red losing 2 for every 1024 beyond the first 1024 of
-! depth; r6 shadeLevel, r14 1024; r0, r5
+! its shade's level (its quarter levels' whole), red losing 2 for every 1024
+! beyond the first 1024 of depth; r6 shadeLevel, r14 1024; r0, r5
     .macro  WATER v
     mov.b   @(6, \v), r0
     extu.b  r0, r0
+    shlr2   r0
     mov.b   @(r0, r6), r5       ! the level
     mov.w   @(4, \v), r0
     sub     r14, r0             ! z - 1024
@@ -1616,10 +1617,10 @@ _facesMeshCardsAsm:
     .align  2
 .LcardFocal:    .long   _gFocalScale
 
-! shade (r0) added to each end's and its copy's, within 0 .. 31; r1, r2, r3
+! shade (r0) added to each end's and its copy's, within 0 .. 127; r1, r2, r3
 .LcardShade:
     mov     r0, r1
-    mov     #31, r2
+    mov     #127, r2
     mov.w   @(6, r4), r0
     extu.w  r0, r3
     add     r5, r3              ! D

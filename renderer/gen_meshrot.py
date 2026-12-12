@@ -6,9 +6,11 @@ it, a longword each.
 
 usage: gen_meshrot.py OUT.dsp
 
-What comes out of a mesh is meshlight3.dsp's: each vertex
-    x >> 14 << 16 | y >> 14 & 0xFFFF,  z >> 14 << 16 | t & 0x1F00
-with t = ambient - ((n . l) * range >> 14).
+What comes out of a mesh: each vertex
+    x >> 14 << 16 | y >> 14 & 0xFFFF,  z >> 14 << 16 | t4 & 0x7F00
+with t4 = 4 ambient + 3 - ((n . l) * range >> 12), the light's row times 4
+(its first product by 4, the SH-2 sets its other coefficients 4 times
+meshlight3.dsp's): the shade in quarter levels, 0 .. 127, in the g byte.
 
 What goes in (vertices.cpp packMesh), a group of 4 vertices:
   - lit by its normals, 10 longwords: each vertex's normal as bytes nx ny
@@ -46,7 +48,7 @@ data must go on 10 longwords in high work RAM.
 Data RAM (* set by the SH-2):
   MD0  0..20 the job
   MD1  0..23 a group's x y z nx ny nz a vertex  24 *65536  25 *0xFFFF
-       26 *0x1F00  27 *0xFF
+       26 *0x7F00  27 *0xFF
   MD2  0..9 a group's input  10 *1  16..23 a group's output
   MD3  0..6, 9..17 the rows' sums >> 16, x y z t a vertex  7 the job's
        place in MD2  8 its longwords  20 *the next job / 4
@@ -131,13 +133,14 @@ def coordinates():
 
 def rows():
     """meshlight3.dsp's rows over MD1's group: per vertex four rows of four
-    products, each row's sum >> 16 to MD3 in turn. A product's factors load
+    products, each row's sum >> 16 to MD3 in turn, the light's (the fourth)
+    first product by 4 where the others' are by 1. A product's factors load
     on instruction t, it is taken on t + 1 and added on t + 2."""
     slots = []
     for p in range(POINTS):
         for r in range(4):
             for j in range(4):
-                d1 = 'mov #1,rx' if j == 0 else None
+                d1 = f'mov #{4 if r == 3 else 1},rx' if j == 0 else None
                 if j == 3 and r < 2:
                     d1 = f'mov #{6 * p},ct1'                # its x y z again
                 elif j == 3 and r == 3:
@@ -167,7 +170,7 @@ def rows():
 def packing():
     """meshlight3.dsp's packing, MD3's sums to MD2 16..23: per vertex two
     masks and two sums of x >> 14 times 65536 with y's half, then of z's with
-    t & 0x1F00."""
+    t4 & 0x7F00."""
     ins = [Ins().put('d1', 'mov #0,ct3'),
            Ins().put('x', 'mov mc3,x').put('d1', 'mov #16,ct2')]
     for k in range(POINTS):

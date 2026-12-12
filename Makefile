@@ -69,11 +69,11 @@ ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
 endif
 # The look, three switches that combine (tools/pack_level.py):
-#   CRUNCH_LAB=0    the room textures without the crunch lab's rework, in every level file
+#   CRUNCH_LAB=1    the room textures with the crunch lab's rework, in every level file
 #   PS1_PALETTE=0   the game's Lighting choice at PS1 keeps the Saturn's palette
 #   PS1_LIGHTING=0  ... and the Saturn's light levels
 # The Lighting choice at Saturn has neither of the last two; with both 0 the disc has no choice.
-CRUNCH_LAB ?= 1
+CRUNCH_LAB ?= 0
 PS1_PALETTE ?= 1
 PS1_LIGHTING ?= 1
 CFLAGS  += -DPS1_LIGHTING=$(PS1_LIGHTING)
@@ -380,11 +380,13 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
 
 # The levels a second time with the PlayStation's palette and light (PS1_PALETTE, PS1_LIGHTING),
-# where its levels are there: all but their sound, which is the same. The game's Lighting choice,
+# where its levels are there: all but their sound, which is the same. A level's hand-placed lights
+# (saturn/lights/<level>.json, tools/lightfix.py) go on that light. The game's Lighting choice,
 # on its Gamma item, is between the two sets (saturn/os.cpp).
 build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
 		tools/facepack.py tools/crystalart.py tools/planepack.py tools/huerows.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) HUE_ROWS=$(HUE_ROWS) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
