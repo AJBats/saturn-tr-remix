@@ -100,11 +100,20 @@ extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 // strengths (its colour calculation, sprite type 4's ratio bits: the bottom of gouraud's blue
 // field). A face takes the strength its brightest corner's light needs (the weakest no darker than
 // it), and each corner's red moves its texels along their rows by the rest of its light: a gouraud
-// word (16 + strength) << 10 | 16 << 5 | red. No shaded copies, no deep tables. byShade nullptr: the
-// level isn't on hue rows.
+// word (16 + strength) << 10 | 16 << 5 | red; strength 0, the whole colour, adds 8 to the blue field
+// instead (priority bit 14 for 13: priority register 2, which VDP2 doesn't mix). No shaded copies, no
+// deep tables. A face whose darkest corner lies at or above the neutral light takes gouraud's add
+// instead, to white, on its colour table's RGB copy (tools/huerows.py). byShade nullptr: the level
+// isn't on hue rows.
+//
+// byShade and byCode each point past a header of three words: the limit, the darkest corner's shade
+// or step code that still adds (-1: none does); the RGB copies' distance from the colour tables, in
+// 8 bytes (command word 1's colour table moved on by it); the additive words by shade or code.
 #define HUE_STRENGTHS   8
 #define HUE_CODES       256         // near pieces' step codes: 4 x entries below the brightest light's
-#define HUE_BYTES       (HUE_STRENGTHS * (HUE_CODES + ROOM_SHADES) * 2 + (HUE_CODES + ROOM_SHADES) * 4 + ROOM_SHADES)
+#define HUE_HEADER      3           // words before byShade's and byCode's pointers
+#define HUE_BYTES       (HUE_STRENGTHS * (HUE_CODES + ROOM_SHADES) * 2 + (HUE_CODES + ROOM_SHADES) * 2 + \
+                         (HUE_CODES + ROOM_SHADES + 2 * HUE_HEADER) * 4 + ROOM_SHADES)
 extern const uint8_t gHueStrengths[HUE_STRENGTHS];  // each strength in 32nds of the colour kept
 struct HueShading
 {
@@ -116,8 +125,9 @@ struct HueShading
 };
 extern HueShading gHue asm("_gHue");
 // The tables in 'memory' (HUE_BYTES), gHue on them, from codes: each room shade's step code, the
-// level's (tools/huerows.py step_codes). memory nullptr: off.
-void facesHueInit(uint8_t* memory, const uint8_t* codes);
+// level's (tools/huerows.py step_codes), and rgb: the RGB copies' distance (0: none, no face adds).
+// memory nullptr: off.
+void facesHueInit(uint8_t* memory, const uint8_t* codes, uint32_t rgb);
 
 // A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)

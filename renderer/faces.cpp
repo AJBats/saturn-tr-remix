@@ -274,13 +274,15 @@ const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 // Hue rows (faces.h HueShading). A step code is 4 x the entries a light lies below light 1.1^10
 // (in units of the light that leaves a colour table as it is, PS1_BASE 13): HUE_CODE0 the neutral
 // light, 255 black. Each shade's is the level's (tools/huerows.py step_codes, its light curve).
-const uint8_t gHueStrengths[HUE_STRENGTHS] = { 31, 20, 13, 8, 5, 3, 2, 1 };
+const uint8_t gHueStrengths[HUE_STRENGTHS] = { 32, 20, 13, 8, 5, 3, 2, 1 };
 #define HUE_CODE0   40
-static const int16_t kHueStrengthCodes[HUE_STRENGTHS] = { -1, -20, -38, -58, -78, -99, -116, -145 };    // 4 log1.1(s / 32)
+#define HUE_SHADE0  72          // the neutral light's shade: light 13 in quarters, (124 - 72) / 4
+#define HUE_WHOLE   8           // strength 0's blue: priority register 2 for 1, not mixed
+static const int16_t kHueStrengthCodes[HUE_STRENGTHS] = { 0, -20, -38, -58, -78, -99, -116, -145 };    // 4 log1.1(s / 32)
 static_assert(ROOM_SHADES == 128, "tools/huerows.py ROOM_SHADES: a shade a quarter of a level");
 HueShading gHue asm("_gHue");
 
-void facesHueInit(uint8_t* memory, const uint8_t* levelCodes)
+void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb)
 {
     if (!memory)
     {
@@ -289,8 +291,12 @@ void facesHueInit(uint8_t* memory, const uint8_t* levelCodes)
     }
     uint16_t* byCode = (uint16_t*)memory;                       // [strength][code]
     uint16_t* byShade = byCode + HUE_STRENGTHS * HUE_CODES;     // [strength][shade]
-    const uint16_t** codeRows = (const uint16_t**)(byShade + HUE_STRENGTHS * ROOM_SHADES);
-    const uint16_t** shadeRows = codeRows + HUE_CODES;
+    uint16_t* addCode = byShade + HUE_STRENGTHS * ROOM_SHADES;  // gouraud's add by code
+    uint16_t* addShade = addCode + HUE_CODES;                   // ... by shade
+    uint32_t* codeHeader = (uint32_t*)(addShade + ROOM_SHADES);
+    const uint16_t** codeRows = (const uint16_t**)(codeHeader + HUE_HEADER);
+    uint32_t* shadeHeader = (uint32_t*)(codeRows + HUE_CODES);
+    const uint16_t** shadeRows = (const uint16_t**)(shadeHeader + HUE_HEADER);
     uint8_t* codes = (uint8_t*)(shadeRows + ROOM_SHADES);
     for (int32_t b = 0; b < HUE_STRENGTHS; b++)
     {
@@ -299,7 +305,7 @@ void facesHueInit(uint8_t* memory, const uint8_t* levelCodes)
             // the entries from the strength's light to the code's, rounded; black stays black
             const int32_t q = HUE_CODE0 - c - kHueStrengthCodes[b];
             const int32_t red = c == HUE_CODES - 1 ? 0 : max(0, min(31, 16 + ((q + 2 + 1024) >> 2) - 256));
-            byCode[b * HUE_CODES + c] = uint16_t((16 + b) << 10 | 16 << 5 | red);
+            byCode[b * HUE_CODES + c] = uint16_t((16 + (b ? b : HUE_WHOLE)) << 10 | 16 << 5 | red);
         }
     }
     for (int32_t c = 0; c < HUE_CODES; c++)
@@ -321,6 +327,24 @@ void facesHueInit(uint8_t* memory, const uint8_t* levelCodes)
     for (int32_t s = 0; s < ROOM_SHADES; s++) {
         shadeRows[s] = byShade + (codeRows[codes[s]] - byCode) / HUE_CODES * ROOM_SHADES;
     }
+    // gouraud's add, as the level's plain shades with the PlayStation's light (render.cpp
+    // shadeLevel): a level a light above the neutral one, the light rounded up to whole levels; a
+    // step code's that of the first shade as dark
+    for (int32_t s = 0; s < ROOM_SHADES; s++) {
+        addShade[s] = uint16_t(max(0, min(31, 16 + HUE_SHADE0 / 4 - (s >> 2))) * 1057);
+    }
+    for (int32_t c = 0, s = 0; c < HUE_CODES; c++)
+    {
+        while (s + 1 < ROOM_SHADES && codes[s] < c) {
+            s++;
+        }
+        addCode[c] = addShade[s];
+    }
+    codeHeader[0] = rgb ? HUE_CODE0 : uint32_t(-1);
+    shadeHeader[0] = rgb ? HUE_SHADE0 : uint32_t(-1);
+    codeHeader[1] = shadeHeader[1] = rgb;
+    codeHeader[2] = uint32_t(addCode);
+    shadeHeader[2] = uint32_t(addShade);
     gHue.byShade = shadeRows;
     gHue.code = codes;
     gHue.byCode = codeRows;
@@ -858,7 +882,13 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
 #else
         const uint16_t* const* rows = gHue.byShade;
 #endif
+        const uint32_t* header = (const uint32_t*)rows - HUE_HEADER;
         const uint16_t* row = rows[min(min(a->g, b->g), min(c->g, d->g))];
+        if (int32_t(max(max(a->g, b->g), max(c->g, d->g))) <= int32_t(header[0]))
+        {
+            w[1] += header[1];      // the darkest corner at or above the neutral light: gouraud's add
+            row = (const uint16_t*)header[2];
+        }
         list.grd[0] = uint32_t(row[a->g]) << 16 | row[b->g];
         list.grd[1] = uint32_t(row[c->g]) << 16 | row[d->g];
 #ifdef DEPTH_STUDY

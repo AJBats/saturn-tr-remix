@@ -216,6 +216,12 @@ def load_game_art(data_dir, psx_dir, name):
 # on its line instead. Above the neutral light, the PlayStation's: light / PS1_BASE. The game reads
 # each room shade's step code (faces.cpp) from CODES_AT, a code a word after the rows: no pixel
 # reads them there.
+#
+# Brightening is gouraud's add, to white, as on a level not on hue rows (HUE_ADD=0: the rows'
+# multiply): a face whose darkest corner lies at or above the neutral light draws its texture's
+# colour tables as they were, RGB, a copy of them all after the rest of the textures; the game
+# moves such a face's colour table on by the copy's distance, which follows the codes (two words,
+# its 8-byte units' low then high 8 bits). The floor's palettes above the neutral light add too.
 HUES = 24
 CRAM_FIRST = 768
 PR_CALC = 0x2000
@@ -296,12 +302,20 @@ class LevelRows:
         self.words = {}
         self.curve = curve
         self.codes = step_codes(curve)
+        self.rgb_delta = 0                      # the RGB copies' distance from the tables, in 8 bytes; 0: none
 
     def factor(self, light):
         """The factor of a colour at a light (0 .. 31, PS1_BASE neutral)."""
         if light >= PS1_BASE:
             return light / PS1_BASE
         return float(np.interp(max(light, 0.0), range(PS1_BASE + 1), self.curve))
+
+    def channel(self, v, light):
+        """A channel of 31 at a light (0 .. 31, PS1_BASE neutral), unclamped: above the neutral light
+        gouraud's add when the level adds (a level a light, 15 at most), else the factor."""
+        if light > PS1_BASE and self.rgb_delta:
+            return v + min(light - PS1_BASE, 15)
+        return v * self.factor(light)
 
     def word(self, colour):
         """The palette number a colour (RGB 555, its top bit whatever) draws as at the neutral light."""
@@ -315,7 +329,7 @@ class LevelRows:
     def cram(self):
         """CRAM entry -> word: the rows' RGB 555 colours, the black row's included, then the step codes."""
         import planepack
-        if CODES_AT + ROOM_SHADES > planepack.BLACK_PALETTE * 16:
+        if CODES_AT + ROOM_SHADES + 2 > planepack.BLACK_PALETTE * 16:
             raise ValueError("hue rows: no room for the step codes before the black palette")
         out = {CRAM_FIRST + n: 0 for n in range(ENTRIES)}
         for j, hue in enumerate(self.hues):
@@ -323,6 +337,8 @@ class LevelRows:
                 out[CRAM_FIRST + (1 + j) * ENTRIES + n] = v
         for s, code in enumerate(self.codes):
             out[CODES_AT + s] = code
+        out[CODES_AT + ROOM_SHADES] = self.rgb_delta & 0xFF
+        out[CODES_AT + ROOM_SHADES + 1] = self.rgb_delta >> 8
         return out
 
 
@@ -333,12 +349,16 @@ def apply(lvl, table, tables=3, table_bytes=32):
     rows = LevelRows(level_hues(lvl, table, HUES), curve)
     print(f"{lvl.name}: hue light curve ({os.environ.get('HUE_CURVE') or 'today'}) at lights 0 .. {PS1_BASE}: "
           + " ".join(f"{f:.3f}" for f in curve))
-    done = set()
-    for i in range(len(lvl.room_textures)):
-        colr = table.sources[i][2]
-        if colr is None or colr in done:
-            continue
-        done.add(colr)
+    done = sorted({table.sources[i][2] for i in range(len(lvl.room_textures))} - {None})
+    if done and os.environ.get("HUE_ADD") != "0":
+        lo, hi = done[0], done[-1] + tables * table_bytes
+        at = table.add_segment(bytes(table.blob[lo:hi]))
+        rows.rgb_delta = (at - lo) // 8
+        if (at - lo) % 8 or not 0 < rows.rgb_delta < 0x10000:
+            raise ValueError(f"hue rows: the RGB copies at {at - lo:#x} past the tables")
+        print(f"{lvl.name}: hue rows brighten by gouraud's add: the room colour tables' RGB copies, "
+              f"{(hi - lo) // 1024} KB")
+    for colr in done:
         for level in range(tables):
             at = colr + level * table_bytes
             colours = struct.unpack_from(">16H", table.blob, at)

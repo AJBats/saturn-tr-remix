@@ -1441,10 +1441,47 @@ _facesRoomAsm:
 .LgreyStep:     .short  1057        ! (1 << 10) | (1 << 5) | 1
     .align 2
 
-    ! a face on hue rows (faces.h HueShading): corners r1, r2, r3, r7 to their gouraud colours,
-    ! each its shade's (or step code's) word in the row r8 gives for the least of the four, the
-    ! brightest corner, whose strength the face takes. r0, r6, r8
+    ! a face on hue rows (faces.h HueShading): corners r1, r2, r3, r7 to their gouraud colours by
+    ! r8, byShade or byCode. The greatest of the four, the darkest corner, at or under the header's
+    ! limit: its additive words, on the colour table's RGB copy (word 1 moved on). Else each corner's
+    ! word in the row r8 gives for the least of the four, the brightest corner, whose strength the
+    ! face takes. r0, r6, r8
 .LhueRow:
+    mov.b   @(6, r1), r0
+    extu.b  r0, r6
+    mov.b   @(6, r2), r0
+    extu.b  r0, r0
+    cmp/hs  r0, r6
+    bt      1f
+    mov     r0, r6
+1:  mov.b   @(6, r3), r0
+    extu.b  r0, r0
+    cmp/hs  r0, r6
+    bt      2f
+    mov     r0, r6
+2:  mov.b   @(6, r7), r0
+    extu.b  r0, r0
+    cmp/hs  r0, r6
+    bt      3f
+    mov     r0, r6
+3:  add     #-12, r8
+    mov.l   @r8+, r0            ! the limit
+    cmp/gt  r0, r6
+    bt/s    .LhueRows           ! darker: hue rows
+    add     #8, r8              ! (r8 back on the rows)
+    add     #-8, r8
+    mov.l   @r8+, r0            ! the RGB copies' distance
+    mov.l   @(4, r9), r6
+    add     r0, r6
+    mov.l   r6, @(4, r9)        ! word 1: its colour table's RGB copy
+    mov.l   @r8, r6             ! the additive words
+    SHADE_TABLE r1
+    SHADE_TABLE r2
+    SHADE_TABLE r3
+    SHADE_TABLE r7
+    rts
+    nop
+.LhueRows:
     mov.b   @(6, r1), r0
     extu.b  r0, r6
     mov.b   @(6, r2), r0

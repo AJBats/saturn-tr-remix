@@ -1181,9 +1181,9 @@ static void hueCapture(uint16_t* pixels, uint32_t count)
     for (uint32 i = 0; i < count; i++)
     {
         const uint32 w = p[i];
-        if ((w & HUE_PIXEL_MASK) != HUE_PIXEL)
-            continue;
-        const uint32 c = cram[w & 0x3FF], k = render::gHueStrengths[(w >> 10) & 7];
+        if ((w & 0x8000) || !(w & 0x6000))
+            continue;           // RGB, or nothing drawn
+        const uint32 c = cram[w & 0x3FF], k = (w & 0x4000) ? 32 : render::gHueStrengths[(w >> 10) & 7];
         p[i] = uint16(0x8000 | ((((c >> 10) & 31) * k) >> 5) << 10 | ((((c >> 5) & 31) * k) >> 5) << 5 |
                       (((c & 31) * k) >> 5));
     }
@@ -1197,11 +1197,13 @@ static void hueInit(uint32 count)
     for (int32 s = 0; on && s < ROOM_SHADES; s++) {
         codes[s] = uint8(cram[s]);
     }
-    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, codes);
+    const uint32 rgb = on ? (cram[ROOM_SHADES] & 0xFF) | (cram[ROOM_SHADES + 1] & 0xFF) << 8 : 0;
+    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, codes, rgb);
     VDP2_SPCTL = SPCTL_SPCLMD | (on ? SPCTL_TYPE4 | SPCTL_CALC_PRI5 : 0);
     VDP2_CRAOFB = on ? CRAOFB_SPRITE_ROWS : 0;
     for (int32 n = 0; n < 4; n++) {
-        VDP2_CCRS(n) = uint16((31 - render::gHueStrengths[2 * n + 1]) << 8 | (31 - render::gHueStrengths[2 * n]));
+        // (strength 0 is never mixed: priority register 2)
+        VDP2_CCRS(n) = uint16((31 - render::gHueStrengths[2 * n + 1]) << 8 | (31 - X_MIN(render::gHueStrengths[2 * n], 31)));
     }
     VDP2_LNCLEN = on ? LNCLEN_SPLCEN : 0;
     VDP2_CCCTL = on ? CCCTL_SPCCEN : 0;

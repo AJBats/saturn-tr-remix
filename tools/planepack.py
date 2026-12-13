@@ -628,15 +628,14 @@ def add_at(adds, level):
     return adds[lo] + (adds[hi] - adds[lo]) * (level - lo)
 
 
-# A level on hue rows (tools/huerows.py) lights its floor as its walls: its rows' factor of each colour
-# at a light (LevelRows.factor).
+# A level on hue rows (tools/huerows.py) lights its floor as its walls (LevelRows.channel).
 MULTIPLY = None
 
 
 def lit_channel(v, adds, level):
-    """A channel of 31 at a light level: the texture's adds, or v x MULTIPLY's factor."""
+    """A channel of 31 at a light level: the texture's adds, or MULTIPLY's."""
     if MULTIPLY:
-        return max(0, min(31, round(v * MULTIPLY(level))))
+        return max(0, min(31, round(MULTIPLY(v, level))))
     return max(0, min(31, round(v + add_at(adds, level))))
 
 
@@ -770,7 +769,7 @@ def write_art(base, lvl, textures, tiled):
     # rows, the palettes below the rows' CRAM
     global MULTIPLY
     hue = getattr(textures, 'hue', None)
-    MULTIPLY = hue.factor if hue else None
+    MULTIPLY = hue.channel if hue else None
     limit = min(BLACK_PALETTE, hue_first() // 16) if hue else BLACK_PALETTE
     for step in range(1, LEVELS):
         used = {level_of(key, step) for key in lit}
