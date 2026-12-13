@@ -79,81 +79,136 @@ def _clip_near(poly):
     return out
 
 
-def _render(lvl, sources, rooms, eye, basis):
-    colour = np.zeros((VIEW, VIEW, 3))
-    depth = np.full((VIEW, VIEW), np.inf)
-    ys, xs = np.mgrid[0:VIEW, 0:VIEW] + 0.5
-    textures = {}
-    for ri in rooms:
-        room = lvl.rooms[ri]
+UVS = [(0, 0), (1, 0), (1, 1), (0, 1)]    # a face's corners' texture coordinates
+PIXELS_AT_ONCE = 1 << 20                # the most pixels of triangles _raster weighs in one go
+
+
+def _scene(lvl, sources):
+    """What _render draws of the level, the same for every view: per room (or None, with no vertices) its
+    vertices' positions and shades, and each face's triangles in turn, a quad's 0 1 2 then 0 2 3: their
+    vertices, corners and images (-1: not drawn); and the images, the room textures' RGB texels."""
+    textures, images, rooms = {}, [], []
+    for room in lvl.rooms:
         if not room.vertices:
+            rooms.append(None)
             continue
         pos = np.array([[room.x + v[0], v[1], room.z + v[2]] for v in room.vertices], float)
-        view = (pos - eye) @ basis.T
         shade = np.array([(v[3] & 31) / 16 for v in room.vertices])
-        faces = [(q[:4], q[4]) for q in room.quads] + [((t[0], t[1], t[2]), t[3]) for t in room.triangles]
-        for idx, tex in faces:
-            if tex >= len(lvl.room_textures) or sources[tex][0] is None:
-                continue
-            if tex not in textures:
-                pixels, colours = sources[tex][:2]
-                t = lvl.room_textures[tex]
-                w, h = t["w"] * 2, t["h"] * 2
+        quads = np.array([q[:5] for q in room.quads], np.int64).reshape(-1, 5)
+        tris = np.array([t[:4] for t in room.triangles], np.int64).reshape(-1, 4)
+        halves = np.array([[0, 1, 2], [0, 2, 3]])
+        verts = np.concatenate([quads[:, halves].reshape(-1, 3), tris[:, :3]])
+        corner = np.concatenate([np.tile(halves, (len(quads), 1)), np.tile([[0, 1, 2]], (len(tris), 1))])
+        tex = np.concatenate([np.repeat(quads[:, 4], 2), tris[:, 3]]).tolist()
+        for t in sorted(set(tex)):
+            if t not in textures and t < len(lvl.room_textures) and sources[t][0] is not None:
+                pixels, colours = sources[t][:2]
+                rt = lvl.room_textures[t]
+                w, h = rt["w"] * 2, rt["h"] * 2
                 nib = np.frombuffer(bytes(pixels), np.uint8)
                 idx4 = np.stack([nib >> 4, nib & 15], 1).reshape(h, w)
-                textures[tex] = np.array([_rgb(c) for c in colours])[idx4]
-            img = textures[tex]
-            uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
-            tris = [(0, 1, 2), (0, 2, 3)] if len(idx) == 4 else [(0, 1, 2)]
-            for tri in tris:
-                poly = [(view[idx[k]], np.array(uvs[k], float), shade[idx[k]]) for k in tri]
-                poly = _clip_near(poly)
-                for k in range(1, len(poly) - 1):
-                    _triangle(colour, depth, xs, ys, img, (poly[0], poly[k], poly[k + 1]))
+                textures[t] = len(images)
+                images.append(np.array([_rgb(c) for c in colours])[idx4])
+        rooms.append((pos, shade, verts, corner, np.array([textures.get(t, -1) for t in tex], np.int64)))
+    return rooms, images
+
+
+def _render(scene, rooms, eye, basis):
+    """A view of the rooms: each face's triangles cut to z >= NEAR (_clip_near) and drawn (_raster)."""
+    drawn = []                      # per room, the triangles drawn in turn: corners' view xyz, uv, shade; image
+    uvs = np.array(UVS, float)
+    for ri in rooms:
+        if scene[0][ri] is None:
+            continue
+        pos, shade, verts, corner, image = scene[0][ri]
+        view = (pos - eye) @ basis.T
+        z = view[verts][..., 2]
+        # a triangle wholly past NEAR is drawn as it is; one wholly nearer, not at all; the rest cut, in fans
+        whole = np.flatnonzero((image >= 0) & (z >= NEAR).all(axis=1))
+        part = np.flatnonzero((image >= 0) & (z >= NEAR).any(axis=1) & (z < NEAR).any(axis=1))
+        fans, order = [], [whole * 4]
+        for n in part:
+            poly = _clip_near([(view[i], uvs[k], shade[i]) for i, k in zip(verts[n], corner[n])])
+            fans += [(poly[0], poly[k], poly[k + 1]) for k in range(1, len(poly) - 1)]
+            order.append(n * 4 + np.arange(len(poly) - 2))
+        cut = len(fans)
+        room_drawn = (np.concatenate([view[verts[whole]], np.array([[p[0] for p in f] for f in fans]).reshape(cut, 3, 3)]),
+                      np.concatenate([uvs[corner[whole]], np.array([[p[1] for p in f] for f in fans]).reshape(cut, 3, 2)]),
+                      np.concatenate([shade[verts[whole]], np.array([[p[2] for p in f] for f in fans]).reshape(cut, 3)]),
+                      np.concatenate([image[whole], image[part].repeat([len(o) for o in order[1:]]) if cut else image[:0]]))
+        turn = np.argsort(np.concatenate(order), kind="stable")
+        drawn.append(tuple(a[turn] for a in room_drawn))
+    if not drawn:
+        return np.zeros((VIEW, VIEW, 3)), 0.0
+    colour, depth = _raster(*(np.concatenate([d[k] for d in drawn]) for k in range(4)), scene[1])
     return colour, np.isfinite(depth).mean()
 
 
-def _triangle(colour, depth, xs, ys, img, tri):
-    h = VIEW / 2     # a quarter turn across: the focal length is half the view
-    p = [(h + h * v[0] / v[2], h + h * v[1] / v[2], v[2]) for v, _, _ in tri]
-    x0, x1 = int(max(0, min(q[0] for q in p))), int(min(VIEW, max(q[0] for q in p) + 1))
-    y0, y1 = int(max(0, min(q[1] for q in p))), int(min(VIEW, max(q[1] for q in p) + 1))
-    if x0 >= x1 or y0 >= y1:
-        return
-    (ax, ay, _), (bx, by, _), (cx, cy, _) = p
-    area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-    if abs(area) < 1e-9:
-        return
-    X, Y = xs[y0:y1, x0:x1], ys[y0:y1, x0:x1]
-    w1 = ((X - ax) * (cy - ay) - (Y - ay) * (cx - ax)) / area
-    w2 = ((bx - ax) * (Y - ay) - (by - ay) * (X - ax)) / area
-    w0 = 1 - w1 - w2
-    inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
-    if not inside.any():
-        return
-    iz = [1 / t[0][2] for t in tri]
-    inv = w0 * iz[0] + w1 * iz[1] + w2 * iz[2]
-    z = 1 / np.where(inside, inv, 1)
-    block = depth[y0:y1, x0:x1]
-    take = inside & (z < block)
-    if not take.any():
-        return
-    pw = [w0 * iz[0] * z, w1 * iz[1] * z, w2 * iz[2] * z]
-    u = sum(pw[k] * tri[k][1][0] for k in range(3))
-    v = sum(pw[k] * tri[k][1][1] for k in range(3))
-    s = sum(pw[k] * tri[k][2] for k in range(3))
-    h, w = img.shape[:2]
-    tx = np.clip((u * w).astype(int), 0, w - 1)
-    ty = np.clip((v * h).astype(int), 0, h - 1)
-    texel = img[ty, tx] * s[..., None]
-    block[take] = z[take]
-    colour[y0:y1, x0:x1][take] = texel[take]
+def _raster(corners, uv, shades, image, images):
+    """Triangles (view xyz, uv and shade at their three corners, n x 3 x 3, n x 3 x 2, n x 3, and their
+    images) drawn into a VIEW x VIEW picture and its depths, each pixel the nearest triangle over it, of
+    equals the first: as they would be drawn one at a time over a depth buffer, a pixel taken by a nearer
+    one only. All at once, the arithmetic of each pixel of each triangle as drawing it alone had it."""
+    colour = np.zeros((VIEW * VIEW, 3))
+    depth = np.full(VIEW * VIEW, np.inf)
+    if len(corners):
+        image = image.astype(np.int64)
+        heights = np.array([im.shape[0] for im in images])[image]
+        widths = np.array([im.shape[1] for im in images])[image]
+        starts = np.cumsum([0] + [im.shape[0] * im.shape[1] for im in images])[image]
+        texels = np.concatenate([im.reshape(-1, 3) for im in images])
+        h = VIEW / 2    # a quarter turn across: the focal length is half the view
+        px = h + h * corners[..., 0] / corners[..., 2]
+        py = h + h * corners[..., 1] / corners[..., 2]
+        x0 = np.trunc(np.maximum(0, px.min(axis=1))).astype(np.int64)
+        x1 = np.trunc(np.minimum(VIEW, px.max(axis=1) + 1)).astype(np.int64)
+        y0 = np.trunc(np.maximum(0, py.min(axis=1))).astype(np.int64)
+        y1 = np.trunc(np.minimum(VIEW, py.max(axis=1) + 1)).astype(np.int64)
+        (ax, bx, cx), (ay, by, cy) = px.T, py.T
+        area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        iz = 1 / corners[..., 2]
+        across, down = np.maximum(x1 - x0, 0), np.maximum(y1 - y0, 0)
+        ids = np.flatnonzero((x0 < x1) & (y0 < y1) & ~(np.abs(area) < 1e-9))
+        sizes = across[ids] * down[ids]
+        ends = np.cumsum(sizes)
+        first = 0
+        while first < len(ids):
+            last = max(first + 1, int(np.searchsorted(ends, ends[first] - sizes[first] + PIXELS_AT_ONCE, "right")))
+            chunk, counts = ids[first:last], sizes[first:last]
+            first = last
+            t = np.repeat(chunk, counts)
+            o = np.arange(len(t)) - np.repeat(np.cumsum(counts) - counts, counts)
+            col, row = x0[t] + o % across[t], y0[t] + o // across[t]
+            X, Y = col + 0.5, row + 0.5
+            w1 = ((X - ax[t]) * (cy[t] - ay[t]) - (Y - ay[t]) * (cx[t] - ax[t])) / area[t]
+            w2 = ((bx[t] - ax[t]) * (Y - ay[t]) - (by[t] - ay[t]) * (X - ax[t])) / area[t]
+            w0 = 1 - w1 - w2
+            inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
+            inv = w0 * iz[t, 0] + w1 * iz[t, 1] + w2 * iz[t, 2]
+            z = 1 / np.where(inside, inv, 1)
+            keep = inside & (z < np.inf)
+            t, col, row, z, w0, w1, w2 = t[keep], col[keep], row[keep], z[keep], w0[keep], w1[keep], w2[keep]
+            pw = [w0 * iz[t, 0] * z, w1 * iz[t, 1] * z, w2 * iz[t, 2] * z]
+            u = 0 + pw[0] * uv[t, 0, 0] + pw[1] * uv[t, 1, 0] + pw[2] * uv[t, 2, 0]
+            v = 0 + pw[0] * uv[t, 0, 1] + pw[1] * uv[t, 1, 1] + pw[2] * uv[t, 2, 1]
+            s = 0 + pw[0] * shades[t, 0] + pw[1] * shades[t, 1] + pw[2] * shades[t, 2]
+            tx = np.clip((u * widths[t]).astype(int), 0, widths[t] - 1)
+            ty = np.clip((v * heights[t]).astype(int), 0, heights[t] - 1)
+            pix = row * VIEW + col
+            # of this chunk's triangles over each pixel the nearest, of equals the first; it takes the
+            # pixel if it is nearer than the earlier chunks' there
+            order = np.lexsort((t, z, pix))
+            order = order[np.r_[True, pix[order][1:] != pix[order][:-1]]]
+            order = order[z[order] < depth[pix[order]]]
+            depth[pix[order]] = z[order]
+            colour[pix[order]] = texels[starts[t[order]] + ty[order] * widths[t[order]] + tx[order]] * s[order, None]
+    return colour.reshape(VIEW, VIEW, 3), depth.reshape(VIEW, VIEW)
 
 
-def _ring(lvl, sources, item):
-    """A crystal's ring, RGB, and how much of it the rooms cover."""
+def _ring(lvl, scene, item):
+    """A crystal's ring, RGB, and how much of it the rooms cover (scene: _scene's)."""
     rooms, eye = _near_rooms(lvl, item["room"]), _centre(lvl, item)
-    views = [_render(lvl, sources, rooms, eye, _basis(turn)) for turn in range(4)]
+    views = [_render(scene, rooms, eye, _basis(turn)) for turn in range(4)]
     strip = np.concatenate([v.reshape(HEIGHT, 2, VIEW // 2, 2, 3).mean((1, 3)) for v, _ in views], 1)
     # column c looks along c / 128 of a turn: each view's middle at 32 k
     return np.roll(strip, -WIDTH // 8, 1), sum(c for _, c in views) / 4
@@ -176,8 +231,9 @@ def bake(lvl, sources, png=None):
     if not items or not any(m["type"] == CRYSTAL for m in lvl.models):
         return None
     out, pics = [], []
+    scene = _scene(lvl, sources)
     for item in items:
-        texels, colours, pic = _colours(_ring(lvl, sources, item)[0])
+        texels, colours, pic = _colours(_ring(lvl, scene, item)[0])
         out.append((item, texels, colours))
         pics.append(pic)
     if png:

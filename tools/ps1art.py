@@ -76,12 +76,24 @@ class Ps1Textures:
         best = None
         lain = self.lying(h, w)
         if lain is not None:
-            # each texel's channel differences by the Saturn's index and the PlayStation's colour, summed exactly
-            diff = np.abs(texart.to_rgb(colors).astype(np.int64)[:, None, :] - self.palette_rgb[None, :, :]).sum(axis=2)
-            sums = diff.ravel()[texels.astype(np.int64) * len(self.palette) + lain[0]].sum(axis=(1, 2))
-            d = sums / (h * w * 3)
-            k = int(np.argmin(d))
-            best = (float(d[k]),) + self.which[(h, w)][k]
+            # a texel's channel differences by the Saturn's index and the PlayStation's colour, summed exactly
+            diff = np.abs(texart.to_rgb(colors).astype(np.int64)[:, None, :] - self.palette_rgb[None, :, :]).sum(axis=2).ravel()
+            rows, places, count = texels.astype(np.int64) * len(self.palette), lain[0], h * w * 3
+            # A texture's lines summed eighth by eighth (every 8th line, from line 0, then 1, ...): a sum so far
+            # is no more than its whole, so a texture already past MATCH_MAX, or past the whole sum of one
+            # (the nearest after the first eighth), can't be the answer, nor be one of equals; the rest go on.
+            alive, sofar, least = np.arange(len(places)), np.zeros(len(places), np.int64), None
+            for first in range(8):
+                sofar[alive] += diff[rows[first::8] + places[alive, first::8]].sum(axis=(1, 2))
+                alive = alive[sofar[alive] / count <= MATCH_MAX]
+                if least is None and len(alive):
+                    lead = alive[np.argmin(sofar[alive])]
+                    least = int(diff[rows + places[lead]].sum())
+                if least is not None:
+                    alive = alive[sofar[alive] <= least]
+            if len(alive):
+                k = int(alive[np.argmin(sofar[alive])])
+                best = (float(sofar[k] / count),) + self.which[(h, w)][k]
         if best is None or best[0] > MATCH_MAX:
             return None
         d, cand, ccolors, o = best
