@@ -221,6 +221,10 @@ const WeaponParams weaponParams[WEAPON_MAX] = {
     },
 };
 
+#ifdef FLY_TEST
+void flyDoors();    // object.h: every door's sectors as gFly says, as it turns
+#endif
+
 struct Lara : ItemObj
 {
     enum State {
@@ -3978,7 +3982,7 @@ struct Lara : ItemObj
 #ifdef FLY_TEST
     // Swim mode (common.h FLY_TEST): turned on, she swims through the air as
     // under water (Jump held to swim on); turned off, she lands, or swims on
-    // in water. Nothing hurts her meanwhile.
+    // in water. Nothing hurts her meanwhile, and she passes shut doors.
     void flyStart()
     {
         extraL->dozy = true;
@@ -4006,6 +4010,11 @@ struct Lara : ItemObj
 
     void flyUpdate()
     {
+        static bool doorsFly;   // gFly as the doors last saw it
+        if (doorsFly != gFly) {
+            doorsFly = gFly;
+            flyDoors();
+        }
         if (health <= 0 || inventory.state != INV_STATE_NONE)
             return;
         if (gFly && !extraL->dozy) {
