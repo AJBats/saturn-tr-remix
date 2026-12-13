@@ -807,7 +807,11 @@ struct Door : Object
         }
         blockBox(box, close);
 
-        if (close) {
+        bool wall = close;
+    #ifdef FLY_TEST
+        wall = wall && !gFly;   // flying, she passes shut doors: their sectors open, their boxes still shut
+    #endif
+        if (wall) {
             nextRoom = sector->getNextRoom();
 
             sector->floorIndex = 0;
@@ -827,6 +831,25 @@ struct Door : Object
         }
     }
 };
+
+
+#ifdef FLY_TEST
+// gFly turned: every door's sectors as the flag says, not only the active
+// doors' that run action() each tick. Landing on a shut door's sector leaves
+// it open (action's check); an active door shuts it once she's off it, an
+// inactive one when it next moves.
+void flyDoors()
+{
+    for (int32 i = 0; i < level.itemsCount; i++)
+    {
+        ItemObj* item = items + i;
+        if (item->type >= ITEM_DOOR_1 && item->type <= ITEM_DOOR_8) {
+            Door* door = (Door*)item;
+            door->action(door->state == Door::STATE_CLOSE, false);
+        }
+    }
+}
+#endif
 
 
 struct TrapDoor : Object
