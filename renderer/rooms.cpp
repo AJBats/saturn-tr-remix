@@ -68,7 +68,7 @@ static BoxSeen gBoxes[2][BOXES_SEEN];       // two deep, as the jobs
 static int32_t gBoxCounts[2];
 #ifndef RENDER_LAB
 static int32_t gFloorY = 0x7FFFFFFF;
-static uint8_t gUnderOnly[2][UNDER_LISTED + 1];     // two deep, as the jobs: the count, then the rooms
+static UnderOnly gUnderOnly[2];     // two deep, as the jobs
 #endif
 
 // The rooms fading (rooms.h ROOM_FADE_DARK), two deep as the jobs: a walk reads the frame's and
@@ -277,14 +277,13 @@ void roomsFloorSet(int32_t y)
     gFloorY = y;
 }
 
-// The walk's rooms under the floor seen only through its openings (rooms.h roomsFloorSet).
-static void underOnly(uint8_t* only)
+// The walk's rooms seen only through the floor's openings and doorways, and which (rooms.h roomsFloorSet).
+static void underOnly(UnderOnly &only)
 {
-    only[0] = 0;
+    only.count = only.openings = 0;
     if (gFloorY == 0x7FFFFFFF || gCtx.camera[1] >= gFloorY || gCtx.entryCount > ROOM_ENTRIES)
         return;
     const RoomLevel* level = gCtx.level;
-    const int32_t under = gFloorY - 2;
     // reached without an opening, from the camera's room on, till no more are
     uint8_t reached[MAX_LEVEL_ROOMS];
     memset(reached, 0, sizeof(reached));
@@ -295,28 +294,62 @@ static void underOnly(uint8_t* only)
         for (int32_t e = 0; e < gCtx.entryCount; e++)
         {
             const RoomEntry &entry = gEntries[e];
-            if (reached[entry.room] || !reached[entry.from])
-                continue;
-            const int16_t* p = (const int16_t*)entry.portal;    // Portal: to, normal, corners
-            if ((((const uint8_t*)p)[2] & 12) == 4 && uint32_t(p[5] - under) <= 4 &&     // its normal's on y
-                level[entry.from].yTop < under && level[entry.room].yTop >= under)
+            if (reached[entry.room] || !reached[entry.from] ||
+                floorOpening((const int16_t*)entry.portal, level, entry.from, gFloorY))
                 continue;
             reached[entry.room] = 1;
+            more = true;
+        }
+    }
+    // the openings crossed into rooms not reached, each room's own, and theirs to the rooms past it; with
+    // too many openings, every one of them
+    uint8_t through[MAX_LEVEL_ROOMS];
+    memset(through, 0, sizeof(through));
+    for (int32_t e = 0; e < gCtx.entryCount; e++)
+    {
+        const RoomEntry &entry = gEntries[e];
+        if (reached[entry.room] || !reached[entry.from])
+            continue;
+        const int16_t* p = (const int16_t*)entry.portal;
+        int32_t o = 0;
+        while (o < only.openings && only.portal[o] != p) {
+            o++;
+        }
+        if (o == only.openings && o < UNDER_OPENINGS)
+        {
+            only.from[o] = entry.from;
+            only.portal[o] = p;
+            only.openings++;
+        }
+        through[entry.room] |= o < UNDER_OPENINGS ? 1 << o : 0xFF;
+    }
+    for (bool more = true; more; )
+    {
+        more = false;
+        for (int32_t e = 0; e < gCtx.entryCount; e++)
+        {
+            const RoomEntry &entry = gEntries[e];
+            if (reached[entry.from] || (through[entry.room] | through[entry.from]) == through[entry.room])
+                continue;
+            through[entry.room] |= through[entry.from];
             more = true;
         }
     }
     for (int32_t i = 0; i < gCtx.listed; i++)
     {
         const uint32_t room = gList[i];
-        if (level[room].yTop >= under && !reached[room] && only[0] < UNDER_LISTED) {
-            only[++only[0]] = uint8_t(room);
+        if (!reached[room] && only.count < UNDER_LISTED)
+        {
+            only.rooms[only.count] = uint8_t(room);
+            only.through[only.count] = through[room] ? through[room] : 0xFF;
+            only.count++;
         }
     }
 }
 
-const uint8_t* roomsUnderOnly(const FaceRoom* jobs)
+const UnderOnly* roomsUnderOnly(const FaceRoom* jobs)
 {
-    return gUnderOnly[jobs == gJobs[1]];
+    return &gUnderOnly[jobs == gJobs[1]];
 }
 #endif
 

@@ -608,7 +608,7 @@ static void slaveRooms(void*)
             part.trianglesCount = after[1];
             const int32_t dip = facesSlot(gRoomList.link);
             facesRoom(part, gRoomRun);
-            facesFloorDip(gFrameCmds, dip, facesSlot(gRoomList.link));
+            facesFloorDipRoom(gFrameRooms[i], gFrameCmds, dip, facesSlot(gRoomList.link));
         }
 #endif
 #ifdef HW_LOG
@@ -622,15 +622,9 @@ static void slaveRooms(void*)
         const uint16_t* after = (const uint16_t*)roomsGeometryTable()[gFrameRooms[i].room].water;
         if (after && after[2])
         {
-            FaceRoom part = gFrameRooms[i];
-            for (int32_t k = 0; k < 6; k++) {
-                part.facing[k] = 0;
-            }
-            part.quads += part.quadsCount + after[0];
-            part.quadsCount = after[2];
-            part.trianglesCount = 0;
+            const FaceRoom &room = gFrameRooms[i];
             const int32_t masks = facesSlot(gRoomList.link);
-            facesRoom(part, gRoomRun);
+            facesFloorMasksFlat(room, room.quads + room.quadsCount + after[0], after[2], gRoomList);
             facesFloorMasks(masks, facesSlot(gRoomList.link));
         }
     }
@@ -972,7 +966,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         *nearLast = facesLink(gFrameEnd);
     }
 #ifndef RENDER_LAB
-    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsPortalTable(), gRoomList, gFrameCmds);
+    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds);
 #endif
 #ifdef HW_LOG
     paintRoom();

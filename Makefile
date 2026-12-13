@@ -362,6 +362,10 @@ $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_
 # is packed again when they change.
 $(shell (echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) > build/data/switches))
 $(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_ps1/switches))
+# Each level keeps its own line of saturn/planes.txt (build/planes/<level>, empty if it has none) and is packed
+# again when that line changes, not another level's. A line seen for the first time takes the file's date.
+# Only the levels planes.txt names are packed again for a change to tools/planepack.py.
+$(shell mkdir -p build/planes && for l in $(LEVELS); do f=build/planes/$$l; if [ -f $$f ]; then grep "^$$l " saturn/planes.txt | cmp -s - $$f || grep "^$$l " saturn/planes.txt > $$f; else grep "^$$l " saturn/planes.txt > $$f; touch -r saturn/planes.txt $$f; fi; done)
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
@@ -371,7 +375,7 @@ levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
 build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%.ITX build/data/%.MSH build/data/%.PLC build/data/%.PLN &: \
 		tools/pack_level.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
@@ -382,7 +386,7 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 # on its Gamma item, is between the two sets (saturn/os.cpp).
 build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python

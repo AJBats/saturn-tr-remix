@@ -72,7 +72,9 @@ TABLE_AT = 0x57D00          # saturn/plane.cpp: where bank B0's room for the .PL
 NAMES_AT = 0x60000          # saturn/plane.cpp
 B1_END = 0x7FF00            # saturn/plane.cpp
 NO_ORIGIN = -32768          # saturn/plane.cpp: a set's map repeats
-INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8
+FOG_LEVELS = 32             # saturn/plane.cpp: the room shades' levels of fog
+DIPS = 8                    # ... PLANE_DIPS: each a room's dip, its mouth (pack_level.py take_masks)
+INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
 
 
 class Plan:
@@ -210,9 +212,14 @@ def tile_of(tex, c):
     return (x0 // SECTOR, z0 // SECTOR), Tile(tex, turned, flip_h, flip_v, levels)
 
 
-def map_origin(sectors):
+def map_origin(sectors, skirt=False):
     """The first sector (x, z) of a map that holds these without repeating: of those that do, the one on
-    fewest pages of names (4 KB each), then with most room round them (the skirt's); None if none does."""
+    fewest pages of names (4 KB each), then with most room round them; None if none does. With a skirt,
+    placed for them and the ring round them where that fits, so that the ring falls on their pages."""
+    if skirt:
+        placed = map_origin({(sx + dx, sz + dz) for sx, sz in sectors for dx in (-1, 0, 1) for dz in (-1, 0, 1)})
+        if placed:
+            return placed
     xs, zs = [sx for sx, _ in sectors], [sz for _, sz in sectors]
     if max(xs) - min(xs) >= MAP_SECTORS or max(zs) - min(zs) >= MAP_SECTORS:
         return None
@@ -240,6 +247,27 @@ def openings(lvl, height):
             xs, zs = [v[0] + room.x for v in verts], [v[2] + room.z for v in verts]
             out.update((x, z) for x in range(min(xs) >> 10, (max(xs) - 1 >> 10) + 1)
                        for z in range(min(zs) >> 10, (max(zs) - 1 >> 10) + 1))
+    return out
+
+
+def doorways(lvl, height, plane_rooms):
+    """The sectors just past each doorway with its foot at a floor at this height, out of a room with the plane's
+    tiles into one without them that goes on under the floor (pack_level.py take_floor_rooms): the tunnel's first."""
+    out = set()
+    for room in lvl.rooms:
+        if room.index not in plane_rooms or room.y_top >= height - 2:
+            continue
+        for to, normal, verts in room.portals:
+            other = lvl.rooms[to]
+            if normal[1] != 0 or abs(max(v[1] for v in verts) - height) > 2 or to in plane_rooms or \
+                    other.y_top >= height - 2 or max((v[1] for v in other.vertices), default=height) <= height + 2:
+                continue
+            axis, along = (0, 2) if normal[0] else (2, 0)
+            origin = (room.x, 0, room.z)
+            past = (verts[0][axis] + origin[axis] - (512 if normal[axis] > 0 else -512)) >> 10    # the normal's into room
+            cs = [v[along] + origin[along] for v in verts]
+            for c in range(min(cs) >> 10, (max(cs) - 1 >> 10) + 1):
+                out.add((past, c) if axis == 0 else (c, past))
     return out
 
 
@@ -319,6 +347,18 @@ def take_faces(lvl, plan):
                     tile = wanted[min(near)[2]][0]
                     wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
 
+        # past a doorway at the floor's height into a room that goes on under it, which VDP1 keeps to the
+        # doorway, the nearest tile of the floor, for the same reason: it shows only along the doorway's foot
+        if floor:
+            for sx, sz in sorted(doorways(lvl, height, {v[1] for v in wanted.values() if v[1] is not None})):
+                if (sx, sz) in wanted or not plan.within(sx, sz):
+                    continue
+                near = [(max(abs(x - sx), abs(z - sz)), abs(x - sx) + abs(z - sz), (x, z)) for x, z in wanted]
+                if near:
+                    tile = wanted[min(near)[2]][0]
+                    wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
+                    print(f'{lvl.name}: the sector past a doorway, x {sx} z {sz}, given the floor tile at {min(near)[2]}')
+
         # the map's spots: the first of two that differ takes one, the other stays a polygon
         def first(item):
             (sx, sz), (_, r, q_i) = item
@@ -330,7 +370,7 @@ def take_faces(lvl, plan):
         # edges; else the map repeats across the level
         xs, zs = [sx for sx, _ in wanted] or [0], [sz for _, sz in wanted] or [0]
         ox = oz = 0
-        placed = map_origin(wanted) if wanted else None
+        placed = map_origin(wanted, 'skirt' in os.environ.get('PLANE_LIGHT', plan.look)) if wanted else None
         if placed:
             ox, oz = tiled['origin'][kind] = placed
 
@@ -807,6 +847,19 @@ def write_art(base, lvl, textures, tiled):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
             r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
             cram[p * 16 + i] = (bl << 10) | (g << 5) | r
+    # each set's fog (saturn/plane.cpp fogWrite): the steps a room shade takes off a texel when the fog takes its
+    # light down so many levels, by its texture's curve from its own light, on average over the set's tiles; the
+    # colour offset takes them off every pixel of a line alike
+    fog = []
+    for s in range(len(SETS)):
+        keys = [key for key in lit if key[0] == s]
+        steps = [0]
+        for f in range(1, FOG_LEVELS):
+            off = sum(add_at(adds(tex_of[k]), lit[k]) - add_at(adds(tex_of[k]), max(lit[k] - f, 0)) for k in keys)
+            steps.append(min(31, max(steps[-1], round(off / len(keys)))) if keys else min(31, f))
+        fog.append(steps)
+        if keys:
+            print(f"{lvl.name}: the {SETS[s]}'s fog, steps off by level: {steps}")
     groups_of = {tex: colour_groups(picture(tex), textures.sources[tex][1]) for tex in {k[0] for k in painting}}
     for (tex, low), p in rung_of.items():
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
@@ -879,6 +932,12 @@ def write_art(base, lvl, textures, tiled):
         f.write(info)
         f.write(bytes(maps))
         f.write(struct.pack('>4h', *origins))
+        f.write(bytes(v for steps in fog for v in steps))
+        dips = getattr(lvl, 'plane_dips', [])
+        if len(dips) > DIPS:
+            raise ValueError(f'{len(dips)} rooms\' dips, room for {DIPS}')
+        for room, ceiling, x0, z0, x1, z1 in dips + [(0xFF, 0, 0, 0, 0, 0)] * (DIPS - len(dips)):
+            f.write(struct.pack('>2B4h', room, int(ceiling), x0 >> 3, z0 >> 3, x1 >> 3, z1 >> 3))
     with open(base + '.PLN', 'wb') as f:
         f.write(bytes(names))
     print(f'plane art: {len(images)} pictures, {len(cells) // 1024} KB cells, {pages} pages of names '

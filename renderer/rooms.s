@@ -120,6 +120,7 @@
     .equ    BOX_HI,         24
     .equ    BOX_AREA,       36
     .equ    TINY_UNFILLED,  16      ! a window under these pixels isn't even filled
+    .equ    ROOM_PAST_FLOOR, 6      ! types.h ROOM_UNDER | ROOM_DOORWAY: rooms past a floor on VDP2
     .equ    ROOM_ENTRIES,   128
     .equ    ROOM_FILLS,     64
 
@@ -687,8 +688,18 @@
     bf      24f
     bra     .Lboxes
     nop
-    ! too small to matter: nothing behind it, its window filled if it's worth it
-24: mov.l   @(R_TINY,gbr), r0
+    ! too small to matter: nothing behind it, its window filled if it's worth it; but a room past a floor
+    ! on VDP2 always matters, as the floor would show in its stead (types.h ROOM_UNDER, ROOM_DOORWAY)
+24: mov.w   @r9, r0
+    extu.w  r0, r5
+    shll2   r5
+    shll2   r5
+    mov.l   @(R_LEVEL,gbr), r0
+    add     r0, r5
+    mov.b   @(6,r5), r0             ! RoomLevel.flags
+    tst     #ROOM_PAST_FLOOR, r0
+    bf      21f
+    mov.l   @(R_TINY,gbr), r0
     tst     r0, r0
     bt      21f
     tst     r10, r10

@@ -67,11 +67,16 @@ void smpcClock(uint8_t out[7]);
 // Calls fn from an interrupt at that line of every field (SCU timer 0).
 void onLine(uint32_t line, void (*fn)());
 
-// Before it, each field: fn(i) from the same interrupt in the hblank before lines[i], for i from 0 to
-// count - 1, the lines ascending and above onLine's (line 0's from onLine's interrupt the field before).
-// A call late for its line comes at once. Set from the vblank-in interrupt or with its own masked;
-// lines must stay as they are till the next set (count 0, nullptr: none).
-void atLines(const uint8_t* lines, uint32_t count, void (*fn)(uint32_t i));
+// A change of the VDP2 plane's fog (plane.cpp): from line on, colour offset A as screen.cpp's
+// screenPlaneFog sets it for these steps.
+struct LineFog { uint8_t line, red, greenBlue; };
+
+// Before onLine's, each field: each change written in the hblank before its line, by the same timer's
+// interrupt straight from the vector table (irq.s lineEntry, before anything else), the lines ascending
+// and above onLine's (line 0's from onLine's interrupt the field before). One late for its line comes at
+// once. Set from the vblank-in interrupt or with its own masked; fog must stay as it is till the next set
+// (count 0, nullptr: none).
+void atLines(const LineFog* fog, uint32_t count);
 
 // Calls fn from the vblank-in interrupt, each field (nullptr stops).
 void onVblank(void (*fn)());

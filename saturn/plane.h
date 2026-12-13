@@ -19,8 +19,19 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes);
 // Whether this level has a plane.
 bool planeLevel();
 
-// Its floor's height; 0x7FFFFFFF, it has none.
+// Its floor's height; 0x7FFFFFFF, it has none. Its ceiling's likewise.
 int32_t planeFloorY();
+int32_t planeCeilingY();
+
+// Its dips, a room's each (tools/pack_level.py take_masks): their faces past the plane show only through
+// the mouth, a box in world units / 8 at the plane's height.
+#define PLANE_DIPS      8
+struct PlaneDip
+{
+    uint8_t room, ceiling;
+    int16_t box[4];     // x0 z0 x1 z1
+};
+const PlaneDip* planeDips(int32_t &count);
 
 // Where the level's item textures go in bank B, read by the CPU alone: its top, past the
 // names, or between the cells and the table in B0, whichever holds them. Null: neither does.
