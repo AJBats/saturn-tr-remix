@@ -193,7 +193,7 @@ CAT_CARDS = [("lower", "Lower legs and paws as cards", [2, 3, 5, 6, 9, 10, 11, 1
              ("upper", "Upper legs as cards", [1, 4, 8, 12]),
              ("tailCards", "Tail as cards", [16, 17, 18]),
              ("earCards", "Ears as cards", [22, 23])]
-CAT_EAR_CARDS = [22, 23]
+CAT_EAR_CARDS = [22, 23]       # each ear's mesh runs out from the head along x, thin along z: its card runs along x
 CAT_TAIL_JOINTS = [16, 17, 18]
 CAT_SPEC = {"apart": [21]}
 
@@ -346,10 +346,12 @@ def end_normal(normals):
 
 
 def animal_json(lvl, meshes, atlas, type_, title, states, names, fuses, choices, card_groups, flat_cards, tail,
-                chosen=([], []), foot=ANIMAL_FOOT, spec=None):
+                chosen=([], []), foot=ANIMAL_FOOT, spec=None, flat_axis=1):
     """model_json with what the viewer offers for an animal; tail: its joints,
     which may be drawn as one ribbon; chosen: the fuses and card groups on to
-    begin with; spec: its diet.ANIMALS entry, for one not in the game's diet yet."""
+    begin with; spec: its diet.ANIMALS entry, for one not in the game's diet yet;
+    flat_axis: the axis a flat card (an ear) runs along in its mesh, None for
+    the mesh's longest."""
     out = model_json(lvl, meshes, atlas, ITEM[type_], states)
     model = next(m for m in lvl.models if m["type"] == ITEM[type_])
     start = model["start"]
@@ -368,7 +370,7 @@ def animal_json(lvl, meshes, atlas, type_, title, states, names, fuses, choices,
     for _, _, joints in card_groups:
         for j in joints:
             if j in flat_cards:
-                card = diet.card_of(meshes[start + j], atlas, axis=1, view=2)
+                card = diet.card_of(meshes[start + j], atlas, axis=flat_axis, view=2)
             else:
                 card = diet.pin_card(diet.card_of(meshes[start + j], atlas), out["parents"], out["offsets"], j)
             out["cards"][str(j)] = card_json(card, atlas)
@@ -535,14 +537,14 @@ def main():
     colosseum_meshes = trsat.meshes(colosseum)
     atlas.level(colosseum)
     lion = animal_json(colosseum, colosseum_meshes, atlas, "LION_MALE", "lion", CAT_STATES, CAT_JOINTS, CAT_FUSES, [CAT_TAIL],
-                       CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC)
+                       CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC, flat_axis=None)
     lioness = animal_json(colosseum, colosseum_meshes, atlas, "LION_FEMALE", "lioness", CAT_STATES, CAT_JOINTS, CAT_FUSES,
-                          [CAT_TAIL], CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC)
+                          [CAT_TAIL], CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC, flat_axis=None)
     khamoon = trsat.load(data_dir, "LEVEL8A")
     khamoon_meshes = trsat.meshes(khamoon)
     atlas.level(khamoon)
     puma = animal_json(khamoon, khamoon_meshes, atlas, "PUMA", "puma", CAT_STATES, CAT_JOINTS, CAT_FUSES, [CAT_TAIL],
-                       CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC)
+                       CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC, flat_axis=None)
     atlas.level(lvl)
 
     # the bridges: plank items with their model's first frame, rope statics
