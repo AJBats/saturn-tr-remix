@@ -265,6 +265,8 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 ## Level logic, traps and objects
 
 ### 434. A shut door doesn't block the flipped copy of the room beyond it (122's fix half done)
+*Closed 2026-12-13: branch `ps1-gaps`, the room beyond's flipped copy shut too (retail's d2flip); Atlantis' start keeps the camera behind Lara in the dark (seen in Mednafen, the user agreed). Door sectors copied at most 88 more (Great Pyramid), of 40,000-60,000 the levels leave.*
+
 *Severity: visible / gameplay · Confidence: confirmed (overlay, code) · Fix: small (object.h Door::setDoorState)*
 
 - **Retail:** InitialiseDoor (TR1X door.c) shuts four sectors: the door's own

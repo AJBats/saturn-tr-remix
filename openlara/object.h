@@ -828,6 +828,9 @@ struct Door : Object
 
         if (!behind && nextRoom) {
             setDoorState(close, true, nextRoom, pos.x, pos.z); // use sector from item pos
+            if (nextRoom->alternateRoom != NO_ROOM) {   // and the room beyond's flipped version (retail's d2flip)
+                setDoorState(close, true, rooms + nextRoom->alternateRoom, pos.x, pos.z);
+            }
         }
     }
 };
