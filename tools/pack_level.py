@@ -343,16 +343,19 @@ GAPS = {
 # numbers (a file of its own, so a change repacks that level alone). Only for a texture that is a material (sand,
 # rock) and reads the same repeated. Each piece sorts by its own far corner, so a wall that runs away from the
 # camera no longer goes behind what its near end hides, and warps less.
-WALL_CUTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", "wall_cuts")
 WALL_CUT_STEP = 1024
 
 
-def wall_cuts(name):
-    path = os.path.join(WALL_CUTS_DIR, name + ".txt")
+def level_lines(folder, name):
+    """The words of each line of saturn/<folder>/<name>.txt, # comments and blank lines left out."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", folder, name + ".txt")
     if not os.path.exists(path):
         return []
-    lines = (line.split("#")[0].split() for line in open(path, encoding="utf-8"))
-    return [(int(room), int(quad)) for room, quad in (f for f in lines if f)]
+    return [f for f in (line.split("#")[0].split() for line in open(path, encoding="utf-8")) if f]
+
+
+def wall_cuts(name):
+    return [(int(room), int(quad)) for room, quad in level_lines("wall_cuts", name)]
 
 
 def cut_walls(lvl):
@@ -398,6 +401,39 @@ def cut_walls(lvl):
         made += len(pieces) - 1
     if cuts:
         print(f"{lvl.name}: {cuts} tall walls cut, {made} quads more")
+
+
+# Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
+# corners in the quad's own order, each x:y:z in world units and one the room already has (a file of its own, so a
+# change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
+# (the PlayStation clears it black, ours would show the last frame through it).
+def fix_walls(lvl):
+    left = {}       # room: the corners fixes took quads off, dropped if no face uses them any more
+    for words in level_lines("wall_fixes", lvl.name):
+        index, number = int(words[0]), int(words[1])
+        room = next(r for r in lvl.rooms if r.index == index)
+        at = []
+        for corner in words[2:6]:
+            x, y, z = (int(v) for v in corner.split(":"))
+            local = (x - room.x, y, z - room.z)
+            found = next((i for i, v in enumerate(room.vertices) if v[:3] == local), None)
+            if found is None:
+                raise ValueError(f"{lvl.name} room {index} quad {number}: no corner of the room at {corner}")
+            at.append(found)
+        left.setdefault(room, set()).update(set(room.quads[number][:4]) - set(at))
+        room.quads[number] = (*at, *room.quads[number][4:])
+        print(f"{lvl.name}: room {index} quad {number} given the corners {words[2:6]}")
+    for room, corners in left.items():
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = corners - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+            print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
 
 
 def close_gaps(lvl):
@@ -2311,6 +2347,7 @@ def main():
                       tuple(int(v) for v in os.environ["TRIGGER_AT"].split(":")) if os.environ.get("TRIGGER_AT") else None,
                       "end" in triggered)
     close_gaps(lvl)
+    fix_walls(lvl)
     cut_walls(lvl)
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
