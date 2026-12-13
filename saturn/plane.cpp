@@ -17,7 +17,7 @@
 //
 // Without roll a line's depth is one depth too, so the game's fog, and under water its fading
 // red, darken the plane line by line: colour offset A (screen.cpp), which only the plane takes,
-// set again at each line where the fog changes, from timer 0's interrupt (system.cpp atLines).
+// set again at each line where the fog changes, in the hblank before it (system.cpp atLines).
 // An offset only darkens; a colour added to the plane and taken off again would be cut at 31,
 // the brightest colours lost. The room shades take a texel down by steps off each channel that
 // its texture's curve sets by its light (render.cpp rebaseCurve), the fog taking its light down a
@@ -119,7 +119,7 @@ struct Frame
     uint32_t reads[2][2];   // each set's +54 KAst, +58 DKAst
     int16_t ceilingBelow;   // the lines above this are the ceiling's, the rest the floor's
     uint8_t fogCount;
-    uint8_t lines[FOG_LINES], red[FOG_LINES], greenBlue[FOG_LINES];
+    LineFog fog[FOG_LINES];
 };
 
 // The fog by the table's entries, dry or wet: entries past each change's (nearer) take its fog,
@@ -152,19 +152,12 @@ static bool gWater;
 static Frame gMade;         // the last view's
 static Frame gPending;      // the list made's, till its plot
 static Frame gLists[4];     // the lists' by their plots
-static const Frame* gShown; // the frame on screen, whose fog the line interrupt sets
 static Fog gFog[2];         // dry, wet
 static int32_t gFogScale;   // the camera's focal length the fog was made for
 
 static inline volatile uint32_t* vram32(uint32_t at)
 {
     return (volatile uint32_t*)(VDP2_VRAM + at);
-}
-
-// timer 0's interrupt at the frame's fog's ith line
-static void fogLine(uint32_t i)
-{
-    screenPlaneFog(gShown->red[i], gShown->greenBlue[i]);
 }
 
 // The buffers are changing to this list's frame, in this vertical blank.
@@ -197,8 +190,7 @@ static void listChanging(uint32_t plot)
         VDP2_WPEY1 = uint16_t(f.ceilingBelow - 1);
         VDP2_RPMD = RPMD_WINDOW;
     }
-    gShown = &f;
-    atLines(f.lines, f.fogCount, fogLine);
+    atLines(f.fog, f.fogCount);
 }
 
 void* planeCellsAt()
@@ -428,7 +420,7 @@ void planeOff()
         return;
     gBankOurs = false;
     vdp1OnChange(nullptr);
-    atLines(nullptr, 0, nullptr);
+    atLines(nullptr, 0);
     VDP2_WCTLD = 0;
     VDP2_RAMCTL = RAMCTL_TEXT;
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = CPU_ACCESS;
@@ -470,16 +462,14 @@ static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, int
     const uint32_t greenBlue = gInfo.fog[s][level];
     const uint32_t red = greenBlue + water > FOG_STEPS ? FOG_STEPS : greenBlue + water;
     int32_t n = f.fogCount;
-    if (n && f.red[n - 1] == red && f.greenBlue[n - 1] == greenBlue)
+    if (n && f.fog[n - 1].red == red && f.fog[n - 1].greenBlue == greenBlue)
         return;
-    if (n && f.lines[n - 1] == y) {
+    if (n && f.fog[n - 1].line == y) {
         n--;
     } else if (n == FOG_LINES) {
         return;
     }
-    f.lines[n] = uint8_t(y);
-    f.red[n] = uint8_t(red);
-    f.greenBlue[n] = uint8_t(greenBlue);
+    f.fog[n] = { uint8_t(y), uint8_t(red), uint8_t(greenBlue) };
     f.fogCount = uint8_t(n + 1);
 }
 
@@ -530,27 +520,22 @@ static void fogThin(Frame &f)
 {
     const int32_t count = f.fogCount;
     int32_t n = 0, last = -FOG_THIN, at = 0;
-    uint8_t lines[FOG_LINES], red[FOG_LINES], greenBlue[FOG_LINES];
+    LineFog thin[FOG_LINES];
     for (int32_t i = 0; i < count; i++)
     {
-        int32_t y = f.lines[i] - FOG_THIN / 2;
+        int32_t y = f.fog[i].line - FOG_THIN / 2;
         y = y < last + FOG_THIN ? last + FOG_THIN : y < 0 ? 0 : y;
-        while (at + 1 < count && f.lines[at + 1] <= y + FOG_THIN / 2) {    // the fog at y's middle line
+        while (at + 1 < count && f.fog[at + 1].line <= y + FOG_THIN / 2) {    // the fog at y's middle line
             at++;
         }
-        if (y >= SCREEN_HEIGHT || (n && red[n - 1] == f.red[at] && greenBlue[n - 1] == f.greenBlue[at]))
+        if (y >= SCREEN_HEIGHT || (n && thin[n - 1].red == f.fog[at].red && thin[n - 1].greenBlue == f.fog[at].greenBlue))
             continue;
-        lines[n] = uint8_t(y);
-        red[n] = f.red[at];
-        greenBlue[n] = f.greenBlue[at];
+        thin[n] = { uint8_t(y), f.fog[at].red, f.fog[at].greenBlue };
         n++;
         last = y;
     }
-    for (int32_t i = 0; i < n; i++)
-    {
-        f.lines[i] = lines[i];
-        f.red[i] = red[i];
-        f.greenBlue[i] = greenBlue[i];
+    for (int32_t i = 0; i < n; i++) {
+        f.fog[i] = thin[i];
     }
     f.fogCount = uint8_t(n);
 }

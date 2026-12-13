@@ -52,7 +52,10 @@ static volatile int32_t gFadeTarget[2];
 static volatile uint32_t gFadeLeft[2];
 
 static int32_t gScreenGamma;    // the options' Gamma: every offset from it, black still black
-static volatile uint8_t gPlaneRed, gPlaneGreenBlue;     // the plane's fog on the lines being drawn (screenPlaneFog)
+// The plane's fog: colour offset A for each number of steps, as screenPlaneFog writes it (irq.s lineEntry's), and
+// the steps on the lines being drawn, red's and green and blue's.
+#define PLANE_STEPS     32
+extern "C" { volatile uint16_t gPlaneOffsets[PLANE_STEPS]; volatile uint8_t gPlaneSteps[2]; }
 
 static uint16_t offset(int32_t value)
 {
@@ -62,14 +65,17 @@ static uint16_t offset(int32_t value)
     return uint16_t(value) & 0x1FF;
 }
 
-// Held from the line interrupt's fog (screenPlaneFog), which writes A too.
+// Held from the line interrupt's fog (screenPlaneFog, irq.s lineEntry), which writes A too.
 static void fadeWrite()
 {
+    for (int32_t s = 0; s < PLANE_STEPS; s++) {
+        gPlaneOffsets[s] = offset((gFadeValue[FADE_PICTURE] >> 16) - s * 8);
+    }
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
     asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
-    int32_t red = gPlaneLevel ? gPlaneRed * -8 : 0, greenBlue = gPlaneLevel ? gPlaneGreenBlue * -8 : 0;
+    int32_t red = gPlaneLevel ? gPlaneSteps[0] * -8 : 0, greenBlue = gPlaneLevel ? gPlaneSteps[1] * -8 : 0;
     uint16_t b = offset(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16);
     VDP2_COAR = offset(picture + red);
     VDP2_COAG = VDP2_COAB = offset(picture + greenBlue);
@@ -79,11 +85,10 @@ static void fadeWrite()
 
 void screenPlaneFog(uint32_t red, uint32_t greenBlue)
 {
-    gPlaneRed = uint8_t(red);
-    gPlaneGreenBlue = uint8_t(greenBlue);
-    const int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
-    VDP2_COAR = offset(picture - int32_t(red) * 8);
-    VDP2_COAG = VDP2_COAB = offset(picture - int32_t(greenBlue) * 8);
+    VDP2_COAR = gPlaneOffsets[red];
+    VDP2_COAG = VDP2_COAB = gPlaneOffsets[greenBlue];
+    gPlaneSteps[0] = uint8_t(red);
+    gPlaneSteps[1] = uint8_t(greenBlue);
 }
 
 static void fadeVblank()
@@ -215,7 +220,7 @@ void screenFramesHidden(bool hidden)
 void screenPlaneLevel(bool on)
 {
     gPlaneLevel = on;
-    gPlaneRed = gPlaneGreenBlue = 0;
+    gPlaneSteps[0] = gPlaneSteps[1] = 0;
     showLayers();
     fadeWrite();
 }

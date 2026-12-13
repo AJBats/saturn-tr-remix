@@ -7,11 +7,13 @@
 #include "vram.h"
 #include "trace.h"
 #include "slave.h"
+#include "screen.h"
 
 #define BACK_COLOR_ADDR 0x7FFFE  // last word of VDP2 VRAM
 
 // BIOS services (function pointers in the BIOS table)
-#define BIOS_SET_SINT   (*(void (**)(uint32_t, void (*)()))0x06000300)  // raw interrupt vector
+#define BIOS_SET_SINT   (*(void (**)(uint32_t, void (*)()))0x06000300)  // SCU interrupt, through the BIOS's dispatcher
+#define BIOS_SET_UINT   (*(void (**)(uint32_t, void (*)()))0x06000310)  // CPU interrupt vector, straight from its table
 #define BIOS_CHG_SCUIM  (*(void (**)(uint32_t, uint32_t))0x06000344)    // SCU mask = (mask & and) | or
 #define BIOS_CHG_SYSCK  (*(void (**)(uint32_t))0x06000320)  // 0: 320-dot clock, 1: 352-dot
 #define BIOS_SYSCK      (*(volatile uint32_t*)0x06000324)   // current clock setting
@@ -28,6 +30,8 @@
 #define SCU_IMS_DSP_END     0x0020
 #define T1MD_TENB           0x0001  // the timers run
 #define LINE_LEVEL          0xC0    // timer 0's interrupt level, in SR's I bits
+#define LINE_COUNT_FROM     1       // T0C n is met in the hblank before line n - 1: the vblank's end resets timer 0's
+                                    // count a line before line 0
 
 #define FRT_FTCSR   (*(volatile uint8_t*)0xFFFFFE11)
 #define FRT_FRCH    (*(volatile uint8_t*)0xFFFFFE12)
@@ -80,11 +84,11 @@ static volatile uint32_t gFieldsShown = 2; // vblank-ins since the last change
 static volatile uint32_t gPlotsAsked;      // vdp1Plot calls
 static volatile uint32_t gPlotsStarted;    // plots started: the one drawing or last drawn
 static void (*volatile gOnLine)();
-static uint32_t gOnLineCompare;             // T0C for onLine's call
-static const uint8_t* volatile gLines;      // atLines': the field's lines, ...
-static volatile uint32_t gLineCount;        // ... how many ...
-static void (*volatile gAtLine)(uint32_t i);    // ... their call
-static uint32_t gLineNext;                  // the next of them; gLineCount: onLine's is next
+static const LineFog* volatile gLines;      // atLines': the next field's changes, ...
+static volatile uint32_t gLineCount;        // ... how many
+// irq.s lineEntry's: the field's change due, the field's end (at it, onLine's call is next), T0C for onLine's call
+struct LineFogState { const LineFog* at; const LineFog* end; uint32_t onLineCompare; };
+extern "C" { volatile LineFogState gLineFog; }
 static void (*volatile gOnVblank)();
 static uint32_t gSmpcCommands;
 static volatile bool gEraseFrames;  // vdp1EraseFrames
@@ -286,29 +290,32 @@ extern "C" void vblankOutHandler()
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_OUT);
 }
 
-// Timer 0 at each of atLines' lines, then at onLine's; there the next field's line 0 too.
+// Timer 0 when irq.s lineEntry hands over: the field's changes done, onLine's call, and then the next field's
+// changes at line 0; or a change whose hblank has passed before its interrupt could meet it, at once.
 extern "C" void lineHandler()
 {
-    const uint32_t count = gLineCount;
-    const uint8_t* lines = gLines;
-    uint32_t i = gLineNext;
-    if (i < count)
+    const LineFog* at = gLineFog.at;
+    const LineFog* end = gLineFog.end;
+    if (at >= end)
     {
-        do {
-            gAtLine(i++);
-        } while (i < count && lines[i] <= vdp2Line() + 1);   // their hblank passed: the timer won't meet them
-        gLineNext = i;
-        SCU_T0C = i < count ? lines[i] : gOnLineCompare;
-        return;
+        traceBegin(TRACE_IRQ, TR_IRQ_LINE);
+        gOnLine();
+        traceEnd(TRACE_IRQ, TR_IRQ_LINE);
+        at = gLines;
+        end = at + gLineCount;
+        for (; at < end && !at->line; at++) {
+            screenPlaneFog(at->red, at->greenBlue);
+        }
     }
-    traceBegin(TRACE_IRQ, TR_IRQ_LINE);
-    gOnLine();
-    traceEnd(TRACE_IRQ, TR_IRQ_LINE);
-    for (i = 0; i < count && !lines[i]; i++) {
-        gAtLine(i);
+    else
+    {
+        for (; at < end && at->line <= vdp2Line() + 1; at++) {
+            screenPlaneFog(at->red, at->greenBlue);
+        }
     }
-    gLineNext = i;
-    SCU_T0C = i < count ? lines[i] : gOnLineCompare;    // met after the vblank's end sets the count to 0
+    gLineFog.at = at;
+    gLineFog.end = end;
+    SCU_T0C = at < end ? at->line + LINE_COUNT_FROM : gLineFog.onLineCompare;
 }
 
 extern "C" void spriteEndHandler()
@@ -529,26 +536,25 @@ uint32_t smpcCommands()
 void onLine(uint32_t line, void (*fn)())
 {
     gOnLine = fn;
-    gOnLineCompare = line + 1;
-    gLineNext = gLineCount;
-    SCU_T0C = line + 1;     // timer 0 counts the lines' hblanks from the display's first
+    gLineFog.onLineCompare = line + LINE_COUNT_FROM;
+    gLineFog.at = gLineFog.end;
+    SCU_T0C = line + LINE_COUNT_FROM;
     SCU_T1MD = T1MD_TENB;
-    BIOS_SET_SINT(VECTOR_TIMER0, lineEntry);
+    BIOS_SET_UINT(VECTOR_TIMER0, lineEntry);
     BIOS_CHG_SCUIM(~SCU_IMS_TIMER0, 0);
 }
 
-void atLines(const uint8_t* lines, uint32_t count, void (*fn)(uint32_t i))
+void atLines(const LineFog* fog, uint32_t count)
 {
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
     if ((sr & 0xF0) < LINE_LEVEL) {
         asm volatile("ldc %0, sr" : : "r"((sr & ~0xF0) | LINE_LEVEL));
     }
-    gAtLine = fn;
-    gLines = lines;
+    gLines = fog;
     gLineCount = count;
-    gLineNext = count;      // onLine's call next, which starts them
-    SCU_T0C = gOnLineCompare;
+    gLineFog.at = gLineFog.end;     // onLine's call next, which starts them
+    SCU_T0C = gLineFog.onLineCompare;
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
