@@ -161,18 +161,30 @@ static int32_t gJobCount;
 static int32_t gJobOfDraw[MAX_DRAWS];      // a draw's job, or -1
 
 // A body at rest's job (bodies.h), in the matrices' slots its pieces but the
-// root free (verticesDrawsSet's xforms): its pieces' records for the DSP,
-// RECORD longwords each from the slot after the root's, then this. A piece's
-// vertices lie at its draw's bucket (DRAW_COPY's alone) from the job's.
-#define BODY_RECORD     15      // gen_meshrot.py RECORD
+// root free (verticesDrawsSet's xforms): its pieces' records for the DSP from
+// the slot after the root's, BODY_RECORD longwords each, the body's ambient
+// after the first's (gen_meshrot.py), then this. The records stay as they are
+// from frame to frame: written again only when the body's draws, or its
+// record, have moved since the frame before (stamp), whatever drew there in
+// between overwriting this too. A piece's vertices lie at its draw's bucket
+// (DRAW_COPY's alone) from the job's.
+#define BODY_RECORD     14      // gen_meshrot.py RECORD
 struct BodyJob
 {
     MeshParts parts;            // the body's: its pieces' vertices, all lit by their normals
     const BodyPose* pose;
     uint16_t first, pieces;     // its draws
+    uint32_t stamp;             // the frame it was laid out for
+    uint32_t written;           // its records are this frame's
 };
-static_assert(BODY_PIECES_MIN * BODY_RECORD * 4 + sizeof(BodyJob) <= (BODY_PIECES_MIN - 1) * sizeof(DrawXform),
+static_assert((BODY_PIECES_MIN * BODY_RECORD + 1) * 4 + sizeof(BodyJob) <= (BODY_PIECES_MIN - 1) * sizeof(DrawXform),
               "a body's records and job in its pieces' matrices' slots");
+static uint32_t gBodyStamp;         // verticesDrawsSet's frames
+
+static inline uint32_t* bodyRecords(const DrawXform* root)
+{
+    return (uint32_t*)(root + 1);
+}
 static const DrawXform* gXforms;    // the frame's (verticesDrawsSet)
 
 static inline bool jobBody(const MeshJob &job)
@@ -273,7 +285,10 @@ static bool bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Ver
     for (int32_t k = 0; k < b.count; k++) {
         gJobOfDraw[b.first + k] = jobs;
     }
-    BodyJob* body = (BodyJob*)((uint32_t*)(gXforms + b.first + 1) + BODY_RECORD * b.count);
+    BodyJob* body = (BodyJob*)(bodyRecords(gXforms + b.first) + BODY_RECORD * b.count + 1);
+    body->written = body->stamp + 1 == gBodyStamp && body->pose == b.pose && body->first == b.first &&
+                    body->pieces == b.count;
+    body->stamp = gBodyStamp;
     body->parts = {};
     body->parts.count = vertices;
     body->parts.price = price + PLAN_MESH_JOB;
@@ -300,6 +315,7 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
     gDraws = draws;
     gDrawCount = count;
     gXforms = xforms;
+    gBodyStamp++;
     // the draws' jobs: where each one's vertices go, its mesh's parts or its
     // shadow's slot's; a draw whose vertices don't fit in what's left of
     // gMeshOut gets none, and is left out of the frame (a scene of many
@@ -380,6 +396,7 @@ const char* verticesInit(const VerticesLevel &level)
 {
     gStore = (const uint8_t*)level.store;
     gMeshCount = level.store->recordCount;
+    gBodyStamp += 2;    // no body's records last frame's: the level's meshes lie elsewhere
     const uint32_t* records = (const uint32_t*)(gStore + level.store->records);
 
     // each mesh's parts from its record; the shadows' slots, their groups
@@ -608,11 +625,18 @@ static void meshLight(const DrawXform &x, int32_t &lx, int32_t &ly, int32_t &lz)
     lz = row(c2, 0, l[0], l[1], l[2]) >> (FIXED_SHIFT + 7);
 }
 
+static void bodyExact(MeshProject* mp, int32_t index, Vertex* v);
+
 // The game's arithmetic for one mesh vertex but its shade (meshxform.s
 // .Lloop), from the job's mesh.
 static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
 {
     const MeshJob &job = *mp->job;
+    if (jobBody(job))
+    {
+        bodyExact(mp, index, v);
+        return;
+    }
     const int32_t* m = job.xform->m;
     MeshVertex p = jobVertex(job, index);
     int32_t z = row(m + 8, m[11], p.x, p.y, p.z);
@@ -663,6 +687,34 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
     v->y = sy;
     v->z = uint32_t(z) >> FIXED_SHIFT;
     v->clip = clip;
+}
+
+// A body's vertex at the near plane (meshProjectAsm's exact): its piece's,
+// worked out from the root's matrix times the piece's record.
+static void bodyExact(MeshProject* mp, int32_t index, Vertex* v)
+{
+    const MeshJob &job = *mp->job;
+    const BodyJob &body = *(const BodyJob*)job.parts;
+    int32_t k = body.pieces - 1;
+    while (k > 0 && gDraws[body.first + k].bucket > index) {
+        k--;
+    }
+    const DrawScene &d = gDraws[body.first + k];
+    const BodyPiece &p = body.pose->piece[k];
+    const int32_t* m = job.xform->m;
+    DrawXform x = *job.xform;
+    for (int32_t r = 0; r < 3; r++)
+    {
+        const int32_t* row = m + 4 * r;
+        for (int32_t j = 0; j < 3; j++) {
+            x.m[4 * r + j] = (row[0] * p.r[j] + row[1] * p.r[3 + j] + row[2] * p.r[6 + j]) >> FIXED_SHIFT;
+        }
+        x.m[4 * r + 3] = row[3] + row[0] * p.d[0] + row[1] * p.d[1] + row[2] * p.d[2];
+    }
+    const MeshJob piece = { job.out + d.bucket, gParts + d.mesh, &x, job.inside, job.shading, 0 };
+    MeshProject pm = *mp;
+    pm.job = &piece;
+    meshExact(&pm, index - d.bucket, v);
 }
 
 // meshrot.dsp loaded and started on the jobs fed: the tick it started at.
@@ -1037,11 +1089,12 @@ static void bodyFeed(int32_t i)
     MeshJob &job = gJobs[i];
     const BodyJob &body = *(const BodyJob*)job.parts;
     MeshDspJob &d = gDspJobs[i];
-    const uint32_t ambient = ((job.xform->ambient + 1) << 16) - 1;
-    uint32_t* rec = (uint32_t*)(job.xform + 1);
+    uint32_t* const records = bodyRecords(job.xform);
+    records[BODY_RECORD] = ((job.xform->ambient + 1) << 16) - 1;
     const BodyPiece* piece = body.pose->piece;
-    for (int32_t k = 0; k < body.pieces; k++, piece++, rec += BODY_RECORD)
+    for (int32_t k = 0; k < body.pieces && !body.written; k++, piece++)
     {
+        uint32_t* rec = records + BODY_RECORD * k + (k > 0);
         const MeshParts &p = gParts[gDraws[body.first + k].mesh];
         rec[0] = piece->d[0];
         rec[1] = piece->d[1];
@@ -1054,13 +1107,12 @@ static void bodyFeed(int32_t i)
         }
         rec[12] = dspAddress(p.packed);
         rec[13] = (p.count + 3) >> 2;
-        rec[14] = ambient;
     }
     d.src = dspAddress(job.xform + 1);
     d.groups = body.pieces;
     d.entry = MESHROT_DSP_BODY;
     d.place = 24;
-    d.longwords = BODY_RECORD;
+    d.longwords = BODY_RECORD + 1;
 }
 
 void verticesMeshesFeed(int32_t from, int32_t to)

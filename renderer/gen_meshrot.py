@@ -48,11 +48,13 @@ data must go on 10 longwords in high work RAM.
 A body at rest (renderer/bodies.h) is one job of many meshes, its pieces:
 its coefficients are its root's, as any mesh's; 16 where its pieces'
 records lie / 4; 17 its pieces; 18 BODY; 19 24 and 20 15, so that the job's
-first group is the first piece's record (into MD2 24 .. 38). A piece's
-record, 15 longwords: its offset from the root d0 d1 d2 (model units), its
-rotation's columns times 4 (14-bit, so 16-bit fixed) 4R00 4R10 4R20, 4R01
-4R11 4R21, 4R02 4R12 4R22, its groups' address / 4, its groups, and
-ambient << 16 | 0xFFFF. Each piece's coefficients are the root's times its
+first group is the first piece's record and the body's ambient << 16 |
+0xFFFF after it (into MD2 24 .. 38; the other pieces' records follow that).
+A piece's record, 14 longwords: its offset from the root d0 d1 d2 (model
+units), its rotation's columns times 4 (14-bit, so 16-bit fixed) 4R00 4R10
+4R20, 4R01 4R11 4R21, 4R02 4R12 4R22, its groups' address / 4, its groups.
+None changes from frame to frame: the SH-2 writes them only when they
+have moved. Each piece's coefficients are the root's times its
 record (compose: a row's translation as the root's row by 1 d0 d1 d2, a
 32-bit sum; its rotation's and the light's by the rotation's columns, >> 16)
 and its light's first coefficient the ambient's less 32 times the others'
@@ -69,7 +71,7 @@ Data RAM (* set by the SH-2):
   A body's besides:
   MD0  0..15 the piece's coefficients
   MD1  28..43 the root's
-  MD2  24..38 the piece's record
+  MD2  24..37 the piece's record  38 the ambient's
   MD3  18 the light's sum  22 *the body's pieces left (0 between bodies)
        23 the next piece's record / 4  40..55 *the composition's places in
        MD1: 28 29 29 29 32 33 33 33 36 37 37 37 40 41 41 41
@@ -211,7 +213,7 @@ def packing():
     return ins
 
 
-RECORD = 15         # a body's piece's record, longwords (MD2 24 ..)
+RECORD = 14         # a body's piece's record, longwords (MD2 24 ..); the first's followed by the ambient's
 
 
 def compose():
@@ -309,7 +311,7 @@ body:   mov #0,ct0
         lps
         mov mc0,mc1
         mov #23,ct3
-        mov mc0,a | mov #{RECORD},pl
+        mov mc0,a | mov #{RECORD + 1},pl
         add | mov all,mc3               ; the second's record
         mov mc0,a | mov #1,pl
         mov #22,ct3
@@ -339,8 +341,7 @@ compose: mov #40,ct3
 """
 
 FIX = f"""
-        ; the light's first: ambient << 16 | 0xFFFF less 32 (l0 + l1 + l2), the
-        ; record's 14 the first
+        ; the light's first: ambient << 16 | 0xFFFF (MD2 38) less 32 (l0 + l1 + l2)
         mov #13,ct0
         mov mc0,a | mov #18,ct3
         mov mc0,p | mov #38,ct2

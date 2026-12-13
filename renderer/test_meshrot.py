@@ -132,6 +132,7 @@ def composed(root, rec):
     return out
 
 
+
 def rotation(rng):
     """A random rotation, 14-bit, as the game's matrices hold it."""
     import math
@@ -191,11 +192,12 @@ def bodies_run(meshes, timing, prog, labels, as_bodies):
             mem_out.append((out, groups))
             out += groups * 32
         if as_bodies:
-            for p, r in enumerate(recs):
-                for i, w in enumerate(r):
-                    mem.write(records + 4 * (15 * p + i), w & M32)
+            # the first piece's record, the ambient's, the others' records (14 longwords each)
+            words = recs[0][:14] + [amb] + [w for r in recs[1:] for w in r[:14]]
+            for i, w in enumerate(words):
+                mem.write(records + 4 * i, w & M32)
             job(root, [records >> 2, len(recs), labels['body'], 24, 15])
-            records += 15 * 4 * len(recs)
+            records += 4 * len(words)
         else:
             for r in recs:
                 job(composed(root, r), [r[12], r[13], labels['normals'], 0, 10])
