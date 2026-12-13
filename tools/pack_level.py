@@ -743,6 +743,23 @@ class TextureTable:
             self.entries[tex][3] |= TEX_ATTR_AKILL
         return tex
 
+    def share_see_through(self, ranges):
+        """Every texture of an animated range see-through if any is: the game
+        turns a range's entries round, attribute and all, so a face drawn
+        see-through shows each in turn, and one not marked drew its
+        see-through texels in colour 0 (issue 401: Natla's Mines' waterfall
+        striped green). Faces mark only the textures they draw. Call after
+        the rooms are packed. Returns the ranges changed, as "first-last"."""
+        changed = []
+        for first, last in ranges:
+            members = range(first, last + 1)
+            marks = [self.entries[t][3] & TEX_ATTR_AKILL for t in members]
+            if any(marks) and not all(marks):
+                for t in members:
+                    self.entries[t][3] |= TEX_ATTR_AKILL
+                changed.append(f"{first}-{last}")
+        return changed
+
     @staticmethod
     def turnable(t):
         return t["w"] and t["h"] >= 2 * t["w"] and t["h"] % 8 == 0
@@ -1623,6 +1640,9 @@ class Packer:
         out.raw(getattr(lvl, "water_art", bytes(4)))
 
         rooms = self.write_rooms(out)
+        shared = self.textures.share_see_through(lvl.anim_ranges)
+        if shared:
+            print(f"{lvl.name}: animated room textures {', '.join(shared)} see-through in every frame")
 
         # and a word of no type after the last: a floor tilt ending a sector's
         # data is followed by a look at the word after it for a ceiling tilt
