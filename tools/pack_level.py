@@ -339,24 +339,29 @@ GAPS = {
 
 
 # Tall walls drawn as one quad, their texture stretched over the whole height, cut into quads one above the
-# other, each with the whole texture: level, then (room, quad) by the level's own numbers. Only for a texture
-# that is a material (sand, rock) and reads the same repeated. Each piece sorts by its own far corner, so a
-# wall that runs away from the camera no longer goes behind what its near end hides, and warps less.
-WALL_CUTS = {
-    # the Obelisk of Khamoon: the sand wall under the ledge Lara hangs from, 4352 high, five quads along;
-    # room 64 is room 37's other state and holds the same wall
-    "LEVEL8B": [(37, 84), (37, 90), (37, 93), (37, 96), (37, 99),
-                (64, 79), (64, 85), (64, 88), (64, 91), (64, 94)],
-}
+# other, each with the whole texture: saturn/wall_cuts/<level>.txt, a line "room quad" each by the level's own
+# numbers (a file of its own, so a change repacks that level alone). Only for a texture that is a material (sand,
+# rock) and reads the same repeated. Each piece sorts by its own far corner, so a wall that runs away from the
+# camera no longer goes behind what its near end hides, and warps less.
+WALL_CUTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", "wall_cuts")
 WALL_CUT_STEP = 1024
 
 
+def wall_cuts(name):
+    path = os.path.join(WALL_CUTS_DIR, name + ".txt")
+    if not os.path.exists(path):
+        return []
+    lines = (line.split("#")[0].split() for line in open(path, encoding="utf-8"))
+    return [(int(room), int(quad)) for room, quad in (f for f in lines if f)]
+
+
 def cut_walls(lvl):
-    """The level's WALL_CUTS made: the quad keeps its number as the top piece, the others are added after the
+    """The level's wall cuts made: the quad keeps its number as the top piece, the others are added after the
     room's last, their new corners on the wall's two upright edges with the light between the ends'."""
     cuts = made = 0
-    for index, number in WALL_CUTS.get(lvl.name, ()):
+    for index, number in wall_cuts(lvl.name):
         room = next(r for r in lvl.rooms if r.index == index)
+        fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
         top, bottom = min(c[1] for c in v), max(c[1] for c in v)
@@ -379,6 +384,9 @@ def cut_walls(lvl):
                 k = round((light & 31) + ((other[3] & 31) - (light & 31)) * t)
                 room.vertices.append((x, y, z, (light & 0x8000) | k << 10 | k << 5 | k))
                 new[x, y, z] = len(room.vertices) - 1
+                if fine is not None:
+                    a, b = (fine.get(c, 31 - shade_from_color16(c[3])) for c in (v[i], other))
+                    fine[room.vertices[-1]] = a + (b - a) * t
             return new[x, y, z]
 
         pieces = []
@@ -2278,10 +2286,13 @@ def main():
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")
     if spec and "@" in spec:
+        # room@x:y:z[:yaw], the yaw in hex as the overlay's scene page shows it (bf2f), to the nearest quarter turn
         room, pos = spec.split("@")
-        x, y, z = (int(v) for v in pos.split(":"))
+        x, y, z, *yaw = pos.split(":")
         lara = next(it for it in lvl.items if it["type"] == ITEM["LARA"])
-        lara.update(room=int(room), x=x, y=y, z=z)
+        lara.update(room=int(room), x=int(x), y=int(y), z=int(z))
+        if yaw:
+            lara["rotation"] = (round(int(yaw[0], 16) / 0x4000) * 0x4000) & 0xFFFF
     elif spec:
         start = [int(v) for v in spec.split(":")]
         move_lara(lvl, start[0], tuple(start[1:3]) if len(start) >= 3 else None)
