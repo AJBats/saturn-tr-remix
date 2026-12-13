@@ -342,11 +342,11 @@ files (and PC TR1, which TRX plays) still have.
 ## Scene look: lighting and effects
 
 ### 436. Lara under water has no caustics; treading water, only her body below the surface should get them
-*Severity: visible · Confidence: ours confirmed (code); retail seen by the user in play, its code not read · Fix: medium (the mesh shading path; the water line per vertex is new)*
+*Severity: visible · Confidence: confirmed (both read): retail gives meshes no caustics but wobbles them, ours doesn't wobble them · Fix: medium (the mesh shading path; the water line per vertex is new)*
 
-- **Retail Saturn (the user, 2026-12-13):** with Lara under water and the
-  camera above it, the moving ripples of light (caustics) that play over the
-  underwater rooms play over Lara too.
+- **Retail Saturn as the user remembers it (2026-12-13):** with Lara under
+  water and the camera above it, the moving ripples of light (caustics) that
+  play over the underwater rooms play over Lara too.
 - **Ours:** only rooms get them. Each vertex of a water room has its shade
   raised by a wave table that moves each tick (`renderer/roomproject.s`,
   phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
@@ -356,11 +356,28 @@ files (and PC TR1, which TRX plays) still have.
 - **The user's step past retail:** treading water with her head above the
   surface, her head stays as it is and only the part of her body under the
   surface gets the caustics.
-- **To read in retail first:** `060417e2`, the underwater version of mesh
-  vertex lighting (`docs/retail-anchors.md`), beside the room vertices'
-  `06042D34` (caustic table `0608C2F4` >> 1, each vertex's offset into it
-  from `06063B24`). Whether it is every mesh in a water room or Lara alone,
-  and whether it also runs with the camera under water.
+- **Read in retail, 2026-12-13 (0MAIN disassembled, `docs/retail-anchors.md`):
+  no mesh gets caustics, Lara included.** Two flags pick how the next rooms
+  and meshes are drawn: shade (`06063b20`) and wibble (`06063b1c`). Before
+  Lara (`DrawLara` `06013438`) and before each room, retail sets them from
+  that room's water flag and the camera's, as TR1 PC does: a water room gets
+  shade on and wibble when the camera is dry (`0603944c`); a dry room gets
+  both only when the camera is under water (`0603947c`).
+  - Shade on: rooms take the caustics' shade offsets (`06042440`, reading
+    the table `0608c2f4` and each vertex's offset `06063b24`); a mesh takes
+    the underwater lighting `060417e2`, which only fades red by 2 a 1024
+    units past 1024. The caustics tables are read nowhere else.
+  - Wibble on: the mesh draw (`0603e1a4`) projects through `06041678`,
+    which moves each projected vertex by the ripple table (`0608930c`,
+    phase `06063b18`): x by the entry at y + phase, y by the entry at
+    x + phase. Lara in water seen from above the surface wobbles with the
+    room around her.
+- **Ours against that:** the red fade matches (`waterColour`,
+  `renderer/faces.cpp`), on the same rule. The wobble is missing on meshes:
+  only rooms ripple (`kWibble`, `renderer/faces.cpp` and `facesroom.s`). So
+  what the user saw on Lara in retail is either that wobble or the room's
+  caustics around her; a look at retail settles which. Caustics on Lara
+  herself would go past retail.
 - **To check in ours:** treading water, Lara's room is the water room (her
   height is the surface's, and a height on a room's floor belongs to the room
   below), so her head likely gets the teal fade today, not seen yet. If it
