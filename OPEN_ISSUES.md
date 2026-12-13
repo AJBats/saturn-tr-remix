@@ -1239,6 +1239,8 @@ branch `psx-sounds`.
   opens"). Saturn: when she steps on its square.
 
 ### 408. Obelisk of Khamoon: room 83's mummies wake with Lara in the air
+*Closed 2026-12-13: the PS1's pads taken (the user's call), branch `ps1-gaps`; the bot drops into the room to wake them, then shoots them from the block above.*
+
 *PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files; the PS1's trigger code) · Fix: small (packer)*
 
 - Room 83's two mummies (101, 102) start hidden, an ambush in the room under
@@ -1248,9 +1250,12 @@ branch `psx-sounds`.
   PC make them pads, which need her on the floor (PS1 8001fea4 returns unless
   Lara's height is the floor's; TR1X control.c and TRX floor_data.c the same).
   TRX plays the PC's file and leaves these squares alone.
-- Not Stella's "hang from the edge of the doorway to rouse the 2 mummies":
-  that is room 55's pair, woken by one plain trigger square in room 51 in
-  every version.
+- Stella's "hang from the edge of the doorway to rouse the 2 mummies in the
+  room below and then pull up" ("don't slide down or you'll be ambushed") is
+  this pair, and the bot's route did it on the Saturn's data. With the pads
+  it no longer wakes them: on the PS1's and PC's files, by the code of all
+  three, they need Lara on the floor. Not seen on a running PS1 (the
+  automation reads no PS1 memory).
 
 ### 409. Room shapes the PS1 changed
 *PS1 gap · Severity: visible / gameplay · Confidence: confirmed (both files) · Fix: medium (packer: that level's rooms, floor data, boxes, overlaps and zones from the PS1, re-textured)*

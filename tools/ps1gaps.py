@@ -1,5 +1,5 @@
 """Writes saturn/ps1_gaps/<LEVEL>.txt: the places where the PlayStation's level differs from the Saturn's and
-the user chose the PlayStation's (OPEN_ISSUES.md 402-407; the PC's level files have them too). The packer
+the user chose the PlayStation's (OPEN_ISSUES.md 402-408; the PC's level files have them too). The packer
 (tools/pack_level.py ps1_gaps) reads those files, so a build from the Saturn disc alone plays the same.
 
     python -I tools/ps1gaps.py <Saturn DATA dir> <PSXDATA dir>
@@ -45,6 +45,8 @@ TAKE = {
         sectors=[(60, 7, 1)],   # 403: secret 3 counts in the lit hall (room 60, room 54 flipped) too
     ),
     "LEVEL8B": dict(    # Obelisk of Khamoon
+        # 408: room 83's two mummies wake with Lara on its floor (pads), not with her anywhere over it
+        sectors=[(83, x, z) for x in range(2, 10) for z in range(1, 8) if not (x >= 8 and z >= 5)],
         items=[48],             # 402: a save crystal in room 41
         hide=[28],              # 402: the keyhole by Lara's start that nothing uses (a key put in it is lost)
     ),
@@ -226,12 +228,14 @@ def main():
         sat, psx = trsat.load(data_dir, name), trpsx.load(psx_dir, name)
         lines = level_lines(sat, psx, take)
         path = os.path.join(out_dir, name + ".txt")
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(f"# {name}: the PlayStation's level where it differs and the user chose it (written by "
-                    f"tools/ps1gaps.py, whose TAKE says what each line is for)\n")
-            for line in lines:
-                f.write(line + "\n")
-        print(f"{name}: {len(lines)} changes -> {os.path.relpath(path, ROOT)}")
+        text = (f"# {name}: the PlayStation's level where it differs and the user chose it (written by "
+                f"tools/ps1gaps.py, whose TAKE says what each line is for)\n" + "".join(line + "\n" for line in lines))
+        # left alone when it says the same, so make repacks only the levels whose file changed
+        same = os.path.exists(path) and open(path, encoding="utf-8", newline="").read() == text
+        if not same:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        print(f"{name}: {len(lines)} changes -> {os.path.relpath(path, ROOT)}{' (unchanged)' if same else ''}")
 
 
 if __name__ == "__main__":
