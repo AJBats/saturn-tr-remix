@@ -107,6 +107,10 @@ ANIMALS = {
                "wide": {21: 20, 22: 40}, "only": {22: [1, 5, 13, 14]}, "stay": {22: [16, 17, 18]},
                "attach": {21: {23: 17}}},
     "REX": {"held": [16, 19], "plates": {16: [1, 3], 19: [1, 3]}, "apart": [13, 2, 3, 6, 7, 15, 18], "wide": {9: 25}},
+    # the user's choices, 2026-12-13 (the viewer's Lion and Lioness tabs): the tail's three pieces as cards, the
+    # jaw apart (it opens); the lion's ears held (the lioness's move too much to hold)
+    "LION_MALE": {"held": [22, 23], "cards": [16, 17, 18], "apart": [21]},
+    "LION_FEMALE": {"cards": [16, 17, 18], "apart": [21]},
 }
 
 CARD_UNITS = 5      # model units a texel along a card, about the wolf's own textures
