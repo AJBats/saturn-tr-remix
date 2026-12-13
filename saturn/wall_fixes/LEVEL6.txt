@@ -1,0 +1,5 @@
+# Palace Midas room 30: the corner block's two walls stop at -4864 under a ceiling at -5120, a strip 256 high
+# open above them (in the PlayStation's data too, where it shows black); their tops taken up to the ceiling's
+# corners, as the wall beside them at z 56320 (quad 135) runs from -3584 to -5120
+30 167 31744:-5120:57344 31744:-5120:56320 31744:-3584:56320 31744:-3584:57344
+30 171 32768:-5120:57344 31744:-5120:57344 31744:-3584:57344 32768:-3584:57344

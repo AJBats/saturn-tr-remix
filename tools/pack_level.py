@@ -339,24 +339,32 @@ GAPS = {
 
 
 # Tall walls drawn as one quad, their texture stretched over the whole height, cut into quads one above the
-# other, each with the whole texture: level, then (room, quad) by the level's own numbers. Only for a texture
-# that is a material (sand, rock) and reads the same repeated. Each piece sorts by its own far corner, so a
-# wall that runs away from the camera no longer goes behind what its near end hides, and warps less.
-WALL_CUTS = {
-    # the Obelisk of Khamoon: the sand wall under the ledge Lara hangs from, 4352 high, five quads along;
-    # room 64 is room 37's other state and holds the same wall
-    "LEVEL8B": [(37, 84), (37, 90), (37, 93), (37, 96), (37, 99),
-                (64, 79), (64, 85), (64, 88), (64, 91), (64, 94)],
-}
+# other, each with the whole texture: saturn/wall_cuts/<level>.txt, a line "room quad" each by the level's own
+# numbers (a file of its own, so a change repacks that level alone). Only for a texture that is a material (sand,
+# rock) and reads the same repeated. Each piece sorts by its own far corner, so a wall that runs away from the
+# camera no longer goes behind what its near end hides, and warps less.
 WALL_CUT_STEP = 1024
 
 
+def level_lines(folder, name):
+    """The words of each line of saturn/<folder>/<name>.txt, # comments and blank lines left out."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", folder, name + ".txt")
+    if not os.path.exists(path):
+        return []
+    return [f for f in (line.split("#")[0].split() for line in open(path, encoding="utf-8")) if f]
+
+
+def wall_cuts(name):
+    return [(int(room), int(quad)) for room, quad in level_lines("wall_cuts", name)]
+
+
 def cut_walls(lvl):
-    """The level's WALL_CUTS made: the quad keeps its number as the top piece, the others are added after the
+    """The level's wall cuts made: the quad keeps its number as the top piece, the others are added after the
     room's last, their new corners on the wall's two upright edges with the light between the ends'."""
     cuts = made = 0
-    for index, number in WALL_CUTS.get(lvl.name, ()):
+    for index, number in wall_cuts(lvl.name):
         room = next(r for r in lvl.rooms if r.index == index)
+        fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
         top, bottom = min(c[1] for c in v), max(c[1] for c in v)
@@ -379,6 +387,9 @@ def cut_walls(lvl):
                 k = round((light & 31) + ((other[3] & 31) - (light & 31)) * t)
                 room.vertices.append((x, y, z, (light & 0x8000) | k << 10 | k << 5 | k))
                 new[x, y, z] = len(room.vertices) - 1
+                if fine is not None:
+                    a, b = (fine.get(c, 31 - shade_from_color16(c[3])) for c in (v[i], other))
+                    fine[room.vertices[-1]] = a + (b - a) * t
             return new[x, y, z]
 
         pieces = []
@@ -390,6 +401,39 @@ def cut_walls(lvl):
         made += len(pieces) - 1
     if cuts:
         print(f"{lvl.name}: {cuts} tall walls cut, {made} quads more")
+
+
+# Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
+# corners in the quad's own order, each x:y:z in world units and one the room already has (a file of its own, so a
+# change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
+# (the PlayStation clears it black, ours would show the last frame through it).
+def fix_walls(lvl):
+    left = {}       # room: the corners fixes took quads off, dropped if no face uses them any more
+    for words in level_lines("wall_fixes", lvl.name):
+        index, number = int(words[0]), int(words[1])
+        room = next(r for r in lvl.rooms if r.index == index)
+        at = []
+        for corner in words[2:6]:
+            x, y, z = (int(v) for v in corner.split(":"))
+            local = (x - room.x, y, z - room.z)
+            found = next((i for i, v in enumerate(room.vertices) if v[:3] == local), None)
+            if found is None:
+                raise ValueError(f"{lvl.name} room {index} quad {number}: no corner of the room at {corner}")
+            at.append(found)
+        left.setdefault(room, set()).update(set(room.quads[number][:4]) - set(at))
+        room.quads[number] = (*at, *room.quads[number][4:])
+        print(f"{lvl.name}: room {index} quad {number} given the corners {words[2:6]}")
+    for room, corners in left.items():
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = corners - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+            print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
 
 
 def close_gaps(lvl):
@@ -2278,10 +2322,13 @@ def main():
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")
     if spec and "@" in spec:
+        # room@x:y:z[:yaw], the yaw in hex as the overlay's scene page shows it (bf2f), to the nearest quarter turn
         room, pos = spec.split("@")
-        x, y, z = (int(v) for v in pos.split(":"))
+        x, y, z, *yaw = pos.split(":")
         lara = next(it for it in lvl.items if it["type"] == ITEM["LARA"])
-        lara.update(room=int(room), x=x, y=y, z=z)
+        lara.update(room=int(room), x=int(x), y=int(y), z=int(z))
+        if yaw:
+            lara["rotation"] = (round(int(yaw[0], 16) / 0x4000) * 0x4000) & 0xFFFF
     elif spec:
         start = [int(v) for v in spec.split(":")]
         move_lara(lvl, start[0], tuple(start[1:3]) if len(start) >= 3 else None)
@@ -2300,6 +2347,7 @@ def main():
                       tuple(int(v) for v in os.environ["TRIGGER_AT"].split(":")) if os.environ.get("TRIGGER_AT") else None,
                       "end" in triggered)
     close_gaps(lvl)
+    fix_walls(lvl)
     cut_walls(lvl)
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
