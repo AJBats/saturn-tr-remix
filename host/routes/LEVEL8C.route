@@ -125,11 +125,13 @@ reach 12 35328 56832
 goto 12 35328 56832
 reach 12 34304 54784
 # through the gold door: the bright block pushed through the wall, up onto
-# it and the ledge (the centaur inside wakes), fought in its room (Uzis):
+# it and the ledge (the centaur inside wakes), fought in its room (Uzis,
+# a large medipack first: at the health she came with it killed her):
 # the small medipack and the Ankh
 push 66 180 1
 goto 59 29184 54784
 weapon uzis
+use big
 goto 16 27136 55808
 fight 8192
 pickup 39
