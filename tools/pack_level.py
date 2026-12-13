@@ -743,6 +743,23 @@ class TextureTable:
             self.entries[tex][3] |= TEX_ATTR_AKILL
         return tex
 
+    def share_see_through(self, ranges):
+        """Every texture of an animated range see-through if any is: the game
+        turns a range's entries round, attribute and all, so a face drawn
+        see-through shows each in turn, and one not marked drew its
+        see-through texels in colour 0 (issue 401: Natla's Mines' waterfall
+        striped green). Faces mark only the textures they draw. Call after
+        the rooms are packed. Returns the ranges changed, as "first-last"."""
+        changed = []
+        for first, last in ranges:
+            members = range(first, last + 1)
+            marks = [self.entries[t][3] & TEX_ATTR_AKILL for t in members]
+            if any(marks) and not all(marks):
+                for t in members:
+                    self.entries[t][3] |= TEX_ATTR_AKILL
+                changed.append(f"{first}-{last}")
+        return changed
+
     @staticmethod
     def turnable(t):
         return t["w"] and t["h"] >= 2 * t["w"] and t["h"] % 8 == 0
@@ -1623,6 +1640,9 @@ class Packer:
         out.raw(getattr(lvl, "water_art", bytes(4)))
 
         rooms = self.write_rooms(out)
+        shared = self.textures.share_see_through(lvl.anim_ranges)
+        if shared:
+            print(f"{lvl.name}: animated room textures {', '.join(shared)} see-through in every frame")
 
         # and a word of no type after the last: a floor tilt ending a sector's
         # data is followed by a look at the word after it for a ceiling tilt
@@ -2067,6 +2087,27 @@ def ps1_sounds(lvl, ps1):
         print(f"{lvl.name}: the PlayStation's " + ", ".join(took))
 
 
+def switch_sounds(lvl):
+    """A wall switch's animations play no sound of their own: Lara's switch
+    animations play it (38 down, 57 up). Natla's Mines' switch is the only
+    one with sounds; with them each pull plays twice, 22 and 14 frames apart
+    on the Saturn's data, 2 and 3 on the PlayStation's (issue 400). Prints
+    what it dropped."""
+    switch = set(model_anims(lvl).get(ITEM["SWITCH"], ()))
+    gone = [c[2] & 0x3FFF for i in sorted(switch) for c in anim_commands(lvl.commands, lvl.anims[i])
+            if c[0] == ANIM_SOUND]
+    if not gone:
+        return
+    commands = []
+    for i, a in enumerate(lvl.anims):
+        cmds = [c for c in anim_commands(lvl.commands, a) if not (i in switch and c[0] == ANIM_SOUND)]
+        a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            commands += c
+    lvl.commands = commands
+    print(f"{lvl.name}: the switch's own sounds {gone} dropped, Lara's play them")
+
+
 def load_ps1(psx_dir, name):
     """The PlayStation level, if there is one with sound samples."""
     if psx_dir is None or not os.path.exists(os.path.join(psx_dir, name + ".PSX")):
@@ -2206,6 +2247,7 @@ def main():
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
         ps1_sounds(lvl, ps1)
+    switch_sounds(lvl)
     sounds = sfx.Sfx(lvl, ps1)
     ps1_art = None
     if os.environ.get("PS1_PALETTE") == "1":
