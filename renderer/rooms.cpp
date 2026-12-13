@@ -346,6 +346,7 @@ static void fadeAfter(int32_t set)
     FadeRoom rooms[FADE_ROOMS];
     int32_t count = 0;
     const int32_t listed = gCtx.listed < ROOMS_LISTED ? gCtx.listed : ROOMS_LISTED;
+    bool drawn = false;         // a room fading listed (not one kept black, which isn't)
     // listed, come to through tiny windows alone, not fading: begun
     for (int32_t i = 0; i < listed && step; i++)
     {
@@ -355,6 +356,7 @@ static void fadeAfter(int32_t set)
             gFaded[room] = 0xFF;        // listed twice: begun once
             rooms[count].room = uint8_t(room);
             rooms[count++].fade = uint8_t(step);
+            drawn = true;
         }
     }
     // fading: through a window past tiny, lighter; through tiny ones alone, darker; not come to, done
@@ -369,6 +371,7 @@ static void fadeAfter(int32_t set)
         {
             rooms[count].room = r.room;
             rooms[count++].fade = uint8_t(fade);
+            drawn |= r.fade < ROOM_FADE_DARK || fade < ROOM_FADE_DARK;
         }
         gFaded[r.room] = 0;
     }
@@ -378,7 +381,7 @@ static void fadeAfter(int32_t set)
         memset(fades, 0, sizeof(gFades[set]));
     }
     int32_t shown = 0;
-    if (count)
+    if (drawn)
     {
         // what a room listed shows: its own fade, or that of the room it was seen from if darker,
         // over the walk's entries in the order it came to them, the lightest way kept
@@ -405,11 +408,12 @@ static void fadeAfter(int32_t set)
             fades[room] = uint8_t(fade);
             shown += fade != 0;
         }
-        for (int32_t i = 0; i < count; i++)
-        {
-            now->rooms[i] = rooms[i];
+        for (int32_t i = 0; i < count; i++) {
             gFaded[rooms[i].room] = 0;
         }
+    }
+    for (int32_t i = 0; i < count; i++) {
+        now->rooms[i] = rooms[i];
     }
     now->shown = shown;
     now->count = count;

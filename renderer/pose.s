@@ -1983,24 +1983,29 @@ _poseShadowsAsm:
 .Lh2p22:    .long   1 << 22
 .Lhrot:     .long   .Lrot
 
-! A step of an eased value s towards the game's t, by the part of the way in
-! r6 (of 2^15, rounded down); all of it from within EASE_NEAR (-32 .. 31, of
-! 8191: under half a step of the room shades' 128), so that a light changing
-! a little a tick, as an item moves, stays the game's; r0 r5
+! An eased value's way left to the game's in r0 within EASE_NEAR (-32 .. 31,
+! of 8191: under half a step of the room shades' 128): T. A light changing as
+! little a tick, as an item moves, is the game's at once. r0
     .equ    EASE_NEAR,      32
-    .macro  EASE_STEP s, t
+    .macro  EASE_NEAR_T
+    add     #EASE_NEAR, r0
+    shlr2   r0
+    shlr2   r0
+    shlr2   r0
+    tst     r0, r0
+    .endm
+
+! A step of an eased value s towards the game's t, by the part of the way in
+! k (of 2^15, rounded down), or all of it from within EASE_NEAR; r0 r5
+    .macro  EASE_STEP s, t, k
     mov     \t, r0
     sub     \s, r0
     mov     r0, r5
-    add     #EASE_NEAR, r5
-    shlr2   r5
-    shlr2   r5
-    shlr2   r5
-    tst     r5, r5
+    EASE_NEAR_T
     bf      2f
     bra     1f
     mov     \t, \s
-2:  muls.w  r0, r6
+2:  muls.w  r5, \k
     sts     macl, r0
     shll    r0
     swap.w  r0, r0
@@ -2020,13 +2025,13 @@ _poseShadowsAsm:
 
 ! The item's room light (r10 the item, r14 the scratch), eased: the game's
 ! this frame, ambient r4 and range r5 along u r1 r2 r3 (2^14 long; no
-! direction if the range isn't above 0), as w, the range times u; against
-! the item's last (PoseEased), each tick since it was a third of the way
-! more (EASE_STEP); the last made this. An
-! item drawn under a matrix given, or not one of the level's, isn't eased.
-! T set: the game's, r1 .. r5 as they came. T clear: ambient r4, range r5
-! (0: none) along u r1 r2 r3, the range at least |w| and range times u w.
-! r0 r5 r6 r7 r8 r12 r13; the scratch's L_PX, L_DX, L_RX, L_RZ.
+! direction if the range isn't above 0), as w, the range times u, against
+! the item's last (PoseEased): each tick since it was a third of the way
+! more (EASE_STEP); the last made this. An item drawn under a matrix given,
+! or not one of the level's, isn't eased. T set: the game's, r1 .. r5 as
+! they came. T clear: ambient r4, range r5 (0: none) along u r1 r2 r3, the
+! range at least |w| and range times u w. r0 r6 r7 r8 r12 r13 (and r1 .. r5
+! eased); the scratch's L_DX.
 .LeaseNot:
     rts
     sett
@@ -2047,107 +2052,135 @@ _poseShadowsAsm:
     mov.l   @(C_EASED,gbr), r0
     add     r0, r6              ! its PoseEased
     mov.l   r6, @(L_DX,r14)
-    mov.l   r1, @(L_PX,r14)
-    mov.l   r2, @(L_PX+4,r14)
-    mov.l   r3, @(L_PX+8,r14)
-    mov.l   r4, @(L_RX,r14)
-    mov.l   r5, @(L_RZ,r14)
-    ! the game's: ambient r4, w r1 r2 r3
+    ! the game's w r12 r13 r7: u times the range, or none
     cmp/pl  r5
     bt      1f
-    mov     #0, r1
-    mov     #0, r2
+    mov     #0, r12
+    mov     #0, r13
     bra     2f
-    mov     #0, r3
-1:  .irp    r, r1, r2, r3
-    mul.l   r5, \r
-    sts     macl, \r
+    mov     #0, r7
+1:  mul.l   r5, r1
+    sts     macl, r12
+    mul.l   r5, r2
+    sts     macl, r13
+    mul.l   r5, r3
+    sts     macl, r7
+    .irp    r, r12, r13, r7
     shll2   \r
     swap.w  \r, \r
     exts.w  \r, \r              ! >> 14
     .endr
-    ! its last: ambient << 2 | the tick it was lit at & 3 r12, w r13 r7 r8
-2:  mov.l   @r6, r12
-    mov.l   @(4,r6), r8
-    exts.w  r12, r13
-    mov.w   .LeaseNever, r0
-    cmp/eq  r0, r13
-    bt      .LeaseSnap          ! none yet
-    swap.w  r8, r7
-    exts.w  r7, r7
-    exts.w  r8, r8
-    swap.w  r12, r12
-    exts.w  r12, r12
-    mov     #3, r6
-    and     r12, r6
-    shar    r12
-    shar    r12                 ! its ambient
-    mov.l   @(C_TICK,gbr), r0
-    sub     r6, r0
-    and     #3, r0              ! ticks since
-    tst     r0, r0
-    bt      .LeaseStore
-    add     r0, r0
-    mov     r0, r6
-    mova    .LeaseParts, r0
-    mov.w   @(r0,r6), r6        ! the part of the way: 1 - (2/3)^ticks
-    EASE_STEP r12, r4
-    EASE_STEP r13, r1
-    EASE_STEP r7, r2
-    EASE_STEP r8, r3
-.LeaseStore:
+    ! its last, r8 ambient << 2 | the tick it was lit at & 3, w0; r6 w1, w2:
+    ! each near the game's (none yet is far), the game's
+2:  mov.l   @r6, r8
+    mov.l   @(4,r6), r6
+    exts.w  r8, r0
+    sub     r12, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    swap.w  r6, r0
+    exts.w  r0, r0
+    sub     r13, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    exts.w  r6, r0
+    sub     r7, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    swap.w  r8, r0
+    exts.w  r0, r0
+    shar    r0
+    shar    r0
+    sub     r4, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    ! the game's, kept as its last
+.LeaseThere:
     mov.l   @(C_TICK,gbr), r0
     and     #3, r0
-    mov     r12, r6
+    mov     r4, r6
     shll2   r6
     or      r6, r0
     shll16  r0
-    extu.w  r13, r6
+    extu.w  r12, r6
     or      r6, r0
     mov.l   @(L_DX,r14), r6
     mov.l   r0, @r6
-    mov     r7, r0
+    mov     r13, r0
     shll16  r0
-    extu.w  r8, r5
-    or      r5, r0
+    extu.w  r7, r8
+    or      r8, r0
     mov.l   r0, @(4,r6)
-    ! there: the game's
-    cmp/eq  r4, r12
-    bf      .LeaseOn
-    cmp/eq  r1, r13
-    bf      .LeaseOn
-    cmp/eq  r2, r7
-    bf      .LeaseOn
-    cmp/eq  r3, r8
-    bf      .LeaseOn
-    mov.l   @(L_PX,r14), r1
-    mov.l   @(L_PX+4,r14), r2
-    mov.l   @(L_PX+8,r14), r3
-    mov.l   @(L_RX,r14), r4
-    mov.l   @(L_RZ,r14), r5
     rts
     sett
-.LeaseSnap:
-    mov     r4, r12
-    mov     r1, r13
-    mov     r2, r7
-    bra     .LeaseStore
-    mov     r3, r8
-    ! on its way: its ambient; a range at least |w| (the largest |w| plus
-    ! half the others, rounded up), u = w 2^14 / range
-.LeaseOn:
-    mov     r12, r4
-    ABS_TO  r13, r1
-    ABS_TO  r7, r2
-    ABS_TO  r8, r3
+
+    ! none yet: the game's at once
+.LeaseFar:
+    mov.l   r1, @-r15
+    exts.w  r8, r0
+    mov.w   .LeaseNever, r1
+    cmp/eq  r1, r0
+    bf/s    3f
+    mov.l   @r15+, r1
+    bra     .LeaseThere
+    nop
+    ! on its way: r1 ambient, r2 r3 r6 w, each a step on (by r5, the part of
+    ! the way the ticks since take); kept as its last
+3:  swap.w  r8, r1
+    exts.w  r1, r1
+    mov     #3, r5
+    and     r1, r5              ! the tick it was lit at
+    shar    r1
+    shar    r1
+    exts.w  r8, r2
+    swap.w  r6, r3
+    exts.w  r3, r3
+    exts.w  r6, r6
+    mov.l   @(C_TICK,gbr), r0
+    sub     r5, r0
+    and     #3, r0              ! ticks since
+    tst     r0, r0
+    bt      4f
+    add     r0, r0
+    mov     r0, r8
+    mova    .LeaseParts, r0
+    mov.w   @(r0,r8), r8        ! 1 - (2/3)^ticks
+    EASE_STEP r1, r4, r8
+    EASE_STEP r2, r12, r8
+    EASE_STEP r3, r13, r8
+    EASE_STEP r6, r7, r8
+4:  mov.l   @(C_TICK,gbr), r0
+    and     #3, r0
+    mov     r1, r5
+    shll2   r5
+    or      r5, r0
+    shll16  r0
+    extu.w  r2, r5
+    or      r5, r0
+    mov.l   @(L_DX,r14), r8
+    mov.l   r0, @r8
+    mov     r3, r0
+    shll16  r0
+    extu.w  r6, r5
+    or      r5, r0
+    mov.l   r0, @(4,r8)
+    ! out: its ambient; a range at least |w| (the largest |w| plus half the
+    ! others, rounded up), u = w 2^14 / range
+    mov     r1, r4
+    mov     r2, r12
+    mov     r3, r13
+    mov     r6, r7
+    ABS_TO  r12, r1
+    ABS_TO  r13, r2
+    ABS_TO  r7, r3
     mov     r1, r5
     cmp/gt  r5, r2
-    bf      3f
+    bf      5f
     mov     r2, r5
-3:  cmp/gt  r5, r3
-    bf      4f
+5:  cmp/gt  r5, r3
+    bf      6f
     mov     r3, r5
-4:  add     r2, r1
+6:  add     r2, r1
     add     r3, r1
     add     r1, r5
     add     #1, r5
@@ -2164,11 +2197,11 @@ _poseShadowsAsm:
     shll2   r0
     mov.l   r0, @(4,r6)
     mov.l   @(4,r6), r0         ! 2^28 / range
-    mul.l   r0, r13
+    mul.l   r0, r12
     sts     macl, r1
-    mul.l   r0, r7
+    mul.l   r0, r13
     sts     macl, r2
-    mul.l   r0, r8
+    mul.l   r0, r7
     sts     macl, r3
     .irp    r, r1, r2, r3
     shll2   \r
@@ -2180,6 +2213,6 @@ _poseShadowsAsm:
     clrt
 
     .align  2
-.LeaseParts:      .short  0, 10923, 18204, 23060    ! 1 - (2/3)^ticks, of 2^15
+.LeaseParts:    .short  0, 10923, 18204, 23060    ! 1 - (2/3)^ticks, of 2^15
 .LeaseItems:    .short  EASED_ITEMS
 .LeaseNever:    .short  -32768                    ! pose.h POSE_EASED_NONE
