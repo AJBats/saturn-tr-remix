@@ -2222,10 +2222,13 @@ def main():
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")
     if spec and "@" in spec:
+        # room@x:y:z[:yaw], the yaw in hex as the overlay's scene page shows it (bf2f), to the nearest quarter turn
         room, pos = spec.split("@")
-        x, y, z = (int(v) for v in pos.split(":"))
+        x, y, z, *yaw = pos.split(":")
         lara = next(it for it in lvl.items if it["type"] == ITEM["LARA"])
-        lara.update(room=int(room), x=x, y=y, z=z)
+        lara.update(room=int(room), x=int(x), y=int(y), z=int(z))
+        if yaw:
+            lara["rotation"] = (round(int(yaw[0], 16) / 0x4000) * 0x4000) & 0xFFFF
     elif spec:
         start = [int(v) for v in spec.split(":")]
         move_lara(lvl, start[0], tuple(start[1:3]) if len(start) >= 3 else None)
