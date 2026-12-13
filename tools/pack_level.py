@@ -89,6 +89,8 @@ import re
 import struct
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
@@ -248,18 +250,16 @@ def texture_average(pixels, colors, transparent, end_codes=False):
     Grey without pixels."""
     if pixels is None:
         return 0x8000 | (16 << 10) | (16 << 5) | 16
-    r = g = b = n = 0
-    for byte in pixels:
-        for idx in (byte >> 4, byte & 15):
-            if (transparent and idx == 0) or (end_codes and idx == 15):
-                continue
-            c = colors[idx]
-            r += c & 31
-            g += (c >> 5) & 31
-            b += (c >> 10) & 31
-            n += 1
+    nibbles = np.frombuffer(bytes(pixels), np.uint8)
+    counts = (np.bincount(nibbles >> 4, minlength=16) + np.bincount(nibbles & 15, minlength=16)).tolist()
+    if transparent:
+        counts[0] = 0
+    if end_codes:
+        counts[15] = 0
+    n = sum(counts)
     if n == 0:
         return 0x8000
+    r, g, b = (sum(k * ((c >> s) & 31) for k, c in zip(counts, colors)) for s in (0, 5, 10))
     return 0x8000 | ((b // n) << 10) | ((g // n) << 5) | (r // n)
 
 
@@ -868,7 +868,7 @@ class TextureTable:
         None: the Saturn's own), and their colours at the base light
         (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
         see-through) and before room_art."""
-        ps1 = ps1art.Ps1Textures(psx) if psx else None
+        ps1 = ps1art.textures_of(psx) if psx else None
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             groups.setdefault(t["sub"][0] * 8, []).append(i)
@@ -1055,6 +1055,12 @@ class TextureTable:
         full += bytes(-len(full) % DETAIL_UNIT)
         mip1 = bytearray(len(full) // 4)
         mip2 = bytearray(len(full) // 16)
+        see_through = set()     # the offsets of textures a face draws see-through
+        for e, u in zip(self.entries, self.lvl.room_textures):
+            if e[3] & TEX_ATTR_AKILL:
+                see_through.add(u["sub"][0] * 8)
+        levels = []             # (offset, factor), in the order they go in
+        jobs, job_of = [], {}   # mip_textures' jobs, and each one's (offset, factor)
         done = set()
         for i, t in enumerate(self.lvl.room_textures):
             offset = t["sub"][0] * 8
@@ -1062,15 +1068,18 @@ class TextureTable:
                 continue
             done.add(offset)
             w, h = t["w"] * 2, t["h"] * 2
-            pixels = self.sub[offset:offset + w * h // 2]
-            colors = self.sources[i][1]
-            transparent = any(e[3] & TEX_ATTR_AKILL for e, u in zip(self.entries, self.lvl.room_textures)
-                              if u["sub"][0] * 8 == offset)
-            for factor, out, scale in ((2, mip1, 4), (4, mip2, 16)):
+            for factor in (2, 4):
                 if w % (factor * 2) or h % factor:
                     continue
-                data = self.mips.get((offset, factor)) or mip_texture(pixels, w, h, colors, transparent, factor)
-                out[offset // scale:offset // scale + len(data)] = data
+                levels.append((offset, factor))
+                if not self.mips.get((offset, factor)):
+                    job_of[(offset, factor)] = len(jobs)
+                    jobs.append((self.sub[offset:offset + w * h // 2], self.sources[i][1], offset in see_through, w, h, factor))
+        reduced = mip_textures(jobs)
+        for offset, factor in levels:
+            data = self.mips.get((offset, factor)) or reduced[job_of[(offset, factor)]]
+            out, scale = (mip1, 4) if factor == 2 else (mip2, 16)
+            out[offset // scale:offset // scale + len(data)] = data
         return bytes(full + mip1 + mip2)
 
 
@@ -1826,33 +1835,88 @@ def mip_texture(pixels, w, h, colors, transparent, factor):
     serpentine), so the reduced texture keeps the full one's tones. With
     'transparent', colour 0 is see-through: a texel is when most of its block
     is, and no other texel takes colour 0."""
-    def texel(x, y):
-        b = pixels[(y * w + x) >> 1]
-        return b >> 4 if x % 2 == 0 else b & 15
+    return mip_textures([(pixels, colors, transparent, w, h, factor)])[0]
 
-    rgb = [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors]
-    choices = range(1, 16) if transparent else range(16)
-    ow, oh = w // factor, h // factor
-    err = [[[0.0] * 3 for _ in range(ow + 2)] for _ in range(oh + 1)]
-    out = [[0] * ow for _ in range(oh)]
-    for y in range(oh):
-        xs = range(ow) if y % 2 == 0 else range(ow - 1, -1, -1)
-        step = 1 if y % 2 == 0 else -1
-        for x in xs:
-            block = [texel(x * factor + i, y * factor + j) for j in range(factor) for i in range(factor)]
-            opaque = [t for t in block if not (transparent and t == 0)]
-            if len(opaque) * 2 < len(block):
-                continue    # see-through; its error goes nowhere
-            want = [sum(rgb[t][k] for t in opaque) / len(opaque) + err[y][x + 1][k] for k in range(3)]
-            best = min(choices, key=lambda i: 3 * (rgb[i][0] - want[0]) ** 2 + 4 * (rgb[i][1] - want[1]) ** 2 +
-                       2 * (rgb[i][2] - want[2]) ** 2)
-            out[y][x] = best
-            e = [(want[k] - rgb[best][k]) * MIP_DIFFUSION for k in range(3)]
-            for dx, dy, wgt in ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1)):
-                cell = err[y + dy][x + 1 + dx]
-                for k in range(3):
-                    cell[k] += e[k] * wgt / 16
-    return bytes((out[y][x] << 4) | out[y][x + 1] for y in range(oh) for x in range(0, ow, 2))
+
+def mip_textures(jobs):
+    """mip_texture for many textures at once, (pixels, colours, transparent, w, h, factor) each: the
+    texels of each taken in the same order, its arithmetic the same to the bit (the squares by the C
+    library's pow(), as Python's ** takes them; the nearest colour the first of equals). The order a
+    texture's texels are taken in rests on its reduced width alone, so those as wide go together."""
+    out = [None] * len(jobs)
+    for ow in sorted({w // factor for _, _, _, w, _, factor in jobs}):
+        group = [i for i, (_, _, _, w, _, factor) in enumerate(jobs) if w // factor == ow]
+        oh = max(jobs[i][4] // jobs[i][5] for i in group)
+        n = len(group)
+        mean = np.zeros((n, oh, ow, 3))
+        drawn = np.zeros((n, oh, ow), bool)     # else see-through, or past the texture's last line
+        for (w, h, factor), members in _by_size([(k, jobs[i]) for k, i in enumerate(group)]).items():
+            pixels = [jobs[group[k]][0] for k in members]
+            texels = np.empty((len(members), h, w), np.int64)
+            for j, px in enumerate(pixels):
+                b = np.frombuffer(bytes(px[:w * h // 2]), np.uint8).reshape(h, w // 2)
+                texels[j, :, 0::2] = b >> 4
+                texels[j, :, 1::2] = b & 15
+            rgb = np.array([_rgb_channels(jobs[group[k]][1]) for k in members], np.int64)
+            see = np.array([bool(jobs[group[k]][2]) for k in members])
+            blocks = texels.reshape(len(members), h // factor, factor, ow, factor).transpose(0, 1, 3, 2, 4)
+            blocks = blocks.reshape(len(members), h // factor, ow, factor * factor)
+            opaque = ~(see[:, None, None, None] & (blocks == 0))
+            count = opaque.sum(axis=3)
+            sums = np.where(opaque[..., None], rgb[np.arange(len(members))[:, None, None, None], blocks], 0).sum(axis=3)
+            mean[members, :h // factor] = sums / np.maximum(count, 1)[..., None]
+            drawn[members, :h // factor] = count * 2 >= factor * factor
+        shades = np.array([_rgb_channels(jobs[i][1]) for i in group], np.float64)     # n x 16 x 3
+        see = np.array([bool(jobs[i][2]) for i in group])
+        closed = np.where(np.arange(16)[None, :] == 0, see[:, None], False)           # colour 0 not a choice
+        two = np.full((n, 16), 2.0)
+        err = np.zeros((n, oh + 1, ow + 2, 3))
+        picked = np.zeros((n, oh, ow), np.int64)
+        every = np.arange(n)
+        for y in range(oh):
+            xs = range(ow) if y % 2 == 0 else range(ow - 1, -1, -1)
+            step = 1 if y % 2 == 0 else -1
+            spread = ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1))
+            for x in xs:
+                on = drawn[:, y, x]
+                if not on.any():
+                    continue
+                want = mean[:, y, x] + err[:, y, x + 1]
+                d = shades - want[:, None, :]
+                # The squares as x * x, 8 times quicker than pow(), and a few units in the last place off
+                # it at most: they pick the colour pow()'s would unless the nearest two are within that,
+                # and those few textures are weighed again by pow().
+                far = np.where(closed, np.inf, (3 * (d[..., 0] * d[..., 0]) + 4 * (d[..., 1] * d[..., 1])) +
+                               2 * (d[..., 2] * d[..., 2]))
+                best = far.argmin(axis=1)
+                least = far[every, best][:, None]
+                close = np.flatnonzero((far - least <= 1e-12 * (least + 1)).sum(axis=1) > 1)
+                if len(close):
+                    dc, tc = d[close], two[close]
+                    exact = (3 * np.power(dc[..., 0], tc) + 4 * np.power(dc[..., 1], tc)) + 2 * np.power(dc[..., 2], tc)
+                    best[close] = np.where(closed[close], np.inf, exact).argmin(axis=1)
+                picked[:, y, x] = np.where(on, best, 0)
+                # the error on to the neighbours, none from a texel not drawn (adding 0.0 to what it
+                # adds to changes nothing but a zero's sign, and that is only ever added to a mean)
+                e = np.where(on[:, None], (want - shades[every, best]) * MIP_DIFFUSION, 0.0)
+                for dx, dy, wgt in spread:
+                    err[:, y + dy, x + 1 + dx] += e * wgt / 16
+        packed = (picked[:, :, 0::2] << 4) | picked[:, :, 1::2]
+        for k, i in enumerate(group):
+            out[i] = bytes(packed[k, :jobs[i][4] // jobs[i][5]].astype(np.uint8).ravel())
+    return out
+
+
+def _by_size(jobs):
+    """(w, h, factor) -> the places in jobs ((place, job) each) of the jobs of that size."""
+    out = {}
+    for k, (_, _, _, w, h, factor) in jobs:
+        out.setdefault((w, h, factor), []).append(k)
+    return out
+
+
+def _rgb_channels(colors):
+    return [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors]
 
 
 def whole_textures(lvl):
@@ -1989,7 +2053,7 @@ def ps1_light(lvl, psx):
 def ps1_objects(lvl, psx):
     """The objects', sprites' and inventory items' colour tables the PlayStation's (tools/ps1art.py;
     psx None: the Saturn's own), and at the base light."""
-    ps1 = ps1art.Ps1Textures(psx) if psx else None
+    ps1 = ps1art.textures_of(psx) if psx else None
     groups = []
     for t in lvl.object_textures:
         tiles = [t["tile"]] * (t["tile"] != 1) + [v for v in t["sub"] if v != 1]

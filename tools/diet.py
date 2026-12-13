@@ -33,6 +33,8 @@ import copy
 import math
 import struct
 
+import numpy as np
+
 import trsat
 
 COLOUR_TYPES = (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR)
@@ -218,25 +220,21 @@ def quantize(w, h, rgba, colours=15):
     """An RGBA image as 4-bit texels and a 16-colour table: colour 0 for
     see-through texels, the image's colours in the rest (the most used, each
     texel then the nearest), as VDP1 draws a texture with SPD off."""
-    counts = {}
-    for i in range(0, len(rgba), 4):
-        if rgba[i + 3]:
-            c = rgb555(rgba[i:i + 3])
-            counts[c] = counts.get(c, 0) + 1
-    table = sorted(counts, key=lambda c: -counts[c])[:colours]
-    chans = [((c & 31), (c >> 5) & 31, (c >> 10) & 31) for c in table]
-    texels = []
-    for i in range(0, len(rgba), 4):
-        if not rgba[i + 3]:
-            texels.append(0)
-            continue
-        c = rgb555(rgba[i:i + 3])
-        if c in table:
-            texels.append(1 + table.index(c))
-            continue
-        q = ((c & 31), (c >> 5) & 31, (c >> 10) & 31)
-        texels.append(1 + min(range(len(chans)), key=lambda k: sum((a - b) ** 2 for a, b in zip(q, chans[k]))))
-    pixels = bytes((texels[i] << 4) | texels[i + 1] for i in range(0, len(texels), 2))
+    px = np.frombuffer(bytes(rgba), np.uint8).reshape(-1, 4).astype(np.int64)
+    shown = px[:, 3] != 0
+    # rgb555 of every texel: each channel's round(v * 31 / 255), halves to even as round() takes them
+    chan = np.rint(px[:, :3] * 31 / 255).astype(np.int64)
+    c = 0x8000 | (chan[:, 2] << 10) | (chan[:, 1] << 5) | chan[:, 0]
+    # the most used colours, of equals the first seen
+    values, first, counts = np.unique(c[shown], return_index=True, return_counts=True)
+    table = values[np.lexsort((first, -counts))][:colours].tolist()
+    chans = np.array([((v & 31), (v >> 5) & 31, (v >> 10) & 31) for v in table], np.int64).reshape(-1, 3)
+    # each texel the table's colour it is, or else the nearest, of equals the first
+    q = np.stack([c & 31, (c >> 5) & 31, (c >> 10) & 31], 1)
+    texels = np.zeros(len(c), np.int64)
+    if len(table):
+        texels[shown] = 1 + ((q[shown, None, :] - chans[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+    pixels = bytes(((texels[0::2] << 4) | texels[1::2]).astype(np.uint8))
     return pixels, [0] + table + [0] * (colours - len(table))
 
 
@@ -1137,13 +1135,26 @@ def vine_merge_plan(lvl, meshes):
             side.update(w=w, h=h, leaf=bytearray(rgba[3::4]), corners=[placed(st, mesh.vertices[i]) for i in m["c"]],
                         strips=strip_rects(m, VINE_STRIP), lost=set())
 
-    def at(c, u, v):
-        return [(1 - u) * (1 - v) * c[0][k] + u * (1 - v) * c[1][k] + u * v * c[2][k] + (1 - u) * v * c[3][k]
-                for k in range(3)]
-
-    def uv(c, p):
-        e1, e2, d = sub(c[1], c[0]), sub(c[3], c[0]), sub(p, c[0])
-        return dot(d, e1) / dot(e1, e1), dot(d, e2) / dot(e2, e2)
+    def on_other(side, other, x0, y0, tall):
+        """Of a strip's leaves (x0, y0, VINE_STRIP x tall of side's), how many lie on the other's leaves and how
+        many don't: each leaf's centre placed on side's quad (its corners weighed bilinearly) and then on the
+        other's (along its two edges from corner 0), all the strip's leaves at once."""
+        ys, xs = np.mgrid[y0:y0 + tall, x0:x0 + VINE_STRIP]
+        leaf = np.frombuffer(bytes(side["leaf"]), np.uint8).reshape(-1, side["w"])[y0:y0 + tall, x0:x0 + VINE_STRIP] != 0
+        xs, ys = xs[leaf], ys[leaf]
+        u, v = (xs + 0.5) / side["w"], (ys + 0.5) / side["h"]
+        c = side["corners"]
+        p = [(1 - u) * (1 - v) * c[0][k] + u * (1 - v) * c[1][k] + u * v * c[2][k] + (1 - u) * v * c[3][k] for k in range(3)]
+        c = other["corners"]
+        e1, e2 = sub(c[1], c[0]), sub(c[3], c[0])
+        d = [p[k] - c[0][k] for k in range(3)]
+        u = (0 + d[0] * e1[0] + d[1] * e1[1] + d[2] * e1[2]) / dot(e1, e1)
+        v = (0 + d[0] * e2[0] + d[1] * e2[1] + d[2] * e2[2]) / dot(e2, e2)
+        inside = (0 <= u) & (u < 1) & (0 <= v) & (v < 1)
+        theirs = np.frombuffer(bytes(other["leaf"]), np.uint8)
+        at_ = (v[inside] * other["h"]).astype(np.int64) * other["w"] + (u[inside] * other["w"]).astype(np.int64)
+        fight = int((theirs[at_] != 0).sum())
+        return fight, len(xs) - fight
 
     def judged(loser, keeper):
         """The loser's strips with more leaves on the keeper's than not: [(strip, on the keeper's, seen once)]."""
@@ -1151,16 +1162,7 @@ def vine_merge_plan(lvl, meshes):
         for x0, y0, tall in loser["strips"]:
             if (x0, y0) in loser["lost"]:
                 continue
-            fight = once = 0
-            for y in range(y0, y0 + tall):
-                for x in range(x0, x0 + VINE_STRIP):
-                    if not loser["leaf"][y * loser["w"] + x]:
-                        continue
-                    u, v = uv(keeper["corners"], at(loser["corners"], (x + 0.5) / loser["w"], (y + 0.5) / loser["h"]))
-                    if 0 <= u < 1 and 0 <= v < 1 and keeper["leaf"][int(v * keeper["h"]) * keeper["w"] + int(u * keeper["w"])]:
-                        fight += 1
-                    else:
-                        once += 1
+            fight, once = on_other(loser, keeper, x0, y0, tall)
             if fight > VINE_LOSE * once:
                 out.append(((x0, y0, tall), fight, once))
         return out
@@ -1181,11 +1183,7 @@ def vine_merge_plan(lvl, meshes):
     for a, sa, b, sb in ops:
         A, B = sides[a][sa], sides[b][sb]
         for x0, y0, tall in B["strips"]:
-            for y in range(y0, y0 + tall):
-                for x in range(x0, x0 + VINE_STRIP):
-                    if B["leaf"][y * B["w"] + x]:
-                        u, v = uv(A["corners"], at(B["corners"], (x + 0.5) / B["w"], (y + 0.5) / B["h"]))
-                        left += 0 <= u < 1 and 0 <= v < 1 and A["leaf"][int(v * A["h"]) * A["w"] + int(u * A["w"])] != 0
+            left += on_other(B, A, x0, y0, tall)[0]
     free = [i for i in range(STATIC_IDS) if i not in statics]
     merged = {}
     gone = 0
