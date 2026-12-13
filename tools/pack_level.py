@@ -1889,16 +1889,18 @@ def mip_textures(jobs):
                 far = np.where(closed, np.inf, (3 * (d[..., 0] * d[..., 0]) + 4 * (d[..., 1] * d[..., 1])) +
                                2 * (d[..., 2] * d[..., 2]))
                 best = far.argmin(axis=1)
-                least = np.partition(far, 1, axis=1)
-                close = np.flatnonzero(least[:, 1] - least[:, 0] <= 1e-12 * (least[:, 0] + 1))
+                least = far[every, best][:, None]
+                close = np.flatnonzero((far - least <= 1e-12 * (least + 1)).sum(axis=1) > 1)
                 if len(close):
                     dc, tc = d[close], two[close]
                     exact = (3 * np.power(dc[..., 0], tc) + 4 * np.power(dc[..., 1], tc)) + 2 * np.power(dc[..., 2], tc)
                     best[close] = np.where(closed[close], np.inf, exact).argmin(axis=1)
                 picked[:, y, x] = np.where(on, best, 0)
-                e = (want - shades[every, best]) * MIP_DIFFUSION
+                # the error on to the neighbours, none from a texel not drawn (adding 0.0 to what it
+                # adds to changes nothing but a zero's sign, and that is only ever added to a mean)
+                e = np.where(on[:, None], (want - shades[every, best]) * MIP_DIFFUSION, 0.0)
                 for dx, dy, wgt in spread:
-                    err[on, y + dy, x + 1 + dx] += e[on] * wgt / 16
+                    err[:, y + dy, x + 1 + dx] += e * wgt / 16
         packed = (picked[:, :, 0::2] << 4) | picked[:, :, 1::2]
         for k, i in enumerate(group):
             out[i] = bytes(packed[k, :jobs[i][4] // jobs[i][5]].astype(np.uint8).ravel())

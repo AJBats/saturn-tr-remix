@@ -141,19 +141,29 @@ class Ps1Textures:
         """The PlayStation's textures that can lie h x w (by_size[(w, h)]), in each of the 8 ways
         (orientations) that is h x w, in that order, stacked (n x h x w): each texel's colour as its
         place in palette, and as its first index in its own table (the colours told apart as
-        same_layout does)."""
+        same_layout does); each one's texture (its place in the last two, n); and of each texture, its
+        texels not colour 0, how many of them in each channel are at each level or below (textures x
+        3 x 32), and how many they are."""
         key = (h, w)
         if key not in self.lain:
-            places, ids, which = [], [], []
+            places, ids, which, texture, below, drawn = [], [], [], [], [], []
             for cand, ccolors, rgb in self.by_size.get((w, h), ()):
                 place = np.array([self.palette_of[c] for c in ccolors], np.int32)
                 first = np.array([ccolors.index(c) for c in ccolors], np.uint8)
-                for o, texels in enumerate(orientations(cand)):
-                    if texels.shape == (h, w):
-                        places.append(place[texels])
-                        ids.append(first[texels])
-                        which.append((cand, ccolors, o))
-            self.lain[key] = (np.stack(places), np.stack(ids)) if places else None
+                lies = [(o, texels) for o, texels in enumerate(orientations(cand)) if texels.shape == (h, w)]
+                if not lies:
+                    continue
+                # its texels not colour 0, how many in each channel are at each level or below: the same
+                # however it lies
+                seen = self.palette_rgb[place[cand]][np.array(ccolors)[cand] != 0]
+                below.append(np.cumsum([np.bincount(seen[:, ch], minlength=32) for ch in range(3)], axis=1))
+                drawn.append(len(seen))
+                for o, texels in lies:
+                    places.append(place[texels])
+                    ids.append(first[texels])
+                    which.append((cand, ccolors, o))
+                    texture.append(len(below) - 1)
+            self.lain[key] = (np.stack(places), np.stack(ids), np.array(texture), np.array(below), np.array(drawn))                 if places else None
             self.which[key] = which
         return self.lain[key]
 
@@ -180,13 +190,28 @@ class Ps1Textures:
         table = np.where(counts, diff + (1 << 32), 0).ravel()
         counts = counts.ravel()
         rows = texels.astype(np.int32) * len(self.palette)
+        # With every texel of the tile drawn, a PlayStation texture's texels not colour 0 are the ones that
+        # count, and lie each on a texel of the tile: in each channel their differences add up to no less
+        # than moving their levels onto the tile's, at the least (each of them to a texel of its own). At
+        # each step between two levels that moves the more of theirs at or below it than the tile has, or
+        # of theirs above it than the tile has. A texture that can't come within MATCH_MAX even so is passed.
+        whole = bool(solid[texels].all())
+        levels = texart.to_rgb(colors).astype(np.int64)[texels]
         best = None
         for cw in range(w, max(w - 8, 0), -1):
             lain = self.lying(h, cw)
             if lain is None:
                 continue
-            places, ids = lain
-            at = rows[:, :cw] + places
+            places, ids, texture, below, drawn = lain
+            if whole:
+                ours = np.cumsum([np.bincount(levels[:, :cw, ch].ravel(), minlength=32) for ch in range(3)], axis=1)
+                least = (np.maximum(below - ours, 0) + np.maximum((drawn[:, None, None] - below) - (h * cw - ours), 0)).sum(axis=(1, 2))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    passed = (drawn < 16) | (least / (drawn * 3) > MATCH_MAX)
+                tried = np.flatnonzero(~passed[texture])
+            else:
+                tried = np.arange(len(places))
+            at = rows[:, :cw] + places[tried]
             total = table[at].sum(axis=(1, 2))
             n, sums = total >> 32, total & 0xFFFFFFFF
             near = np.flatnonzero(n >= 16)
@@ -196,8 +221,8 @@ class Ps1Textures:
             if not len(near):
                 continue
             masks = counts[at[near]]
-            scores = same_layouts(texels[:, :cw], ids[near], masks, n[near])
-            for i, k in enumerate(near):
+            scores = same_layouts(texels[:, :cw], ids[tried[near]], masks, n[near])
+            for i, k in enumerate(tried[near]):
                 if best is None or (scores[i], -d[i]) > (best[0], -best[1]):
                     best = (scores[i], d[i], self.palette[places[k]], masks[i])
         if best is None or best[0] < LAYOUT_MIN:
