@@ -1,0 +1,3 @@
+# LEVEL8B: the PlayStation's level where it differs and the user chose it (written by tools/ps1gaps.py, whose TAKE says what each line is for)
+item 83 41 44544 -11264 53760 0 -1 0x0
+flags 28 0x100

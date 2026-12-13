@@ -75,8 +75,9 @@ def read_room(r, index):
     r.pos = start + size * 2
 
     r.skip(r.u16(), 32)  # portals
-    zs, xs = r.u16(), r.u16()
-    r.skip(zs * xs, 8)  # sectors
+    room.z_sectors, room.x_sectors = r.u16(), r.u16()
+    # (floor_index, box_index, room_below, floor, room_above, ceiling), as tools/trsat.py's
+    room.sectors = [r.unpack("HHBbBb") for _ in range(room.z_sectors * room.x_sectors)]
     room.ambient = r.u16()
     for _ in range(r.u16()):
         x, y, z, intensity, _pad, radius = r.unpack("iiiHHi")

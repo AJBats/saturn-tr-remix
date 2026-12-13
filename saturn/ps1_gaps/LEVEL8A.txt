@@ -1,0 +1,2 @@
+# LEVEL8A: the PlayStation's level where it differs and the user chose it (written by tools/ps1gaps.py, whose TAKE says what each line is for)
+floor 60 7 1 8004 3e00 a802
