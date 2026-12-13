@@ -83,6 +83,7 @@ with the room textures' grain rework too, each in place in its own colour
 table (TextureTable.object_art); they have no mip levels.
 """
 import bisect
+import collections
 import math
 import os
 import re
@@ -434,6 +435,78 @@ def fix_walls(lvl):
             room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
             room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
             print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
+
+
+# The PlayStation's level where it differs from the Saturn's and the user chose it (OPEN_ISSUES.md 402-407; the
+# PC's level files have them too): saturn/ps1_gaps/<level>.txt, written by tools/ps1gaps.py, whose header says
+# what each line does. Numbers, not the PlayStation's files, so a build from the Saturn disc alone plays the same;
+# a file of its own, so a change repacks that level alone.
+def ps1_gaps(lvl):
+    made = collections.Counter()
+    dropped = set()     # rooms faces left: their corners no face uses any more go too
+    for words in level_lines("ps1_gaps", lvl.name):
+        kind = words[0]
+        if kind in ("floor", "heights"):
+            room = lvl.rooms[int(words[1])]
+            index = int(words[2]) * room.z_sectors + int(words[3])
+            sector = room.sectors[index]
+            if kind == "floor":
+                data = [int(w, 16) for w in words[4:]]
+                room.sectors[index] = (len(lvl.floors) if data else 0,) + sector[1:]
+                lvl.floors += data
+            else:
+                room.sectors[index] = sector[:3] + (int(words[4]), sector[4], int(words[5]))
+        elif kind == "item":
+            t, room, x, y, z, yaw, light = (int(v) for v in words[1:8])
+            lvl.items.append(dict(type=t, room=room, x=x, y=y, z=z, rotation=yaw, intensity=light,
+                                  intensity2=light, flags=int(words[8], 16)))
+        elif kind == "flags":
+            lvl.items[int(words[1])]["flags"] = int(words[2], 16)
+        elif kind in ("drop", "face"):
+            room = lvl.rooms[int(words[1])]
+            see = kind == "face" and words[3] == "see"
+            spots = [tuple(int(v) for v in c.split(":")) for c in words[(4 if see else 3) if kind == "face" else 2:]]
+            local = [(x - room.x, y, z - room.z) for x, y, z in spots]
+            if kind == "drop":
+                faces = room.quads if len(local) == 4 else room.triangles
+                found = [k for k, f in enumerate(faces)
+                         if {room.vertices[i][:3] for i in f[:len(local)]} == set(local)]
+                if len(found) != 1:
+                    raise ValueError(f"{lvl.name} room {room.index}: {len(found)} faces at {words[2:]}")
+                del faces[found[0]]
+                dropped.add(room)
+            else:
+                fine = getattr(room, "fine", None)
+                at = []
+                for c in local:
+                    i = next((k for k, v in enumerate(room.vertices) if v[:3] == c), None)
+                    if i is None:
+                        near = min(room.vertices, key=lambda v: sum(abs(a - b) for a, b in zip(v[:3], c)))
+                        room.vertices.append((*c, near[3]))
+                        i = len(room.vertices) - 1
+                        if fine is not None:
+                            fine[room.vertices[i]] = fine.get(near, 31 - shade_from_color16(near[3]))
+                    at.append(i)
+                texture = int(words[2])
+                if len(at) == 4:
+                    room.quads.append((*at, texture, see))
+                else:
+                    room.triangles.append((*at, texture))
+        else:
+            raise ValueError(f"{lvl.name}: ps1_gaps line {' '.join(words)}")
+        made[kind] += 1
+    if made:
+        print(f"{lvl.name}: the PlayStation's level taken, " + ", ".join(f"{n} {k}" for k, n in sorted(made.items())))
+    for room in dropped:
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = set(range(len(room.vertices))) - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
 
 
 def close_gaps(lvl):
@@ -2318,6 +2391,7 @@ def main():
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
+    ps1_gaps(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")

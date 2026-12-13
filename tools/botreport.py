@@ -24,8 +24,8 @@ LEVELS = [
     ('LEVEL3B.route', 'Tomb of Qualopec', (8, 8, 3)),     # 7 and the mummy
     ('LEVEL4.route', "St. Francis' Folly", (23, 19, 4)),
     ('LEVEL5.route', 'Colosseum', (26, 14, 3)),
-    ('LEVEL6.route', 'Palace Midas', (43, 22, 3)),     # Stella's 23 pickups: the Saturn level lays out 22
-    ('LEVEL7A.route', 'The Cistern', (34, 27, 3)),     # Stella's 28 items: the Saturn level lays out 27
+    ('LEVEL6.route', 'Palace Midas', (43, 23, 3)),     # the crevice's large medipack the PS1's (issue 402)
+    ('LEVEL7A.route', 'The Cistern', (34, 28, 3)),     # the small medipack under a crumbling tile the PS1's (402)
     ('LEVEL7B.route', 'Tomb of Tihocan', (17, 26, 2)),
     ('LEVEL8A.route', 'City of Khamoon', (15, 24, 3)),     # Stella's 14 kills: the consoles add a mummy
     ('LEVEL8B.route', 'Obelisk of Khamoon', (16, 38, 3)),

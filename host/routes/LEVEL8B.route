@@ -128,13 +128,10 @@ goto 16 45568 58880
 pickup 14
 switch 13
 # down to the ledge and through the north door into the sarcophagus room,
-# over the steps to the lowest block: hung from it (the two mummies below
-# wake), pulled up, both shot from there
-goto 30 53760 47616
-face 0
-keys DOWN+B 40
-keys UP+B 10
-wait 100
+# down into the room below it (its floor wakes the two mummies: the PS1's
+# pads, issue 408; hanging over it woke them on the Saturn's), back up to
+# the lowest block over it, both shot from there
+goto 83 50688 47616
 safe 101 30 53760 47616
 safe 102 30 53760 47616
 # up the blocks to the east ledge, hung from it and along under the tan

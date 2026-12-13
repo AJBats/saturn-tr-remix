@@ -4646,7 +4646,7 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
     printf("route %s from tick %d: medipacks %d big %d small, shotgun shells %d, magnum shots %d, uzi shots %d\n", routePath,
            gTick, inventory.counts[SLOT_MEDIKIT_BIG], inventory.counts[SLOT_MEDIKIT_SMALL], playersExtra[0].ammo[WEAPON_SHOTGUN] / 6,
            playersExtra[0].ammo[WEAPON_MAGNUMS], playersExtra[0].ammo[WEAPON_UZIS]);
-    char line[256];
+    char line[2048];    // a carry line holds the whole Progress in hex
     gLine = 0;
     bool levelEnded = false;
     while (ok && fgets(line, sizeof(line), f))
@@ -4657,7 +4657,7 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
         }
         char cmd[32], a[64], b[64], c[64], d[64], e[64], a6[64], a7[64], a8[64];
         int32 n = sscanf(line, "%31s %63s %63s %63s %63s %63s %63s %63s %63s", cmd, a, b, c, d, e, a6, a7, a8);
-        if (n <= 0 || !strcmp(cmd, "start"))
+        if (n <= 0 || !strcmp(cmd, "start") || !strcmp(cmd, "carry"))     // the host reads both (a level's carry)
             continue;
         int32 t0 = gTick;
         // (the level's end, reached in the step, jumps back here)
