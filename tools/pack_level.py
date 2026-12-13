@@ -408,6 +408,7 @@ def cut_walls(lvl):
 # change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
 # (the PlayStation clears it black, ours would show the last frame through it).
 def fix_walls(lvl):
+    left = {}       # room: the corners fixes took quads off, dropped if no face uses them any more
     for words in level_lines("wall_fixes", lvl.name):
         index, number = int(words[0]), int(words[1])
         room = next(r for r in lvl.rooms if r.index == index)
@@ -419,8 +420,20 @@ def fix_walls(lvl):
             if found is None:
                 raise ValueError(f"{lvl.name} room {index} quad {number}: no corner of the room at {corner}")
             at.append(found)
+        left.setdefault(room, set()).update(set(room.quads[number][:4]) - set(at))
         room.quads[number] = (*at, *room.quads[number][4:])
         print(f"{lvl.name}: room {index} quad {number} given the corners {words[2:6]}")
+    for room, corners in left.items():
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = corners - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+            print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
 
 
 def close_gaps(lvl):
