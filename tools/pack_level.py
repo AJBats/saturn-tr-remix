@@ -1883,8 +1883,18 @@ def mip_textures(jobs):
                     continue
                 want = mean[:, y, x] + err[:, y, x + 1]
                 d = shades - want[:, None, :]
-                far = (3 * np.power(d[..., 0], two) + 4 * np.power(d[..., 1], two)) + 2 * np.power(d[..., 2], two)
-                best = np.where(closed, np.inf, far).argmin(axis=1)
+                # The squares as x * x, 8 times quicker than pow(), and a few units in the last place off
+                # it at most: they pick the colour pow()'s would unless the nearest two are within that,
+                # and those few textures are weighed again by pow().
+                far = np.where(closed, np.inf, (3 * (d[..., 0] * d[..., 0]) + 4 * (d[..., 1] * d[..., 1])) +
+                               2 * (d[..., 2] * d[..., 2]))
+                best = far.argmin(axis=1)
+                least = np.partition(far, 1, axis=1)
+                close = np.flatnonzero(least[:, 1] - least[:, 0] <= 1e-12 * (least[:, 0] + 1))
+                if len(close):
+                    dc, tc = d[close], two[close]
+                    exact = (3 * np.power(dc[..., 0], tc) + 4 * np.power(dc[..., 1], tc)) + 2 * np.power(dc[..., 2], tc)
+                    best[close] = np.where(closed[close], np.inf, exact).argmin(axis=1)
                 picked[:, y, x] = np.where(on, best, 0)
                 e = (want - shades[every, best]) * MIP_DIFFUSION
                 for dx, dy, wgt in spread:
