@@ -149,6 +149,10 @@ int32_t poseDrawn(const PoseItem &item);
 void poseStatics();
 void poseShadows();
 
+// A body at rest's pieces (bodies.h): item posed by pose.s at the origin,
+// unturned, under no view, into out by its draws, before the frame's pose.
+void poseBodySpace(const PoseItem &item, DrawXform* out);
+
 // A CPU's context (0 the master's, 1 the slave's), for checks.
 PoseContext& poseContext(int32_t cpu);
 

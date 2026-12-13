@@ -3,6 +3,7 @@
 
 // The renderer's headers before the game's: common.h's viewport macro would
 // rename their fields of that name.
+#include "bodies.h"
 #include "draws.h"
 #include "frame.h"
 #include "hints.h"
@@ -258,9 +259,76 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
 static int32 gObjectsRoom = -1;       // renderObjectsRoom's
 static render::PoseEased* gEased;       // renderLevelLow's
 
+static_assert(BODY_STATUS == ITEM_FLAG_STATUS && BODY_INACTIVE == ITEM_FLAG_STATUS_INACTIVE, "bodies.h's status");
+
+// Whether anim's commands at its end make its item inactive (ANIM_CMD_KILL: a death animation's).
+static bool animKills(const Anim &anim)
+{
+    const int16* ptr = level.animCommands + anim.commandsStart;
+    for (int32 i = 0; i < anim.commandsCount; i++)
+    {
+        switch (*ptr++)
+        {
+            case ANIM_CMD_KILL:
+                return true;
+            case ANIM_CMD_OFFSET:
+                ptr += 3;
+                break;
+            case ANIM_CMD_JUMP:
+            case ANIM_CMD_SOUND:
+            case ANIM_CMD_EFFECT:
+                ptr += 2;
+                break;
+        }
+    }
+    return false;
+}
+
+// The animations the level's creatures rest in once dead (renderer/bodies.h): of each creature model the level
+// places, the animation after each of its death animations, its records in low work RAM.
+static void bodiesLevelLow()
+{
+    render::BodyAnim anims[32];
+    int32 count = 0;
+    for (int32 type = ITEM_WOLF; type <= ITEM_NATLA; type++)
+    {
+        const Model &model = level.models[type];
+        bool placed = false;
+        for (int32 i = 0; i < level.itemsCount && !placed; i++) {
+            placed = level.itemsInfo[i].type == type;
+        }
+        if (!placed || model.count <= 0)
+            continue;
+        // its animations: from its first to the next model's first (the last's, to the states, which the
+        // pack (pack_level.py) lays right after the animations)
+        int32 end = int32(((const uint8*)level.animStates - (const uint8*)level.anims) / sizeof(Anim));
+        for (int32 m = 0; m < ITEM_MAX; m++)
+        {
+            if (level.models[m].count > 0 && level.models[m].animIndex > model.animIndex && level.models[m].animIndex < end) {
+                end = level.models[m].animIndex;
+            }
+        }
+        for (int32 a = model.animIndex; a < end && count < 32; a++)
+        {
+            if (!animKills(level.anims[a]))
+                continue;
+            uint16 rest = level.anims[a].nextAnimIndex;
+            bool known = false;
+            for (int32 k = 0; k < count; k++) {
+                known = known || anims[k].anim == rest;
+            }
+            if (!known) {
+                anims[count++] = { rest, uint16(model.count) };
+            }
+        }
+    }
+    render::bodiesLevel(anims, count, [](uint32_t bytes) { return osLowAlloc(bytes); });
+}
+
 void renderLevelLow()
 {
     gEased = (render::PoseEased*)osLowAlloc(POSE_EASED_ITEMS * sizeof(render::PoseEased));
+    bodiesLevelLow();
 }
 
 void renderObjectsRoom(int32 room)

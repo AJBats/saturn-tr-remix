@@ -5,6 +5,7 @@
 #include "rooms.h"
 #include "platform.h"
 
+#include "bodies.h"
 #include "dsp.h"
 #include "meshrot_dsp.h"
 #include "roomrot_dsp.h"
@@ -158,6 +159,26 @@ static int32_t gJobsFaces;      // the jobs' faces: their commands at most
 static MeshDspJob gDspJobs[MAX_DRAWS + 1];
 static int32_t gJobCount;
 static int32_t gJobOfDraw[MAX_DRAWS];      // a draw's job, or -1
+
+// A body at rest's job (bodies.h), in the matrices' slots its pieces but the
+// root free (verticesDrawsSet's xforms): its pieces' records for the DSP,
+// RECORD longwords each from the slot after the root's, then this. A piece's
+// vertices lie at its draw's bucket (DRAW_COPY's alone) from the job's.
+#define BODY_RECORD     15      // gen_meshrot.py RECORD
+struct BodyJob
+{
+    MeshParts parts;            // the body's: its pieces' vertices, all lit by their normals
+    const BodyPose* pose;
+    uint16_t first, pieces;     // its draws
+};
+static_assert(BODY_PIECES_MIN * BODY_RECORD * 4 + sizeof(BodyJob) <= (BODY_PIECES_MIN - 1) * sizeof(DrawXform),
+              "a body's records and job in its pieces' matrices' slots");
+static const DrawXform* gXforms;    // the frame's (verticesDrawsSet)
+
+static inline bool jobBody(const MeshJob &job)
+{
+    return (const void*)job.parts > (const void*)gXforms && (const void*)job.parts < (const void*)(gXforms + MAX_DRAWS);
+}
 static Vertex gMeshOut[4 + MAX_MESH_VERTICES] __attribute__((aligned(16)));
 static Vertex* const gMeshVertices = gMeshOut + 4;
 
@@ -228,10 +249,52 @@ void verticesRoomsSet(const FaceRoom* rooms, uint32_t count)
     chunksLay();
 }
 
-void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms)
+// Body b's draws as one job (all or none in what's left of gMeshOut): its
+// pieces' vertices one after another, as their own jobs' would lie.
+static void bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Vertex* &out, Vertex* end,
+                    int32_t &predicted, int32_t &faces)
+{
+    DrawScene* d = const_cast<DrawScene*>(draws) + b.first;
+    int32_t vertices = 0, price = 0, given = 0;
+    for (int32_t k = 0; k < b.count; k++)
+    {
+        const MeshParts &p = gParts[d[k].mesh];
+        d[k].bucket = vertices;
+        vertices += (p.count + 3) & ~3;
+        price += p.price - PLAN_MESH_JOB;
+        given += p.faces;
+    }
+    for (int32_t k = 0; k < b.count; k++) {
+        gJobOfDraw[b.first + k] = vertices > end - out ? -1 : jobs;
+    }
+    if (vertices > end - out)
+        return;
+    BodyJob* body = (BodyJob*)((uint32_t*)(gXforms + b.first + 1) + BODY_RECORD * b.count);
+    body->parts = {};
+    body->parts.count = vertices;
+    body->parts.price = price + PLAN_MESH_JOB;
+    body->parts.normals = 1;
+    body->parts.center = b.pose->center;
+    body->parts.radius = b.pose->radius;
+    body->parts.faces = given;
+    body->pose = b.pose;
+    body->first = b.first;
+    body->pieces = b.count;
+    MeshJob &job = gJobs[jobs++];
+    job.out = out;
+    job.parts = &body->parts;
+    job.xform = gXforms + b.first;
+    out += vertices;
+    predicted += body->parts.price;
+    faces += given;
+}
+
+void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms, const BodyRun* bodies,
+                      int32_t bodyCount)
 {
     gDraws = draws;
     gDrawCount = count;
+    gXforms = xforms;
     // the draws' jobs: where each one's vertices go, its mesh's parts or its
     // shadow's slot's; a draw whose vertices don't fit in what's left of
     // gMeshOut gets none, and is left out of the frame (a scene of many
@@ -240,8 +303,15 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
     Vertex* out = gMeshVertices;
     Vertex* const end = gMeshVertices + MAX_MESH_VERTICES;
     const MeshParts* shadow = gShadowParts;
+    int32_t body = 0;
     for (uint32_t i = 0; i < count && jobs < MAX_DRAWS; i++)
     {
+        if (body < bodyCount && i == bodies[body].first)
+        {
+            bodyJob(draws, bodies[body], jobs, out, end, predicted, faces);
+            i += bodies[body++].count - 1;
+            continue;
+        }
         const DrawScene &d = draws[i];
         gJobOfDraw[i] = -1;
         const MeshParts* parts;
@@ -267,6 +337,17 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
     gJobCount = jobs;
     gJobsPredicted = predicted;
     gJobsFaces = faces;
+}
+
+bool verticesMeshLit(uint32_t mesh)
+{
+    return gParts[mesh].normals && !gParts[mesh].shades;
+}
+
+void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius)
+{
+    center = gParts[mesh].center;
+    radius = gParts[mesh].radius;
 }
 
 int32_t verticesFaces()
@@ -584,11 +665,16 @@ static uint32_t meshesDspStart()
 {
     static const uint32_t md1[4] = { 65536, 0xFFFF, 0x7F00, 0xFF };
     static const uint32_t one = 1;
-    const uint32_t md3[2] = { dspAddress(gDspJobs), dspAddress(gMeshVertices) - 8 };
+    static const uint8_t places[4] = { 28, 29, 29, 29 };    // a row's, as gen_meshrot.py's compose takes them
+    uint32_t md3[24] = { dspAddress(gDspJobs), dspAddress(gMeshVertices) - 8, 0 };
+    for (int32_t i = 0; i < 16; i++) {
+        md3[8 + i] = places[i & 3] + 4 * (i >> 2);
+    }
     dspLoad(meshrot_dsp, MESHROT_DSP_COUNT);
     dspWrite(1, 24, md1, 4);
     dspWrite(2, 10, &one, 1);
-    dspWrite(3, 20, md3, 2);
+    dspWrite(3, 20, md3, 3);
+    dspWrite(3, 40, md3 + 8, 16);
     uint32_t t0 = ticks();
     dspStart(MESHROT_DSP_START);
     dspRunBegun(1);
@@ -693,7 +779,10 @@ int32_t verticesJobOfDraw(uint32_t draw)
 
 const Vertex* verticesOfDraw(uint32_t draw)
 {
-    return gJobOfDraw[draw] < 0 ? nullptr : gJobs[gJobOfDraw[draw]].out;
+    if (gJobOfDraw[draw] < 0)
+        return nullptr;
+    const MeshJob &job = gJobs[gJobOfDraw[draw]];
+    return jobBody(job) ? job.out + gDraws[draw].bucket : job.out;
 }
 
 int32_t verticesJobs()
@@ -909,6 +998,42 @@ void verticesRoomWait(uint32_t i, uint32_t &wait)
     cacheDrop(roomVertices(gRooms[i]), gRooms[i].verticesCount * sizeof(Vertex));
 }
 
+// Body job i, fed as its root's mesh: its pieces' records (each one's
+// offset, rotation's columns times 4, groups, the ambient's coefficient)
+// and its job's tail (gen_meshrot.py). Shaded by the DSP whatever the feed
+// found: a light it couldn't hold leaves the body lit by its ambient alone.
+static void bodyFeed(int32_t i)
+{
+    MeshJob &job = gJobs[i];
+    const BodyJob &body = *(const BodyJob*)job.parts;
+    job.shading = MESH_SHADED;
+    const uint32_t ambient = ((job.xform->ambient + 1) << 16) - 1;
+    uint32_t* rec = (uint32_t*)(job.xform + 1);
+    const BodyPiece* piece = body.pose->piece;
+    for (int32_t k = 0; k < body.pieces; k++, piece++, rec += BODY_RECORD)
+    {
+        const MeshParts &p = gParts[gDraws[body.first + k].mesh];
+        rec[0] = piece->d[0];
+        rec[1] = piece->d[1];
+        rec[2] = piece->d[2];
+        for (int32_t j = 0; j < 3; j++)
+        {
+            rec[3 + 3 * j] = 4 * piece->r[j];
+            rec[4 + 3 * j] = 4 * piece->r[3 + j];
+            rec[5 + 3 * j] = 4 * piece->r[6 + j];
+        }
+        rec[12] = dspAddress(p.packed);
+        rec[13] = (p.count + 3) >> 2;
+        rec[14] = ambient;
+    }
+    MeshDspJob &d = gDspJobs[i];
+    d.src = dspAddress(job.xform + 1);
+    d.groups = body.pieces;
+    d.entry = MESHROT_DSP_BODY;
+    d.place = 24;
+    d.longwords = BODY_RECORD;
+}
+
 void verticesMeshesFeed(int32_t from, int32_t to)
 {
     if (to < 0) {
@@ -916,6 +1041,12 @@ void verticesMeshesFeed(int32_t from, int32_t to)
     }
     if (from < to) {
         verticesFeedAsm(gJobs + from, to - from, gDspJobs + from, kTails);
+    }
+    for (int32_t i = from; i < to; i++)
+    {
+        if (jobBody(gJobs[i])) {
+            bodyFeed(i);
+        }
     }
     for (int32_t i = from; i < to; i++) {
         *jobLast(gJobs[i]) = DSP_UNWRITTEN;
@@ -947,6 +1078,9 @@ void verticesMeshesStart(uint32_t &wait)
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
 {
     int32_t j = gJobOfDraw[draw];
+    if (jobBody(gJobs[j]) && draw != ((const BodyJob*)gJobs[j].parts)->first) {
+        return gJobs[j].out + gDraws[draw].bucket;     // the body's projected at its first piece
+    }
     volatile uint32_t* last = jobLast(gJobs[j]);
     if ((*last & 0xFF) == DSP_UNWRITTEN)
     {

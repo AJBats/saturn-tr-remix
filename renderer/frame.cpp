@@ -2,6 +2,7 @@
 #include "frame.h"
 #include "draws.h"
 #include "platform.h"
+#include "bodies.h"
 #include "pose.h"
 #include "rooms.h"
 #include "vertices.h"
@@ -766,7 +767,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         stageBegin(STAGE_DRAW_LIST);
         roomsItemsTest(calls->walked);     // the walk's entries there to test the items by
         draws(calls->calls, calls->count, calls->items, calls->base);
-        verticesDrawsSet(list.draws, list.drawCount, poseXforms());
+        BodyRun bodies[MAX_DRAW_ITEMS];
+        int32_t bodyCount = bodiesFrame(calls->calls, calls->count, calls->items, list, bodies);
+        verticesDrawsSet(list.draws, list.drawCount, poseXforms(), bodies, bodyCount);
         poseUse(list);
         shared->drawListDone = 1;
         stageEnd(STAGE_DRAW_LIST);

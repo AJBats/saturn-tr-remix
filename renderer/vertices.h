@@ -129,9 +129,16 @@ const char* verticesInit(const VerticesLevel &level);
 void verticesRoomsSet(const FaceRoom* rooms, uint32_t count);
 
 // A frame's draws (a draw list's) and their transforms: each mesh's and
-// shadow's job; after feeding, whether a draw's mesh lies wholly inside the
-// frame (meshxform.s's test, MESH_INSIDE).
-void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms);
+// shadow's job, each body's at rest (bodies.h) one for all its pieces; after
+// feeding, whether a draw's mesh lies wholly inside the frame (meshxform.s's
+// test, MESH_INSIDE).
+struct BodyRun;
+void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms,
+                      const BodyRun* bodies = nullptr, int32_t bodyCount = 0);
+
+// A level mesh's: whether its vertices are lit by their normals; its bounding sphere (bodies.h).
+bool verticesMeshLit(uint32_t mesh);
+void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius);
 int32_t verticesInsideOf(uint32_t draw);
 
 // What a draw's cards' shades take for the side of their segments the camera
