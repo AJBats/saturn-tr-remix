@@ -589,7 +589,7 @@ static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 s
 static void spotFailed(const char* title)
 {
     static const char* const labels[] = { "SYSTEM MEMORY" };
-    const uint32 values[] = { uint32(osBackupState(BACKUP_SYSTEM, nullptr)) };
+    const uint32_t values[] = { uint32_t(osBackupState(BACKUP_SYSTEM, nullptr)) };
     crashReport(RGB(12, 0, 0), title, labels, values, 1);
 }
 #endif
