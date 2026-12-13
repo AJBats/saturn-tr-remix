@@ -2019,47 +2019,33 @@ def ps1_sounds(lvl, ps1):
     """The sound data the retail Saturn level lost, the PlayStation level's:
     its sound sources where they differ; each animation's sounds the
     Saturn's lacks (by object and the animation's place among its own,
-    the frame counted from the animation's first), and a sound both play
-    at other frames played at the PlayStation's (only Natla's Mines' switch,
-    whose Saturn sounds come on its animations' first frame, 22 and 14
-    frames ahead of Lara's: issue 400); and the sounds the PlayStation's
-    sound map has and the Saturn's doesn't, with their infos, their samples
-    the PlayStation's (tools/sfx.py takes them by sound and variant).
-    Prints what it took."""
+    the frame counted from the animation's first, a sound the Saturn's
+    animation plays already left as it has it); and the sounds the
+    PlayStation's sound map has and the Saturn's doesn't, with their infos,
+    their samples the PlayStation's (tools/sfx.py takes them by sound and
+    variant). Prints what it took."""
     took = []
     if [tuple(s) for s in lvl.sound_sources] != [tuple(s) for s in ps1.sound_sources]:
         took.append(f"{len(ps1.sound_sources)} sound sources ({len(set(lvl.sound_sources))} distinct before)")
         lvl.sound_sources = [tuple(s) for s in ps1.sound_sources]
 
-    added, dropped = {}, {}
+    added = {}
     ours, theirs = model_anims(lvl), model_anims(ps1)
     for t in sorted(set(ours) & set(theirs)):
         for i, j in zip(ours[t], theirs[t]):
             a, b = lvl.anims[i], ps1.anims[j]
-            frames, frames_ps1 = {}, {}
-            for c in anim_commands(lvl.commands, a):
-                if c[0] == ANIM_SOUND:
-                    frames.setdefault(c[2] & 0x3FFF, []).append(c[1] - a["frame_begin"])
-            for c in anim_commands(ps1.commands, b):
-                if c[0] == ANIM_SOUND:
-                    frames_ps1.setdefault(c[2] & 0x3FFF, []).append(c[1] - b["frame_begin"])
-            moved = {s for s in frames if s in frames_ps1 and sorted(frames[s]) != sorted(frames_ps1[s])}
+            have = {c[2] & 0x3FFF for c in anim_commands(lvl.commands, a) if c[0] == ANIM_SOUND}
             new = [(ANIM_SOUND, c[1] - b["frame_begin"] + a["frame_begin"], c[2])
-                   for c in anim_commands(ps1.commands, b)
-                   if c[0] == ANIM_SOUND and (c[2] & 0x3FFF not in frames or c[2] & 0x3FFF in moved)]
+                   for c in anim_commands(ps1.commands, b) if c[0] == ANIM_SOUND and c[2] & 0x3FFF not in have]
             new = [c for c in new if c[1] <= a["frame_end"]]
             if new:
                 added[i] = new
-                dropped[i] = moved
                 for c in new:
-                    what = "at the PlayStation's frame" if c[2] & 0x3FFF in moved else ""
-                    took.append(f"object {t} animation {i - ours[t][0]} sound {c[2] & 0x3FFF} {what}".rstrip())
+                    took.append(f"object {t} animation {i - ours[t][0]} sound {c[2] & 0x3FFF}")
     if added:
         commands = []
         for i, a in enumerate(lvl.anims):
-            gone = dropped.get(i, set())
-            cmds = [c for c in anim_commands(lvl.commands, a) if not (c[0] == ANIM_SOUND and c[2] & 0x3FFF in gone)]
-            cmds += added.get(i, [])
+            cmds = anim_commands(lvl.commands, a) + added.get(i, [])
             a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
             for c in cmds:
                 commands += c
@@ -2079,6 +2065,27 @@ def ps1_sounds(lvl, ps1):
         took.append(f"sound {sid}")
     if took:
         print(f"{lvl.name}: the PlayStation's " + ", ".join(took))
+
+
+def switch_sounds(lvl):
+    """A wall switch's animations play no sound of their own: Lara's switch
+    animations play it (38 down, 57 up). Natla's Mines' switch is the only
+    one with sounds; with them each pull plays twice, 22 and 14 frames apart
+    on the Saturn's data, 2 and 3 on the PlayStation's (issue 400). Prints
+    what it dropped."""
+    switch = set(model_anims(lvl).get(ITEM["SWITCH"], ()))
+    gone = [c[2] & 0x3FFF for i in sorted(switch) for c in anim_commands(lvl.commands, lvl.anims[i])
+            if c[0] == ANIM_SOUND]
+    if not gone:
+        return
+    commands = []
+    for i, a in enumerate(lvl.anims):
+        cmds = [c for c in anim_commands(lvl.commands, a) if not (i in switch and c[0] == ANIM_SOUND)]
+        a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            commands += c
+    lvl.commands = commands
+    print(f"{lvl.name}: the switch's own sounds {gone} dropped, Lara's play them")
 
 
 def load_ps1(psx_dir, name):
@@ -2220,6 +2227,7 @@ def main():
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
         ps1_sounds(lvl, ps1)
+    switch_sounds(lvl)
     sounds = sfx.Sfx(lvl, ps1)
     ps1_art = None
     if os.environ.get("PS1_PALETTE") == "1":
