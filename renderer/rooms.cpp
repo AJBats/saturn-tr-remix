@@ -41,7 +41,8 @@ static_assert(offsetof(RoomsContext, verticesTop) == 152 && offsetof(RoomsContex
               offsetof(RoomsContext, seenNear) == 160 && offsetof(RoomsContext, tiny) == 164 &&
               offsetof(RoomsContext, boxes) == 168 && offsetof(RoomsContext, boxCount) == 172 &&
               offsetof(RoomsContext, solid) == 176 && offsetof(RoomsContext, solidCount) == 180 &&
-              offsetof(RoomsContext, divFrom) == 184 && offsetof(RoomsContext, zTop) == 188,
+              offsetof(RoomsContext, divFrom) == 184 && offsetof(RoomsContext, zTop) == 188 &&
+              offsetof(RoomsContext, reach) == 192 && offsetof(RoomsContext, faded) == 196,
               "rooms.s's RoomsContext");
 static_assert(sizeof(BoxSeen) == 40 && offsetof(BoxSeen, near) == 8 && offsetof(BoxSeen, lo) == 12 &&
               offsetof(BoxSeen, hi) == 24 && offsetof(BoxSeen, area) == 36 && sizeof(SolidBox) == 28,
@@ -69,6 +70,29 @@ static int32_t gBoxCounts[2];
 static int32_t gFloorY = 0x7FFFFFFF;
 static uint8_t gUnderOnly[2][UNDER_LISTED + 1];     // two deep, as the jobs: the count, then the rooms
 #endif
+
+// The rooms fading (rooms.h ROOM_FADE_DARK), two deep as the jobs: a walk reads the frame's and
+// makes its own, so that a walk made again for the same frame steps no further. Cache-through: the
+// walks alternate between the CPUs.
+#define FADE_ROOMS      64      // rooms fading at once, kept
+struct FadeRoom
+{
+    uint8_t room, fade;
+};
+struct FadeSet
+{
+    int32_t tick;               // the walk's game tick
+    int32_t count;
+    FadeRoom rooms[FADE_ROOMS];
+    int32_t shown;              // how many rooms listed show a fade (fades[] isn't 0)
+};
+static FadeSet gFadeSets[2];
+static uint8_t gFades[2][MAX_LEVEL_ROOMS];      // by set, by room: the fade it shows (roomsFades)
+// the walk's own, by room: how it came to it (REACH_*); the frame's fades (0 between walks); for
+// each listed, the fade it shows
+static uint8_t gReach[MAX_LEVEL_ROOMS];
+static uint8_t gFaded[MAX_LEVEL_ROOMS];
+static uint8_t gShown[MAX_LEVEL_ROOMS];
 
 void roomsInit(const RoomsLevel &level)
 {
@@ -106,6 +130,35 @@ void roomsInit(const RoomsLevel &level)
     gCtx.hidden = uncached(gHidden);
     gCtx.seenNear = uncached(gSeenNear);
     gSines = level.sines;
+
+    // no room fading in the new level
+    gCtx.reach = gReach;
+    gCtx.faded = gFaded;
+    memset(gFaded, 0, sizeof(gFaded));
+    for (int32_t s = 0; s < 2; s++)
+    {
+        FadeSet* set = uncached(&gFadeSets[s]);
+        set->count = 0;
+        set->shown = 0;
+        set->tick = 0;
+        memset(uncached(gFades[s]), 0, sizeof(gFades[s]));
+    }
+}
+
+const uint8_t* roomsFades()
+{
+    return uncached(&gFadeSets[gFrameSet])->shown ? uncached(gFades[gFrameSet]) : nullptr;
+}
+
+const uint8_t* roomsFadesOf(const FaceRoom* jobs)
+{
+    const int32_t set = jobs == gJobs[1];
+    return uncached(&gFadeSets[set])->shown ? uncached(gFades[set]) : nullptr;
+}
+
+uint32_t roomsTick()
+{
+    return uint32_t(uncached(&gFadeSets[gFrameSet])->tick);
 }
 
 void roomsFarScaled(bool on)
@@ -267,6 +320,106 @@ const uint8_t* roomsUnderOnly(const FaceRoom* jobs)
 }
 #endif
 
+// The frame's fading rooms where the walk reads them (gFaded), and no room come to yet.
+static void fadeBefore()
+{
+    const FadeSet* was = uncached(&gFadeSets[gFrameSet]);
+    const int32_t count = was->count;
+    for (int32_t i = 0; i < count; i++)
+    {
+        const FadeRoom r = was->rooms[i];
+        gFaded[r.room] = r.fade;
+    }
+    memset(gReach, 0, sizeof(gReach));
+    gReach[gCtx.cameraRoom] = REACH_CLEAR;
+}
+
+// The walk's fading rooms from the frame's, a step for each tick since the frame's walk by how the
+// walk came to each; the fade each room listed shows (roomsFades).
+static void fadeAfter(int32_t set)
+{
+    const FadeSet* was = uncached(&gFadeSets[gFrameSet]);
+    FadeSet* now = uncached(&gFadeSets[set]);
+    const int32_t tick = gCtx.caustics ? gCtx.caustics->phase : 0;
+    int32_t step = tick - was->tick;
+    step = step < 0 ? 0 : step > 4 ? 4 : step;
+    FadeRoom rooms[FADE_ROOMS];
+    int32_t count = 0;
+    const int32_t listed = gCtx.listed < ROOMS_LISTED ? gCtx.listed : ROOMS_LISTED;
+    bool drawn = false;         // a room fading listed (not one kept black, which isn't)
+    // listed, come to through tiny windows alone, not fading: begun
+    for (int32_t i = 0; i < listed && step; i++)
+    {
+        const uint32_t room = gList[i];
+        if (gReach[room] == REACH_TINY && !gFaded[room] && count < FADE_ROOMS)
+        {
+            gFaded[room] = 0xFF;        // listed twice: begun once
+            rooms[count].room = uint8_t(room);
+            rooms[count++].fade = uint8_t(step);
+            drawn = true;
+        }
+    }
+    // fading: through a window past tiny, lighter; through tiny ones alone, darker; not come to, done
+    const int32_t wasCount = was->count;
+    for (int32_t i = 0; i < wasCount; i++)
+    {
+        const FadeRoom r = was->rooms[i];
+        const uint32_t reach = gReach[r.room];
+        int32_t fade = reach & REACH_CLEAR ? r.fade - step : reach ? r.fade + step : 0;
+        fade = fade > ROOM_FADE_DARK ? ROOM_FADE_DARK : fade;
+        if (fade > 0 && count < FADE_ROOMS)
+        {
+            rooms[count].room = r.room;
+            rooms[count++].fade = uint8_t(fade);
+            drawn |= r.fade < ROOM_FADE_DARK || fade < ROOM_FADE_DARK;
+        }
+        gFaded[r.room] = 0;
+    }
+
+    uint8_t* fades = uncached(gFades[set]);
+    if (now->shown) {
+        memset(fades, 0, sizeof(gFades[set]));
+    }
+    int32_t shown = 0;
+    if (drawn)
+    {
+        // what a room listed shows: its own fade, or that of the room it was seen from if darker,
+        // over the walk's entries in the order it came to them, the lightest way kept
+        for (int32_t i = 0; i < count; i++) {
+            gFaded[rooms[i].room] = rooms[i].fade;
+        }
+        memset(gShown, 0xFF, sizeof(gShown));
+        gShown[gCtx.cameraRoom] = gFaded[gCtx.cameraRoom];
+        const int32_t entries = gCtx.entryCount < ROOM_ENTRIES ? gCtx.entryCount : ROOM_ENTRIES;
+        for (int32_t e = 0; e < entries; e++)
+        {
+            const uint32_t room = gEntries[e].room;
+            const uint32_t from = gShown[gEntries[e].from];
+            const uint32_t own = gFaded[room];
+            const uint32_t dark = own > from ? own : from;
+            if (dark < gShown[room]) {
+                gShown[room] = uint8_t(dark);
+            }
+        }
+        for (int32_t i = 0; i < listed; i++)
+        {
+            const uint32_t room = gList[i];
+            const uint32_t fade = gShown[room] != 0xFF ? gShown[room] : gFaded[room];
+            fades[room] = uint8_t(fade);
+            shown += fade != 0;
+        }
+        for (int32_t i = 0; i < count; i++) {
+            gFaded[rooms[i].room] = 0;
+        }
+    }
+    for (int32_t i = 0; i < count; i++) {
+        now->rooms[i] = rooms[i];
+    }
+    now->shown = shown;
+    now->count = count;
+    now->tick = tick;
+}
+
 void roomsSeen(bool take)
 {
     int32_t set = gFrameSet ^ 1;
@@ -276,6 +429,7 @@ void roomsSeen(bool take)
     if (gHide) {
         gHide(gCtx.camera, gView, gCtx.cameraRoom, uncached(gHidden));
     }
+    fadeBefore();
 #ifndef RENDER_LAB
     gCtx.boxes = gBoxes[set];
     gCtx.solidCount = gSolidCount;
@@ -283,6 +437,7 @@ void roomsSeen(bool take)
     gBoxCounts[set] = gCtx.boxCount;
 #endif
     roomsSeenAsm(&gCtx);
+    fadeAfter(set);
 #ifndef RENDER_LAB
     underOnly(gUnderOnly[set]);
 #endif

@@ -255,6 +255,19 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
     }
 }
 
+static int32 gObjectsRoom = -1;       // renderObjectsRoom's
+static render::PoseEased* gEased;       // renderLevelLow's
+
+void renderLevelLow()
+{
+    gEased = (render::PoseEased*)osLowAlloc(POSE_EASED_ITEMS * sizeof(render::PoseEased));
+}
+
+void renderObjectsRoom(int32 room)
+{
+    gObjectsRoom = room;
+}
+
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
@@ -264,6 +277,7 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
         c->args[1] = vy;
         c->args[2] = vz;
         c->args[3] = vg;
+        c->args[4] = gObjectsRoom + 1;
     }
 }
 
@@ -1285,6 +1299,7 @@ void renderLevelInit()
     p.sines = (const uint32_t*)gSinCosTable;
     p.nodes = (const uint8_t*)level.nodes;
     p.lights = gLights;
+    p.eased = gEased;
     render::poseInit(p);
 
     render::RoomsLevel r;

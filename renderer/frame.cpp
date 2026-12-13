@@ -534,6 +534,7 @@ static void slaveRooms(void*)
         }
         verticesRoom(i, wait, from);
     };
+    const uint8_t* fades = roomsFadesOf(gFrameRooms);
     for (uint32_t i = 0; i < gFrameRoomCount; i++)
     {
         if (work && i >= projected && i && shared->drawListDone && verticesRoomMasters(i)) {
@@ -587,6 +588,9 @@ static void slaveRooms(void*)
 #ifdef HW_LOG
         gRoomSlots[i][0] = slot;
 #endif
+        if (fades && fades[gFrameRooms[i].room]) {
+            roomsFadeAsm(const_cast<Vertex*>(gFrameRooms[i].vertices), gFrameRooms[i].verticesCount, fades[gFrameRooms[i].room]);
+        }
         facesRoom(gFrameRooms[i], gRoomRun);
 #ifndef RENDER_LAB
         facesFloorRoom(gFrameRooms[i], gFrameCmds, slot, facesSlot(gRoomList.link));
@@ -637,7 +641,7 @@ static void slaveRooms(void*)
     // out of the cache
     stageBegin(STAGE_SLAVE_SHIMMERS);
     *uncached(&gSlaveShimmers) = facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(),
-                                                    gRoomList, gRoomRun.frame);
+                                                    fades, gRoomList, gRoomRun.frame);
     stageEnd(STAGE_SLAVE_SHIMMERS);
 #endif
     if (*uncached(&gNextWork))
@@ -907,8 +911,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     if (posed)
     {
         stageBegin(STAGE_SHIMMERS);
-        facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(), gMeshList,
-                           gRoomTextures.frame);
+        facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(),
+                           roomsFadesOf(gFrameRooms), gMeshList, gRoomTextures.frame);
         stageEnd(STAGE_SHIMMERS);
     }
 #endif

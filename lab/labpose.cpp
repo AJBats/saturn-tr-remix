@@ -48,6 +48,8 @@ void poseLabInit()
     level.sines = sceneArray<const uint32_t>("SINC");
     level.nodes = gNodes;
     level.lights = sceneChunk("LGHT");
+    static PoseEased eased[POSE_EASED_ITEMS];
+    level.eased = eased;
     poseInit(level);
     const PoseCamera* camera = sceneArray<const PoseCamera>("CAMR");
     int32_t view[12];

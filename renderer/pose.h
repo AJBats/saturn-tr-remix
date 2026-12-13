@@ -51,8 +51,22 @@ struct PoseContext
     const struct PoseLit* litNow;   // +188 pose.s's own
     const PoseItem* items;      // +192 the shadows' items
     const PoseMatrix* matrices; // +196 the matrices items are drawn under (PoseItem.matrix)
-    int32_t pad[2];
+    const uint8_t* fades;       // +200 the frame's fades by room (rooms.h roomsFades), or none
+    struct PoseEased* eased;    // +204 each item's light as last eased, by its index (cache-through)
+    int32_t tick;               // +208 the frame's game tick (rooms.h roomsTick)
+    int32_t pad[3];
 };
+
+// An item's light as pose.s last eased it (poseLightAsm), by its index in the level: its ambient << 2
+// | the tick it was lit at & 3, its direction in the world times its range; w[0] POSE_EASED_NONE:
+// none yet.
+struct PoseEased
+{
+    int16_t ambientTick;
+    int16_t w[3];
+};
+#define POSE_EASED_ITEMS    320     // openlara MAX_ITEMS
+#define POSE_EASED_NONE     -32768
 
 // An item's light as drawModel leaves it for its meshes (DrawXform's ambient,
 // range, light).
@@ -78,6 +92,8 @@ struct PoseLevel
     const uint32_t* sines;
     const uint8_t* nodes;
     const void* lights;
+    struct PoseEased* eased;    // POSE_EASED_ITEMS for the items' eased light: low work RAM will do,
+                                // two reads and two writes an item lit
 };
 void poseInit(const PoseLevel &level);
 void poseView(const int32_t camera[3], const int32_t view[12]);
