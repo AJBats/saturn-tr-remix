@@ -197,10 +197,14 @@ void drawModel(const ItemObj* item)
     }
 }
 
+void renderObjectsRoom(int32 room);     // saturn/render.cpp: the room whose objects are drawn (-1 none), its sprites
+                                        // fading with it
+
 // What stands in a room seen: sprites, static meshes, items.
 void drawRoomObjects(Room* room)
 {
     setViewport(room->clip);
+    renderObjectsRoom(room - rooms);
 
     const RoomInfo* info = room->info;
     const RoomData& data = room->data;
@@ -239,6 +243,7 @@ void drawRoomObjects(Room* room)
         }
         item = item->nextItem;
     }
+    renderObjectsRoom(-1);
 }
 
 void drawRooms(Camera* camera)

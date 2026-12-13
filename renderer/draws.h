@@ -80,6 +80,7 @@ struct DrawsContext
     const int16_t* divScaled;   // +252 ... and from there (gDivScaled)
     uint32_t bare;              // +256 draws.s's own: the model out of sight, posed for its shadow alone
     uint32_t actors;            // +260 a cutscene's level (DrawsLevel.actors)
+    const uint8_t* fades;       // +264 the frame's fades by room (rooms.h roomsFades), or none
 };
 
 extern "C" void drawsAsm(DrawsContext* ctx);

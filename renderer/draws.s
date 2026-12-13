@@ -81,6 +81,7 @@
     .equ    D_DIV_SCALED,   252     ! 0x1000000 / z by z >> 4
     .equ    D_BARE,         256     ! the model out of sight, posed for its shadow alone
     .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
+    .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
 
     .equ    CALL_BYTES,     32      ! CallRecord
     .equ    C_ROOM,         1       ! a room's sprite
@@ -823,6 +824,11 @@
     add     #69, r2
     mov.l   @(C_ARGS+4,r14), r0
     mov.b   r0, @r2                 ! the matrix it is drawn under, + 1
+    mov     r10, r0
+    add     #IT_INDEX, r0
+    mov.w   @r0, r0
+    add     #1, r2
+    mov.w   r0, @r2                 ! the item's index in the level
     mov     r10, r4
     add     #IT_EXTRA, r4
     mov.l   @r4, r4                 ! the extra
@@ -945,7 +951,8 @@
     mov     r10, r0
     add     #IT_ROOM, r0
     mov.w   @r0, r0
-    extu.w  r0, r4                  ! its room
+    mov.b   r0, @(7,r2)             ! its room
+    extu.w  r0, r4
     mov     r4, r5
     shll2   r5
     shll2   r5
@@ -967,8 +974,6 @@
     mov.b   r0, @(5,r2)
     mov.b   @(1,r4), r0
     mov.b   r0, @(6,r2)
-    mov     #0, r0
-    mov.b   r0, @(7,r2)
     mov.l   @(4,r4), r0
     mov.l   r0, @(8,r2)
 
@@ -1238,8 +1243,8 @@
     shlr2   r0
     and     #3, r0
     mov.b   r0, @(2,r3)
-    mov     #0, r0
-    mov.b   r0, @(3,r3)
+    mov.w   @(C_INDEX,r14), r0
+    mov.b   r0, @(3,r3)             ! its room
     mov     r1, r0
     shlr8   r0
     extu.b  r0, r0
@@ -1485,7 +1490,12 @@
     cmp/gt  r0, r1
     bf      2f
     mov     r0, r1
-2:  VDP1COORD r4
+    ! darkened as its room fades (rooms.h roomsFades): .LspriteFade
+2:  mov.l   @(D_FADES,gbr), r0
+    tst     r0, r0
+    bf      .LspriteFade
+.LspriteLit:
+    VDP1COORD r4
     VDP1COORD r5
     VDP1COORD r6
     VDP1COORD r7
@@ -1525,8 +1535,10 @@
     mov     r9, r0
     mov.w   r0, @(2,r7)
     mov     r1, r0
-    shlr8   r0
-    mov.b   r0, @(6,r7)             ! the shade >> 8
+    shlr2   r0
+    shlr2   r0
+    shlr2   r0
+    mov.b   r0, @(6,r7)             ! the shade >> 6: quarter levels
     mov     r10, r0
     mov.w   r0, @(8,r7)
     mov     r2, r0
@@ -1535,6 +1547,29 @@
     lds.l   @r15+, pr
     rts
     nop
+
+    ! the shade r1 its fade (by the fades at r0) of ROOM_FADE_DARK of the way to 8191: the call's
+    ! args[4] its room + 1 (0 none); r0 r3
+.LspriteFade:
+    mov     r0, r3
+    mov.l   @(C_ARGS+16,r14), r0
+    tst     r0, r0
+    bt      .LspriteLit
+    add     #-1, r3
+    mov.b   @(r0,r3), r0
+    tst     r0, r0
+    bt      .LspriteLit
+    mov     r0, r3
+    mov     #32, r0
+    shll8   r0
+    add     #-1, r0
+    sub     r1, r0
+    mulu.w  r0, r3
+    sts     macl, r0
+    shlr2   r0
+    shlr    r0
+    bra     .LspriteLit
+    add     r0, r1
 
     .align  1
 .Ldiv_last2: .word  1280
@@ -1624,8 +1659,8 @@
     mov.w   r0, @r7
     mov.l   @(C_ARGS+4,r14), r0
     mov.w   r0, @(2,r7)
-    mov     #15, r0
-    mov.b   r0, @(6,r7)             ! its shade: VDP1's gouraud 16
+    mov     #62, r0
+    mov.b   r0, @(6,r7)             ! its shade: quarter level 62, the middle of level 15
     mov.l   @(C_ARGS+8,r14), r0
     mov.w   r0, @(8,r7)
     mov.l   @(C_ARGS+12,r14), r0

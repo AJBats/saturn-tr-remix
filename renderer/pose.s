@@ -50,6 +50,7 @@
     .equ    I_HEAD,         62
     .equ    I_WEAPON,       68
     .equ    I_MATRIX,       69
+    .equ    I_ITEM,         70
     .equ    I_ARMS,         72
     .equ    ITEM,           104
     .equ    A_FRAME,        0
@@ -81,6 +82,9 @@
     .equ    C_LIT,          184
     .equ    C_LITNOW,       188     ! the item's PoseLit
     .equ    C_MATRICES,     196     ! the matrices items are drawn under
+    .equ    C_FADES,        200     ! the frame's fades by room, or none
+    .equ    C_EASED,        204     ! the items' eased light (PoseEased), by item index
+    .equ    C_TICK,         208     ! the frame's game tick
 
     .equ    X_AMBIENT,      48      ! DrawXform
     .equ    X_RANGE,        52
@@ -1006,8 +1010,12 @@ _poseAsm:
 ! shift right by n is the high longword of the value times 2^(32 - n)
 ! (DMULS.L), exact for any longword as C's.
 !
+! The room's light is eased (.Lease) before it is turned into the view, and
+! the whole darkened as the item's room fades (rooms.h roomsFades): neither
+! for an item drawn under a matrix given, and Lara never fades.
+!
 ! PoseLight (scene.h): +0 roomX, +2 roomZ, +4 intensity, +5 ambient, +6
-! lights, +8 first; 12 bytes. Light: int16 x y z, radius, intensity; 8.
+! lights, +7 room, +8 first; 12 bytes. Light: int16 x y z, radius, intensity; 8.
 ! PoseLit (pose.h): +0 ambient, +4 range, +8 view (int16 x y z); 16.
 !
 ! Registers: GBR the context, r14 the light's scratch (L_*), r13 the sines
@@ -1025,7 +1033,10 @@ _poseAsm:
     .equ    P_INTENSITY,    4
     .equ    P_AMBIENT,      5
     .equ    P_LIGHTS,       6
+    .equ    P_ROOM,         7
     .equ    P_FIRST,        8
+    .equ    ROOM_FADE_DARK, 8       ! rooms.h's
+    .equ    EASED_ITEMS,    320     ! pose.h POSE_EASED_ITEMS
     .equ    POSE_LIGHT,     12
 
 ! v >> n, arithmetic: k = 2^(32 - n)
@@ -1071,6 +1082,7 @@ _poseAsm:
 2:
     .endm
 
+    .align  2
     .global _poseLightAsm
 _poseLightAsm:
     mov.l   r8, @-r15
@@ -1239,7 +1251,7 @@ _poseLightAsm:
     tst     r12, r12
     bf/s    1f
     mov     #0, r5
-    bra     .Lfog
+    bra     .LeasePlain
     nop
 1:  sub     r4, r6
     mov.l   r6, @(L_AMBIENT,r14)
@@ -1332,7 +1344,7 @@ _poseLightAsm:
     sub     r3, r5              ! range
     cmp/pl  r5
     bt      5f
-    bra     .Lcap
+    bra     .LeasePlain
     nop
     ! the light's direction >> 4, its length (phd_sqrt), turned into the view
 5:  mov.l   r4, @(L_AMBIENT,r14)
@@ -1383,7 +1395,7 @@ _poseLightAsm:
     tst     r7, r7
     bf/s    9f
     mov.l   @(L_MAX,r14), r5
-    bra     .Lcap
+    bra     .LeasePlain
     mov     #0, r5
 9:  ! u = (d << 14) / len, then the view's rows times u >> 14
     .irp    r, r1, r2, r3
@@ -1397,6 +1409,27 @@ _poseLightAsm:
     mov.l   \r, @(4,r6)
     mov.l   @(4,r6), \r
     .endr
+    ! eased (.Lease): the game's, or another ambient, range and u
+    mov.l   @(L_AMBIENT,r14), r4
+    bsr     .Lease
+    mov.l   @(L_MAX,r14), r5
+    bt      .Lturn
+    mov.l   r4, @(L_AMBIENT,r14)
+    tst     r5, r5
+    bf/s    .Lturn
+    mov.l   r5, @(L_MAX,r14)
+    bra     .Lcap
+    nop
+    ! the ambient r4 alone, the range r5 not above 0: eased likewise
+.LeasePlain:
+    bsr     .Lease
+    nop
+    bt      .Lcap
+    tst     r5, r5
+    bt      .Lcap
+    mov.l   r4, @(L_AMBIENT,r14)
+    mov.l   r5, @(L_MAX,r14)
+.Lturn:
     ! A mesh's matrix carries the view's focal scale on its x and y rows
     ! (viewScaled), which its normals dotted with its columns would put on
     ! the light twice: so each row times u over the row's length squared
@@ -1466,7 +1499,42 @@ _poseLightAsm:
     cmp/gt  r6, r4
     bf      1f
     mov     r6, r4
-1:  mov.l   r4, @(0,r11)
+    ! darkened as its room fades (rooms.h roomsFades), but Lara and an item
+    ! under a matrix given: the ambient fade / ROOM_FADE_DARK of the way to
+    ! 8191 (r6), the range as much less
+1:  mov.l   @(C_FADES,gbr), r0
+    tst     r0, r0
+    bt      2f
+    mov     r0, r1
+    mov.b   @(I_LARA,r10), r0
+    tst     r0, r0
+    bf      2f
+    mov     r10, r0
+    add     #I_MATRIX, r0
+    mov.b   @r0, r0
+    tst     r0, r0
+    bf      2f
+    mov.b   @(P_ROOM,r9), r0
+    extu.b  r0, r0
+    mov.b   @(r0,r1), r0
+    tst     r0, r0
+    bt      2f
+    mov     r0, r1              ! its fade
+    mov     r6, r0
+    sub     r4, r0
+    mulu.w  r0, r1
+    sts     macl, r0
+    shlr2   r0
+    shlr    r0
+    add     r0, r4
+    mov     #ROOM_FADE_DARK, r0
+    sub     r1, r0
+    mul.l   r0, r5
+    sts     macl, r5
+    shar    r5
+    shar    r5
+    shar    r5
+2:  mov.l   r4, @(0,r11)
     mov.l   r5, @(4,r11)
     mov.w   @(L_VIEW,r14), r0
     mov.w   r0, @(8,r11)
@@ -1518,12 +1586,15 @@ _poseLightAsm:
 ! floor (matrixTranslateAbs) and turned by its yaw (matrixRotateY, .Lrot),
 ! the item's light from ctx->lit, the box's centre and half sizes.
 !
-! PoseStatic (scene.h): +0 draw, +2 quadrant, +4 intensity, +8 x y z; 20.
+! PoseStatic (scene.h): +0 draw, +2 quadrant, +3 room, +4 intensity, +8 x y
+! z; 20. A static mesh darkens as its room fades (rooms.h roomsFades): its
+! light fade / ROOM_FADE_DARK of the way to 8191.
 ! PoseShadow: +0 draw, +2 item, +4 floor, +6 size; 8.
 
     .equ    C_ITEMS,        192     ! the items, for the shadows
     .equ    S_DRAW,         0
     .equ    S_QUADRANT,     2
+    .equ    S_ROOM,         3
     .equ    S_INTENSITY,    4
     .equ    S_X,            8
     .equ    STATIC,         20
@@ -1641,7 +1712,24 @@ _poseStaticsAsm:
     cmp/gt  r0, r1
     bf      1f
     mov     r0, r1
-1:  mov.l   r1, @(X_AMBIENT,r11)
+1:  mov.l   @(C_FADES,gbr), r0
+    tst     r0, r0
+    bt      2f
+    mov     r0, r2
+    mov.b   @(S_ROOM,r10), r0
+    extu.b  r0, r0
+    mov.b   @(r0,r2), r0
+    tst     r0, r0
+    bt      2f
+    mov     r0, r3              ! its fade
+    mov.l   .Ls8191, r0
+    sub     r1, r0
+    mulu.w  r0, r3
+    sts     macl, r0
+    shlr2   r0
+    shlr    r0
+    add     r0, r1
+2:  mov.l   r1, @(X_AMBIENT,r11)
     mov     #0, r0
     mov.l   r0, @(X_RANGE,r11)
     mov.l   r0, @(X_LIGHT,r11)
@@ -1836,7 +1924,8 @@ _poseShadowsAsm:
     mov     r0, r4
     ANGLE   r4
     mov     #0, r5
-    bsr     .Lrot
+    mov.l   .Lhrot, r0          ! (past BSR's reach)
+    jsr     @r0
     mov     #0, r6
     ! to its draw's DrawXform: the matrix, the item's light, the box's place
     mov.w   @(H_DRAW,r10), r0
@@ -1892,3 +1981,238 @@ _poseShadowsAsm:
 
     .align  2
 .Lh2p22:    .long   1 << 22
+.Lhrot:     .long   .Lrot
+
+! An eased value's way left to the game's in r0 within EASE_NEAR (-32 .. 31,
+! of 8191: under half a step of the room shades' 128): T. A light changing as
+! little a tick, as an item moves, is the game's at once. r0
+    .equ    EASE_NEAR,      32
+    .macro  EASE_NEAR_T
+    add     #EASE_NEAR, r0
+    shlr2   r0
+    shlr2   r0
+    shlr2   r0
+    tst     r0, r0
+    .endm
+
+! A step of an eased value s towards the game's t, by the part of the way in
+! k (of 2^15, rounded down), or all of it from within EASE_NEAR; r0 r5
+    .macro  EASE_STEP s, t, k
+    mov     \t, r0
+    sub     \s, r0
+    mov     r0, r5
+    EASE_NEAR_T
+    bf      2f
+    bra     1f
+    mov     \t, \s
+2:  muls.w  r5, \k
+    sts     macl, r0
+    shll    r0
+    swap.w  r0, r0
+    exts.w  r0, r0
+    add     r0, \s
+1:
+    .endm
+
+! |v| into r; T
+    .macro  ABS_TO v, r
+    mov     \v, \r
+    cmp/pz  \r
+    bt      1f
+    neg     \r, \r
+1:
+    .endm
+
+! The item's room light (r10 the item, r14 the scratch), eased: the game's
+! this frame, ambient r4 and range r5 along u r1 r2 r3 (2^14 long; no
+! direction if the range isn't above 0), as w, the range times u, against
+! the item's last (PoseEased): each tick since it was a third of the way
+! more (EASE_STEP); the last made this. An item drawn under a matrix given,
+! or not one of the level's, isn't eased. T set: the game's, r1 .. r5 as
+! they came. T clear: ambient r4, range r5 (0: none) along u r1 r2 r3, the
+! range at least |w| and range times u w. r0 r6 r7 r8 r12 r13 (and r1 .. r5
+! eased); the scratch's L_DX.
+.LeaseNot:
+    rts
+    sett
+.Lease:
+    mov     r10, r0
+    add     #I_MATRIX, r0
+    mov.b   @r0+, r6
+    tst     r6, r6
+    bf      .LeaseNot
+    mov.w   @r0, r0             ! I_ITEM
+    extu.w  r0, r0
+    mov.w   .LeaseItems, r6
+    cmp/hs  r6, r0
+    bt      .LeaseNot
+    shll2   r0
+    shll    r0
+    mov     r0, r6
+    mov.l   @(C_EASED,gbr), r0
+    add     r0, r6              ! its PoseEased
+    mov.l   r6, @(L_DX,r14)
+    ! the game's w r12 r13 r7: u times the range, or none
+    cmp/pl  r5
+    bt      1f
+    mov     #0, r12
+    mov     #0, r13
+    bra     2f
+    mov     #0, r7
+1:  mul.l   r5, r1
+    sts     macl, r12
+    mul.l   r5, r2
+    sts     macl, r13
+    mul.l   r5, r3
+    sts     macl, r7
+    .irp    r, r12, r13, r7
+    shll2   \r
+    swap.w  \r, \r
+    exts.w  \r, \r              ! >> 14
+    .endr
+    ! its last, r8 ambient << 2 | the tick it was lit at & 3, w0; r6 w1, w2:
+    ! each near the game's (none yet is far), the game's
+2:  mov.l   @r6, r8
+    mov.l   @(4,r6), r6
+    exts.w  r8, r0
+    sub     r12, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    swap.w  r6, r0
+    exts.w  r0, r0
+    sub     r13, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    exts.w  r6, r0
+    sub     r7, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    swap.w  r8, r0
+    exts.w  r0, r0
+    shar    r0
+    shar    r0
+    sub     r4, r0
+    EASE_NEAR_T
+    bf      .LeaseFar
+    ! the game's, kept as its last
+.LeaseThere:
+    mov.l   @(C_TICK,gbr), r0
+    and     #3, r0
+    mov     r4, r6
+    shll2   r6
+    or      r6, r0
+    shll16  r0
+    extu.w  r12, r6
+    or      r6, r0
+    mov.l   @(L_DX,r14), r6
+    mov.l   r0, @r6
+    mov     r13, r0
+    shll16  r0
+    extu.w  r7, r8
+    or      r8, r0
+    mov.l   r0, @(4,r6)
+    rts
+    sett
+
+    ! none yet: the game's at once
+.LeaseFar:
+    mov.l   r1, @-r15
+    exts.w  r8, r0
+    mov.w   .LeaseNever, r1
+    cmp/eq  r1, r0
+    bf/s    3f
+    mov.l   @r15+, r1
+    bra     .LeaseThere
+    nop
+    ! on its way: r1 ambient, r2 r3 r6 w, each a step on (by r5, the part of
+    ! the way the ticks since take); kept as its last
+3:  swap.w  r8, r1
+    exts.w  r1, r1
+    mov     #3, r5
+    and     r1, r5              ! the tick it was lit at
+    shar    r1
+    shar    r1
+    exts.w  r8, r2
+    swap.w  r6, r3
+    exts.w  r3, r3
+    exts.w  r6, r6
+    mov.l   @(C_TICK,gbr), r0
+    sub     r5, r0
+    and     #3, r0              ! ticks since
+    tst     r0, r0
+    bt      4f
+    add     r0, r0
+    mov     r0, r8
+    mova    .LeaseParts, r0
+    mov.w   @(r0,r8), r8        ! 1 - (2/3)^ticks
+    EASE_STEP r1, r4, r8
+    EASE_STEP r2, r12, r8
+    EASE_STEP r3, r13, r8
+    EASE_STEP r6, r7, r8
+4:  mov.l   @(C_TICK,gbr), r0
+    and     #3, r0
+    mov     r1, r5
+    shll2   r5
+    or      r5, r0
+    shll16  r0
+    extu.w  r2, r5
+    or      r5, r0
+    mov.l   @(L_DX,r14), r8
+    mov.l   r0, @r8
+    mov     r3, r0
+    shll16  r0
+    extu.w  r6, r5
+    or      r5, r0
+    mov.l   r0, @(4,r8)
+    ! out: its ambient; a range at least |w| (the largest |w| plus half the
+    ! others, rounded up), u = w 2^14 / range
+    mov     r1, r4
+    mov     r2, r12
+    mov     r3, r13
+    mov     r6, r7
+    ABS_TO  r12, r1
+    ABS_TO  r13, r2
+    ABS_TO  r7, r3
+    mov     r1, r5
+    cmp/gt  r5, r2
+    bf      5f
+    mov     r2, r5
+5:  cmp/gt  r5, r3
+    bf      6f
+    mov     r3, r5
+6:  add     r2, r1
+    add     r3, r1
+    add     r1, r5
+    add     #1, r5
+    shar    r5
+    tst     r5, r5
+    bt      .LeaseFlat
+    mov     #-1, r6
+    shll8   r6                  ! DVSR at 0xFFFFFF00, DVDNT at +4
+    mov.l   r5, @r6
+    mov     #1, r0
+    shll16  r0
+    shll8   r0
+    shll2   r0
+    shll2   r0
+    mov.l   r0, @(4,r6)
+    mov.l   @(4,r6), r0         ! 2^28 / range
+    mul.l   r0, r12
+    sts     macl, r1
+    mul.l   r0, r13
+    sts     macl, r2
+    mul.l   r0, r7
+    sts     macl, r3
+    .irp    r, r1, r2, r3
+    shll2   \r
+    swap.w  \r, \r
+    exts.w  \r, \r              ! >> 14
+    .endr
+.LeaseFlat:
+    rts
+    clrt
+
+    .align  2
+.LeaseParts:    .short  0, 10923, 18204, 23060    ! 1 - (2/3)^ticks, of 2^15
+.LeaseItems:    .short  EASED_ITEMS
+.LeaseNever:    .short  -32768                    ! pose.h POSE_EASED_NONE

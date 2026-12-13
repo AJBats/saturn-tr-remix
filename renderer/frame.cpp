@@ -432,22 +432,25 @@ void frameNextDrop()
 }
 
 // The list's slots between the rooms and the draws (the draws' from gMeshFirst), for a frame whose rooms
-// start before its draws are known, from the rooms' jobs and the last frame's draws: the rooms as many as
-// their faces (and the shimmers the slave made last frame, and what facesUnderFloor adds), the draws the
-// rest, if both fit so; else each as many as last frame's and a quarter more, and half what's spare.
+// start before its draws are known. Each is guessed from the last frame's, as many and a quarter more and
+// 32, the rooms no more than their faces (with, in both, the shimmers the slave made last frame and what
+// facesUnderFloor adds), and gets half what's spare. The rooms get their faces' count instead if that is
+// more and fits beside the draws' guess, as a sudden view of many rooms needs. That count is no bound:
+// a room face near the camera is drawn in up to 16 pieces (facesRoomNear), so where it is close to what
+// the rooms use, half the spare is theirs (issue 433). A full share ends its list: the rest isn't drawn.
 #define UNDER_FLOOR_LEFT    32      // faces.cpp SHIMMER_ROOM_LEFT
 static void listShare()
 {
     const int32_t slots = MAX_CMDS - 2, shimmers = *uncached(&gSlaveShimmers);
     const int32_t usedMeshes = *uncached(&gMeshesUsed), usedRooms = *uncached(&gRoomsUsed);
     const int32_t meshes = usedMeshes + usedMeshes / 4 + 32 + shimmers;
-    int32_t rooms = verticesRoomFaces() + shimmers + UNDER_FLOOR_LEFT;
-    if (rooms + meshes > slots)
-    {
-        const int32_t guess = usedRooms + usedRooms / 4 + 32 + shimmers;
-        rooms = guess < rooms ? guess : rooms;
-        const int32_t spare = slots - rooms - meshes;
-        rooms = spare >= 0 ? rooms + spare / 2 : int32_t(int64_t(slots) * rooms / (rooms + meshes));
+    const int32_t faces = verticesRoomFaces() + shimmers + UNDER_FLOOR_LEFT;
+    const int32_t guess = usedRooms + usedRooms / 4 + 32 + shimmers;
+    int32_t rooms = guess < faces ? guess : faces;
+    const int32_t spare = slots - rooms - meshes;
+    rooms = spare >= 0 ? rooms + spare / 2 : int32_t(int64_t(slots) * rooms / (rooms + meshes));
+    if (rooms < faces && faces + meshes <= slots) {
+        rooms = faces;
     }
     gMeshFirst = 1 + rooms;
 }
@@ -531,6 +534,7 @@ static void slaveRooms(void*)
         }
         verticesRoom(i, wait, from);
     };
+    const uint8_t* fades = roomsFadesOf(gFrameRooms);
     for (uint32_t i = 0; i < gFrameRoomCount; i++)
     {
         if (work && i >= projected && i && shared->drawListDone && verticesRoomMasters(i)) {
@@ -584,6 +588,9 @@ static void slaveRooms(void*)
 #ifdef HW_LOG
         gRoomSlots[i][0] = slot;
 #endif
+        if (fades && fades[gFrameRooms[i].room]) {
+            roomsFadeAsm(const_cast<Vertex*>(gFrameRooms[i].vertices), gFrameRooms[i].verticesCount, fades[gFrameRooms[i].room]);
+        }
         facesRoom(gFrameRooms[i], gRoomRun);
 #ifndef RENDER_LAB
         facesFloorRoom(gFrameRooms[i], gFrameCmds, slot, facesSlot(gRoomList.link));
@@ -628,7 +635,7 @@ static void slaveRooms(void*)
     // out of the cache
     stageBegin(STAGE_SLAVE_SHIMMERS);
     *uncached(&gSlaveShimmers) = facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(),
-                                                    gRoomList, gRoomRun.frame);
+                                                    fades, gRoomList, gRoomRun.frame);
     stageEnd(STAGE_SLAVE_SHIMMERS);
 #endif
     if (*uncached(&gNextWork))
@@ -898,8 +905,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     if (posed)
     {
         stageBegin(STAGE_SHIMMERS);
-        facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(), gMeshList,
-                           gRoomTextures.frame);
+        facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(),
+                           roomsFadesOf(gFrameRooms), gMeshList, gRoomTextures.frame);
         stageEnd(STAGE_SHIMMERS);
     }
 #endif

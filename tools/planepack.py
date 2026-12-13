@@ -612,6 +612,20 @@ def rebase_curve(colours, counts):
     return curve
 
 
+rebase_curve_luma = rebase_curve      # the curve tool's name for the game's rule
+
+
+def rebase_curve_pixel(colours, counts):
+    """Every pixel, the rule tried 2026-12-11 and dropped 12-12 (kept for the curve tool's comparison): the
+    steps off at light 0 .. PS1_BASE for a texture of these colours (RGB 555) used counts[i] times, its pixels'
+    channels against the PlayStation's (rebase_curve_channels)."""
+    channels = [0] * 32
+    for c, n in zip(colours, counts):
+        for s in (0, 5, 10):
+            channels[(c >> s) & 31] += n
+    return rebase_curve_channels(channels)
+
+
 def rebase_curve_channels(channels):
     """The rule before rebase_curve (to 2026-12-09): for a texture with channels[v] channels of v, the
     least squared difference from the PlayStation's over every channel pooled. Kept for the curve tool's

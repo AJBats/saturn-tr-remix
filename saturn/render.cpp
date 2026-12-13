@@ -255,6 +255,19 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
     }
 }
 
+static int32 gObjectsRoom = -1;       // renderObjectsRoom's
+static render::PoseEased* gEased;       // renderLevelLow's
+
+void renderLevelLow()
+{
+    gEased = (render::PoseEased*)osLowAlloc(POSE_EASED_ITEMS * sizeof(render::PoseEased));
+}
+
+void renderObjectsRoom(int32 room)
+{
+    gObjectsRoom = room;
+}
+
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
@@ -264,6 +277,7 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
         c->args[1] = vy;
         c->args[2] = vz;
         c->args[3] = vg;
+        c->args[4] = gObjectsRoom + 1;
     }
 }
 
@@ -487,7 +501,8 @@ Room** renderWalk(Room* cameraRoom)
 // brighter from shade 15 down, darker from 16 up, in even steps to black, as
 // the original), and as a VDP1 gouraud entry.
 static uint8 gShadeLevel[32];
-static uint16 gShadeGouraud[64];    // the meshes' and sprites' entries, then the plain gouraud colours (faces.h)
+static uint16 gShadeGouraud[SHADE_PLAIN + 32];  // the meshes' and sprites' entries by quarter levels, then the plain
+                                                // gouraud colours (faces.h CommandList.shadeGouraud)
 static int32 gShadesFaded;      // the levels the ring's fade has them down (shadesFade)
 
 // With the PlayStation's colours (gPs1Colours) the level's colour tables hold their colours as light
@@ -511,10 +526,10 @@ static int32 shadeLevel(int32 shade)
     return light * (PS1_KNEE + 16 - PS1_BASE) / PS1_KNEE;
 }
 
-// The objects' one curve with the PlayStation's light (tools/objectcurve.py): the steps off at light
-// 0 .. PS1_BASE. One for them all, as a colour that two parts of a mesh share must be drawn alike on
-// both.
-static const uint8 kObjectCurve[PS1_BASE + 1] = { 25, 23, 18, 14, 12, 10, 8, 6, 5, 4, 3, 2, 1, 0 };
+// The objects' one curve with the PlayStation's light (tools/objectcurve.py --mean): the steps off at
+// light 0 .. PS1_BASE whose mean brightness is the PlayStation's. One for them all, as a colour that two
+// parts of a mesh share must be drawn alike on both.
+static const uint8 kObjectCurve[PS1_BASE + 1] = { 22, 15, 13, 11, 9, 8, 6, 5, 4, 4, 3, 2, 1, 0 };
 
 // Shade g's entry for a mesh or a sprite, now levels up.
 static uint16 objectShade(int32 g, int32 now)
@@ -533,6 +548,30 @@ static uint16 objectShade(int32 g, int32 now)
     return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
 }
 
+// The object curve's steps off at a whole light (negative: brighter).
+static int32 curveSteps(int32 light)
+{
+    return light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light]);
+}
+
+// Shade q's entry for a mesh or a sprite, by quarter levels (0 .. 127), now levels up. With the PlayStation's
+// light a whole level's steps stand at its middle, shade 256 g + 128, and a quarter's middle, 64 q + 32, lies
+// at g = q / 4 - 0.375 in those terms: its steps between its two nearest levels'. Else each level's own.
+static uint16 objectShadeFine(int32 q, int32 now)
+{
+#if !defined(NO_REBASE) && !defined(NO_OBJECT_REBASE)
+    if (gPs1Colours && PS1_LIGHTING)
+    {
+        const int32 eighths = X_CLAMP(2 * q - 3, 0, 31 * 8);
+        const int32 g = eighths >> 3, part = eighths & 7;
+        const int32 a = curveSteps(31 - g), b = curveSteps(31 - X_MIN(g + 1, 31));
+        const int32 down = ((a * (8 - part) + b * part + 4) >> 3) - now;
+        return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
+    }
+#endif
+    return objectShade(q >> 2, now);
+}
+
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
 static void shadesBuild(int32 now)
 {
@@ -540,8 +579,10 @@ static void shadesBuild(int32 now)
     {
         const uint32 c = uint32(X_MAX(shadeLevel(g) + now, 0));
         gShadeLevel[g] = c;
-        gShadeGouraud[g] = objectShade(g, now);
-        gShadeGouraud[32 + g] = (c << 10) | (c << 5) | c;
+        gShadeGouraud[SHADE_PLAIN + g] = (c << 10) | (c << 5) | c;
+    }
+    for (int32 q = 0; q < SHADE_PLAIN; q++) {
+        gShadeGouraud[q] = objectShadeFine(q, now);
     }
 }
 
@@ -1022,7 +1063,7 @@ static void rebaseInit(uint32 count)
     memset(render::gRebaseClassOf, 0, sizeof(render::gRebaseClassOf));
     // class 0: the level's shades, for a slot no texture has
     for (int32 s = 0; s < ROOM_SHADES; s++) {
-        CLASS(0)[s] = gShadeGouraud[32 + (s >> SHADE_FINE)];
+        CLASS(0)[s] = gShadeGouraud[SHADE_PLAIN + (s >> SHADE_FINE)];
     }
     rebaseClasses = 1;
     for (uint32 i = 0; i < count; i++)
@@ -1262,6 +1303,7 @@ void renderLevelInit()
     p.sines = (const uint32_t*)gSinCosTable;
     p.nodes = (const uint8_t*)level.nodes;
     p.lights = gLights;
+    p.eased = gEased;
     render::poseInit(p);
 
     render::RoomsLevel r;

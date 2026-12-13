@@ -2358,7 +2358,7 @@ void facesShimmersReset()
 
 // This frame's new shimmers, the views all generations are drawn by first.
 static void shimmersBorn(ShimmerSheet &s, const FaceRoom* rooms, uint32_t count, const RoomLevel* level,
-                         const RoomGeometry* geometry, uint32_t frame)
+                         const RoomGeometry* geometry, const uint8_t* fades, uint32_t frame)
 {
     const int16_t* const m = rooms[0].m;
     for (uint32_t f = gShimmerLastFrame + 1, k = 0; f <= frame && k < 8; f++, k++) {
@@ -2413,7 +2413,7 @@ static void shimmersBorn(ShimmerSheet &s, const FaceRoom* rooms, uint32_t count,
     {
         const FaceRoom &room = rooms[i];
         const uint16_t* after = (const uint16_t*)geometry[room.room].water;
-        if (!after || !after[3] || !roomLeft)
+        if (!after || !after[3] || !roomLeft || (fades && fades[room.room]))
             continue;
         const uint8_t* water = (const uint8_t*)(after + 3);
         const RoomLevel &r = level[room.room];
@@ -2515,7 +2515,7 @@ static void shimmersBorn(ShimmerSheet &s, const FaceRoom* rooms, uint32_t count,
 }
 
 int32_t facesShimmersFrame(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const RoomGeometry* geometry,
-                           CommandList &list, uint32_t frame)
+                           const uint8_t* fades, CommandList &list, uint32_t frame)
 {
     if (!count)
         return 0;
@@ -2534,7 +2534,7 @@ int32_t facesShimmersFrame(const FaceRoom* rooms, uint32_t count, const RoomLeve
     const bool first = tasClaim(uncached(gShimmerClaims));
     if (first)
     {
-        shimmersBorn(s, rooms, count, level, geometry, frame);
+        shimmersBorn(s, rooms, count, level, geometry, fades, frame);
     }
     else
     {
@@ -2664,11 +2664,12 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.tails = list.tails;
     // the level's shades as they stand (the ring's fade), beside the textures' (facesroom.s)
 #ifdef FINE_LIGHT
-    if (gShadeRebase.global[0] != list.shadeGouraud[32] || gShadeRebase.global[ROOM_SHADES * 5 / 8] != list.shadeGouraud[52])
+    if (gShadeRebase.global[0] != list.shadeGouraud[SHADE_PLAIN] ||
+        gShadeRebase.global[ROOM_SHADES * 5 / 8] != list.shadeGouraud[SHADE_PLAIN + 20])
 #endif
     {
         for (int32_t g = 0; g < ROOM_SHADES; g++) {
-            gShadeRebase.global[g] = list.shadeGouraud[32 + (g >> SHADE_FINE)];
+            gShadeRebase.global[g] = list.shadeGouraud[SHADE_PLAIN + (g >> SHADE_FINE)];
         }
 #ifdef FINE_COMPACT
         for (int32_t s = 0; s < 128; s++) {

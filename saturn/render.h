@@ -36,6 +36,7 @@ void renderModel(const ItemObj* item);
 void renderModelUnder(const ItemObj* item);
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size);
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index);
+void renderObjectsRoom(int32 room);     // the room whose objects are drawn (-1 none): its sprites fade with it
 
 // Memory to borrow while nothing is drawn (videos between levels): the
 // frame's command buffer, at least size bytes. The list pending in it is

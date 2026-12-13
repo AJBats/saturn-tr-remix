@@ -478,6 +478,8 @@ void gameLoadLevel(const void* data)
         enemiesExtra[i].nav.cells = cells + i * level.boxesCount;
     }
     gLaraNavCells = cells + MAX_ENEMIES * level.boxesCount;
+    void renderLevelLow();      // saturn/render.cpp: the renderer's own, the items' eased light
+    renderLevelLow();
     dynSectorsCount = 0;
     dynSectorsMax = int32(osLowLeft() / sizeof(Sector));
     dynSectors = (Sector*)osLowAlloc(dynSectorsMax * sizeof(Sector));

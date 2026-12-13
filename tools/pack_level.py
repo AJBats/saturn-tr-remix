@@ -18,14 +18,14 @@ rest with a quarter-resolution set (ROOMTQTR), which the blob leaves out but
 for its colour tables. The game rearranges a texture into quadrants for the
 faces it splits. Two mip levels follow the set, for faces drawn small.
 
-Room textures are drawn as tools/texart.py's art has them (as the crunch lab
-measured): each full-res texture's texel-to-texel grain cut
-and its 2-6 texel detail lifted, in a colour table fitted to it; each mip
-level reduced in a colour table of its own instead of dithered into the
-full texture's. A room texture's three tables (full res, half, quarter) lie
-side by side in the blob, so a face drawn with a mip level takes its
-texture's table + 4 or + 8 (in VDP1's 8-byte units). CRUNCH_LAB=0 in the
-environment packs the room textures without that rework (make's CRUNCH_LAB).
+A room texture's three colour tables (full res, half, quarter) lie side by
+side in the blob, so a face drawn with a mip level takes its texture's
+table + 4 or + 8 (in VDP1's 8-byte units). They are one table three times,
+the mip levels dithered into it, unless CRUNCH_LAB=1 in the environment
+(make's CRUNCH_LAB): then room textures are drawn as tools/texart.py's art
+has them (as the crunch lab measured): each full-res texture's
+texel-to-texel grain cut and its 2-6 texel detail lifted, in a colour table
+fitted to it; each mip level reduced in a colour table of its own.
 
 Sound effects are the PlayStation's samples, its SPU ADPCM as it keeps them,
 which the sound CPU decodes; the original's (16-bit PCM) where the
@@ -69,7 +69,7 @@ flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
 
 Three switches in the environment choose the level's look, each on its own:
-  CRUNCH_LAB=0    the room textures without the crunch lab's rework (above); on unless 0
+  CRUNCH_LAB=1    the room textures with the crunch lab's rework (above); off unless 1
   PS1_PALETTE=1   the PlayStation's colours: its pictures and colour tables for the rooms, its
                   colours for objects, sprites, inventory items and coloured faces (tools/ps1art.py)
   PS1_LIGHTING=1  the PlayStation's light: the rooms' vertex light its own, to the nearest of the
@@ -93,6 +93,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import lightfix  # noqa: E402
 import sfx  # noqa: E402
 import texart  # noqa: E402
 import trpsx  # noqa: E402
@@ -659,6 +660,11 @@ def take_floor_rooms(lvl, heights):
 def empty_share(pixels):
     """The share of 4-bit pixels that are colour 0."""
     return sum((byte >> 4 == 0) + (byte & 15 == 0) for byte in pixels) / (2 * len(pixels))
+
+
+def crunch_lab():
+    """Whether the room textures take the crunch lab's rework (CRUNCH_LAB=1, read at the call)."""
+    return os.environ.get("CRUNCH_LAB") == "1"
 
 
 class TextureTable:
@@ -1688,7 +1694,7 @@ class Packer:
         textures = out.align4()
         if self.ps1_art or BASE_LIGHT is not None:
             self.textures.ps1_art(self.ps1_art)
-        if os.environ.get("CRUNCH_LAB") != "0":
+        if crunch_lab():
             self.textures.room_art()
         if self.object_art:
             self.textures.object_art()
@@ -2150,10 +2156,17 @@ def main():
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
-        ps1_light(lvl, trpsx.load(sys.argv[4], name))
+        psx = trpsx.load(sys.argv[4], name)
+        ps1_light(lvl, psx)
+        rooms = lightfix.load_rooms(name)      # the rooms' own lights as changed in the curve tool (saturn/lights/)
+        darkened = set()
+        touched = lightfix.relight_rooms(lvl, psx, rooms, darkened)   # their change on the rooms' corners
+        lightfix.apply_rooms(lvl, rooms)                          # and the lists, for Lara and the objects
         if os.environ.get("FINE_LIGHT") == "1":
             import cornerfit
-            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, trpsx.load(sys.argv[4], name), name)):
+            # the curve tool's option 3 keeps every changed corner; a darkened room's always stay
+            keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
+            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
     borrow_title_glyphs(lvl, data_dir)
