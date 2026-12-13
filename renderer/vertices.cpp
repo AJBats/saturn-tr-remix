@@ -249,9 +249,10 @@ void verticesRoomsSet(const FaceRoom* rooms, uint32_t count)
     chunksLay();
 }
 
-// Body b's draws as one job (all or none in what's left of gMeshOut): its
-// pieces' vertices one after another, as their own jobs' would lie.
-static void bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Vertex* &out, Vertex* end,
+// Body b's draws as one job: its pieces' vertices one after another, as
+// their own jobs' would lie. Too many for what's left of gMeshOut, it is
+// posed whole again and its pieces take jobs of their own, as many as fit.
+static bool bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Vertex* &out, Vertex* end,
                     int32_t &predicted, int32_t &faces)
 {
     DrawScene* d = const_cast<DrawScene*>(draws) + b.first;
@@ -264,11 +265,14 @@ static void bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Ver
         price += p.price - PLAN_MESH_JOB;
         given += p.faces;
     }
-    for (int32_t k = 0; k < b.count; k++) {
-        gJobOfDraw[b.first + k] = vertices > end - out ? -1 : jobs;
-    }
     if (vertices > end - out)
-        return;
+    {
+        b.item->count = b.nodes;
+        return false;
+    }
+    for (int32_t k = 0; k < b.count; k++) {
+        gJobOfDraw[b.first + k] = jobs;
+    }
     BodyJob* body = (BodyJob*)((uint32_t*)(gXforms + b.first + 1) + BODY_RECORD * b.count);
     body->parts = {};
     body->parts.count = vertices;
@@ -287,6 +291,7 @@ static void bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Ver
     out += vertices;
     predicted += body->parts.price;
     faces += given;
+    return true;
 }
 
 void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms, const BodyRun* bodies,
@@ -306,10 +311,10 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
     int32_t body = 0;
     for (uint32_t i = 0; i < count && jobs < MAX_DRAWS; i++)
     {
-        if (body < bodyCount && i == bodies[body].first)
+        if (body < bodyCount && i == bodies[body].first &&
+            bodyJob(draws, bodies[body++], jobs, out, end, predicted, faces))
         {
-            bodyJob(draws, bodies[body], jobs, out, end, predicted, faces);
-            i += bodies[body++].count - 1;
+            i += bodies[body - 1].count - 1;
             continue;
         }
         const DrawScene &d = draws[i];

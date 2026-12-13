@@ -191,7 +191,7 @@ int32_t bodiesFrame(const CallRecord* calls, uint32_t count, const ItemRecord* i
         }
         if (reach >= BODY_FAR || poseDrawn(p) != pose->pieces)
             continue;
-        runs[n++] = { p.firstDraw, pose->pieces, pose };
+        runs[n++] = { p.firstDraw, pose->pieces, pose, &p, p.count };
         p.count = 1;
     }
     return n;

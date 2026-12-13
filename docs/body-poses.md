@@ -54,3 +54,29 @@ RAM: low work RAM, 24 bytes a piece a death animation of each creature model the
 Colosseum: lion, lioness, gorilla, two each, about 3 KB); high RAM only the new code. Master each frame and
 body: one matrix, one job, and the record's copy (about 56 bytes a piece, low RAM reads). DSP: about 90
 instructions a piece for the composition, beside the vertices' own work.
+
+## What the build found (Mednafen, 2026-12-13)
+
+The issue 431 replay (build/b431/two.rpl), 240 frames from each tick, master's own work a frame, main
+44e9c7a against this branch:
+
+| Spot | main | bodies as one job | frames over 33.3 ms |
+|---|---|---|---|
+| East seats, tick 345,820 | 43.88 ms | 42.26 ms | 151 -> 126 |
+| Arena floor, tick 346,900 | 39.51 ms | 35.73 ms | 90 -> 36 |
+
+Pictures at ticks 345,820, 345,950 and 346,950 differ from main's by 35, 3 and 30 single pixels, at bodies'
+edges.
+
+- **The seats run out of vertex room.** From about tick 345,885 the frame's meshes need more than gMeshOut's
+  2,816 vertices (main leaves pieces out there). A body whose block doesn't fit is posed whole again and its
+  pieces take their own jobs, as many as fit, so the picture is main's; but those frames save nothing. The
+  first try dropped such a body whole (a lion on the seats went missing at tick 345,950).
+- **Many of these bodies' lights are past what the DSP's arithmetic holds** (the feed's MESH_NORMALS: ambient
+  below range, or past 8191 with it). Their shades are worked out on the master, piece by piece, as main does
+  for them: 0.8 to 1.5 ms of the frame. Shading them on the DSP regardless read 40.06 and 33.91 ms, but
+  wrongly lit.
+- **Writing the records each frame costs about 1.2 ms at the seats** (the feed's part, verticesMeshesFeed:
+  low work RAM reads, 15 longwords written a piece). Profile at tick 345,820, master ms a list, main ->
+  bodies: feed asm 5.05 -> 2.07, pose 4.48 -> 2.57, records 0.26 -> 1.45, faces 5.84 -> 5.21, projection
+  4.24 -> 3.67, finding bodies 0 -> 0.23, the DSP's program load 0 -> 0.13 (70 words more).

@@ -42,11 +42,14 @@ struct BodyPose
     BodyPiece piece[];
 };
 
-// A body of the frame's: its draws, its record.
+// A body of the frame's: its draws, its record, its item and the nodes it
+// had (posed whole again if its vertices don't fit as one job).
 struct BodyRun
 {
     uint16_t first, count;
     const BodyPose* pose;
+    PoseItem* item;
+    uint8_t nodes;
 };
 
 #define BODY_PIECES_MIN     10      // fewer pieces: their records don't fit in the matrices' slots they free
