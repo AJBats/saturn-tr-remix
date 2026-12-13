@@ -689,11 +689,10 @@ void verticesDspStarts(uint32_t &rooms, uint32_t &meshes)
 }
 
 // A mesh's shades by its normals in quarter levels, the DSP's arithmetic (gen_meshrot.py: 4 ambient + 3
-// less the light's product >> 12, >> 8), where the DSP's might leave 0 .. 127.
-static void meshNormals(const MeshJob &job)
+// less the light's product >> 12, >> 8), where the DSP's might leave 0 .. 127: lit along lx ly lz in its
+// space.
+static void meshNormalsLit(const MeshJob &job, int32_t lx, int32_t ly, int32_t lz)
 {
-    int32_t lx, ly, lz;
-    meshLight(*job.xform, lx, ly, lz);
     const int32_t ambient = 4 * job.xform->ambient + 3;
     for (int32_t k = 0; k < job.parts->count; k++)
     {
@@ -701,6 +700,27 @@ static void meshNormals(const MeshJob &job)
         jobNormal(job, k, n);
         int32_t dot = int16_t(n[0] * lx + n[1] * ly + n[2] * lz) * int16_t(job.xform->range);
         job.out[k].g = clamp((ambient - (dot >> 12)) >> 8, 0, 127);
+    }
+}
+
+static void meshNormals(const MeshJob &job)
+{
+    int32_t lx, ly, lz;
+    meshLight(*job.xform, lx, ly, lz);
+    if (!jobBody(job))
+    {
+        meshNormalsLit(job, lx, ly, lz);
+        return;
+    }
+    // a body's: each piece by its own mesh, the light turned into its space by its record
+    const BodyJob &body = *(const BodyJob*)job.parts;
+    for (int32_t k = 0; k < body.pieces; k++)
+    {
+        const int16_t* r = body.pose->piece[k].r;
+        const DrawScene &d = gDraws[body.first + k];
+        const MeshJob piece = { job.out + d.bucket, gParts + d.mesh, job.xform, 0, 0, 0 };
+        meshNormalsLit(piece, (r[0] * lx + r[3] * ly + r[6] * lz) >> 14, (r[1] * lx + r[4] * ly + r[7] * lz) >> 14,
+                       (r[2] * lx + r[5] * ly + r[8] * lz) >> 14);
     }
 }
 
@@ -1000,13 +1020,18 @@ void verticesRoomWait(uint32_t i, uint32_t &wait)
 
 // Body job i, fed as its root's mesh: its pieces' records (each one's
 // offset, rotation's columns times 4, groups, the ambient's coefficient)
-// and its job's tail (gen_meshrot.py). Shaded by the DSP whatever the feed
-// found: a light it couldn't hold leaves the body lit by its ambient alone.
+// and its job's tail (gen_meshrot.py). A light the DSP's arithmetic can't
+// hold (MESH_NORMALS) leaves the DSP the ambient alone, the shades worked
+// out here, piece by piece (meshNormals). Else each piece's light holds as
+// its root's: each of its coefficients is at most the light's length times
+// range * 16, and its first, though it may wrap in 32 bits, wraps the row's
+// sum by a multiple of 2^34, which leaves the shade's bits (t4 & 0x7F00) as
+// they are.
 static void bodyFeed(int32_t i)
 {
     MeshJob &job = gJobs[i];
     const BodyJob &body = *(const BodyJob*)job.parts;
-    job.shading = MESH_SHADED;
+    MeshDspJob &d = gDspJobs[i];
     const uint32_t ambient = ((job.xform->ambient + 1) << 16) - 1;
     uint32_t* rec = (uint32_t*)(job.xform + 1);
     const BodyPiece* piece = body.pose->piece;
@@ -1026,7 +1051,6 @@ static void bodyFeed(int32_t i)
         rec[13] = (p.count + 3) >> 2;
         rec[14] = ambient;
     }
-    MeshDspJob &d = gDspJobs[i];
     d.src = dspAddress(job.xform + 1);
     d.groups = body.pieces;
     d.entry = MESHROT_DSP_BODY;
