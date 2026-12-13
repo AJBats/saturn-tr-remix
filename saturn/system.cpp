@@ -795,7 +795,8 @@ uint32_t ticksCycles(uint32_t t0, uint32_t t1)
 // list, sent mid-screen at a heavy scene, ran up to 6 lines). So while the plane's fog changes by line, a
 // copy into VDP1's VRAM goes in pieces, each ending before the next change, or after the field's last,
 // onLine's match, which starts the next field's.
-#define DMA_QUARTER_BYTES   384     // the least SCU DMA into VDP1's VRAM moves in a quarter line
+#define DMA_QUARTER_BYTES   384     // the least SCU DMA into VDP1's VRAM moves in a quarter line: about half its
+                                    // slowest at the heavy Colosseum scene, 2,860 bytes a line (Mednafen 3,120)
 #define DMA_ANY             0x7FFFFFFF
 
 // The quarter lines till that interrupt, the beam anywhere in `line`, the interrupt in the hblank before
