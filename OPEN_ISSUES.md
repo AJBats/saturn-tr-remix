@@ -264,6 +264,26 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 
 ## Level logic, traps and objects
 
+### 434. A shut door doesn't block the flipped copy of the room beyond it (122's fix half done)
+*Severity: visible / gameplay · Confidence: confirmed (overlay, code) · Fix: small (object.h Door::setDoorState)*
+
+- **Retail:** InitialiseDoor (TR1X door.c) shuts four sectors: the door's own
+  room's and its flipped copy's (d1, d1flip), and the room beyond's and its
+  flipped copy's (d2, d2flip).
+- **Ours:** `Door::action` shuts d1, d1flip and d2; the room beyond's flipped
+  copy (d2flip) is left open. Flips swap the rooms' sector arrays, so with the
+  map flipped the room beyond has no shut sector.
+- **Seen:** Atlantis' start. Lara starts on the square that flips rooms 12, 9
+  and 7 to their dark copies. With room 12's copy open at the shut doors behind
+  her (room 63's two DOOR_3, 128 and 129), the camera backs through the
+  doorway into room 63 (overlay: cam 63 at z 9250) and shows the doors close
+  up, Lara out of sight, until the lights come back (main: when she walks
+  five squares on; with 406, after the flicker's 3 s). The PS1 shows her in
+  the dark corridor.
+- **Also:** with the map flipped Lara could walk into such a doorway; every
+  level with a door whose far room has a flipped copy (122's list).
+
+
 ## Inventory, HUD, saves and game flow
 
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with
