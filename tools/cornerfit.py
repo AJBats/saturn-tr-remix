@@ -58,7 +58,7 @@ def fit(lvl, psx, name, keep=()):
         use = np.bincount(texels.ravel(), minlength=16) / texels.size
         c = np.array([[(x >> s) & 31 for s in (0, 5, 10)] for x in cols], float)
         colour[t] = (use, c)
-        bright[t] = np.array([np.clip(c - s, 0, 31).mean(1) @ use for s in STEPS])
+        bright[t] = (np.clip(c[None] - STEPS[:, None, None], 0, 31).mean(2)[:, None, :] @ use)[:, 0]   # a dot product a step
         adds = planepack.rebase_adds(cols, texels.tolist(), planepack.level_curve(name))
         curve[t] = np.array([-a for a in adds], float)
     corners = np.array([f[1] for f in faces])
@@ -86,14 +86,56 @@ def fit(lvl, psx, name, keep=()):
     now = np.round(light * STEPS_A_LEVEL) / STEPS_A_LEVEL
     moving = sorted({k for n in shadow for k in faces[n][1]} - kept)
     before = np.mean([miss(n, now, True) for n in shadow]) if shadow else 0
+
+    # miss() for many faces at once, each with its own corners' lights, and to the bit as miss() reckons it:
+    # the corners' steps from a table of every light a corner can have (a step of the fit's apart), the
+    # weights a matrix product per face (the BLAS call miss() makes), the brightness interpolated as np.interp does.
+    textures = sorted(curve) or [None]
+    tex_of = {t: i for i, t in enumerate(textures)}
+    face_tex = np.array([tex_of[f[0]] for f in faces])
+    lowest = int(np.floor(min(now.min(), 0) * STEPS_A_LEVEL))
+    grid = np.arange(lowest, int(np.ceil(max(now.max(), 31) * STEPS_A_LEVEL)) + 1) / STEPS_A_LEVEL
+    step_of = np.array([np.interp(grid, np.arange(len(curve[t])), curve[t]) if t in curve else grid for t in textures])
+    brights = np.array([bright[t] if t in bright else STEPS for t in textures])
+    slopes = (brights[:, 1:] - brights[:, :-1]) / (STEPS[1:] - STEPS[:-1])
+    aim = np.zeros((len(faces), WEIGHTS.shape[1]))
+
+    def misses(ns, lights):
+        q = np.rint(lights * STEPS_A_LEVEL).astype(np.int64) - lowest
+        tex = face_tex[ns]
+        steps = np.ascontiguousarray(step_of[tex[:, None], q])
+        across = (steps[:, None, :] @ WEIGHTS)[:, 0, :]
+        j = np.searchsorted(STEPS, across, side="right") - 1
+        inside = np.clip(j, 0, len(STEPS) - 2)
+        at = np.clip(j, 0, len(STEPS) - 1)
+        t = tex[:, None]
+        got = np.where(across < STEPS[0], brights[t, 0],
+                       np.where(across >= STEPS[-1], brights[t, -1],
+                                np.where(across == STEPS[at], brights[t, at],
+                                         slopes[t, inside] * (across - STEPS[inside]) + brights[t, inside])))
+        e = got - aim[ns]
+        return (e * e).sum(axis=1)
+
+    for n in {n for k in moving for n in of[k]}:
+        aim[n] = aims[n] if n in aims else wanted(n)
+    if moving and not (np.rint(now * STEPS_A_LEVEL) / STEPS_A_LEVEL == now).all():
+        raise ValueError("corner lights off the fit's steps")
+    trials = len(MOVES)
+    near = {k: np.array(of[k]) for k in moving}
     for _ in range(6):
         changed = 0
         for k in moving:
             was = now[k]
+            ns = near[k]
+            lights = np.clip(was + MOVES, 0, 31)
+            own = corners[ns]
+            tried = np.where(own[None] == k, lights[:, None, None], now[own][None])
+            each = misses(np.tile(ns, trials), tried.reshape(-1, 4)).reshape(trials, len(ns))
+            sums = each[:, 0].copy()        # added face by face, as sum() adds them
+            for f in range(1, len(ns)):
+                sums += each[:, f]
             best = None
-            for l in np.clip(was + MOVES, 0, 31):
-                now[k] = l
-                e = sum(miss(n, now) for n in of[k])
+            for e, l in zip(sums, lights):
                 if best is None or e < best[0] - 1e-6:
                     best = (e, l)
             now[k] = best[1]

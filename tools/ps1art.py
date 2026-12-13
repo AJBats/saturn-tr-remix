@@ -39,6 +39,8 @@ def rect(t):
 class Ps1Textures:
     def __init__(self, psx):
         self.by_size = {}   # (w, h) -> [(texels, colours, rgb)]
+        self.lain = {}      # (h, w) -> lying()
+        self.which = {}     # (h, w) -> lying()'s textures: (texels, colours, orientation) each
         tiles = []
         for t in psx.tiles:
             b = np.frombuffer(t, dtype=np.uint8).reshape(256, 128)
@@ -58,21 +60,28 @@ class Ps1Textures:
             rgb = texart.to_rgb(colors)[texels]
             for w, h in {(x1 - x0, y1 - y0), (y1 - y0, x1 - x0)}:
                 self.by_size.setdefault((w, h), []).append((texels, colors, rgb))
+        # every colour those textures' tables hold, for near()'s tables
+        self.palette = np.array(sorted({c for entries in self.by_size.values() for _, colors, _ in entries
+                                        for c in colors}), np.int64)
+        self.palette_rgb = texart.to_rgb(self.palette).astype(np.int64).reshape(-1, 3)
+        self.palette_of = {int(c): i for i, c in enumerate(self.palette)}
+        self.found = {}     # near()'s answers, by its arguments
 
     def match(self, texels, colors, transparent):
         """The PlayStation texture nearest the Saturn one given, as the
         Saturn holds one: (texels, colours, mean difference), colour 0 the
-        see-through one. None if nothing is near, or it can't be held so."""
-        want = texart.to_rgb(colors)[texels]
+        see-through one. None if nothing is near, or it can't be held so.
+        Of equals the first in by_size's order, then orientations'."""
         h, w = texels.shape
         best = None
-        for cand, ccolors, rgb in self.by_size.get((w, h), ()):
-            for o, turned in enumerate(orientations(rgb)):
-                if turned.shape != want.shape:
-                    continue
-                d = float(np.abs(turned - want).mean())
-                if best is None or d < best[0]:
-                    best = (d, cand, ccolors, o)
+        lain = self.lying(h, w)
+        if lain is not None:
+            # each texel's channel differences by the Saturn's index and the PlayStation's colour, summed exactly
+            diff = np.abs(texart.to_rgb(colors).astype(np.int64)[:, None, :] - self.palette_rgb[None, :, :]).sum(axis=2)
+            sums = diff.ravel()[texels.astype(np.int64) * len(self.palette) + lain[0]].sum(axis=(1, 2))
+            d = sums / (h * w * 3)
+            k = int(np.argmin(d))
+            best = (float(d[k]),) + self.which[(h, w)][k]
         if best is None or best[0] > MATCH_MAX:
             return None
         d, cand, ccolors, o = best
@@ -92,32 +101,69 @@ class Ps1Textures:
 
     # --- objects, sprites, inventory items: the Saturn's texels in the PlayStation's colours ---
 
+    def lying(self, h, w):
+        """The PlayStation's textures that can lie h x w (by_size[(w, h)]), in each of the 8 ways
+        (orientations) that is h x w, in that order, stacked (n x h x w): each texel's colour as its
+        place in palette, and as its first index in its own table (the colours told apart as
+        same_layout does)."""
+        key = (h, w)
+        if key not in self.lain:
+            places, ids, which = [], [], []
+            for cand, ccolors, rgb in self.by_size.get((w, h), ()):
+                place = np.array([self.palette_of[c] for c in ccolors], np.int32)
+                first = np.array([ccolors.index(c) for c in ccolors], np.uint8)
+                for o, texels in enumerate(orientations(cand)):
+                    if texels.shape == (h, w):
+                        places.append(place[texels])
+                        ids.append(first[texels])
+                        which.append((cand, ccolors, o))
+            self.lain[key] = (np.stack(places), np.stack(ids)) if places else None
+            self.which[key] = which
+        return self.lain[key]
+
     def near(self, texels, colors, variant):
         """The PlayStation picture that is a Saturn tile's drawing (same_layout), of those near it in
         colour: its 15-bit colours texel for texel and which texels count (drawn on both), or None.
-        A Saturn tile is as wide as the next 8; a triangle's variant ends each line in colour 15."""
+        A Saturn tile is as wide as the next 8; a triangle's variant ends each line in colour 15.
+        Of equals the first in the order widest first, then by_size's, then orientations'."""
+        key = (texels.tobytes(), texels.shape, tuple(colors), bool(variant))
+        if key not in self.found:
+            self.found[key] = self.nearest(texels, colors, variant)
+        return self.found[key]
+
+    def nearest(self, texels, colors, variant):
         h, w = texels.shape
-        table = np.array(colors)
-        want = texart.to_rgb(colors)[texels]
-        solid = (table[texels] & 0x8000) != 0
+        # A texel counts where the Saturn's is drawn and the PlayStation's isn't colour 0, and differs
+        # from it by its channels' differences: both by the Saturn's index and the PlayStation's
+        # colour, a table of them (16 x palette), the difference in the low 32 bits, 1 above if it counts.
+        solid = (np.array(colors) & 0x8000) != 0
         if variant:
-            solid &= texels != 15
+            solid[15] = False
+        counts = solid[:, None] & (self.palette != 0)[None, :]
+        diff = np.abs(texart.to_rgb(colors).astype(np.int64)[:, None, :] - self.palette_rgb[None, :, :]).sum(axis=2)
+        table = np.where(counts, diff + (1 << 32), 0).ravel()
+        counts = counts.ravel()
+        rows = texels.astype(np.int32) * len(self.palette)
         best = None
         for cw in range(w, max(w - 8, 0), -1):
-            for cand, ccolors, rgb in self.by_size.get((cw, h), ()):
-                for o, turned in enumerate(orientations(rgb)):
-                    if turned.shape[:2] != (h, cw):
-                        continue
-                    theirs = np.array(ccolors)[orientations(cand)[o]]
-                    mask = solid[:, :cw] & (theirs != 0)
-                    if mask.sum() < 16:
-                        continue
-                    d = float(np.abs(turned - want[:, :cw])[mask].mean())
-                    if d > MATCH_MAX:
-                        continue
-                    score = same_layout(texels[:, :cw][mask], theirs[mask])
-                    if best is None or (score, -d) > (best[0], -best[1]):
-                        best = (score, d, theirs, mask)
+            lain = self.lying(h, cw)
+            if lain is None:
+                continue
+            places, ids = lain
+            at = rows[:, :cw] + places
+            total = table[at].sum(axis=(1, 2))
+            n, sums = total >> 32, total & 0xFFFFFFFF
+            near = np.flatnonzero(n >= 16)
+            # the mean channel difference over the texels that count, from exact sums as a mean of them is
+            d = sums[near].astype(np.float64) / (n[near] * 3)
+            near, d = near[d <= MATCH_MAX], d[d <= MATCH_MAX]
+            if not len(near):
+                continue
+            masks = counts[at[near]]
+            scores = same_layouts(texels[:, :cw], ids[near], masks, n[near])
+            for i, k in enumerate(near):
+                if best is None or (scores[i], -d[i]) > (best[0], -best[1]):
+                    best = (scores[i], d[i], self.palette[places[k]], masks[i])
         if best is None or best[0] < LAYOUT_MIN:
             return None
         return best[2], best[3]
@@ -135,6 +181,16 @@ def same_layout(ours, theirs):
     joint = np.zeros((16, len(values)), np.int64)
     np.add.at(joint, (ours, ids), 1)
     return min(joint.max(axis=1).sum(), joint.max(axis=0).sum()) / len(ours)
+
+
+def same_layouts(ours, theirs, masks, counts):
+    """same_layout of one Saturn picture (h x w colour indices) against n PlayStation ones at once,
+    each given as its colours' first indices in its table (n x h x w), over the texels its mask
+    (n x h x w) counts, counts[i] of them."""
+    n = len(theirs)
+    keys = (np.arange(n, dtype=np.int64)[:, None, None] * 256 + ours.astype(np.int64) * 16 + theirs)[masks]
+    joint = np.bincount(keys, minlength=n * 256).reshape(n, 16, 16)
+    return np.minimum(joint.max(axis=2).sum(axis=1), joint.max(axis=1).sum(axis=1)) / counts
 
 
 def scaled(c):

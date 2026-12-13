@@ -44,6 +44,8 @@ import math
 import os
 import struct
 
+import numpy as np
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLANES_FILE = os.path.join(ROOT, 'saturn', 'planes.txt')
 PAINT_DIR = os.path.join(ROOT, 'saturn', 'plane_paint')
@@ -587,28 +589,27 @@ def ps1_channel(v, light):
 
 
 LUMA = (77, 150, 29)    # of 256: the brightness the eye sees in red, green, blue
+PS1_CHANNELS = np.array([[ps1_channel(v, light) for v in range(32)] for light in range(PS1_BASE + 1)], np.int64)
 
 
 def rebase_curve(colours, counts):
     """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture of these colours
     (RGB 555) used counts[i] times: the least squared difference from the PlayStation's brightness as the
     eye sees it (luma), texel by texel with its dither, never lighter as the light falls. In integers, as
-    the game works it out at level load."""
+    the game works it out at level load (here every step's error at once, the least the first of equals)."""
     total = sum(counts)
     used = [([(c >> s) & 31 for s in (0, 5, 10)], n * 256 // total) for c, n in zip(colours, counts) if n]
     top = max((max(ch) for ch, _ in used), default=0)
+    channels = np.array([ch for ch, _ in used], np.int64).reshape(-1, 3)
+    weights = np.array([w for _, w in used], np.int64)
+    luma = np.array(LUMA, np.int64)
+    # each colour's luma with d steps off, d = 0 .. top, times 16; and as the PlayStation draws it at each light
+    seen = (np.maximum(channels[None, :, :] - np.arange(top + 1)[:, None, None], 0) @ luma) * 16
+    drawn = PS1_CHANNELS[:, channels] @ luma
     curve, last = [0] * (PS1_BASE + 1), 0
     for light in range(PS1_BASE - 1, -1, -1):
-        want = [sum(y * ps1_channel(v, light) for y, v in zip(LUMA, ch)) for ch, _ in used]
-        best = None
-        for d in range(last, max(top, last) + 1):
-            err = 0
-            for (ch, w), p in zip(used, want):
-                diff = (sum(y * max(v - d, 0) for y, v in zip(LUMA, ch)) * 16 - p) >> 8
-                err += w * diff * diff
-            if best is None or err < best[0]:
-                best = (err, d)
-        last = curve[light] = best[1]
+        diff = (seen[last:] - drawn[light]) >> 8
+        last = curve[light] = last + int(np.argmin((weights * diff * diff).sum(axis=1)))
     return curve
 
 

@@ -89,6 +89,8 @@ import re
 import struct
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
@@ -1055,6 +1057,12 @@ class TextureTable:
         full += bytes(-len(full) % DETAIL_UNIT)
         mip1 = bytearray(len(full) // 4)
         mip2 = bytearray(len(full) // 16)
+        see_through = set()     # the offsets of textures a face draws see-through
+        for e, u in zip(self.entries, self.lvl.room_textures):
+            if e[3] & TEX_ATTR_AKILL:
+                see_through.add(u["sub"][0] * 8)
+        levels = []             # (offset, factor), in the order they go in
+        reduce = {}             # (w, h, factor) -> [(offset, (pixels, colours, see-through))], reduced together
         done = set()
         for i, t in enumerate(self.lvl.room_textures):
             offset = t["sub"][0] * 8
@@ -1062,15 +1070,21 @@ class TextureTable:
                 continue
             done.add(offset)
             w, h = t["w"] * 2, t["h"] * 2
-            pixels = self.sub[offset:offset + w * h // 2]
-            colors = self.sources[i][1]
-            transparent = any(e[3] & TEX_ATTR_AKILL for e, u in zip(self.entries, self.lvl.room_textures)
-                              if u["sub"][0] * 8 == offset)
-            for factor, out, scale in ((2, mip1, 4), (4, mip2, 16)):
+            for factor in (2, 4):
                 if w % (factor * 2) or h % factor:
                     continue
-                data = self.mips.get((offset, factor)) or mip_texture(pixels, w, h, colors, transparent, factor)
-                out[offset // scale:offset // scale + len(data)] = data
+                levels.append((offset, factor))
+                if not self.mips.get((offset, factor)):
+                    job = (self.sub[offset:offset + w * h // 2], self.sources[i][1], offset in see_through)
+                    reduce.setdefault((w, h, factor), []).append((offset, job))
+        reduced = {}
+        for (w, h, factor), jobs in reduce.items():
+            for (offset, _), data in zip(jobs, mip_textures([job for _, job in jobs], w, h, factor)):
+                reduced[(offset, factor)] = data
+        for offset, factor in levels:
+            data = self.mips.get((offset, factor)) or reduced[(offset, factor)]
+            out, scale = (mip1, 4) if factor == 2 else (mip2, 16)
+            out[offset // scale:offset // scale + len(data)] = data
         return bytes(full + mip1 + mip2)
 
 
@@ -1826,33 +1840,51 @@ def mip_texture(pixels, w, h, colors, transparent, factor):
     serpentine), so the reduced texture keeps the full one's tones. With
     'transparent', colour 0 is see-through: a texel is when most of its block
     is, and no other texel takes colour 0."""
-    def texel(x, y):
-        b = pixels[(y * w + x) >> 1]
-        return b >> 4 if x % 2 == 0 else b & 15
+    return mip_textures([(pixels, colors, transparent)], w, h, factor)[0]
 
-    rgb = [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors]
-    choices = range(1, 16) if transparent else range(16)
-    ow, oh = w // factor, h // factor
-    err = [[[0.0] * 3 for _ in range(ow + 2)] for _ in range(oh + 1)]
-    out = [[0] * ow for _ in range(oh)]
+
+def mip_textures(textures, w, h, factor):
+    """mip_texture for textures of one size at once, (pixels, colours, transparent) each: the texels
+    taken in the same order, each texture's arithmetic the same to the bit (the squares by the C
+    library's pow(), as Python's ** takes them; the nearest colour the first of equals)."""
+    n, ow, oh = len(textures), w // factor, h // factor
+    texels = np.empty((n, h, w), np.int64)
+    for i, (pixels, _, _) in enumerate(textures):
+        b = np.frombuffer(bytes(pixels[:w * h // 2]), np.uint8).reshape(h, w // 2)
+        texels[i, :, 0::2] = b >> 4
+        texels[i, :, 1::2] = b & 15
+    rgb = np.array([[(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors] for _, colors, _ in textures], np.int64)
+    transparent = np.array([bool(t) for _, _, t in textures])
+    blocks = texels.reshape(n, oh, factor, ow, factor).transpose(0, 1, 3, 2, 4).reshape(n, oh, ow, factor * factor)
+    opaque = ~(transparent[:, None, None, None] & (blocks == 0))
+    count = opaque.sum(axis=3)
+    drawn = count * 2 >= factor * factor        # else see-through; its error goes nowhere
+    sums = np.where(opaque[..., None], rgb[np.arange(n)[:, None, None, None], blocks], 0).sum(axis=3)
+    mean = sums / np.maximum(count, 1)[..., None]
+    shades = rgb.astype(np.float64)             # n x 16 x 3
+    closed = np.where(np.arange(16)[None, :] == 0, transparent[:, None], False)    # colour 0 not a choice
+    two = np.full((n, 16), 2.0)
+    err = np.zeros((n, oh + 1, ow + 2, 3))
+    out = np.zeros((n, oh, ow), np.int64)
+    every = np.arange(n)
     for y in range(oh):
         xs = range(ow) if y % 2 == 0 else range(ow - 1, -1, -1)
         step = 1 if y % 2 == 0 else -1
+        spread = ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1))
         for x in xs:
-            block = [texel(x * factor + i, y * factor + j) for j in range(factor) for i in range(factor)]
-            opaque = [t for t in block if not (transparent and t == 0)]
-            if len(opaque) * 2 < len(block):
-                continue    # see-through; its error goes nowhere
-            want = [sum(rgb[t][k] for t in opaque) / len(opaque) + err[y][x + 1][k] for k in range(3)]
-            best = min(choices, key=lambda i: 3 * (rgb[i][0] - want[0]) ** 2 + 4 * (rgb[i][1] - want[1]) ** 2 +
-                       2 * (rgb[i][2] - want[2]) ** 2)
-            out[y][x] = best
-            e = [(want[k] - rgb[best][k]) * MIP_DIFFUSION for k in range(3)]
-            for dx, dy, wgt in ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1)):
-                cell = err[y + dy][x + 1 + dx]
-                for k in range(3):
-                    cell[k] += e[k] * wgt / 16
-    return bytes((out[y][x] << 4) | out[y][x + 1] for y in range(oh) for x in range(0, ow, 2))
+            on = drawn[:, y, x]
+            if not on.any():
+                continue
+            want = mean[:, y, x] + err[:, y, x + 1]
+            d = shades - want[:, None, :]
+            far = (3 * np.power(d[..., 0], two) + 4 * np.power(d[..., 1], two)) + 2 * np.power(d[..., 2], two)
+            best = np.where(closed, np.inf, far).argmin(axis=1)
+            out[:, y, x] = np.where(on, best, 0)
+            e = (want - shades[every, best]) * MIP_DIFFUSION
+            for dx, dy, wgt in spread:
+                err[on, y + dy, x + 1 + dx] += e[on] * wgt / 16
+    packed = (out[:, :, 0::2] << 4) | out[:, :, 1::2]
+    return [bytes(p.astype(np.uint8).ravel()) for p in packed]
 
 
 def whole_textures(lvl):
