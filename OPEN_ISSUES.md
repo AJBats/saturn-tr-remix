@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 436 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -340,6 +340,39 @@ files (and PC TR1, which TRX plays) still have.
 - TRX: its Mines injections leave the switch's sound commands alone (`mines_door_sfx.bin` adds door sounds to another object), so TRX plays whatever the PC level has; the PC data isn't here to check.
 
 ## Scene look: lighting and effects
+
+### 436. Lara under water has no caustics; treading water, only her body below the surface should get them
+*Severity: visible · Confidence: ours confirmed (code); retail seen by the user in play, its code not read · Fix: medium (the mesh shading path; the water line per vertex is new)*
+
+- **Retail Saturn (the user, 2026-12-13):** with Lara under water and the
+  camera above it, the moving ripples of light (caustics) that play over the
+  underwater rooms play over Lara too.
+- **Ours:** only rooms get them. Each vertex of a water room has its shade
+  raised by a wave table that moves each tick (`renderer/roomproject.s`,
+  phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
+  water room gets the teal fade alone: `setPaletteIndex` sets `FACE_WATER`
+  (`saturn/render.cpp`), which picks the water shading (`MESH_WATER`,
+  `renderer/facesmesh.s`), so nothing moves on her.
+- **The user's step past retail:** treading water with her head above the
+  surface, her head stays as it is and only the part of her body under the
+  surface gets the caustics.
+- **To read in retail first:** `060417e2`, the underwater version of mesh
+  vertex lighting (`docs/retail-anchors.md`), beside the room vertices'
+  `06042D34` (caustic table `0608C2F4` >> 1, each vertex's offset into it
+  from `06063B24`). Whether it is every mesh in a water room or Lara alone,
+  and whether it also runs with the camera under water.
+- **To check in ours:** treading water, Lara's room is the water room (her
+  height is the surface's, and a height on a room's floor belongs to the room
+  below), so her head likely gets the teal fade today, not seen yet. If it
+  does, whether the water line splits the fade as well is the user's call.
+- **Shape of a fix:** after a mesh vertex's light (`renderer/meshproject.s`
+  and its shade pass), add the caustics wave by vertex index, as rooms do.
+  For the split, only vertices below the surface get it: the vertex's world
+  height against the water's (the water room's ceiling at Lara's sector).
+  Gouraud blends the step over the faces that cross the surface. Saturn price
+  not known: a test and an add per vertex, in water only.
+- **Spot:** `tools/hwtest.sh pool` (LEVEL2 room 30, the pool by the stone
+  houses): Lara can dive, swim under the camera, and tread at the surface.
 
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
