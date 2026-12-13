@@ -18,11 +18,13 @@ Room** renderWalk(Room* cameraRoom);
 // that frame's view is the same.
 void renderNextWork(void (*work)());
 void renderNextWait();
-// Whether the 30 Hz tick should start a vertical blank later from now. A master waiting on VDP1 frame after frame means
-// lists are plotted out of step with the ticks: a list still drawing as the tick comes, or one more queued behind it.
+// Whether the 30 Hz tick should start a vertical blank later from now. A master waiting on VDP1 frame after frame, or
+// the last list still drawing as the tick comes (the master then sends the next as VDP1 ends, mid-frame, hardly
+// waiting), means lists are plotted out of step with the ticks.
 // That stays till a frame comes a field later, which shows; in step, VDP1's done before the master has anything to
 // wait for. So only when the waits leave a frame no time to spare.
 bool renderTickSlip();
+void renderTickCame();      // as the tick comes: notes whether VDP1 is still drawing the last list
 void renderWalkAhead(Room* cameraRoom);
 
 // An item's model, posed and lit as drawModel would (the renderer tests its

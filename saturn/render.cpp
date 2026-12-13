@@ -1698,11 +1698,18 @@ static void listUploadWaiting()
 #define SLIP_FRAMES         8                       // ... for so many frames
 #define SLIP_GAP            60                      // at most so often: each one costs a field, once
 
+static bool gTickBehind;    // the last list was still drawing as this frame's tick came
+
+void renderTickCame()
+{
+    gTickBehind = !vdp1Drawn();
+}
+
 bool renderTickSlip()
 {
     static int32 waited, since;
     since++;
-    const bool hurts = gStats.waitTicks > SLIP_WAIT_TICKS && gStats.vdp1Ticks < SLIP_VDP1_TICKS &&
+    const bool hurts = (gStats.waitTicks > SLIP_WAIT_TICKS || gTickBehind) && gStats.vdp1Ticks < SLIP_VDP1_TICKS &&
                        gStats.updateTicks + gStats.renderTicks > SLIP_TOOK_TICKS;
     waited = hurts ? waited + 1 : 0;
     if (waited < SLIP_FRAMES || since < SLIP_GAP)

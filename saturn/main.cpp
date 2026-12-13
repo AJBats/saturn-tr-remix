@@ -734,6 +734,7 @@ int main()
             while ((tick = (gVblankCount - tickDelay) >> 1) == lastTick) {
                 renderPoll();
             }
+            renderTickCame();
         }
 
 #ifdef TICK_REPLAY
