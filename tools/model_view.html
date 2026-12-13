@@ -71,7 +71,7 @@ aside button.small { font: inherit; padding: 4px 8px; border-radius: 6px; border
 <body>
 <header>
   <h1>Asset Diet Viewer</h1>
-  <div class="tabs"><button data-tab="wolf" class="on">Wolf</button><button data-tab="rat">Rat</button><button data-tab="croc">Crocodile</button><button data-tab="gorilla">Gorilla</button><button data-tab="bear">Bear</button><button data-tab="raptor">Raptor</button><button data-tab="rex">T-rex</button><button data-tab="bridge">Bridges</button><button data-tab="vines">Vines</button></div>
+  <div class="tabs"><button data-tab="wolf" class="on">Wolf</button><button data-tab="rat">Rat</button><button data-tab="croc">Crocodile</button><button data-tab="gorilla">Gorilla</button><button data-tab="bear">Bear</button><button data-tab="raptor">Raptor</button><button data-tab="rex">T-rex</button><button data-tab="lion">Lion</button><button data-tab="lioness">Lioness</button><button data-tab="puma">Puma</button><button data-tab="bridge">Bridges</button><button data-tab="vines">Vines</button></div>
   <span class="note">left: as the Saturn data has it · right: simplified · drag to orbit, wheel to zoom</span>
 </header>
 <main>
@@ -448,7 +448,7 @@ function makeAnimal(W, name) {
            fused: new Set(W.defaults.fuses), choice: {}, cards: new Set(W.defaults.cards), merged: new Set(), seamOff: new Set() };
 }
 const ANIMALS = {};
-for (const k of ['wolf', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex']) ANIMALS[k] = makeAnimal(D[k], D[k].title);
+for (const k of ['wolf', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex', 'lion', 'lioness', 'puma']) ANIMALS[k] = makeAnimal(D[k], D[k].title);
 let A = ANIMALS.wolf;
 
 // per joint, the awake keyframe's turn closest to all the others (the medoid)
@@ -1171,7 +1171,7 @@ function draw() {
 function fromHash() {
   const tokens = decodeURIComponent(location.hash.slice(1)).split(',').filter(Boolean);
   const kv = Object.fromEntries(tokens.map(t => t.split('=')).map(([k, v]) => [k, v === undefined ? true : v]));
-  const start = ['bridge', 'vines', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex'].find(k => kv[k]) || 'wolf';
+  const start = ['bridge', 'vines', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex', 'lion', 'lioness', 'puma'].find(k => kv[k]) || 'wolf';
   if (ANIMALS[start]) A = ANIMALS[start];
   if (kv.none) { A.fused.clear(); A.cards.clear(); }    // none of the animal's chosen toggles
   for (const f of A.W.fuses) if (kv[f.key]) A.fused.add(f.key);
