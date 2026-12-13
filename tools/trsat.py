@@ -63,6 +63,12 @@ class Reader:
         self.pos += n
         return v
 
+    def many(self, kind, count):
+        """count values of a struct kind (H, h, i ...) at once, as a list."""
+        v = list(struct.unpack_from(f">{count}{kind}", self.data, self.pos))
+        self.pos += count * struct.calcsize(kind)
+        return v
+
     def expect(self, value, what):
         v = self.u32()
         if v != value:
@@ -289,9 +295,9 @@ def read_sad(lvl, data):
             r.expect(8, tag)
             lvl.ranges = [(r.u16(), r.u16(), r.u16(), r.u16()) for _ in range(r.u32())]
         elif tag == "COMMANDS":
-            r.expect(2, tag); lvl.commands = [r.s16() for _ in range(r.u32())]
+            r.expect(2, tag); lvl.commands = r.many("h", r.u32())
         elif tag == "ANIBONES":
-            r.expect(4, tag); lvl.nodes = [r.s32() for _ in range(r.u32())]
+            r.expect(4, tag); lvl.nodes = r.many("i", r.u32())
         elif tag == "ANIMOBJ ":
             r.expect(0x38, tag)
             for _ in range(r.u32()):
@@ -311,9 +317,9 @@ def read_sad(lvl, data):
                 s["flags"] = r.u16()
                 lvl.static_meshes.append(s)
         elif tag == "FRAMES  ":
-            r.expect(2, tag); lvl.frames = [r.u16() for _ in range(r.u32())]
+            r.expect(2, tag); lvl.frames = r.many("H", r.u32())
         elif tag == "MESHPTRS":
-            r.expect(4, tag); lvl.mesh_offsets = [r.s32() for _ in range(r.u32())]
+            r.expect(4, tag); lvl.mesh_offsets = r.many("i", r.u32())
         elif tag == "MESHDATA":
             r.expect(2, tag); lvl.mesh_data = r.raw(r.u32() * 2)
         elif tag == "OTEXTINF":
