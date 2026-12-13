@@ -580,6 +580,41 @@ static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 s
 #endif
 
 // At the frame's top: the slave's update of this frame waited for, if it was
+
+#if defined(SAVE_SPOT) || defined(LOAD_SPOT)
+// Testing on the Saturn: a spot to come back to without replaying the way there. SAVE_SPOT=1 with a takeover replay
+// saves the game as the takeover comes, to the system memory's own spot file (os.cpp), never the player's save;
+// LOAD_SPOT=1 (with START_LEVEL, whose level loads first) loads it at boot, as the passport's Load Game would.
+// A red crash screen when it can't.
+static void spotFailed(const char* title)
+{
+    static const char* const labels[] = { "SYSTEM MEMORY" };
+    const uint32 values[] = { uint32(osBackupState(BACKUP_SYSTEM, nullptr)) };
+    crashReport(RGB(12, 0, 0), title, labels, values, 1);
+}
+#endif
+
+#ifdef SAVE_SPOT
+static void spotSave()
+{
+    osBackupUse(BACKUP_SYSTEM);
+    if (!gameSave()) {
+        spotFailed("SPOT NOT SAVED");
+    }
+}
+#endif
+
+#ifdef LOAD_SPOT
+static void spotLoad()
+{
+    osBackupUse(BACKUP_SYSTEM);
+    if (!osCheckSave()) {
+        spotFailed("NO SPOT SAVED");
+    }
+    gNextLevel = LVL_LOAD;
+}
+#endif
+
 // given one. Returns the wait, in ticks.
 static uint32 nextFrameWait()
 {
@@ -690,6 +725,9 @@ int main()
     }
 
     gameInit();
+#ifdef LOAD_SPOT
+    spotLoad();
+#endif
 
 #ifdef START_YAW
     // testing: Lara's exact heading where LARA_START put her (items keep a
@@ -792,6 +830,9 @@ int main()
         if (gReplayTick >= REPLAY_TAKEOVER && !gReplayLive)
         {
             gReplayLive = true;     // the pad from here on
+#ifdef SAVE_SPOT
+            spotSave();
+#endif
 #ifdef FLY_TEST
             gInvincible = true;
 #endif
