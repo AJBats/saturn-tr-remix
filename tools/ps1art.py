@@ -36,6 +36,19 @@ def rect(t):
     return min(xs), min(ys), max(xs) + 1, max(ys) + 1
 
 
+MADE = {}   # textures_of()'s, by what they are made of
+
+
+def textures_of(psx):
+    """Ps1Textures(psx), made once for a level's textures however often they are asked for (the corner
+    fit's and the packer's own reading of the level): they hold what they have worked out."""
+    key = (b"".join(psx.tiles), tuple(psx.cluts),
+           tuple((t["tile"], t["clut"], rect(t)) for t in psx.object_textures + psx.sprite_textures))
+    if key not in MADE:
+        MADE[key] = Ps1Textures(psx)
+    return MADE[key]
+
+
 class Ps1Textures:
     def __init__(self, psx):
         self.by_size = {}   # (w, h) -> [(texels, colours, rgb)]
@@ -66,34 +79,17 @@ class Ps1Textures:
         self.palette_rgb = texart.to_rgb(self.palette).astype(np.int64).reshape(-1, 3)
         self.palette_of = {int(c): i for i, c in enumerate(self.palette)}
         self.found = {}     # near()'s answers, by its arguments
+        self.matched = {}   # nearest_picture()'s, by its
 
     def match(self, texels, colors, transparent):
         """The PlayStation texture nearest the Saturn one given, as the
         Saturn holds one: (texels, colours, mean difference), colour 0 the
         see-through one. None if nothing is near, or it can't be held so.
         Of equals the first in by_size's order, then orientations'."""
-        h, w = texels.shape
-        best = None
-        lain = self.lying(h, w)
-        if lain is not None:
-            # a texel's channel differences by the Saturn's index and the PlayStation's colour, summed exactly
-            diff = np.abs(texart.to_rgb(colors).astype(np.int64)[:, None, :] - self.palette_rgb[None, :, :]).sum(axis=2).ravel()
-            rows, places, count = texels.astype(np.int64) * len(self.palette), lain[0], h * w * 3
-            # A texture's lines summed eighth by eighth (every 8th line, from line 0, then 1, ...): a sum so far
-            # is no more than its whole, so a texture already past MATCH_MAX, or past the whole sum of one
-            # (the nearest after the first eighth), can't be the answer, nor be one of equals; the rest go on.
-            alive, sofar, least = np.arange(len(places)), np.zeros(len(places), np.int64), None
-            for first in range(8):
-                sofar[alive] += diff[rows[first::8] + places[alive, first::8]].sum(axis=(1, 2))
-                alive = alive[sofar[alive] / count <= MATCH_MAX]
-                if least is None and len(alive):
-                    lead = alive[np.argmin(sofar[alive])]
-                    least = int(diff[rows + places[lead]].sum())
-                if least is not None:
-                    alive = alive[sofar[alive] <= least]
-            if len(alive):
-                k = int(alive[np.argmin(sofar[alive])])
-                best = (float(sofar[k] / count),) + self.which[(h, w)][k]
+        key = (texels.tobytes(), texels.shape, tuple(colors))
+        if key not in self.matched:
+            self.matched[key] = self.nearest_picture(texels, colors)
+        best = self.matched[key]
         if best is None or best[0] > MATCH_MAX:
             return None
         d, cand, ccolors, o = best
@@ -110,6 +106,34 @@ class Ps1Textures:
         if transparent and ((out == 0) != (texels == 0)).mean() > 0.02:
             return None                 # not the same shape cut out
         return out, table, d
+
+    def nearest_picture(self, texels, colors):
+        """match()'s search: of the PlayStation's textures of the size given, in the 8 ways they can lie,
+        the one nearest in colour, (mean difference, texels, colours, orientation), or None if none is
+        within MATCH_MAX. Of equals the first in by_size's order, then orientations'."""
+        h, w = texels.shape
+        lain = self.lying(h, w)
+        if lain is None:
+            return None
+        # a texel's channel differences by the Saturn's index and the PlayStation's colour, summed exactly
+        diff = np.abs(texart.to_rgb(colors).astype(np.int64)[:, None, :] - self.palette_rgb[None, :, :]).sum(axis=2).ravel()
+        rows, places, count = texels.astype(np.int64) * len(self.palette), lain[0], h * w * 3
+        # A texture's lines summed eighth by eighth (every 8th line, from line 0, then 1, ...): a sum so far
+        # is no more than its whole, so a texture already past MATCH_MAX, or past the whole sum of one
+        # (the nearest after the first eighth), can't be the answer, nor be one of equals; the rest go on.
+        alive, sofar, least = np.arange(len(places)), np.zeros(len(places), np.int64), None
+        for first in range(8):
+            sofar[alive] += diff[rows[first::8] + places[alive, first::8]].sum(axis=(1, 2))
+            alive = alive[sofar[alive] / count <= MATCH_MAX]
+            if least is None and len(alive):
+                lead = alive[np.argmin(sofar[alive])]
+                least = int(diff[rows + places[lead]].sum())
+            if least is not None:
+                alive = alive[sofar[alive] <= least]
+        if not len(alive):
+            return None
+        k = int(alive[np.argmin(sofar[alive])])
+        return (float(sofar[k] / count),) + self.which[(h, w)][k]
 
     # --- objects, sprites, inventory items: the Saturn's texels in the PlayStation's colours ---
 

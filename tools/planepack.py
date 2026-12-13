@@ -669,6 +669,15 @@ def add_at(adds, level):
     return adds[lo] + (adds[hi] - adds[lo]) * (level - lo)
 
 
+def adds_at(table, levels):
+    """add_at for rows of adds (n x LEVELS) each at its level, its arithmetic the same."""
+    levels = np.maximum(0.0, np.minimum(float(LEVELS - 1), levels))
+    lo = levels.astype(np.int64)
+    hi = np.minimum(lo + 1, LEVELS - 1)
+    rows = np.arange(len(table))
+    return table[rows, lo] + (table[rows, hi] - table[rows, lo]) * (levels - lo)
+
+
 def painted_palette(colours, groups, low, adds):
     """A painted tile's 16 colours: colour 0 at its middle rung, then each rung's groups."""
     def lit(c, level):
@@ -855,8 +864,13 @@ def write_art(base, lvl, textures, tiled):
     for s in range(len(SETS)):
         keys = [key for key in lit if key[0] == s]
         steps = [0]
+        # each tile's adds (by its texture) and light, for add_at's arithmetic on them all at once; the
+        # differences summed tile by tile as sum() adds them
+        table = np.array([adds(tex_of[k]) for k in keys], float).reshape(-1, LEVELS)
+        light = np.array([lit[k] for k in keys], float)
+        at_light = adds_at(table, light)
         for f in range(1, FOG_LEVELS):
-            off = sum(add_at(adds(tex_of[k]), lit[k]) - add_at(adds(tex_of[k]), max(lit[k] - f, 0)) for k in keys)
+            off = sum((at_light - adds_at(table, np.maximum(light - f, 0))).tolist())
             steps.append(min(31, max(steps[-1], round(off / len(keys)))) if keys else min(31, f))
         fog.append(steps)
         if keys:

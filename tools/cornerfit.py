@@ -120,26 +120,49 @@ def fit(lvl, psx, name, keep=()):
         aim[n] = aims[n] if n in aims else wanted(n)
     if moving and not (np.rint(now * STEPS_A_LEVEL) / STEPS_A_LEVEL == now).all():
         raise ValueError("corner lights off the fit's steps")
+    # The corners are fitted one at a time, in order, each seeing the lights of those before it as they
+    # were left. A corner's fit reads only the lights of the corners on its faces, so it can be fitted
+    # together with others none of which shares a face with it: in waves, a corner one wave after the last
+    # of the earlier corners it shares a face with. Each wave sees what one at a time would have shown it.
+    wave_of = {}
+    for k in moving:
+        earlier = {j for n in of[k] for j in faces[n][1] if j < k and j in wave_of}
+        wave_of[k] = 1 + max((wave_of[j] for j in earlier), default=-1)
+    waves = [[] for _ in range(1 + max(wave_of.values(), default=-1))]
+    for k in moving:
+        waves[wave_of[k]].append(k)
+    # A corner left where it was, none of whose face's corners has moved since, would be left there again:
+    # it is fitted again only when one has (stale).
+    beside = {k: np.array(sorted({j for n in of[k] for j in faces[n][1]} - {k}), np.int64) for k in moving}
+    stale = np.ones(len(light), bool)
     trials = len(MOVES)
-    near = {k: np.array(of[k]) for k in moving}
     for _ in range(6):
         changed = 0
-        for k in moving:
-            was = now[k]
-            ns = near[k]
-            lights = np.clip(was + MOVES, 0, 31)
-            own = corners[ns]
-            tried = np.where(own[None] == k, lights[:, None, None], now[own][None])
+        for ks in waves:
+            ks = np.array([k for k in ks if stale[k]])
+            if not len(ks):
+                continue
+            seat = np.concatenate([np.full(len(of[k]), i) for i, k in enumerate(ks)])    # each (corner, face) pair's corner
+            place = np.concatenate([np.arange(len(of[k])) for k in ks])                # ... and its face's place in of[k]
+            ns = np.concatenate([of[k] for k in ks])
+            was = now[ks]
+            lights = np.clip(was[:, None] + MOVES, 0, 31)                          # corners x trials
+            tried = np.where((corners[ns] == ks[seat][:, None])[None], lights.T[:, seat, None], now[corners[ns]][None])
             each = misses(np.tile(ns, trials), tried.reshape(-1, 4)).reshape(trials, len(ns))
-            sums = each[:, 0].copy()        # added face by face, as sum() adds them
-            for f in range(1, len(ns)):
-                sums += each[:, f]
-            best = None
-            for e, l in zip(sums, lights):
-                if best is None or e < best[0] - 1e-6:
-                    best = (e, l)
-            now[k] = best[1]
-            changed += best[1] != was
+            sums = np.zeros((trials, len(ks)))
+            for f in range(place.max() + 1):  # added face by face, as sum() adds them
+                at = place == f
+                sums[:, seat[at]] += each[:, at]
+            best_e, best = sums[0], lights[:, 0]
+            for m in range(1, trials):
+                better = sums[m] < best_e - 1e-6
+                best_e, best = np.where(better, sums[m], best_e), np.where(better, lights[:, m], best)
+            now[ks] = best
+            moved = best != was
+            changed += int(moved.sum())
+            stale[ks[~moved]] = False
+            for k in ks[moved]:
+                stale[beside[k]] = True
         if not changed:
             break
     after = np.mean([miss(n, now, True) for n in shadow]) if shadow else 0
