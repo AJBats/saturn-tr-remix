@@ -732,9 +732,64 @@ uint32_t ticksCycles(uint32_t t0, uint32_t t1)
     return ((t1 - t0) & 0xFFFF) * 128;
 }
 
+// SCU DMA has the bus till it ends, and the master's interrupts wait for it: a fog line's would write
+// offset A lines late, the plane taking the last line's fog down them for a field (VDP1's list, sent
+// mid-screen at a heavy scene, ran up to 6 lines over a change). So while the plane's fog changes by
+// line, a copy into VDP1's VRAM goes in pieces, each ending before the next line interrupt: the field's
+// next fog line's, or after its last, onLine's, which starts the next field's lines.
+#define DMA_QUARTER_BYTES   384     // the least SCU DMA into VDP1's VRAM moves in a quarter line
+#define DMA_ANY             0x7FFFFFFF
+
+// The quarter lines till that interrupt, the beam anywhere in `line`, the interrupt in the hblank before
+// its line: 0 or less if it's due before a piece could end; DMA_ANY for none.
+static int32_t dmaQuarters(uint32_t line)
+{
+    const LineFog* at = gLineFog.at;
+    int32_t next;
+    if (at < gLineFog.end)
+    {
+        next = at->line;
+        if (line >= SCREEN_HEIGHT)
+            return next * 4 - 1;        // the next field's: at least from its first line's start
+    }
+    else
+    {
+        if (!gLineCount || (gOnLineVblank == gVblankCount && line >= SCREEN_HEIGHT))
+            return DMA_ANY;             // no fog lines, or onLine's call has come and the field has none
+        next = gLineFog.onLineCompare - LINE_COUNT_FROM;
+    }
+    return (next - int32_t(line)) * 4 - 5;  // the line's rest may be all but gone, the hblank before next too
+}
+
 void dmaToVdp1(const void* src, uint32_t vram, uint32_t size)
 {
-    dmaCopy(src, VDP1_VRAM + vram, size);
+    uint32_t from = uint32_t(src), to = VDP1_VRAM + vram;
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    const bool pieces = gLineCount && (sr & 0xF0) < LINE_LEVEL;     // (with them masked, the fog waits anyway)
+    while (size)
+    {
+        uint32_t n = size;
+        if (pieces)
+        {
+            dmaWait();      // the last piece's end: the beam from here, nothing in between
+            asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+            const int32_t quarters = dmaQuarters(vdp2Line());
+            if (quarters <= 0)
+            {
+                asm volatile("ldc %0, sr" : : "r"(sr));     // its interrupt comes
+                continue;
+            }
+            if (quarters != DMA_ANY && uint32_t(quarters) * DMA_QUARTER_BYTES < n) {
+                n = quarters * DMA_QUARTER_BYTES;
+            }
+        }
+        dmaCopy((const void*)from, to, n);
+        asm volatile("ldc %0, sr" : : "r"(sr));
+        from += n;
+        to += n;
+        size -= n;
+    }
 }
 
 // The DSP's ends: a renderer program ending with ENDI raises the SCU's DSP
