@@ -212,9 +212,14 @@ def tile_of(tex, c):
     return (x0 // SECTOR, z0 // SECTOR), Tile(tex, turned, flip_h, flip_v, levels)
 
 
-def map_origin(sectors):
+def map_origin(sectors, skirt=False):
     """The first sector (x, z) of a map that holds these without repeating: of those that do, the one on
-    fewest pages of names (4 KB each), then with most room round them (the skirt's); None if none does."""
+    fewest pages of names (4 KB each), then with most room round them; None if none does. With a skirt,
+    placed for them and the ring round them where that fits, so that the ring falls on their pages."""
+    if skirt:
+        placed = map_origin({(sx + dx, sz + dz) for sx, sz in sectors for dx in (-1, 0, 1) for dz in (-1, 0, 1)})
+        if placed:
+            return placed
     xs, zs = [sx for sx, _ in sectors], [sz for _, sz in sectors]
     if max(xs) - min(xs) >= MAP_SECTORS or max(zs) - min(zs) >= MAP_SECTORS:
         return None
@@ -365,7 +370,7 @@ def take_faces(lvl, plan):
         # edges; else the map repeats across the level
         xs, zs = [sx for sx, _ in wanted] or [0], [sz for _, sz in wanted] or [0]
         ox = oz = 0
-        placed = map_origin(wanted) if wanted else None
+        placed = map_origin(wanted, 'skirt' in os.environ.get('PLANE_LIGHT', plan.look)) if wanted else None
         if placed:
             ox, oz = tiled['origin'][kind] = placed
 
