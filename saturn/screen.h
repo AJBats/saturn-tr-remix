@@ -25,7 +25,7 @@ int32_t screenFramesFade();
 // couldn't.
 void screenPlaneFog(uint32_t red, uint32_t greenBlue);
 
-// The fog's DMA (system.cpp fogTaken) has written those steps.
+// The fog's DMA has written those steps (system.cpp; irq.s fogEntry keeps the same).
 void screenFogShown(uint32_t red, uint32_t greenBlue);
 
 // What the fog's DMA writes at colour offset A's red on, four halfwords: A's red, green, blue and B's red,

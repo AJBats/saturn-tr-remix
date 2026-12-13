@@ -73,7 +73,7 @@ void onLine(uint32_t line, void (*fn)());
 struct LineFog { uint8_t line, red, greenBlue; };
 
 // Before onLine's, each field: each change written in the hblank before its line by the SCU's DMA, which
-// the same timer's match starts (system.cpp fogTaken), the lines ascending and above onLine's (line 0's from
+// the same timer's match starts (irq.s fogEntry), the lines ascending and above onLine's (line 0's from
 // onLine's call the field before). One late for its line comes at once. A list set mid-field starts at the
 // next field; fog must stay as it is till then (count 0, nullptr: none, the field's changes left dropped).
 void atLines(const LineFog* fog, uint32_t count);
