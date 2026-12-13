@@ -23,13 +23,16 @@
 #define VECTOR_SPRITE_END   0x4D
 #define VECTOR_TIMER0       0x43
 #define VECTOR_DSP_END      0x45
+#define VECTOR_DMA2_END     0x49
 #define SCU_IMS_VBLANK_IN   0x0001
 #define SCU_IMS_VBLANK_OUT  0x0002
 #define SCU_IMS_SPRITE_END  0x2000
 #define SCU_IMS_TIMER0      0x0008
 #define SCU_IMS_DSP_END     0x0020
+#define SCU_IMS_DMA2_END    0x0200
 #define T1MD_TENB           0x0001  // the timers run
-#define LINE_LEVEL          0xC0    // timer 0's interrupt level, in SR's I bits
+#define LINE_LEVEL          0xC0    // in SR's I bits: holds off onLine's call (FOG_LEVEL) and timer 0's level
+#define FOG_LEVEL           0x60    // level 2 DMA's end, the fog's interrupt and onLine's call (fogTaken)
 #define LINE_COUNT_FROM     1       // T0C n is met in the hblank before line n - 1: the vblank's end resets timer 0's
                                     // count a line before line 0
 
@@ -87,9 +90,10 @@ static void (*volatile gOnLine)();
 static const LineFog* volatile gLines;      // atLines': the next field's changes, ...
 static volatile uint32_t gLineCount;        // ... how many
 static volatile uint32_t gOnLineVblank;     // gVblankCount at onLine's last call
-// irq.s lineEntry's: the field's change due, the field's end (at it, onLine's call is next), T0C for onLine's call
+// The field's change due, the field's end (at it, onLine's call is next), T0C for onLine's call
 struct LineFogState { const LineFog* at; const LineFog* end; uint32_t onLineCompare; };
-extern "C" { volatile LineFogState gLineFog; }
+static volatile LineFogState gLineFog;
+static volatile uint16_t gFogNext[4] __attribute__((aligned(4)));  // what the fog's DMA writes at timer 0's next match
 static void (*volatile gOnVblank)();
 static uint32_t gSmpcCommands;
 static volatile bool gEraseFrames;  // vdp1EraseFrames
@@ -124,7 +128,7 @@ extern "C" void vblankInEntry();
 extern "C" void vblankOutEntry();
 extern "C" void spriteEndEntry();
 extern "C" void dspEndEntry();
-extern "C" void lineEntry();
+extern "C" void fogDmaEntry();
 
 #define MIN_FIELDS_SHOWN    2
 
@@ -291,10 +295,25 @@ extern "C" void vblankOutHandler()
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_OUT);
 }
 
-// Timer 0 when irq.s lineEntry hands over: the field's changes done, onLine's call, and then the next field's
-// changes at line 0; or a change whose hblank has passed before its interrupt could meet it, at once.
-extern "C" void lineHandler()
+// The plane's fog, a change of colour offset A at each line where it changes (atLines), is written by the SCU's
+// level 2 DMA, which timer 0's match starts in the hblank before the change's line: nothing of the CPU's between
+// the hblank and the write. An interrupt's handler took the hblank and more on the Saturn, the DSP and the slave
+// holding the bus (late in the line's first pixels, the fog's steps shimmering). The DMA writes four halfwords from
+// gFogNext, A's red, green and blue and B's red (the DMA reads longwords), which between changes hold the registers
+// as they stand (screen.cpp screenFogWords): at onLine's match it writes nothing new. Its end's interrupt takes the
+// change as shown and sets up the next: three lines at least for it (plane.cpp fogThin).
+static void fogNext()
 {
+    const LineFog* at = gLineFog.at;
+    screenFogWords(at < gLineFog.end ? at : nullptr, gFogNext);
+}
+
+// Level 2's end, the fog's DMA done at timer 0's match: the change due shown, or after the field's last, onLine's
+// call, then the next field's changes at line 0; the next change's words and match.
+static void fogTaken()
+{
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
     const LineFog* at = gLineFog.at;
     const LineFog* end = gLineFog.end;
     if (at >= end)
@@ -302,22 +321,39 @@ extern "C" void lineHandler()
         traceBegin(TRACE_IRQ, TR_IRQ_LINE);
         gOnLine();
         traceEnd(TRACE_IRQ, TR_IRQ_LINE);
-        gOnLineVblank = gVblankCount;
+        asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
         at = gLines;
         end = at + gLineCount;
         for (; at < end && !at->line; at++) {
             screenPlaneFog(at->red, at->greenBlue);
         }
+        gOnLineVblank = gVblankCount;
     }
     else
     {
-        for (; at < end && at->line <= vdp2Line() + 1; at++) {
-            screenPlaneFog(at->red, at->greenBlue);
+        asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+        screenFogShown(at->red, at->greenBlue);
+        at++;
+        for (uint32_t v; at < end && (v = vdp2Line()) < SCREEN_HEIGHT && at->line <= v + 1; at++) {
+            screenPlaneFog(at->red, at->greenBlue);     // its line come before its match could be set: at once, late
         }
     }
     gLineFog.at = at;
     gLineFog.end = end;
+    fogNext();
     SCU_T0C = at < end ? at->line + LINE_COUNT_FROM : gLineFog.onLineCompare;
+    asm volatile("ldc %0, sr" : : "r"(sr));
+}
+
+extern "C" void fogDmaHandler()
+{
+    fogTaken();
+}
+
+// The fog's words again, the offsets having changed (screen.cpp fadeWrite), interrupts masked.
+void fogOffsetsChanged()
+{
+    fogNext();
 }
 
 extern "C" void spriteEndHandler()
@@ -537,28 +573,38 @@ uint32_t smpcCommands()
 
 void onLine(uint32_t line, void (*fn)())
 {
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     gOnLine = fn;
     gLineFog.onLineCompare = line + LINE_COUNT_FROM;
     gLineFog.at = gLineFog.end;
+    fogNext();
     SCU_T0C = line + LINE_COUNT_FROM;
     SCU_T1MD = T1MD_TENB;
-    BIOS_SET_UINT(VECTOR_TIMER0, lineEntry);
-    BIOS_CHG_SCUIM(~SCU_IMS_TIMER0, 0);
+    SCU_D2EN = 0;
+    SCU_D2R = uint32_t(gFogNext);
+    SCU_D2W = uint32_t(&VDP2_COAR);
+    SCU_D2C = sizeof(gFogNext);
+    SCU_D2AD = 0x101;           // read +4; write +2, the B-bus's 16-bit units
+    SCU_D2MD = 0x03;            // direct, its addresses as set each time, started by timer 0
+    SCU_D2EN = 0x100;           // on, its factor starting it
+    BIOS_SET_SINT(VECTOR_DMA2_END, fogDmaEntry);
+    BIOS_CHG_SCUIM(~SCU_IMS_DMA2_END, SCU_IMS_TIMER0);
+    asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
 void atLines(const LineFog* fog, uint32_t count)
 {
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
-    if ((sr & 0xF0) < LINE_LEVEL) {
-        asm volatile("ldc %0, sr" : : "r"((sr & ~0xF0) | LINE_LEVEL));
-    }
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     gLines = fog;
     gLineCount = count;
     if (gOnLineVblank == gVblankCount && vdp2Line() >= SCREEN_HEIGHT)
     {
         // onLine's call has come in this vertical blank (a list drawn late changes after it): the next field's
-        // changes start here, or that field would take none, the last line's offset all down the plane
+        // changes start here, or that field would take the last list's; none of its matches has come
         const LineFog* at = fog;
         const LineFog* end = fog + count;
         for (; at < end && !at->line; at++) {
@@ -566,13 +612,24 @@ void atLines(const LineFog* fog, uint32_t count)
         }
         gLineFog.at = at;
         gLineFog.end = end;
+        fogNext();
         SCU_T0C = at < end ? at->line + LINE_COUNT_FROM : gLineFog.onLineCompare;
     }
-    else
+    else if (!count)
     {
-        gLineFog.at = gLineFog.end;     // onLine's call next, which starts them
+        // no plane from now: the field's changes left go. A match's DMA done, its end not yet taken, first
+        while (SCU_DSTA & DSTA_D2_MOVING);
+        if (SCU_IST & SCU_IMS_DMA2_END)
+        {
+            SCU_IST = ~SCU_IMS_DMA2_END;
+            fogTaken();
+        }
+        gLineFog.at = gLineFog.end;
+        fogNext();
         SCU_T0C = gLineFog.onLineCompare;
     }
+    // (else the field's changes go on from the last list, onLine's call starts these: the DMA's match may be
+    // taking one now)
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
@@ -732,11 +789,12 @@ uint32_t ticksCycles(uint32_t t0, uint32_t t1)
     return ((t1 - t0) & 0xFFFF) * 128;
 }
 
-// SCU DMA has the bus till it ends, and the master's interrupts wait for it: a fog line's would write
-// offset A lines late, the plane taking the last line's fog down them for a field (VDP1's list, sent
-// mid-screen at a heavy scene, ran up to 6 lines over a change). So while the plane's fog changes by
-// line, a copy into VDP1's VRAM goes in pieces, each ending before the next line interrupt: the field's
-// next fog line's, or after its last, onLine's, which starts the next field's lines.
+// SCU DMA into VRAM has the bus till it ends, and the master's interrupts wait for it. The fog's own DMA
+// (level 2) goes before it, but not the interrupt that sets up the next change (fogTaken): held past that
+// change's line it comes late, the plane taking the last fog down the lines between for a field (VDP1's
+// list, sent mid-screen at a heavy scene, ran up to 6 lines). So while the plane's fog changes by line, a
+// copy into VDP1's VRAM goes in pieces, each ending before the next change, or after the field's last,
+// onLine's match, which starts the next field's.
 #define DMA_QUARTER_BYTES   384     // the least SCU DMA into VDP1's VRAM moves in a quarter line
 #define DMA_ANY             0x7FFFFFFF
 
@@ -766,7 +824,7 @@ void dmaToVdp1(const void* src, uint32_t vram, uint32_t size)
     uint32_t from = uint32_t(src), to = VDP1_VRAM + vram;
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
-    const bool pieces = gLineCount && (sr & 0xF0) < LINE_LEVEL;     // (with them masked, the fog waits anyway)
+    const bool pieces = gLineCount && (sr & 0xF0) < FOG_LEVEL;      // (with it masked, the fog waits anyway)
     while (size)
     {
         uint32_t n = size;

@@ -65,7 +65,10 @@ static uint16_t offset(int32_t value)
     return uint16_t(value) & 0x1FF;
 }
 
-// Held from the line interrupt's fog (screenPlaneFog, irq.s lineEntry), which writes A too.
+// Colour offset A's red, green, blue and B's red as last written, by us or the fog's DMA.
+static uint16_t gOffsets[4];
+
+// Held from the fog's DMA and interrupt (system.cpp fogTaken, screenPlaneFog), which write A too.
 static void fadeWrite()
 {
     for (int32_t s = 0; s < PLANE_STEPS; s++) {
@@ -77,9 +80,10 @@ static void fadeWrite()
     int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
     int32_t red = gPlaneLevel ? gPlaneSteps[0] * -8 : 0, greenBlue = gPlaneLevel ? gPlaneSteps[1] * -8 : 0;
     uint16_t b = offset(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16);
-    VDP2_COAR = offset(picture + red);
-    VDP2_COAG = VDP2_COAB = offset(picture + greenBlue);
-    VDP2_COBR = VDP2_COBG = VDP2_COBB = b;
+    VDP2_COAR = gOffsets[0] = offset(picture + red);
+    VDP2_COAG = VDP2_COAB = gOffsets[1] = gOffsets[2] = offset(picture + greenBlue);
+    VDP2_COBR = VDP2_COBG = VDP2_COBB = gOffsets[3] = b;
+    fogOffsetsChanged();
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
@@ -87,8 +91,31 @@ void screenPlaneFog(uint32_t red, uint32_t greenBlue)
 {
     VDP2_COAR = gPlaneOffsets[red];
     VDP2_COAG = VDP2_COAB = gPlaneOffsets[greenBlue];
+    screenFogShown(red, greenBlue);
+}
+
+void screenFogShown(uint32_t red, uint32_t greenBlue)
+{
+    gOffsets[0] = gPlaneOffsets[red];
+    gOffsets[1] = gOffsets[2] = gPlaneOffsets[greenBlue];
     gPlaneSteps[0] = uint8_t(red);
     gPlaneSteps[1] = uint8_t(greenBlue);
+}
+
+void screenFogWords(const LineFog* change, volatile uint16_t out[4])
+{
+    if (change)
+    {
+        out[0] = gPlaneOffsets[change->red];
+        out[1] = out[2] = gPlaneOffsets[change->greenBlue];
+    }
+    else
+    {
+        out[0] = gOffsets[0];
+        out[1] = gOffsets[1];
+        out[2] = gOffsets[2];
+    }
+    out[3] = gOffsets[3];
 }
 
 static void fadeVblank()
