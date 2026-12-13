@@ -86,6 +86,7 @@ static volatile uint32_t gPlotsStarted;    // plots started: the one drawing or 
 static void (*volatile gOnLine)();
 static const LineFog* volatile gLines;      // atLines': the next field's changes, ...
 static volatile uint32_t gLineCount;        // ... how many
+static volatile uint32_t gOnLineVblank;     // gVblankCount at onLine's last call
 // irq.s lineEntry's: the field's change due, the field's end (at it, onLine's call is next), T0C for onLine's call
 struct LineFogState { const LineFog* at; const LineFog* end; uint32_t onLineCompare; };
 extern "C" { volatile LineFogState gLineFog; }
@@ -301,6 +302,7 @@ extern "C" void lineHandler()
         traceBegin(TRACE_IRQ, TR_IRQ_LINE);
         gOnLine();
         traceEnd(TRACE_IRQ, TR_IRQ_LINE);
+        gOnLineVblank = gVblankCount;
         at = gLines;
         end = at + gLineCount;
         for (; at < end && !at->line; at++) {
@@ -553,8 +555,24 @@ void atLines(const LineFog* fog, uint32_t count)
     }
     gLines = fog;
     gLineCount = count;
-    gLineFog.at = gLineFog.end;     // onLine's call next, which starts them
-    SCU_T0C = gLineFog.onLineCompare;
+    if (gOnLineVblank == gVblankCount && vdp2Line() >= SCREEN_HEIGHT)
+    {
+        // onLine's call has come in this vertical blank (a list drawn late changes after it): the next field's
+        // changes start here, or that field would take none, the last line's offset all down the plane
+        const LineFog* at = fog;
+        const LineFog* end = fog + count;
+        for (; at < end && !at->line; at++) {
+            screenPlaneFog(at->red, at->greenBlue);
+        }
+        gLineFog.at = at;
+        gLineFog.end = end;
+        SCU_T0C = at < end ? at->line + LINE_COUNT_FROM : gLineFog.onLineCompare;
+    }
+    else
+    {
+        gLineFog.at = gLineFog.end;     // onLine's call next, which starts them
+        SCU_T0C = gLineFog.onLineCompare;
+    }
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
