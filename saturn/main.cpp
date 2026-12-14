@@ -579,8 +579,6 @@ static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 s
 }
 #endif
 
-// At the frame's top: the slave's update of this frame waited for, if it was
-
 #if defined(SAVE_SPOT) || defined(LOAD_SPOT)
 // Testing on the Saturn: a spot to come back to without replaying the way there. SAVE_SPOT=1 with a takeover replay
 // saves the game as the takeover comes, to the system memory's own spot file (os.cpp), never the player's save;
@@ -615,6 +613,7 @@ static void spotLoad()
 }
 #endif
 
+// At the frame's top: the slave's update of this frame waited for, if it was
 // given one. Returns the wait, in ticks.
 static uint32 nextFrameWait()
 {
