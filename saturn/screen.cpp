@@ -65,11 +65,10 @@ static uint16_t offset(int32_t value)
     return uint16_t(value) & 0x1FF;
 }
 
-// Colour offset A's red, green, blue and B's red as last written, by us or the fog's DMA (irq.s fogEntry keeps
-// them as screenFogShown does).
-extern "C" { volatile uint16_t gColourOffsets[4] __attribute__((aligned(4))); }
+// Colour offset A's red, green, blue and B's red as last written, by us or the fog's DMA.
+static uint16_t gOffsets[4];
 
-// Held from the fog's DMA and interrupt (irq.s fogEntry, system.cpp fogHandler), which write A too.
+// Held from the fog's DMA and interrupt (system.cpp fogTaken, screenPlaneFog), which write A too.
 static void fadeWrite()
 {
     for (int32_t s = 0; s < PLANE_STEPS; s++) {
@@ -81,9 +80,9 @@ static void fadeWrite()
     int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
     int32_t red = gPlaneLevel ? gPlaneSteps[0] * -8 : 0, greenBlue = gPlaneLevel ? gPlaneSteps[1] * -8 : 0;
     uint16_t b = offset(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16);
-    VDP2_COAR = gColourOffsets[0] = offset(picture + red);
-    VDP2_COAG = VDP2_COAB = gColourOffsets[1] = gColourOffsets[2] = offset(picture + greenBlue);
-    VDP2_COBR = VDP2_COBG = VDP2_COBB = gColourOffsets[3] = b;
+    VDP2_COAR = gOffsets[0] = offset(picture + red);
+    VDP2_COAG = VDP2_COAB = gOffsets[1] = gOffsets[2] = offset(picture + greenBlue);
+    VDP2_COBR = VDP2_COBG = VDP2_COBB = gOffsets[3] = b;
     fogOffsetsChanged();
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
@@ -97,8 +96,8 @@ void screenPlaneFog(uint32_t red, uint32_t greenBlue)
 
 void screenFogShown(uint32_t red, uint32_t greenBlue)
 {
-    gColourOffsets[0] = gPlaneOffsets[red];
-    gColourOffsets[1] = gColourOffsets[2] = gPlaneOffsets[greenBlue];
+    gOffsets[0] = gPlaneOffsets[red];
+    gOffsets[1] = gOffsets[2] = gPlaneOffsets[greenBlue];
     gPlaneSteps[0] = uint8_t(red);
     gPlaneSteps[1] = uint8_t(greenBlue);
 }
@@ -112,11 +111,11 @@ void screenFogWords(const LineFog* change, volatile uint16_t out[4])
     }
     else
     {
-        out[0] = gColourOffsets[0];
-        out[1] = gColourOffsets[1];
-        out[2] = gColourOffsets[2];
+        out[0] = gOffsets[0];
+        out[1] = gOffsets[1];
+        out[2] = gOffsets[2];
     }
-    out[3] = gColourOffsets[3];
+    out[3] = gOffsets[3];
 }
 
 static void fadeVblank()
