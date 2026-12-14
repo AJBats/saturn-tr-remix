@@ -473,6 +473,7 @@ issue says otherwise.
   2. Share the mesh drawing with the slave: it idles 11 to 16 ms a frame here while the master runs 12 to 22 ms over.
   3. Lighter lion and gorilla meshes, as the geometry diet did for the raptor and the T-rex (memory: geometry-diet).
   Measure each at tick 345,820 on the Saturn. Bodies only pile up as a level goes on, so this is the level's worst state, not a passing one.
+- **Over the mesh budget here (2026-12-13, branch `seam-fix`):** the scene wants more mesh vertices than gMeshOut holds (2,816; the overlay's mv 2881 at room 74). Draws that don't fit are left out; before `seam-fix` a later, smaller dieted gorilla segment could still get the last slots with its parent left out, and its seam read leftover vertices: bodies stretched up the screen, VDP1 at 8 fps, then the watchdog's blue screen (seen on the Saturn and in Mednafen, main with no fog DMA). Now a joined segment goes with its parent. What's left out is the draw list's last pieces, not the farthest, and piece by piece: the user wants objects dropped rather than RAM added; dropping whole animals or the farthest first stays open if part-drawn bodies show.
 
 ### 430. Sample replays hang on the Saturn at Qualopec as drawing resumes after a long skip
 *Kind: test tool · Size: one sample of the 87 left out · Fix: unknown*
