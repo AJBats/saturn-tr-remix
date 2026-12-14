@@ -303,9 +303,9 @@ $(BUILD)/gen/%_m68k.h: saturn/%.68k tools/m68kasm.py
 	@mkdir -p $(@D)
 	$(PY) tools/m68kasm.py $< $@ $*_m68k $(M68K_PREFIX)
 
-$(BUILD)/gen/depth_hints.h: saturn/depth_hints.txt tools/depth_hints.py
+$(BUILD)/gen/depth_hints.h: saturn/depth_hints.txt tools/depth_hints.py tools/trsat.py saturn/planes.txt
 	@mkdir -p $(@D)
-	$(PY) tools/depth_hints.py $< $@
+	$(PY) tools/depth_hints.py $< $@ $(DISC)/files/DATA saturn/planes.txt
 
 $(BUILD)/gen/occluders.h: saturn/occluders.txt tools/occluders.py
 	@mkdir -p $(@D)

@@ -98,6 +98,8 @@
 #               arena's floor: the water's rooms, under that height, seen through no opening in it
 #   colosseum-arena LEVEL5, room 65, across the arena on its VDP2 floor to the pit in room 63
 #   colosseum-pits LEVEL5, room 63, the other way: the pits in rooms 65 and 13
+#   colosseum-spikes LEVEL5, room 66, at the spike pit's rim (room 27): looking down (Y + UP), its spikes
+#               painted over the floor past the rims (issue 283)
 #
 # PLANES=0 in the environment packs the level without its floor and ceiling on VDP2.
 #
@@ -175,6 +177,7 @@ case "${1:-ledge}" in
     colosseum-pool) level=LEVEL5 id=LVL_TR1_5 start=4@79360:-256:40448 yaw=0x4000 ;;
     colosseum-arena) level=LEVEL5 id=LVL_TR1_5 start=65@41472:-768:49664 yaw=0x6B62 ;;
     colosseum-pits) level=LEVEL5 id=LVL_TR1_5 start=63@43520:-768:44032 yaw=0x0C84 ;;
+    colosseum-spikes) level=LEVEL5 id=LVL_TR1_5 start=66@49197:-768:54697 yaw=0xDC16 ;;
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}
