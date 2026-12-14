@@ -38,6 +38,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import medguard  # noqa: E402
 # (a worktree has no toolchain of its own: the main checkout's beside it)
 TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
 NM = os.path.join(TOOLS, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
@@ -99,12 +101,16 @@ def symbol(syms, name, array=False):
 
 class Mednafen:
     """A Mednafen of our own, driven through its automation files in
-    build/NAME_ipc, its settings in build/NAME_home."""
+    build/NAME_ipc, its settings in build/NAME_home. It ends with the script
+    and is stopped after life seconds (medguard.py): pass a longer life for a
+    run known to take more than medguard.LIFE, and life=None for a window
+    left open for a person after the script ends (window())."""
 
-    def __init__(self, cue, name='capture', sound=None, fast=False):
+    def __init__(self, cue, name='capture', sound=None, fast=False, life=medguard.LIFE):
         # sound: a WAV file the game's sound is recorded to, from boot on, at
         # full level (the speakers get none); fast: no wait for real time
         # (without sound only)
+        self.name = name
         exe = None
         # (a worktree has no Mednafen of its own: the main checkout's beside it)
         for root in (ROOT, os.path.join(ROOT, '..', 'TombRaiderSaturn')):
@@ -146,6 +152,7 @@ class Mednafen:
             self.proc = subprocess.Popen([exe] + audio + ['-cd.image_memcache', '1', '--automation', self.ipc, cue],
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=stderr, env=env)
+        medguard.guard(self.proc, name, life)
         deadline = time.time() + 60
         while 'ready' not in self.ack():
             exited = self.proc.poll() is not None
@@ -182,8 +189,25 @@ class Mednafen:
             reply = self.ack()
             if reply and reply != before and expect in reply:
                 return reply
+            if medguard.ended(self.proc):
+                sys.exit(f'{cmd}: Mednafen {self.name} has ended (code {self.proc.returncode})')
             time.sleep(0.005)
         sys.exit(f'{cmd}: no reply with "{expect}" (last: {self.ack()})')
+
+    def post(self, cmd):
+        """cmd given without waiting for its reply (run has none until it stops)."""
+        self.seq += 1
+        tmp = self.action + '.tmp'
+        with open(tmp, 'w', newline='\n') as f:
+            f.write(f'# capture {self.seq}{"." * (self.seq % 16)}\n{cmd}\n')
+        os.replace(tmp, self.action)
+        time.sleep(1.0)     # read before the next is written
+
+    def window(self):
+        """Its window shown and the game running in it, for a person to play
+        (made with life=None, it stays open after the script ends)."""
+        self.post('show_window')
+        self.post('run')
 
     def read(self, address, size):
         part = os.path.join(self.ipc, 'part.bin')
