@@ -593,6 +593,7 @@ static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // th
 // for a driver to read (tools/perfsoak.py beside gPerfRing). Every level is given the shaded copies.
 namespace render { extern uint32_t gTexturesRefused[4]; }
 static uint32 gCopiesRefused[2];
+static uint32 gDeepRefused[2];     // of them, darker than gouraud's 16 steps
 struct VramFrame
 {
     uint16 faces;               // commands in the list
@@ -604,6 +605,7 @@ struct VramFrame
     uint16 deep[2];             // of them, darker than gouraud's 16 steps
     uint16 live[2];             // drawn from in this frame or the last: not to be replaced
     uint16 refused[2];          // copies wanted with both their slots live
+    uint16 refusedDeep[2];      // of them, darker than gouraud's 16 steps: drawn 16 steps down at most that frame
 };
 extern VramFrame gVramRing[256] asm("_gVramRing");
 extern uint32 gVramRingAt asm("_gVramRingAt");
@@ -650,7 +652,9 @@ static void vramStudyFrame()
         f.deep[c] = uint16(deep);
         f.live[c] = uint16(live);
         f.refused[c] = uint16(X_MIN(gCopiesRefused[c], 0xFFFFu));
+        f.refusedDeep[c] = uint16(X_MIN(gDeepRefused[c], 0xFFFFu));
         gCopiesRefused[c] = 0;
+        gDeepRefused[c] = 0;
     }
     gVramRingAt++;
 }
@@ -679,6 +683,7 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
 #endif
 #ifdef VRAM_STUDY
         gCopiesRefused[cache == &gShadeCaches[0] ? 0 : 1]++;
+        gDeepRefused[cache == &gShadeCaches[0] ? 0 : 1] += key >> 31;
 #endif
         return 0;
     }

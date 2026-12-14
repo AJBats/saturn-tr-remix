@@ -496,7 +496,8 @@ def report(rows):
 
 
 COLUMNS = ['faces', 'full', 'mip1', 'mip2', 'uploads', 'refusedFull', 'refusedMip', 'refusedQueue', 'fullSlots',
-           'copiesM', 'copiesS', 'deepM', 'deepS', 'liveM', 'liveS', 'refusedM', 'refusedS']   # saturn/render.cpp VramFrame
+           'copiesM', 'copiesS', 'deepM', 'deepS', 'liveM', 'liveS', 'refusedM', 'refusedS',
+           'refusedDeepM', 'refusedDeepS']   # saturn/render.cpp VramFrame (soaks before dc9e9e2: no refusedDeep)
 
 
 def demand(name):
@@ -514,7 +515,7 @@ def demand(name):
         a = np.load(path).astype(np.int64)
         if not len(a):
             continue
-        c = {k: a[:, i] for i, k in enumerate(COLUMNS)}
+        c = {k: a[:, i] for i, k in enumerate(COLUMNS[:a.shape[1]])}
 
         def most(v):
             return f'{int(v.max()):5d}{int(np.percentile(v, 99.9)):5d}{int(np.percentile(v, 99)):5d}'
@@ -525,6 +526,8 @@ def demand(name):
         out[level]['frames'] = len(a)
         out[level]['framesCopiesRefused'] = int((refused_copies > 0).sum())
         out[level]['framesTexturesRefused'] = int(((c['refusedFull'] + c['refusedMip'] + c['refusedQueue']) > 0).sum())
+        if 'refusedDeepM' in c:
+            out[level]['framesDeepRefused'] = int(((c['refusedDeepM'] + c['refusedDeepS']) > 0).sum())
         print(f'{NAMES[level]:16s}{len(a):8d}  {most(c["faces"])}  {most(c["full"])}{int(c["fullSlots"].max()):4d}'
               f' {most(c["mip1"])} {most(c["mip2"])}{refused_tex:10d} {most(c["copiesM"])} {most(c["copiesS"])}'
               f'{int((c["liveM"] + c["liveS"]).max()):10d}{int((c["deepM"] + c["deepS"]).max()):10d}'
