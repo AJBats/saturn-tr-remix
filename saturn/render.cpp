@@ -1091,8 +1091,24 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 namespace render { void facesStepShades(); }
 #endif
 static_assert(REBASE_TEXTURES == MAX_ROOM_TEXTURES, "a room texture's shades by its material");
+#ifdef VRAM_STUDY
+// testing (issue 435): how the level's room textures came out of rebaseInit, for a driver to read
+struct RebaseReport
+{
+    uint32 materials, rebased, noTexels, outOfTables, outOfRam, pastSlots, off, classes;
+};
+extern RebaseReport gRebaseReport asm("_gRebaseReport");
+RebaseReport gRebaseReport;
+#define REBASE_REPORT(field) (gRebaseReport.field++)
+#else
+#define REBASE_REPORT(field) ((void)0)
+#endif
 static void rebaseInit(uint32 count)
 {
+#ifdef VRAM_STUDY
+    memset(&gRebaseReport, 0, sizeof(gRebaseReport));
+    gRebaseReport.materials = count;
+#endif
     render::ShadeRebase &r = render::gShadeRebase;
     const render::Texture* textures = (const render::Texture*)level.textures;
     uint32 lo = 0xFFFF, hi = 0;
@@ -1126,7 +1142,10 @@ static void rebaseInit(uint32 count)
     return;
 #endif
     if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
+    {
+        REBASE_REPORT(off);
         return;
+    }
     static uint16 ps1[PS1_BASE][32];
     for (int32 l = 0; l < PS1_BASE; l++)
     {
@@ -1145,8 +1164,13 @@ static void rebaseInit(uint32 count)
     for (uint32 i = 0; i < count; i++)
     {
         const render::RoomMaterial &m = render::gRoomMaterials[i];
-        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || !textures[i].reserved)
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
             continue;
+        if (!textures[i].reserved)
+        {
+            REBASE_REPORT(noTexels);
+            continue;
+        }
         uint16 colours[16];
         const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
         for (int32 c = 0; c < 16; c++) {
@@ -1198,20 +1222,34 @@ static void rebaseInit(uint32 count)
         if (cls == rebaseClasses)
         {
             if (rebaseClasses == REBASE_CLASSES)
+            {
+                REBASE_REPORT(outOfTables);
                 continue;       // out of tables: the level's shades
+            }
 #ifdef FINE_LIGHT
             if (!osHighAlloc(sizeof(shades)))
+            {
+                REBASE_REPORT(outOfRam);
                 continue;       // out of high work RAM: the level's shades
+            }
 #endif
             memcpy(CLASS(cls), shades, sizeof(shades));
             memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
             rebaseClasses++;
         }
         const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
+        if (slot < slots) {
+            REBASE_REPORT(rebased);
+        } else {
+            REBASE_REPORT(pastSlots);
+        }
         for (int32 level = 0; level <= m.mips && slot + level < slots; level++) {
             render::gRebaseClassOf[slot + level] = uint8(cls);
         }
     }
+#ifdef VRAM_STUDY
+    gRebaseReport.classes = rebaseClasses;
+#endif
 #ifdef FINE_COMPACT
     render::facesCompactInit(rebaseClasses);
 #endif
