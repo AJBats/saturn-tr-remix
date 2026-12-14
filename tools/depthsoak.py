@@ -70,7 +70,7 @@ def leader(a):
     states = f'{ds.OUT}/{a.name}/states'
     os.makedirs(states, exist_ok=True)
     pairs = len(window.pairs)
-    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'dk{a.name}L', fast=True)
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'dk{a.name}L', fast=True, life=12 * 3600)
     t0 = time.time()
     try:
         m.send('deterministic', 'deterministic', 10)
@@ -141,7 +141,7 @@ def take(m, syms, ring, ids):
 
 
 def from_state(cap, a, window, cursor, state, tag):
-    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'dk{a.name}{tag}', fast=True)
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'dk{a.name}{tag}', fast=True, life=12 * 3600)
     m.send('deterministic', 'deterministic', 10)
     m.send(f'load_state {path(state)}', 'ok load_state', 120)
     at = m.word(cursor)
