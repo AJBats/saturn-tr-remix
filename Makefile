@@ -139,6 +139,9 @@ endif
 ifeq ($(DEEP_STATS),1)
 CFLAGS  += -DDEEP_STATS
 endif
+ifeq ($(VRAM_STUDY),1)
+CFLAGS  += -DVRAM_STUDY  # testing (issue 435, tools/vramstudy.py): each frame's VDP1 VRAM use in a ring, the shaded copies in every level
+endif
 ifeq ($(NO_OBJECT_REBASE),1)
 CFLAGS  += -DNO_OBJECT_REBASE  # testing (issue 398): objects shaded the old way, for a side by side
 endif

@@ -588,6 +588,74 @@ static void shadesBuild(int32 now)
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
 
+#ifdef VRAM_STUDY
+// testing (issue 435, tools/vramstudy.py): each frame's use of VDP1 VRAM as its list was made, the last 256 kept
+// for a driver to read (tools/perfsoak.py beside gPerfRing). Every level is given the shaded copies.
+namespace render { extern uint32_t gTexturesRefused[4]; }
+static uint32 gCopiesRefused[2];
+struct VramFrame
+{
+    uint16 faces;               // commands in the list
+    uint8 full, mip1, mip2;     // the room texture cache's slots drawn from, by pool
+    uint8 uploads;              // textures sent to it
+    uint8 refusedFull, refusedMip, refusedQueue;    // textures it had no slot for (all drawn from), or no upload room
+    uint8 fullSlots;            // the full-res pool's slots this level
+    uint16 copies[2];           // the master's and the slave's shaded copies drawn from
+    uint16 deep[2];             // of them, darker than gouraud's 16 steps
+    uint16 live[2];             // drawn from in this frame or the last: not to be replaced
+    uint16 refused[2];          // copies wanted with both their slots live
+};
+extern VramFrame gVramRing[256] asm("_gVramRing");
+extern uint32 gVramRingAt asm("_gVramRingAt");
+VramFrame gVramRing[256];
+uint32 gVramRingAt;
+
+static void vramStudyFrame()
+{
+    VramFrame &f = gVramRing[gVramRingAt & 255];
+    f.faces = uint16(gStats.faces);
+    const render::DetailSlot* slots = render::texturesSlots();
+    const uint32 frame = render::gRoomTextures.frame;
+    uint32 used[3] = {};
+    for (uint32 i = 0; i < DETAIL_SLOTS; i++)
+    {
+        if (slots[i].frame == frame)
+            used[i < DETAIL_FULL_SLOTS ? 0 : i < DETAIL_FULL_SLOTS + DETAIL_MIP_SLOTS ? 1 : 2]++;
+    }
+    f.full = uint8(used[0]);
+    f.mip1 = uint8(used[1]);
+    f.mip2 = uint8(used[2]);
+    f.uploads = uint8(render::gFrameTextures.count);
+    f.refusedFull = uint8(X_MIN(render::gTexturesRefused[0], 255u));
+    f.refusedMip = uint8(X_MIN(render::gTexturesRefused[1] + render::gTexturesRefused[2], 255u));
+    f.refusedQueue = uint8(X_MIN(render::gTexturesRefused[3], 255u));
+    memset(render::gTexturesRefused, 0, sizeof(render::gTexturesRefused));
+    f.fullSlots = uint8(detailFullSlots());
+    for (int32 c = 0; c < 2; c++)
+    {
+        const render::ShadeCache &cache = gShadeCaches[c];
+        uint32 copies = 0, deep = 0, live = 0;
+        for (int32 i = 0; i < 256; i++)
+        {
+            if (!cache.keys[i])
+                continue;
+            if (cache.frames[i] == cache.frame)
+            {
+                copies++;
+                deep += cache.keys[i] >> 31;
+            }
+            live += cache.frames[i] + 1 >= cache.frame;
+        }
+        f.copies[c] = uint16(copies);
+        f.deep[c] = uint16(deep);
+        f.live[c] = uint16(live);
+        f.refused[c] = uint16(X_MIN(gCopiesRefused[c], 0xFFFFu));
+        gCopiesRefused[c] = 0;
+    }
+    gVramRingAt++;
+}
+#endif
+
 // A copy for the key, in the pair of slots holding index whose copy was drawn
 // longest ago, unless both are drawn this frame or the last (VDP1 may be
 // drawing that one): its table address / 8, or 0.
@@ -608,6 +676,9 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     {
 #ifdef DEEP_STATS
         render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][5]++;
+#endif
+#ifdef VRAM_STUDY
+        gCopiesRefused[cache == &gShadeCaches[0] ? 0 : 1]++;
 #endif
         return 0;
     }
@@ -1231,7 +1302,11 @@ void renderLevelInit()
 
     // the shaded copies, at the top of the cache, if it can spare them
     uint32 shadeBytes = 2 * 256 * SHADE_TABLE_SIZE;
+#ifdef VRAM_STUDY
+    uint32 vram = detailReserveTop(shadeBytes);     // in every level, to count what they use
+#else
     uint32 vram = detailSpareBytes() >= shadeBytes ? detailReserveTop(shadeBytes) : 0;
+#endif
     for (int32 i = 0; i < 2; i++)
     {
         render::ShadeCache &c = gShadeCaches[i];
@@ -1927,6 +2002,9 @@ void flush_c()
     }
 
     gStats.faces = render::facesSlot(render::gRoomList.link) - 1 + render::gFrameEnd - render::gMeshFirst;
+#ifdef VRAM_STUDY
+    vramStudyFrame();
+#endif
     gStats.rooms = render::gFrameRoomCount;
     gStats.meshes = render::drawsList().drawCount;
     gStats.roomVertices = 0;
