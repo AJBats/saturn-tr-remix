@@ -23,13 +23,12 @@ safe 5 5 26800 19555
 pickup 7
 pickup 6
 # the block by the opening over the sphinx (it wakes the first mummy),
-# hunted; the pool's two magnum clips, the pillar's shells; up the block
+# shot from the far ledge it can't reach; the pool's two magnum clips, the pillar's shells; up the block
 # between the paws to the chest, round to the back of the head, up into its
 # alcove: shells and the sapphire key
 goto 6 25088 25088
 wait 60
-hunt 20
-shoot 20 900
+safe 20 12 28160 26112
 pickup 4
 pickup 3
 pickup 21
@@ -185,10 +184,15 @@ expect secrets 3
 goto 59 47616 37376
 pickup 93
 # up by the block to the ledge and into the winding passage: the mummy
-# where it opens into the sandy room, shot from there
+# where it opens into the sandy room, shot from there (met first at the
+# passage's east end if it comes: a fight in the detour room flips the map
+# under her feet)
 goto 55 55808 38400
 reach 55 55808 39424
 reach 54 54784 39424
+goto 35 53760 41472
+draw
+fight 8192
 goto 35 46592 40448
 draw
 shoot 44 900
