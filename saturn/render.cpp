@@ -36,7 +36,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
               sizeof(RoomTriangle) == sizeof(render::RoomQuad) && sizeof(RoomVertex) == sizeof(render::RoomVertex),
               "the renderer reads the game's layouts");
 
-#define FACE_DRY_HEAD   (1u << 31)  // the faces' flags: a model's last joint, Lara's head, keeps still (renderer/draws.s)
+#define FACE_DRY_HEAD   (1u << 31)  // the faces' flags: a model's last joint, Lara's head, wobbles as the rest doesn't (renderer/draws.s)
 #define FACE_WATER      (1u << 30)  // ... under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
@@ -274,8 +274,11 @@ void renderModel(const ItemObj* item)
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
-    if (item == (const ItemObj*)(const void*)players[0] && item->waterState == WATER_STATE_SURFACE) {
-        c->flags |= FACE_DRY_HEAD;  // treading water, her head above it wobbles with nothing
+    if (item == (const ItemObj*)(const void*)players[0] && item->waterState == WATER_STATE_SURFACE)
+    {
+        // treading water: her body under the surface wobbles seen from above it, her head
+        // above the surface seen from under it (draws.s turns the head's round)
+        c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_DRY_HEAD;
     }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
         c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;

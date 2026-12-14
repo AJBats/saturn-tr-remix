@@ -1026,8 +1026,7 @@
     mov     #0x20, r0
     shll16  r0
     shll8   r0
-    not     r0, r0
-    and     r0, r6                  ! her head above the water: no FACE_WOBBLE (bit 29)
+    xor     r0, r6                  ! her head above the water: FACE_WOBBLE (bit 29) as her body's isn't
 8:  bsr     .Lmesh
     extu.w  r5, r5
     dt      r9
