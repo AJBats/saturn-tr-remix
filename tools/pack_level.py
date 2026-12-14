@@ -135,6 +135,7 @@ def item_types():
 
 
 ITEM = item_types()
+LARA_SPEC_LEVELS = {"GYM", "LEVEL6", "LEVEL3A"}    # the levels that draw Lara's special model (Packer.undrawn_meshes)
 
 
 def vram_tex_base():
@@ -1102,8 +1103,23 @@ class TextureTable:
         down: the level's data holds them all as one block, among them those
         only the meshes the diet replaced read. A colour table stays 32-byte
         aligned and texels 8-byte. Call when the faces are packed and the art
-        done, before pack."""
+        done, before pack. Texel blocks and colour tables alike are read
+        once: an entry whose block or table repeats one before it reads that
+        one (the level's data stores some pictures several times, Lara's
+        skin among her weapon models for one)."""
         end = len(self.lvl.object_tex_data)
+        first_block, first_table = {}, {}
+        for i, e in enumerate(self.entries):
+            srca, colr, size = e[:3]
+            pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
+            if srca and 0 <= pix < end:
+                n = (size >> 8) * 8 * (size & 0xFF) // 2
+                e[0] = (VRAM_TEX_BASE + first_block.setdefault(bytes(self.blob[pix:pix + n]), pix)) >> 3
+            if 0 <= lut < end:
+                at = first_table.setdefault(bytes(self.blob[lut:lut + TABLE_BYTES]), lut)
+                e[1] = (VRAM_TEX_BASE + at) >> 3
+                pixels, colors, was, ends = self.sources[i]
+                self.sources[i] = (pixels, colors, at if was == lut else was, ends)
         spans = []
         for srca, colr, size, *_ in self.entries:
             pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
@@ -1301,6 +1317,20 @@ class Packer:
         entered = {k for m in lvl.models if m["type"] == ITEM["CABIN"]      # Natla's Mines' hut: Lara walks into it
                    for k in range(m["start"], m["start"] + m["count"])}
         solid_boxes(self.meshes, self.inventory_meshes | entered)
+        self.undrawn = self.undrawn_meshes()
+
+    def undrawn_meshes(self):
+        """The meshes the game never draws in this level, packed without faces so that their textures
+        leave the blob: Lara's special model outside the levels that swap it onto her (openlara/lara.h
+        meshSwap: the Gym's tracksuit, Midas's gold, Lost Valley's T-rex kill; its animations are still
+        played elsewhere). A mesh whose data another mesh shares stays as it is. Cutscenes keep theirs."""
+        lvl = self.lvl
+        if lvl.name in LARA_SPEC_LEVELS or lvl.name.startswith("CUT"):
+            return set()
+        spec = {k for m in lvl.models if m["type"] == ITEM["LARA_SPEC"]
+                for k in range(m["start"], m["start"] + m["count"])}
+        offsets = {lvl.mesh_offsets[k] for k in range(len(lvl.mesh_offsets)) if k not in spec}
+        return {k for k in spec if k < len(lvl.mesh_offsets) and lvl.mesh_offsets[k] not in offsets}
 
     def color_index(self, color):
         if self.ps1_art or BASE_LIGHT is not None:
@@ -1484,8 +1514,9 @@ class Packer:
         return self.mesh_face_flags(index, ftype, flags), idx, arrangement
 
     def mesh_record(self, index, mesh):
-        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 4]
-        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 3]
+        faces = [] if index in self.undrawn else mesh.faces
+        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 4]
+        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 3]
         out = Out()
         write_mesh_record(out, f"mesh {index}", mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
                           mesh.intensities or None, quads, tris)
@@ -1500,7 +1531,7 @@ class Packer:
         for i, (src_offset, mesh) in enumerate(zip(lvl.mesh_offsets, self.meshes)):
             if i in simplified:
                 faces = [f[:3] for f in simplified[i].faces if not isinstance(f, dict)]
-            elif src_offset in seen or i in self.inventory_meshes:
+            elif src_offset in seen or i in self.inventory_meshes or i in self.undrawn:
                 continue
             else:
                 seen.add(src_offset)
