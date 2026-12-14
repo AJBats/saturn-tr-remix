@@ -3,6 +3,7 @@
 #include "vertices.h"
 #include "draws.h"
 #include "rooms.h"
+#include "faces.h"
 #include "platform.h"
 
 #include "dsp.h"
@@ -228,16 +229,22 @@ void verticesRoomsSet(const FaceRoom* rooms, uint32_t count)
     chunksLay();
 }
 
-void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms)
+void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms, const uint8_t* sets)
 {
     gDraws = draws;
     gDrawCount = count;
     // the draws' jobs: where each one's vertices go, its mesh's parts or its
     // shadow's slot's; a draw whose vertices don't fit in what's left of
     // gMeshOut gets none, and is left out of the frame (a scene of many
-    // meshes: 256 draws can hold more vertices than the master's)
+    // meshes: 256 draws can hold more vertices than the master's). A segment
+    // joined to its parent (FaceSet.back) takes its seam's corners from the
+    // vertices just before its own, so it's left out too unless all of them
+    // are this frame's, jobs since the last draw left out: else its seam
+    // reaches into another mesh's, or a group's padding the projection never
+    // touched, and stretches across the screen.
     int32_t jobs = 0, predicted = 0, faces = 0;
     Vertex* out = gMeshVertices;
+    const Vertex* run = out;     // where the jobs since the last draw left out begin
     Vertex* const end = gMeshVertices + MAX_MESH_VERTICES;
     const MeshParts* shadow = gShadowParts;
     for (uint32_t i = 0; i < count && jobs < MAX_DRAWS; i++)
@@ -253,8 +260,17 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
             continue;
         }
         int32_t vertices = (parts->count + 3) & ~3;
-        if (vertices > end - out)
+        uint32_t back = 0;
+        if (d.type == DRAW_MESH)
+        {
+            back = ((const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]))->back;
+            back = back & FACE_NEAR_CUT ? 0 : back;
+        }
+        if (vertices > end - out || (const uint8_t*)out - back < (const uint8_t*)run)
+        {
+            run = out;
             continue;
+        }
         gJobOfDraw[i] = jobs;
         MeshJob &job = gJobs[jobs++];
         job.out = out;

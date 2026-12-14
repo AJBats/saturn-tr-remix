@@ -179,7 +179,7 @@ const char* verticesLabInit(const FaceRoom* rooms, uint32_t roomCount)
         gReady[gMeshCount + s] = ready;
         ready += SHADOW_VERTICES * 6;
     }
-    verticesDrawsSet(gDraws, gDrawCount, xforms);
+    verticesDrawsSet(gDraws, gDrawCount, xforms, (const uint8_t*)level.store + level.store->faceSets);
     return nullptr;
 }
 
