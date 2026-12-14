@@ -31,10 +31,32 @@ void bodiesLevel(const BodyAnim* anims, int32_t count, void* (*alloc)(uint32_t))
         memset(p, 0, sizeof(BodyPose));
         p->anim = anims[k].anim;
         p->usable = 1;
+        p->far = BODY_NO_FAR;
         gPoses[k] = p;
         at += (sizeof(BodyPose) + anims[k].nodes * sizeof(BodyPiece) + 3) & ~3u;
     }
     gPoseCount = count;
+}
+
+void bodiesFar(const uint16_t* table)
+{
+    for (int32_t k = 0; k < gPoseCount; k++) {
+        gPoses[k]->far = BODY_NO_FAR;
+    }
+    if (!table)
+        return;
+    const BodyFar* far = (const BodyFar*)(table + 1);
+    for (uint32_t i = 0; i < table[0]; i++)
+    {
+        for (int32_t k = 0; k < gPoseCount; k++)
+        {
+            if (gPoses[k]->anim == far[i].anim)
+            {
+                gPoses[k]->far = far[i].record;
+                gPoses[k]->farFrom = far[i].from;
+            }
+        }
+    }
 }
 
 static BodyPose* poseOf(uint32_t anim)
@@ -157,7 +179,7 @@ int32_t bodiesFrame(const CallRecord* calls, uint32_t count, const ItemRecord* i
         if ((r.item.flags & BODY_STATUS) != BODY_INACTIVE)
             continue;
         BodyPose* pose = poseOf(r.item.animIndex);
-        if (pose && pose->usable) {
+        if (pose && (pose->usable || pose->far != BODY_NO_FAR)) {
             rest[rests++] = { r.index, pose };
         }
     }
@@ -175,6 +197,27 @@ int32_t bodiesFrame(const CallRecord* calls, uint32_t count, const ItemRecord* i
             pose = rest[r].index == p.item ? rest[r].pose : nullptr;
         }
         if (!pose)
+            continue;
+        if (pose->far != BODY_NO_FAR)
+        {
+            // far enough off: its distant version, one mesh under its root's matrix, its other draws none
+            int64_t d2 = 0;
+            for (int32_t i = 0; i < 3; i++) {
+                d2 += int64_t(p.pos[i] - camera[i]) * (p.pos[i] - camera[i]);
+            }
+            if (d2 >= int64_t(pose->farFrom) * pose->farFrom)
+            {
+                DrawScene* d = list.draws + p.firstDraw;
+                int32_t drawn = poseDrawn(p);
+                d[0].mesh = pose->far;
+                for (int32_t k = 1; k < drawn; k++) {
+                    d[k].type = 0;
+                }
+                p.count = 1;
+                continue;
+            }
+        }
+        if (!pose->usable)
             continue;
         if (!pose->pieces)
         {

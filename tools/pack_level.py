@@ -1457,6 +1457,39 @@ class Packer:
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
         return records
 
+    # --- distant dead bodies (tools/diet.py far_body) -----------------------
+
+    def far_bodies(self):
+        """Each placed animal's death poses' distant versions (diet.ANIMALS "far"), as [(the animation a body
+        rests in, its record, the distance it is drawn from in units)]: for each of the model's animations whose
+        end makes its item inactive (ANIM_KILL), the one it goes on to and its frame there. DIET=0: none."""
+        lvl, out = self.lvl, []
+        if os.environ.get("DIET") == "0":
+            return out
+        placed = {it["type"] for it in lvl.items}
+        names = {v: k for k, v in ITEM.items()}
+        for m in lvl.models:
+            spec = diet.ANIMALS.get(names.get(m["type"], ""), {}).get("far")
+            if not spec or m["type"] not in placed:
+                continue
+            rests = []
+            for ai in diet.model_anims(lvl, m):
+                a = lvl.anims[ai]
+                if any(c[0] == ANIM_KILL for c in anim_commands(lvl.commands, a)) and \
+                        (a["next_anim"], a["next_frame"]) not in rests:
+                    rests.append((a["next_anim"], a["next_frame"]))
+            for anim, frame in rests:
+                body = diet.far_body(lvl, m, self.meshes, spec, anim, frame)
+                quads = [self.mesh_quad(mi, ftype, flags, tuple(c)) for mi, ftype, flags, c in body["quads"]]
+                vs = body["vertices"]
+                centre = [(min(v[q] for v in vs) + max(v[q] for v in vs)) // 2 for q in range(3)]
+                radius = int(max(math.dist(v, centre) for v in vs)) + 1
+                rec = Out()
+                write_mesh_record(rec, f"model {m['type']}'s distant body {anim}", centre, radius, vs,
+                                  body["normals"], None, quads, [])
+                out.append((anim, bytes(rec.b), spec["from"] * 1024))
+        return out
+
     # --- the save crystal (tools/crystalart.py) ---------------------------
 
     def crystal_art(self):
@@ -1707,6 +1740,7 @@ class Packer:
         simplified = self.diet()
         self.turn_textures(simplified)
         self.records = self.mesh_records(simplified)
+        self.far = self.far_bodies()
 
         # the game's own table: each mesh's collision sphere (common.h Mesh's
         # first fields), once for the indices sharing it
@@ -2122,6 +2156,7 @@ def ps1_objects(lvl, psx):
 
 
 ANIM_ARGS = {1: 3, 2: 2, 5: 2, 6: 2}     # an animation command's arguments by its op
+ANIM_KILL = 4                           # the command that makes the item inactive at its animation's end
 ANIM_SOUND = 5
 
 
@@ -2237,19 +2272,24 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records, crystal=None):
+def mesh_store(data, records, crystal=None, far=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
-    save crystal's section from those indices (Packer.crystal_section)."""
+    save crystal's section from those indices (Packer.crystal_section); far:
+    the distant dead bodies' records (Packer.far_bodies), after the level's,
+    and their table (renderer/bodies.h BodyFar: a count, then each one's rest
+    animation, record and distance)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
     index = [place.setdefault(record, len(place)) for record in records]
     textures = [struct.unpack_from(">5H", data, offsets[15] + 16 * i) for i in range(counts[8])]
     palette = struct.unpack_from(">256H", data, offsets[0])
+    table = [(anim, place.setdefault(record, len(place)), at) for anim, record, at in far]
+    bodies = struct.pack(f">H{3 * len(table)}H", len(table), *[x for row in table for x in row]) if table else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"")
+                           crystal(index, data) if crystal else b"", bodies)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -2386,7 +2426,7 @@ def main():
         f.write(packer.sfx)
     with open(os.path.splitext(out_path)[0] + ".ITX", "wb") as f:
         f.write(lvl.item_tex_data)
-    store = mesh_store(data, packer.records, packer.crystal_section)
+    store = mesh_store(data, packer.records, packer.crystal_section, packer.far)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

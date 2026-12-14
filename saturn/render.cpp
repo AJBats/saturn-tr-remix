@@ -1345,6 +1345,7 @@ void renderLevelInit()
     }
     const uint8* storeBytes = (const uint8*)store;
     crystalLevel(storeBytes, store->crystal);
+    render::bodiesFar(store->bodies ? (const uint16_t*)(storeBytes + store->bodies) : nullptr);
 
     render::DrawsLevel d;
     d.anims = (const render::GameAnim*)level.anims;

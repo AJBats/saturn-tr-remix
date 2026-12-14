@@ -542,7 +542,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534832  // 'MSH2'
+#define MESH_STORE_MAGIC    0x4D534833  // 'MSH3'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -556,6 +556,7 @@ struct MeshStore
     uint32_t faceSets;          // the uint32 offsets of the records' faces from here
     uint32_t materials;
     uint32_t crystal;           // the CrystalArt's offset; 0: none
+    uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
 };
 
 // The save crystal's shine (tools/crystalart.py): its record, faces and

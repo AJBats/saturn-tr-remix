@@ -31,7 +31,8 @@ struct BodyPiece
 };
 
 // A death animation's record: its pieces drawn (0 not made yet), whether it
-// can be drawn so, the body's bounding sphere in its root's space.
+// can be drawn so, the body's bounding sphere in its root's space; its
+// distant version (BODY_NO_FAR: none) and the distance it's drawn from.
 struct BodyPose
 {
     uint16_t anim;
@@ -39,7 +40,20 @@ struct BodyPose
     uint8_t usable;
     int16_t center[3];
     int16_t radius;
+    uint16_t far, farFrom;
     BodyPiece piece[];
+};
+#define BODY_NO_FAR     0xFFFF
+
+// The mesh store's distant dead bodies (tools/diet.py far_body): one mesh in
+// its death pose, in its root's space, each a record of the store, drawn
+// under the root's matrix from so many units off. The table: a count, then
+// these.
+struct BodyFar
+{
+    uint16_t anim;              // the animation a body rests in
+    uint16_t record;
+    uint16_t from;
 };
 
 // A body of the frame's: its draws, its record, its item and the nodes it
@@ -61,9 +75,15 @@ struct BodyRun
 // alloc (low work RAM); none if alloc has no room.
 void bodiesLevel(const BodyAnim* anims, int32_t count, void* (*alloc)(uint32_t));
 
+// The level's distant bodies (the mesh store's table, or none), for the
+// records bodiesLevel set aside.
+void bodiesFar(const uint16_t* table);
+
 // The frame's bodies among the draw list's items (calls' records: an item's
 // status and animation), each record made the first time; each body's item
-// posed at its root alone from here on (its count 1). The runs, by draw.
+// posed at its root alone from here on (its count 1). The runs, by draw. A
+// body far enough off with a distant version draws that alone: its first
+// draw that mesh, its others none.
 int32_t bodiesFrame(const CallRecord* calls, uint32_t count, const ItemRecord* items, const DrawList &list,
                     BodyRun* runs);
 
