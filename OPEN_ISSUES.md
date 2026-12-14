@@ -1313,6 +1313,8 @@ branch `psx-sounds`.
   automation reads no PS1 memory).
 
 ### 409. Room shapes the PS1 changed
+*Closed 2026-12-13: the PS1's taken in five places, the Mines corner kept the Saturn's (the user's calls, after tools/shape_view.py showed them side by side), branch `ps1-shapes`.*
+
 *PS1 gap · Severity: visible / gameplay · Confidence: confirmed (both files) · Fix: medium (packer: that level's rooms, floor data, boxes, overlaps and zones from the PS1, re-textured)*
 
 - Sanctuary room 53: the Saturn has an open shaft 15,360 tall over 5 squares
@@ -1329,6 +1331,21 @@ branch `psx-sounds`.
 - Matched faces give a one-to-one texture lookup PS1 to Saturn in 5 of the 6
   levels (the Sanctuary has one ambiguous texture); in the Obelisk 3 of the 4
   PS1-only faces have no Saturn match. `build/ps1audit/data/out/geometry.txt`, `texmap.txt`.
+- These are every room whose faces differ (all 16 levels compared by the
+  faces' corners); the PC has the PS1's shape everywhere but the Mines corner.
+- Taken (saturn/ps1_gaps, tools/ps1gaps.py `TAKE`): Midas room 78, the Obelisk
+  doorway, the Sanctuary's opening and its flooded room's shaft, the Atlantis
+  dip; Midas room 45 came with 402. Faces, floor data, heights, the rooms
+  through floors and ceilings, and the pathfinding (boxes, overlap lists,
+  sectors' boxes, zones) mapped onto the Saturn's box numbers: the Sanctuary
+  gets an 844th box, Atlantis leaves one box unused. After the packer's step
+  the five places' faces, sectors and pathfinding equal the PS1's.
+- Kept the Saturn's: the Mines rooms 45 and 90. The PS1 opens four nooks off
+  its two corridors (1,536 high where the Saturn's sloping ceilings leave 256
+  to 768) with a box for creatures, and makes a 381-high object an invisible
+  wall 1,381 high; the PC keeps the Saturn's.
+- The Obelisk's new lintel face takes the texture of the face it replaces (the
+  same 64 x 48 picture).
 
 ### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
 *PS1 gap · Severity: visible · Confidence: confirmed (keyframes both files) · Fix: small (packer)*
