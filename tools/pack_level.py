@@ -145,6 +145,36 @@ def vram_tex_base():
 
 VRAM_TEX_BASE = vram_tex_base()
 
+
+def header_number(path, name):
+    """A #define's number from one of the game's headers (its comment left off)."""
+    src = open(os.path.join(ROOT, path)).read()
+    return int(eval(re.search(rf"#define\s+{name}\s+(.*)", src).group(1).split("//")[0], {}, {}))
+
+
+def vram_check(name, blob, sub, items):
+    """The level's blob must leave VDP1 VRAM what the renderer takes at level load (saturn/detail.cpp
+    detailInit, saturn/render.cpp renderLevelInit): the far pools where the level has mip levels, the
+    full-res pool's floor, the shimmers' slot and the two caches of shaded copies, which the fog's and the
+    dark's deepest steps draw on (issue 435). The game leaves out what doesn't fit without a word, so the
+    pack stops here instead. The inventory's item textures must fit under the floor."""
+    slot = header_number("renderer/types.h", "DETAIL_SLOT_SIZE")
+    floor = header_number("saturn/detail.h", "DETAIL_MIN_FULL_SLOTS")
+    mips = header_number("renderer/types.h", "DETAIL_MIP_SLOTS") * (slot // 4 + slot // 16)
+    shimmers = header_number("renderer/faces.h", "SHIMMER_VRAM_BYTES")
+    copies = 2 * 256 * header_number("renderer/types.h", "SHADE_TABLE_SIZE")
+    full = sub // 21 * 16
+    has_mips = full % DETAIL_UNIT == 0 and full // 16 * 21 == sub
+    have = (0x80000 - ((VRAM_TEX_BASE + blob + 31) & ~31)) // slot
+    want = [("the far pools", mips // slot if has_mips else 0), ("the full-res floor", floor),
+            ("the shimmers", -(-shimmers // slot)), ("the shaded copies", copies // slot)]
+    if have < sum(n for _, n in want):
+        sys.exit(f"{name}: {blob} bytes of textures leave {have} slots of {slot} bytes of VDP1 VRAM, "
+                 f"{sum(n for _, n in want)} needed (" + ", ".join(f"{w} {n}" for w, n in want) + ")")
+    if -(-items // slot) > floor:
+        sys.exit(f"{name}: the inventory's item textures take {-(-items // slot)} slots, past the floor of {floor}")
+    return have - sum(n for _, n in want)
+
 # VDP1 CMDCTRL direction bits, kept in texture attributes
 TEX_ATTR_FLIP_H = 0x10
 TEX_ATTR_FLIP_V = 0x20
@@ -2484,8 +2514,10 @@ def main():
     with open(tex_path, "wb") as f:
         f.write(packer.textures.blob)
     sub_path = os.path.splitext(out_path)[0] + ".SUB"
+    detail = packer.textures.detail_set()
     with open(sub_path, "wb") as f:
-        f.write(packer.textures.detail_set())
+        f.write(detail)
+    spare = vram_check(name, len(packer.textures.blob), len(detail), len(lvl.item_tex_data))
     sfx_path = os.path.splitext(out_path)[0] + ".SFX"
     with open(sfx_path, "wb") as f:
         f.write(packer.sfx)
@@ -2496,7 +2528,7 @@ def main():
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
           f"{len(lvl.room_tex_sub)} bytes -> {sub_path}, {len(packer.sfx)} bytes -> {sfx_path}, "
-          f"{len(packer.textures.entries)} textures, "
+          f"{len(packer.textures.entries)} textures ({spare} slots of VDP1 VRAM spare), "
           f"{len(store)} bytes of meshes for the renderer")
 
 
