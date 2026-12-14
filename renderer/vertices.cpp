@@ -159,7 +159,10 @@ static int32_t gJobsPredicted;
 static int32_t gJobsFaces;      // the jobs' faces: their commands at most
 static MeshDspJob gDspJobs[MAX_DRAWS + 1];
 static int32_t gJobCount;
-static int32_t gJobOfDraw[MAX_DRAWS];      // a draw's job, or -1
+static int32_t gJobOfDraw[MAX_DRAWS];      // a draw's job, or -1; a body's pieces after its first, BODY_PIECE more
+#define BODY_PIECE      0x10000
+static int16_t gBodyJobs[MAX_DRAW_ITEMS];  // the bodies' jobs, in order
+static int32_t gBodyJobCount;
 
 // A body at rest's job (bodies.h), in the matrices' slots its pieces but the
 // root free (verticesDrawsSet's xforms): its pieces' records for the DSP from
@@ -262,12 +265,22 @@ void verticesRoomsSet(const FaceRoom* rooms, uint32_t count)
     chunksLay();
 }
 
+// verticesDrawsSet's counts, given to a body's job as a copy, so that its
+// loop keeps its own in registers.
+struct BodyLay
+{
+    int32_t jobs;
+    Vertex* out;
+    int32_t predicted, faces;
+};
+
 // Body b's draws as one job: its pieces' vertices one after another, as
 // their own jobs' would lie. Too many for what's left of gMeshOut, it is
 // posed whole again and its pieces take jobs of their own, as many as fit.
-static bool bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Vertex* &out, Vertex* end,
-                    int32_t &predicted, int32_t &faces)
+BODY_COLD static bool bodyJob(const DrawScene* draws, const BodyRun &b, Vertex* end, BodyLay &lay)
 {
+    int32_t &jobs = lay.jobs;
+    Vertex* &out = lay.out;
     DrawScene* d = const_cast<DrawScene*>(draws) + b.first;
     int32_t vertices = 0, price = 0, given = 0;
     for (int32_t k = 0; k < b.count; k++)
@@ -283,9 +296,11 @@ static bool bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Ver
         b.item->count = b.nodes;
         return false;
     }
-    for (int32_t k = 0; k < b.count; k++) {
-        gJobOfDraw[b.first + k] = jobs;
+    gJobOfDraw[b.first] = jobs;
+    for (int32_t k = 1; k < b.count; k++) {
+        gJobOfDraw[b.first + k] = jobs + BODY_PIECE;
     }
+    gBodyJobs[gBodyJobCount++] = int16_t(jobs);
     BodyJob* body = (BodyJob*)(bodyRecords(gXforms + b.first) + BODY_RECORD * b.count + 1);
     body->written = body->stamp + 1 == gBodyStamp && body->pose == b.pose && body->first == b.first &&
                     body->pieces == b.count;
@@ -305,8 +320,8 @@ static bool bodyJob(const DrawScene* draws, const BodyRun &b, int32_t &jobs, Ver
     job.parts = &body->parts;
     job.xform = gXforms + b.first;
     out += vertices;
-    predicted += body->parts.price;
-    faces += given;
+    lay.predicted += body->parts.price;
+    lay.faces += given;
     return true;
 }
 
@@ -317,6 +332,7 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
     gDrawCount = count;
     gXforms = xforms;
     gBodyStamp++;
+    gBodyJobCount = 0;
     // the draws' jobs: where each one's vertices go, its mesh's parts or its
     // shadow's slot's; a draw whose vertices don't fit in what's left of
     // gMeshOut gets none, and is left out of the frame (a scene of many
@@ -331,57 +347,70 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
     const Vertex* run = out;     // where the jobs since the last draw left out begin
     Vertex* const end = gMeshVertices + MAX_MESH_VERTICES;
     const MeshParts* shadow = gShadowParts;
-    int32_t body = 0;
-    for (uint32_t i = 0; i < count && jobs < MAX_DRAWS; i++)
+    // the draws up to the next body's first, then the body's job: the loop
+    // over the draws between bodies is the one a frame with none runs
+    uint32_t i = 0;
+    for (int32_t body = 0; ; body++)
     {
-        if (body < bodyCount && i == bodies[body].first &&
-            bodyJob(draws, bodies[body++], jobs, out, end, predicted, faces))
+        const uint32_t stop = body < bodyCount ? bodies[body].first : count;
+        for (; i < stop && jobs < MAX_DRAWS; i++)
         {
-            i += bodies[body - 1].count - 1;
-            continue;
+            const DrawScene &d = draws[i];
+            gJobOfDraw[i] = -1;
+            const MeshParts* parts;
+            if (d.type == DRAW_MESH) {
+                parts = gParts + d.mesh;
+            } else if (d.type == DRAW_SHADOW && shadow < gShadowPartsEnd) {
+                parts = shadow++;
+            } else {
+                continue;
+            }
+            int32_t vertices = (parts->count + 3) & ~3;
+            uint32_t back = 0;
+            if (d.type == DRAW_MESH)
+            {
+                back = ((const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]))->back;
+                back = back & FACE_NEAR_CUT ? 0 : back;
+            }
+            if (vertices > end - out || (const uint8_t*)out - back < (const uint8_t*)run)
+            {
+                run = out;
+                continue;
+            }
+            gJobOfDraw[i] = jobs;
+            MeshJob &job = gJobs[jobs++];
+            job.out = out;
+            job.parts = parts;
+            job.xform = xforms + i;
+            out += vertices;
+            predicted += parts->price;
+            faces += parts->faces;
         }
-        const DrawScene &d = draws[i];
-        gJobOfDraw[i] = -1;
-        const MeshParts* parts;
-        if (d.type == DRAW_MESH) {
-            parts = gParts + d.mesh;
-        } else if (d.type == DRAW_SHADOW && shadow < gShadowPartsEnd) {
-            parts = shadow++;
-        } else {
-            continue;
-        }
-        int32_t vertices = (parts->count + 3) & ~3;
-        uint32_t back = 0;
-        if (d.type == DRAW_MESH)
+        if (body == bodyCount || jobs >= MAX_DRAWS)
+            break;
+        // too big for what's left, its pieces are laid out as any draws' with the next run's
+        const BodyRun &b = bodies[body];
+        BodyLay lay = { jobs, out, predicted, faces };
+        if (bodyJob(draws, b, end, lay))
         {
-            back = ((const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]))->back;
-            back = back & FACE_NEAR_CUT ? 0 : back;
+            jobs = lay.jobs;
+            out = lay.out;
+            predicted = lay.predicted;
+            faces = lay.faces;
+            i += b.count;
         }
-        if (vertices > end - out || (const uint8_t*)out - back < (const uint8_t*)run)
-        {
-            run = out;
-            continue;
-        }
-        gJobOfDraw[i] = jobs;
-        MeshJob &job = gJobs[jobs++];
-        job.out = out;
-        job.parts = parts;
-        job.xform = xforms + i;
-        out += vertices;
-        predicted += parts->price;
-        faces += parts->faces;
     }
     gJobCount = jobs;
     gJobsPredicted = predicted;
     gJobsFaces = faces;
 }
 
-bool verticesMeshLit(uint32_t mesh)
+BODY_COLD bool verticesMeshLit(uint32_t mesh)
 {
     return gParts[mesh].normals && !gParts[mesh].shades;
 }
 
-void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius)
+BODY_COLD void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius)
 {
     center = gParts[mesh].center;
     radius = gParts[mesh].radius;
@@ -399,12 +428,12 @@ int32_t verticesRoomFaces()
 
 int32_t verticesInsideOf(uint32_t draw)
 {
-    return gJobs[gJobOfDraw[draw]].inside;
+    return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
 int32_t verticesCardShade(uint32_t draw)
 {
-    const DrawXform &x = *gJobs[gJobOfDraw[draw]].xform;
+    const DrawXform &x = *gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].xform;
     return (((x.range * x.light[2]) >> 14) * 23) >> 12;     // 23 / 64 of the range, in quarter levels (<< 6)
 }
 
@@ -641,7 +670,7 @@ static void meshLight(const DrawXform &x, int32_t &lx, int32_t &ly, int32_t &lz)
     lz = row(c2, 0, l[0], l[1], l[2]) >> (FIXED_SHIFT + 7);
 }
 
-static void bodyExact(MeshProject* mp, int32_t index, Vertex* v);
+BODY_COLD static void bodyExact(MeshProject* mp, int32_t index, Vertex* v);
 
 // The game's arithmetic for one mesh vertex but its shade (meshxform.s
 // .Lloop), from the job's mesh.
@@ -707,7 +736,7 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
 
 // A body's vertex at the near plane (meshProjectAsm's exact): its piece's,
 // worked out from the root's matrix times the piece's record.
-static void bodyExact(MeshProject* mp, int32_t index, Vertex* v)
+BODY_COLD static void bodyExact(MeshProject* mp, int32_t index, Vertex* v)
 {
     const MeshJob &job = *mp->job;
     const BodyJob &body = *(const BodyJob*)job.parts;
@@ -764,7 +793,7 @@ void verticesDspStarts(uint32_t &rooms, uint32_t &meshes)
 // A mesh's shades by its normals in quarter levels, the DSP's arithmetic (gen_meshrot.py: 4 ambient + 3
 // less the light's product >> 12, >> 8), where the DSP's might leave 0 .. 127: lit along lx ly lz in its
 // space.
-static void meshNormalsLit(const MeshJob &job, int32_t lx, int32_t ly, int32_t lz)
+static inline __attribute__((always_inline)) void meshNormalsLit(const MeshJob &job, int32_t lx, int32_t ly, int32_t lz)
 {
     const int32_t ambient = 4 * job.xform->ambient + 3;
     for (int32_t k = 0; k < job.parts->count; k++)
@@ -776,16 +805,9 @@ static void meshNormalsLit(const MeshJob &job, int32_t lx, int32_t ly, int32_t l
     }
 }
 
-static void meshNormals(const MeshJob &job)
+// A body's: each piece by its own mesh, the light turned into its space by its record.
+BODY_COLD static void meshNormalsBody(const MeshJob &job, int32_t lx, int32_t ly, int32_t lz)
 {
-    int32_t lx, ly, lz;
-    meshLight(*job.xform, lx, ly, lz);
-    if (!jobBody(job))
-    {
-        meshNormalsLit(job, lx, ly, lz);
-        return;
-    }
-    // a body's: each piece by its own mesh, the light turned into its space by its record
     const BodyJob &body = *(const BodyJob*)job.parts;
     for (int32_t k = 0; k < body.pieces; k++)
     {
@@ -794,6 +816,17 @@ static void meshNormals(const MeshJob &job)
         const MeshJob piece = { job.out + d.bucket, gParts + d.mesh, job.xform, 0, 0, 0 };
         meshNormalsLit(piece, (r[0] * lx + r[3] * ly + r[6] * lz) >> 14, (r[1] * lx + r[4] * ly + r[7] * lz) >> 14,
                        (r[2] * lx + r[5] * ly + r[8] * lz) >> 14);
+    }
+}
+
+static void meshNormals(const MeshJob &job)
+{
+    int32_t lx, ly, lz;
+    meshLight(*job.xform, lx, ly, lz);
+    if (jobBody(job)) {
+        meshNormalsBody(job, lx, ly, lz);
+    } else {
+        meshNormalsLit(job, lx, ly, lz);
     }
 }
 
@@ -872,10 +905,10 @@ int32_t verticesJobOfDraw(uint32_t draw)
 
 const Vertex* verticesOfDraw(uint32_t draw)
 {
-    if (gJobOfDraw[draw] < 0)
+    int32_t j = gJobOfDraw[draw];
+    if (j < 0)
         return nullptr;
-    const MeshJob &job = gJobs[gJobOfDraw[draw]];
-    return jobBody(job) ? job.out + gDraws[draw].bucket : job.out;
+    return j < BODY_PIECE ? gJobs[j].out : gJobs[j - BODY_PIECE].out + gDraws[draw].bucket;
 }
 
 int32_t verticesJobs()
@@ -1100,7 +1133,7 @@ void verticesRoomWait(uint32_t i, uint32_t &wait)
 // range * 16, and its first, though it may wrap in 32 bits, wraps the row's
 // sum by a multiple of 2^34, which leaves the shade's bits (t4 & 0x7F00) as
 // they are.
-static void bodyFeed(int32_t i)
+BODY_COLD static void bodyFeed(int32_t i)
 {
     MeshJob &job = gJobs[i];
     const BodyJob &body = *(const BodyJob*)job.parts;
@@ -1139,10 +1172,10 @@ void verticesMeshesFeed(int32_t from, int32_t to)
     if (from < to) {
         verticesFeedAsm(gJobs + from, to - from, gDspJobs + from, kTails);
     }
-    for (int32_t i = from; i < to; i++)
+    for (int32_t b = 0; b < gBodyJobCount; b++)
     {
-        if (jobBody(gJobs[i])) {
-            bodyFeed(i);
+        if (gBodyJobs[b] >= from && gBodyJobs[b] < to) {
+            bodyFeed(gBodyJobs[b]);
         }
     }
     for (int32_t i = from; i < to; i++) {
@@ -1175,8 +1208,8 @@ void verticesMeshesStart(uint32_t &wait)
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
 {
     int32_t j = gJobOfDraw[draw];
-    if (jobBody(gJobs[j]) && draw != ((const BodyJob*)gJobs[j].parts)->first) {
-        return gJobs[j].out + gDraws[draw].bucket;     // the body's projected at its first piece
+    if (j >= BODY_PIECE) {
+        return gJobs[j - BODY_PIECE].out + gDraws[draw].bucket;     // the body's, projected at its first piece
     }
     volatile uint32_t* last = jobLast(gJobs[j]);
     if ((*last & 0xFF) == DSP_UNWRITTEN)

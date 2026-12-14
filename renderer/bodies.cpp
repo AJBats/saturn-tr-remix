@@ -12,7 +12,7 @@ namespace render {
 static BodyPose** gPoses;       // the level's records, in low work RAM
 static int32_t gPoseCount;
 
-void bodiesLevel(const BodyAnim* anims, int32_t count, void* (*alloc)(uint32_t))
+BODY_COLD void bodiesLevel(const BodyAnim* anims, int32_t count, void* (*alloc)(uint32_t))
 {
     gPoses = nullptr;
     gPoseCount = 0;
@@ -38,7 +38,7 @@ void bodiesLevel(const BodyAnim* anims, int32_t count, void* (*alloc)(uint32_t))
     gPoseCount = count;
 }
 
-void bodiesFar(const uint16_t* table)
+BODY_COLD void bodiesFar(const uint16_t* table)
 {
     for (int32_t k = 0; k < gPoseCount; k++) {
         gPoses[k]->far = BODY_NO_FAR;
@@ -59,7 +59,7 @@ void bodiesFar(const uint16_t* table)
     }
 }
 
-static BodyPose* poseOf(uint32_t anim)
+BODY_COLD static BodyPose* poseOf(uint32_t anim)
 {
     for (int32_t k = 0; k < gPoseCount; k++)
     {
@@ -70,7 +70,7 @@ static BodyPose* poseOf(uint32_t anim)
     return nullptr;
 }
 
-static int32_t isqrt(int64_t v)
+BODY_COLD static int32_t isqrt(int64_t v)
 {
     int64_t r = 0, bit = int64_t(1) << 62;
     while (bit > v) {
@@ -96,7 +96,7 @@ static int32_t isqrt(int64_t v)
 // unturned, into its own matrices' slots (free until the frame's pose); each
 // piece's rotation and offset in the root's space, rounded; the sphere round
 // the pieces' spheres. Unusable if a piece's mesh isn't lit by its normals.
-static void poseMake(const PoseItem &p, const DrawScene* draws, BodyPose &pose)
+BODY_COLD static void poseMake(const PoseItem &p, const DrawScene* draws, BodyPose &pose)
 {
     int32_t drawn = poseDrawn(p);
     pose.usable = drawn >= BODY_PIECES_MIN;
@@ -158,7 +158,7 @@ static void poseMake(const PoseItem &p, const DrawScene* draws, BodyPose &pose)
     pose.pieces = uint8_t(drawn);
 }
 
-int32_t bodiesFrame(const CallRecord* calls, uint32_t count, const ItemRecord* items, const DrawList &list,
+BODY_COLD int32_t bodiesFrame(const CallRecord* calls, uint32_t count, const ItemRecord* items, const DrawList &list,
                     BodyRun* runs)
 {
     if (!gPoseCount)

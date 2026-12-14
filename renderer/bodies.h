@@ -14,6 +14,10 @@
 
 namespace render {
 
+// Code only bodies at rest run, out of the hot code's run (saturn.ld puts
+// .text.body after __hot_end): a frame with none runs the hot code as it was.
+#define BODY_COLD __attribute__((noinline, cold, section(".text.body")))
+
 // A death animation a body rests in (the animation after the one whose end
 // made it inactive), and its model's nodes.
 struct BodyAnim
