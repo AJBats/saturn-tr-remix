@@ -69,6 +69,8 @@
 #   valley-ledge LEVEL3A, room 56, high over the valley: the CPUs over on the Saturn (issue 285)
 #   arena-fog   LEVEL5, room 63, at the arena's south end looking down its long side: the far
 #               grandstand in fog to the cut (issue 398); best with look held (HW_LOOK=0)
+#   midas-hub   LEVEL6, room 29 (the hub, tall pillars, three gorillas), facing the dark
+#               doorway: the ceiling's last textured row steps into black (issue 435)
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -154,6 +156,7 @@ case "${1:-ledge}" in
     valley-end) level=LEVEL3A id=LVL_TR1_3A start=51@41453:3584:35241 yaw=0x8143 trigger=end ;;
     vilcabamba-end) level=LEVEL2 id=LVL_TR1_2 start=15@66372:0:26074 yaw=0x1ADC trigger=end ;;
     arena-fog)  level=LEVEL5 id=LVL_TR1_5 start=63@42496:-768:38400 yaw=0x0000 ;;
+    midas-hub)  level=LEVEL6 id=LVL_TR1_6 start=29@26554:-4352:36646 yaw=0x09FB ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;

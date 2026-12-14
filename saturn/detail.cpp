@@ -98,6 +98,13 @@ uint32_t detailReserveTop(uint32_t size)
     return gDetailPoolVram[0] + gSet.pools[0] * DETAIL_SLOT_SIZE;
 }
 
+#ifdef VRAM_STUDY
+uint32_t detailFullSlots()
+{
+    return gSet.pools[0];
+}
+#endif
+
 uint32_t detailSpareBytes()
 {
     return gSet.pools[0] > DETAIL_MIN_FULL_SLOTS ? (gSet.pools[0] - DETAIL_MIN_FULL_SLOTS) * DETAIL_SLOT_SIZE : 0;

@@ -46,6 +46,11 @@ uint32_t detailReserveTop(uint32_t size);
 // tables may take.
 uint32_t detailSpareBytes();
 
+#ifdef VRAM_STUDY
+// The full-res pool's slots (testing, issue 435).
+uint32_t detailFullSlots();
+#endif
+
 // Each pool's VDP1 VRAM offset (the full-res pool's first).
 extern uint32_t gDetailPoolVram[DETAIL_LEVELS];
 

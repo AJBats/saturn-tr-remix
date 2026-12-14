@@ -588,6 +588,78 @@ static void shadesBuild(int32 now)
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
 
+#ifdef VRAM_STUDY
+// testing (issue 435, tools/vramstudy.py): each frame's use of VDP1 VRAM as its list was made, the last 256 kept
+// for a driver to read (tools/perfsoak.py beside gPerfRing). Every level is given the shaded copies.
+namespace render { extern uint32_t gTexturesRefused[4]; }
+static uint32 gCopiesRefused[2];
+static uint32 gDeepRefused[2];     // of them, darker than gouraud's 16 steps
+struct VramFrame
+{
+    uint16 faces;               // commands in the list
+    uint8 full, mip1, mip2;     // the room texture cache's slots drawn from, by pool
+    uint8 uploads;              // textures sent to it
+    uint8 refusedFull, refusedMip, refusedQueue;    // textures it had no slot for (all drawn from), or no upload room
+    uint8 fullSlots;            // the full-res pool's slots this level
+    uint16 copies[2];           // the master's and the slave's shaded copies drawn from
+    uint16 deep[2];             // of them, darker than gouraud's 16 steps
+    uint16 live[2];             // drawn from in this frame or the last: not to be replaced
+    uint16 refused[2];          // copies wanted with both their slots live
+    uint16 refusedDeep[2];      // of them, darker than gouraud's 16 steps: drawn 16 steps down at most that frame
+};
+extern VramFrame gVramRing[256] asm("_gVramRing");
+extern uint32 gVramRingAt asm("_gVramRingAt");
+VramFrame gVramRing[256];
+uint32 gVramRingAt;
+
+static void vramStudyFrame()
+{
+    VramFrame &f = gVramRing[gVramRingAt & 255];
+    f.faces = uint16(gStats.faces);
+    const render::DetailSlot* slots = render::texturesSlots();
+    const uint32 frame = render::gRoomTextures.frame;
+    uint32 used[3] = {};
+    for (uint32 i = 0; i < DETAIL_SLOTS; i++)
+    {
+        if (slots[i].frame == frame)
+            used[i < DETAIL_FULL_SLOTS ? 0 : i < DETAIL_FULL_SLOTS + DETAIL_MIP_SLOTS ? 1 : 2]++;
+    }
+    f.full = uint8(used[0]);
+    f.mip1 = uint8(used[1]);
+    f.mip2 = uint8(used[2]);
+    f.uploads = uint8(render::gFrameTextures.count);
+    f.refusedFull = uint8(X_MIN(render::gTexturesRefused[0], 255u));
+    f.refusedMip = uint8(X_MIN(render::gTexturesRefused[1] + render::gTexturesRefused[2], 255u));
+    f.refusedQueue = uint8(X_MIN(render::gTexturesRefused[3], 255u));
+    memset(render::gTexturesRefused, 0, sizeof(render::gTexturesRefused));
+    f.fullSlots = uint8(detailFullSlots());
+    for (int32 c = 0; c < 2; c++)
+    {
+        const render::ShadeCache &cache = gShadeCaches[c];
+        uint32 copies = 0, deep = 0, live = 0;
+        for (int32 i = 0; i < 256; i++)
+        {
+            if (!cache.keys[i])
+                continue;
+            if (cache.frames[i] == cache.frame)
+            {
+                copies++;
+                deep += cache.keys[i] >> 31;
+            }
+            live += cache.frames[i] + 1 >= cache.frame;
+        }
+        f.copies[c] = uint16(copies);
+        f.deep[c] = uint16(deep);
+        f.live[c] = uint16(live);
+        f.refused[c] = uint16(X_MIN(gCopiesRefused[c], 0xFFFFu));
+        f.refusedDeep[c] = uint16(X_MIN(gDeepRefused[c], 0xFFFFu));
+        gCopiesRefused[c] = 0;
+        gDeepRefused[c] = 0;
+    }
+    gVramRingAt++;
+}
+#endif
+
 // A copy for the key, in the pair of slots holding index whose copy was drawn
 // longest ago, unless both are drawn this frame or the last (VDP1 may be
 // drawing that one): its table address / 8, or 0.
@@ -608,6 +680,10 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     {
 #ifdef DEEP_STATS
         render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][5]++;
+#endif
+#ifdef VRAM_STUDY
+        gCopiesRefused[cache == &gShadeCaches[0] ? 0 : 1]++;
+        gDeepRefused[cache == &gShadeCaches[0] ? 0 : 1] += key >> 31;
 #endif
         return 0;
     }
@@ -1015,8 +1091,24 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 namespace render { void facesStepShades(); }
 #endif
 static_assert(REBASE_TEXTURES == MAX_ROOM_TEXTURES, "a room texture's shades by its material");
+#ifdef VRAM_STUDY
+// testing (issue 435): how the level's room textures came out of rebaseInit, for a driver to read
+struct RebaseReport
+{
+    uint32 materials, rebased, noTexels, outOfTables, outOfRam, pastSlots, off, classes;
+};
+extern RebaseReport gRebaseReport asm("_gRebaseReport");
+RebaseReport gRebaseReport;
+#define REBASE_REPORT(field) (gRebaseReport.field++)
+#else
+#define REBASE_REPORT(field) ((void)0)
+#endif
 static void rebaseInit(uint32 count)
 {
+#ifdef VRAM_STUDY
+    memset(&gRebaseReport, 0, sizeof(gRebaseReport));
+    gRebaseReport.materials = count;
+#endif
     render::ShadeRebase &r = render::gShadeRebase;
     const render::Texture* textures = (const render::Texture*)level.textures;
     uint32 lo = 0xFFFF, hi = 0;
@@ -1050,7 +1142,10 @@ static void rebaseInit(uint32 count)
     return;
 #endif
     if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
+    {
+        REBASE_REPORT(off);
         return;
+    }
     static uint16 ps1[PS1_BASE][32];
     for (int32 l = 0; l < PS1_BASE; l++)
     {
@@ -1069,8 +1164,13 @@ static void rebaseInit(uint32 count)
     for (uint32 i = 0; i < count; i++)
     {
         const render::RoomMaterial &m = render::gRoomMaterials[i];
-        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || !textures[i].reserved)
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
             continue;
+        if (!textures[i].reserved)
+        {
+            REBASE_REPORT(noTexels);
+            continue;
+        }
         uint16 colours[16];
         const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
         for (int32 c = 0; c < 16; c++) {
@@ -1122,20 +1222,34 @@ static void rebaseInit(uint32 count)
         if (cls == rebaseClasses)
         {
             if (rebaseClasses == REBASE_CLASSES)
+            {
+                REBASE_REPORT(outOfTables);
                 continue;       // out of tables: the level's shades
+            }
 #ifdef FINE_LIGHT
             if (!osHighAlloc(sizeof(shades)))
+            {
+                REBASE_REPORT(outOfRam);
                 continue;       // out of high work RAM: the level's shades
+            }
 #endif
             memcpy(CLASS(cls), shades, sizeof(shades));
             memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
             rebaseClasses++;
         }
         const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
+        if (slot < slots) {
+            REBASE_REPORT(rebased);
+        } else {
+            REBASE_REPORT(pastSlots);
+        }
         for (int32 level = 0; level <= m.mips && slot + level < slots; level++) {
             render::gRebaseClassOf[slot + level] = uint8(cls);
         }
     }
+#ifdef VRAM_STUDY
+    gRebaseReport.classes = rebaseClasses;
+#endif
 #ifdef FINE_COMPACT
     render::facesCompactInit(rebaseClasses);
 #endif
@@ -1231,7 +1345,11 @@ void renderLevelInit()
 
     // the shaded copies, at the top of the cache, if it can spare them
     uint32 shadeBytes = 2 * 256 * SHADE_TABLE_SIZE;
+#ifdef VRAM_STUDY
+    uint32 vram = detailReserveTop(shadeBytes);     // in every level, to count what they use
+#else
     uint32 vram = detailSpareBytes() >= shadeBytes ? detailReserveTop(shadeBytes) : 0;
+#endif
     for (int32 i = 0; i < 2; i++)
     {
         render::ShadeCache &c = gShadeCaches[i];
@@ -1927,6 +2045,9 @@ void flush_c()
     }
 
     gStats.faces = render::facesSlot(render::gRoomList.link) - 1 + render::gFrameEnd - render::gMeshFirst;
+#ifdef VRAM_STUDY
+    vramStudyFrame();
+#endif
     gStats.rooms = render::gFrameRoomCount;
     gStats.meshes = render::drawsList().drawCount;
     gStats.roomVertices = 0;
