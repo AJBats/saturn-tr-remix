@@ -171,7 +171,7 @@ def worker(a):
         t += n
     tag = f'ps{a.name}W{a.level}'
     timed_home(tag)
-    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True)
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True, life=12 * 3600)     # a level, under load
     out = os.path.join(OUT, a.name)
     os.makedirs(out, exist_ok=True)
     try:

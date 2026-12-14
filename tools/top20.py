@@ -453,7 +453,15 @@ def go(a):
         if code or ' error' in text.lower():
             sys.exit(f'the build failed: {log}')
         import shutil
-        shutil.copytree(f'{tree}/build/disc', f'{build}/disc')
+        os.makedirs(f'{build}/disc')
+        for e in os.scandir(f'{tree}/build/disc'):
+            # the audio tracks mkdisc linked to the retail disc's are linked again; a copy would cost 274 MB a case
+            try:
+                if os.stat(e.path).st_nlink < 2:
+                    raise OSError('written by this build')
+                os.link(e.path, f'{build}/disc/{e.name}')
+            except OSError:
+                shutil.copy2(e.path, f'{build}/disc/{e.name}')
         shutil.copy(f'{tree}/build/0MAIN.elf', build)
         os.rename(f'{build}/disc/tomb.cue', cue)
     # the window: build/play/play.py's (the user's keys, sound, real speed; it stays when this exits)
