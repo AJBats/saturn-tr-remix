@@ -28,7 +28,9 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
 <div id="bar">
   <b>Room shapes, Saturn and PS1</b>
   <select id="place" aria-label="Place"></select>
-  <button id="toChange">Look at the change</button>
+  <button id="startView">From where Lara is</button>
+  <button id="another">Another place she can be</button>
+  <button id="toChange">From outside</button>
   <button id="fromAbove">From above</button>
   <span>
     <button id="layoutSide" class="on">Side by side</button>
@@ -36,18 +38,19 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
   </span>
   <label id="blinkBox" hidden><input type="checkbox" id="blink"> Blink</label>
   <label><input type="checkbox" id="only" checked> Pick out faces only one has</label>
-  <label><input type="checkbox" id="ghost" checked> The other's faces as lines</label>
+  <label><input type="checkbox" id="ghost"> The other's faces as lines</label>
   <label><input type="checkbox" id="squares"> Collision squares that differ</label>
   <label id="flipBox" hidden><input type="checkbox" id="flip"> Flipped rooms</label>
+  <label><input type="checkbox" id="items" checked> Item names</label>
   <label><input type="checkbox" id="textured" checked> Textures</label>
   <label><input type="checkbox" id="both"> Both sides of faces</label>
   <select id="light" aria-label="Light">
-    <option value="1">Game light</option>
-    <option value="2.5" selected>Brighter</option>
+    <option value="1" selected>Game light</option>
+    <option value="1.8">Brighter</option>
     <option value="0">Full bright</option>
   </select>
 </div>
-<div id="note"></div>
+<div id="note"><div id="placeNote"></div><div id="spotNote" style="color:var(--dim)"></div></div>
 <div id="divider"></div>
 <div class="side" id="labelS">SATURN</div>
 <div class="side" id="labelP">PLAYSTATION</div>
@@ -61,7 +64,7 @@ canvas { display: block; width: 100%; height: 100%; outline: none; }
     <span class="sw" style="background:#5d8bff"></span>collision ceiling (only squares that differ, each console its own)
   </div>
   <div style="margin-top:6px"><b>Click the picture</b> to fly: the mouse looks (or drag), <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd> up, <kbd>E</kbd> down, <kbd>Shift</kbd> faster, wheel sets the speed, <kbd>Esc</kbd> lets the mouse go. One at a time: <kbd>Space</kbd> swaps.</div>
-  <div style="margin-top:4px">Both halves are one camera. Each console's rooms are in its own textures and its own vertex light. Static meshes and items are not drawn.</div>
+  <div style="margin-top:4px">Both halves are one camera. Each console's rooms are in its own textures and vertex light. Items are only their names; static meshes (pillars, statues) and doors, blocks and bridges are not drawn, so some doorways look open.</div>
 </div>
 <div id="foot"></div>
 <canvas id="c" tabindex="0" aria-label="The two consoles' rooms from one camera"></canvas>
@@ -86,10 +89,11 @@ const atlasTex = new THREE.Texture(atlasImg);
 atlasTex.flipY = false; atlasTex.generateMipmaps = false;
 atlasTex.magFilter = atlasTex.minFilter = THREE.NearestFilter;
 
-const FRONT = THREE.FrontSide;      // the side the game draws: rooms seen from outside open like a doll's house
+const FRONT = THREE.BackSide;       // the side the game draws (its faces wind the other way round from three.js's front)
 const mat = new THREE.ShaderMaterial({
-  uniforms: { map: { value: atlasTex }, tint: { value: 1 }, textured: { value: 1 }, gain: { value: 2.5 }, time: { value: 0 } },
+  uniforms: { map: { value: atlasTex }, tint: { value: 1 }, textured: { value: 1 }, gain: { value: 1 }, time: { value: 0 } },
   side: FRONT,
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,     // outlines on a face win over it
   vertexShader: `attribute float shade; attribute float only; varying vec2 vUv; varying float vS; varying float vO;
     void main() { vUv = uv; vS = shade; vO = only; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `uniform sampler2D map; uniform float tint; uniform float textured; uniform float gain; uniform float time;
@@ -99,18 +103,48 @@ const mat = new THREE.ShaderMaterial({
       if (textured > 0.5 && t.a < 0.5) discard;
       vec3 base = textured > 0.5 ? t.rgb : vec3(0.6);
       vec3 c = base * (gain > 0.0 ? min(vS * gain, 1.6) : 1.0);
-      if (tint > 0.5 && vO > 0.5) c = mix(c, vec3(1.0, 0.17, 0.84), 0.38 + 0.14 * sin(time * 4.0));
+      if (tint > 0.5 && vO > 0.5) c = mix(c, vec3(1.0, 0.17, 0.84), 0.26 + 0.1 * sin(time * 4.0));
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`,
 });
 const lineMat = c => new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: 0.9 });
-const ownLines = lineMat(0xff2bd6), ghostLines = lineMat(0x3fe0ff);
+const ownLines = new THREE.LineBasicMaterial({ color: 0xff2bd6 }), ghostLines = lineMat(0x3fe0ff);
 const sqMat = { f: new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }),
                 c: new THREE.MeshBasicMaterial({ color: 0x5d8bff, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }) };
 const sqLine = { f: lineMat(0xff9a3c), c: lineMat(0x5d8bff) };
 
 let place = null, built = [];     // built: per room, its objects per side
-const opts = { layout: 'side', current: 's', only: true, ghost: true, squares: false, flip: false };
+const opts = { layout: 'side', current: 's', only: true, ghost: false, squares: false, flip: false, items: true };
+
+function label(text, at) {
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = 512; c.height = 96;
+  x.font = 'bold 44px system-ui, sans-serif';
+  const w = Math.min(500, x.measureText(text).width + 28);
+  x.fillStyle = 'rgba(10, 12, 16, 0.78)';
+  x.fillRect((512 - w) / 2, 14, w, 64);
+  x.fillStyle = '#ffe9a8';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(text, 256, 47);
+  const t = new THREE.CanvasTexture(c);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, sizeAttenuation: false }));
+  s.scale.set(0.16, 0.03, 1);      // the same size on screen near or far
+  s.position.copy(at);
+  s.renderOrder = 6;
+  return s;
+}
+function itemObjects(list) {
+  const g = new THREE.Group();
+  for (const it of list) {
+    const p = G(it.x, it.y, it.z);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(70, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe9a8 }));
+    dot.position.copy(p);
+    const top = G(it.x, it.y - 700, it.z);
+    const stem = new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, top]), new THREE.LineBasicMaterial({ color: 0xffe9a8 }));
+    g.add(dot, stem, label(it.n, G(it.x, it.y - 850, it.z)));
+  }
+  return g;
+}
 
 function segments(arr, c) {
   const g = new THREE.BufferGeometry();
@@ -177,7 +211,7 @@ function squareObjects(list, key) {
 function clear() {
   for (const b of built) for (const k of ['s', 'p']) {
     scenes[k].remove(b[k]);
-    b[k].traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    b[k].traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material !== mat) o.material.map.dispose(); });
   }
   built = [];
 }
@@ -196,7 +230,9 @@ function build(P) {
       ghost.name = 'ghost';
       const sq = R.sq.length ? squareObjects(R.sq, k) : new THREE.Group();
       sq.name = 'squares';
-      g.add(own, ghost, sq);
+      const items = itemObjects(R.items);
+      items.name = 'items';
+      g.add(own, ghost, sq, items);
       scenes[k].add(g);
       b[k] = g;
     }
@@ -206,9 +242,17 @@ function build(P) {
   opts.flip = P.flipFirst;      // a change only in a flipped room starts flipped
   $('flip').checked = opts.flip;
   const [ns, np, nq] = P.counts;
-  $('note').textContent = `${P.title}. ${P.note ? P.note + ' ' : ''}${ns} faces only on the Saturn, ${np} only on the PS1, ${nq} collision squares differ.`;
+  $('placeNote').textContent = `${P.title}. ${P.note ? P.note + ' ' : ''}${ns} faces only on the Saturn, ${np} only on the PS1, ${nq} collision squares differ.`;
   applyOptions();
-  toChange();
+  viewAt = 0;
+  showView();
+}
+let viewAt = 0;
+function showView() {
+  const v = place.views[viewAt];
+  if (!v) { toChange(); $('spotNote').textContent = 'No square Lara can be on sees the change: the view from outside.'; return; }
+  setView(v.view);
+  $('spotNote').textContent = `View ${viewAt + 1} of ${place.views.length}: Lara's eye height ${v.treading ? 'treading water' : 'standing'} in the changed room; it sees ${Math.round(v.share * 100)}% of the change.`;
 }
 
 function shown(R) { return opts.flip ? (R.copy || R.alt < 0) : !R.copy; }
@@ -218,11 +262,21 @@ function applyOptions() {
     b[k].getObjectByName('own').visible = opts.only;
     b[k].getObjectByName('ghost').visible = opts.ghost;
     b[k].getObjectByName('squares').visible = opts.squares;
+    b[k].getObjectByName('items').visible = opts.items;
   }
   mat.uniforms.tint.value = opts.only ? 1 : 0;
 }
 
-// ---- the camera
+// ---- the camera; a view is x:y:z:heading:pitch, game units and degrees (heading 0 faces +z, pitch up positive)
+function setView(v) {
+  view.pos.copy(G(v[0], v[1], v[2]));
+  view.yaw = v[3] * Math.PI / 180;
+  view.pitch = v[4] * Math.PI / 180;
+}
+function viewText() {
+  const d = r => Math.round(r * 180 / Math.PI);
+  return [Math.round(view.pos.x), Math.round(-view.pos.y), Math.round(-view.pos.z), ((d(view.yaw) % 360) + 360) % 360, d(view.pitch)].join(':');
+}
 function aim(from, at) {
   view.pos.copy(from);
   const d = at.clone().sub(from);
@@ -325,6 +379,8 @@ const sel = $('place');
 D.places.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = p.title; sel.appendChild(o); });
 sel.onchange = () => { place = D.places[+sel.value]; history.replaceState(null, '', '#place=' + sel.value); build(place); canvas.focus(); };
 $('toChange').onclick = toChange;
+$('startView').onclick = () => { viewAt = 0; showView(); };
+$('another').onclick = () => { viewAt = (viewAt + 1) % Math.max(1, place.views.length); showView(); };
 $('fromAbove').onclick = fromAbove;
 function setLayout(l) {
   opts.layout = l;
@@ -336,7 +392,7 @@ function setLayout(l) {
 }
 $('layoutSide').onclick = () => setLayout('side');
 $('layoutOne').onclick = () => setLayout('one');
-for (const id of ['only', 'ghost', 'squares', 'flip']) $(id).onchange = e => { opts[id] = e.target.checked; applyOptions(); if (id === 'flip') toChange(); };
+for (const id of ['only', 'ghost', 'squares', 'flip', 'items']) $(id).onchange = e => { opts[id] = e.target.checked; applyOptions(); if (id === 'flip') showView(); };
 $('both').onchange = e => { mat.side = e.target.checked ? THREE.DoubleSide : FRONT; mat.needsUpdate = true; };
 $('textured').onchange = e => { mat.uniforms.textured.value = e.target.checked ? 1 : 0; };
 $('light').onchange = e => { mat.uniforms.gain.value = +e.target.value; };
@@ -393,16 +449,17 @@ function frame(now) {
     renderer.render(scenes[k], camera);
   }
   layoutLabels(w);
-  const deg = Math.round(((view.yaw * 180 / Math.PI) % 360 + 360) % 360);
-  $('foot').textContent = `camera x ${Math.round(view.pos.x)}  y ${Math.round(-view.pos.y)}  z ${Math.round(-view.pos.z)}  heading ${deg}°  speed ${speed}`;
+  $('foot').textContent = `view ${viewText()}   speed ${speed}`;
 }
 
 atlasImg.onload = () => {
   atlasTex.needsUpdate = true;
-  const m = /place=(\d+)/.exec(location.hash);
+  const m = /place=(\d+)/.exec(location.hash), c = /cam=([-\d.:]+)/.exec(location.hash);
   sel.value = m && D.places[+m[1]] ? m[1] : '0';
   place = D.places[+sel.value];
   build(place);
+  if (c) setView(c[1].split(':').map(Number));
+
   requestAnimationFrame(frame);
 };
 atlasImg.src = 'data:image/png;base64,' + D.atlas.png;
