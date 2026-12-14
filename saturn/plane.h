@@ -19,6 +19,10 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes);
 // Whether this level has a plane.
 bool planeLevel();
 
+// The steps of 8 (of 255) colour offset A holds off the plane, its line colour screen giving them back as the fog
+// leaves them; 0, the fog by line (atLines) or no plane.
+int32_t planeLineSteps();
+
 // Its floor's height; 0x7FFFFFFF, it has none. Its ceiling's likewise.
 int32_t planeFloorY();
 int32_t planeCeilingY();
