@@ -92,6 +92,12 @@ endif
 ifdef NO_LEVEL_STARTS
 CFLAGS  += -DNO_LEVEL_STARTS    # the release: no level starts at the title's Start Game (tools/levelstarts.py)
 endif
+ifdef SAVE_SPOT
+CFLAGS  += -DSAVE_SPOT  # testing: a replay's takeover saves the game to the system memory's spot file (os.cpp)
+endif
+ifdef LOAD_SPOT
+CFLAGS  += -DLOAD_SPOT  # testing: the boot loads the spot file's game (with START_LEVEL: that level first)
+endif
 ifdef FLY
 CFLAGS  += -DTEST_FLY    # testing: Lara invincible from the start (common.h FLY_TEST; swim mode is START+R in a debug build)
 endif
