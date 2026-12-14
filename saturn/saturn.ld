@@ -86,5 +86,12 @@ SECTIONS
        inventory (Mednafen, 2026-10-27, HW_LOG build) */
     ASSERT(__stack_top - __bss_end >= 0x1000, "less than 4 KB of high work RAM left for the master's stack")
 
+    /* a game build: a PlayStation video's picture past the program, the
+       master's 8 KB stack kept (saturn/fmv.cpp playStream); 0 in a build
+       that doesn't ask */
+    PROVIDE(__fmv_picture_bytes = 0);
+    ASSERT(__stack_top - 0x2000 - ALIGN(__fmvbss_end, 16) >= __fmv_picture_bytes,
+           "no room past the program for a PlayStation video's picture (saturn/fmv.cpp)")
+
     /DISCARD/ : { *(.comment) *(.eh_frame) *(.eh_frame_hdr) }
 }
