@@ -155,7 +155,7 @@ def main():
 
     shots = os.path.join(build, 'replaycheck_shots')
     os.makedirs(shots, exist_ok=True)
-    m = Mednafen(os.path.join(build, 'disc', 'tomb.cue'), a.name, fast=True)
+    m = Mednafen(os.path.join(build, 'disc', 'tomb.cue'), a.name, fast=True, life=24 * 3600)     # the whole game
     hosts = host_records(host_file)
     pending = {}            # tick: Counter of its records read
     final = first_tick      # ticks before it are settled
