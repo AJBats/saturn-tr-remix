@@ -272,6 +272,30 @@ try:
         print(gone_today.stdout, gone_today.stderr)
     check('drop takes a finished tree written to today', not os.path.exists(wt5) and 'done' in git('branch', '--list', 'done').stdout)
 
+    # Log watchers a session left running (tail -f, by full path and by a path from inside the tree) don't hold a tree.
+    tail = shutil.which('tail')
+    if tail:
+        wt6 = os.path.join(root, 'hkwt_watched')
+        git('worktree', 'add', '-q', '--detach', wt6)
+        write(os.path.join(wt6, 'top.log'), 'top', None)
+        write(os.path.join(wt6, 'build', 'run.log'), 'run', None)
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        watchers = [subprocess.Popen([tail, '-n', '+1', '-f', os.path.join(wt6, 'top.log').replace('\\', '/')], **quiet),
+                    subprocess.Popen([tail, '-n', '+1', '-F', 'build/run.log'], cwd=wt6, **quiet)]
+        time.sleep(1)
+        watched = run('drop', 'hkwt_watched')
+        if watched.returncode:
+            print(watched.stdout, watched.stderr)
+        sweep = run()
+        for w in watchers:
+            w.kill()
+            w.wait()
+        check('drop takes a finished tree that log watchers follow', not os.path.exists(wt6))
+        check("drop keeps a watched file that wasn't build output", open(os.path.join(b, 'worktree_leftovers', 'hkwt_watched', 'top.log')).read() == 'top')
+        check('a sweep runs with log watchers about', sweep.returncode == 0)
+    else:
+        print('skip  no tail here: log watchers untested')
+
     # A detached commit main doesn't have would be lost, so it is refused.
     wt2 = os.path.join(root, 'hkwt_two')
     git('worktree', 'add', '-q', '--detach', wt2)
