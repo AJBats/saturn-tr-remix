@@ -101,7 +101,7 @@ ANIMALS = {
     "RAT_WATER": _RAT,
     "CROCODILE_LAND": {"apart": [9]},
     "CROCODILE_WATER": {"apart": [9]},
-    "GORILLA": {"apart": [15], "wide": {14: 50}},
+    "GORILLA": {"apart": [15], "wide": {14: 50}, "far": {"out": [15], "from": 6}},
     "BEAR": {"apart": [17], "wide": {3: 25, 6: 25, 9: 25, 12: 25, 14: 36}},
     "RAPTOR": {"held": RAPTOR_CLAWS, "cards": RAPTOR_CLAWS + [9, 10, 11, 15, 16, 17], "apart": [23, 2, 3, 4, 6, 7, 8],
                "wide": {21: 20, 22: 40}, "only": {22: [1, 5, 13, 14]}, "stay": {22: [16, 17, 18]},
@@ -114,7 +114,8 @@ ANIMALS = {
     "LION_FEMALE": {"cards": [16, 17, 18], "apart": [21],
                     "far": {"out": [11, 15, 16, 17, 18, 22, 23], "from": 6}},
 }
-# "far" (the user's choices in the viewer's distant dead body, 2026-12-13): a dead body this many blocks off and
+# "far" (the user's choices in the viewer's distant dead body, 2026-12-13: lion, lioness, gorilla): a dead body this
+# many blocks off and
 # more is drawn as one mesh in its death pose, each of its pieces but those "out" a box (far_body).
 
 CARD_UNITS = 5      # model units a texel along a card, about the wolf's own textures
