@@ -456,6 +456,33 @@ def ps1_gaps(lvl):
                 lvl.floors += data
             else:
                 room.sectors[index] = sector[:3] + (int(words[4]), sector[4], int(words[5]))
+        elif kind in ("links", "sectorbox"):
+            room = lvl.rooms[int(words[1])]
+            index = int(words[2]) * room.z_sectors + int(words[3])
+            s = room.sectors[index]
+            if kind == "links":
+                room.sectors[index] = (s[0], s[1], int(words[4]), s[3], int(words[5]), s[5])
+            else:
+                room.sectors[index] = (s[0], int(words[4])) + s[2:]
+        elif kind == "box":
+            i, place = int(words[1]), tuple(int(v) for v in words[2:7])
+            if i == len(lvl.boxes):     # added: no overlaps and in no zone till its lines say
+                lvl.boxes.append(place + (0xFFFF,))
+                for zone in lvl.zones.values():
+                    zone.append(0xFFFF)
+            else:
+                lvl.boxes[i] = place + (lvl.boxes[i][5],)
+        elif kind == "overlaps":
+            i, flags, boxes = int(words[1]), int(words[2], 16), [int(v) for v in words[3:]]
+            at = 0x3FFF                 # none
+            if boxes:
+                at = len(lvl.overlaps)
+                if at + len(boxes) > 0x3FFF:
+                    raise ValueError(f"{lvl.name}: overlap lists past {0x3FFF}")
+                lvl.overlaps += boxes[:-1] + [boxes[-1] | 0x8000]
+            lvl.boxes[i] = lvl.boxes[i][:5] + (at | flags,)
+        elif kind == "zone":
+            lvl.zones[(words[1], words[2] == "1")][int(words[3])] = int(words[4])
         elif kind == "item":
             t, room, x, y, z, yaw, light = (int(v) for v in words[1:8])
             lvl.items.append(dict(type=t, room=room, x=x, y=y, z=z, rotation=yaw, intensity=light,
