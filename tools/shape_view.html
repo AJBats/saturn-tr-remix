@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Shapes: Saturn and PS1</title>
+<style>
+:root { --bg: #0e1013; --panel: rgba(25, 28, 33, .92); --line: #2c3139; --text: #dde2e8; --dim: #8a929c; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+#bar { position: absolute; top: 0; left: 0; right: 0; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; z-index: 3; }
+#bar b { margin-right: 4px; }
+select, button { background: #23272e; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; font: inherit; }
+button:hover { border-color: var(--dim); cursor: pointer; }
+button.on { background: #34404f; border-color: #6c8bb0; }
+label { white-space: nowrap; }
+#note { position: absolute; left: 12px; right: 12px; padding: 6px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; z-index: 2; color: var(--text); max-width: 900px; }
+.side { position: absolute; z-index: 2; font-weight: 700; letter-spacing: .08em; padding: 3px 8px; border-radius: 4px; background: rgba(0, 0, 0, .55); pointer-events: none; }
+#divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: #556; z-index: 1; pointer-events: none; }
+#key { position: absolute; bottom: 10px; left: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; z-index: 2; max-width: 620px; color: var(--dim); }
+#key kbd { background: #2a2f37; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--text); font: 12px ui-monospace, monospace; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: middle; }
+#foot { position: absolute; bottom: 10px; right: 12px; color: var(--dim); z-index: 2; text-align: right; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: 12px ui-monospace, monospace; }
+canvas { display: block; width: 100%; height: 100%; outline: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>Room shapes, Saturn and PS1</b>
+  <select id="place" aria-label="Place"></select>
+  <button id="toChange">Look at the change</button>
+  <button id="fromAbove">From above</button>
+  <span>
+    <button id="layoutSide" class="on">Side by side</button>
+    <button id="layoutOne">One at a time</button>
+  </span>
+  <label id="blinkBox" hidden><input type="checkbox" id="blink"> Blink</label>
+  <label><input type="checkbox" id="only" checked> Pick out faces only one has</label>
+  <label><input type="checkbox" id="ghost" checked> The other's faces as lines</label>
+  <label><input type="checkbox" id="squares"> Collision squares that differ</label>
+  <label id="flipBox" hidden><input type="checkbox" id="flip"> Flipped rooms</label>
+  <label><input type="checkbox" id="textured" checked> Textures</label>
+  <label><input type="checkbox" id="both"> Both sides of faces</label>
+  <select id="light" aria-label="Light">
+    <option value="1">Game light</option>
+    <option value="2.5" selected>Brighter</option>
+    <option value="0">Full bright</option>
+  </select>
+</div>
+<div id="note"></div>
+<div id="divider"></div>
+<div class="side" id="labelS">SATURN</div>
+<div class="side" id="labelP">PLAYSTATION</div>
+<div id="key">
+  <div>
+    <span class="sw" style="background:#ff2bd6;margin-left:0"></span>a face only this console has
+    <span class="sw" style="background:#3fe0ff"></span>where the other console has a face this one lacks (lines, seen through walls)
+  </div>
+  <div style="margin-top:2px">
+    <span class="sw" style="background:#ff9a3c;margin-left:0"></span>collision floor
+    <span class="sw" style="background:#5d8bff"></span>collision ceiling (only squares that differ, each console its own)
+  </div>
+  <div style="margin-top:6px"><b>Click the picture</b> to fly: the mouse looks (or drag), <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Q</kbd> up, <kbd>E</kbd> down, <kbd>Shift</kbd> faster, wheel sets the speed, <kbd>Esc</kbd> lets the mouse go. One at a time: <kbd>Space</kbd> swaps.</div>
+  <div style="margin-top:4px">Both halves are one camera. Each console's rooms are in its own textures and its own vertex light. Static meshes and items are not drawn.</div>
+</div>
+<div id="foot"></div>
+<canvas id="c" tabindex="0" aria-label="The two consoles' rooms from one camera"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script>
+window.addEventListener('error', e => { const f = document.getElementById('foot'); f.textContent = 'Error: ' + e.message; f.style.color = '#e5484d'; });
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const G = (x, y, z) => new THREE.Vector3(x, -y, -z);      // game (x, y down, z) to three.js
+
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const scenes = { s: new THREE.Scene(), p: new THREE.Scene() };
+for (const k in scenes) scenes[k].background = new THREE.Color(0x0e1013);
+const camera = new THREE.PerspectiveCamera(60, 1, 20, 400000);
+camera.rotation.order = 'YXZ';
+const view = { pos: new THREE.Vector3(), yaw: 0, pitch: 0 };      // yaw 0 faces the game's +z
+
+const atlasImg = new Image();
+const atlasTex = new THREE.Texture(atlasImg);
+atlasTex.flipY = false; atlasTex.generateMipmaps = false;
+atlasTex.magFilter = atlasTex.minFilter = THREE.NearestFilter;
+
+const FRONT = THREE.FrontSide;      // the side the game draws: rooms seen from outside open like a doll's house
+const mat = new THREE.ShaderMaterial({
+  uniforms: { map: { value: atlasTex }, tint: { value: 1 }, textured: { value: 1 }, gain: { value: 2.5 }, time: { value: 0 } },
+  side: FRONT,
+  vertexShader: `attribute float shade; attribute float only; varying vec2 vUv; varying float vS; varying float vO;
+    void main() { vUv = uv; vS = shade; vO = only; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D map; uniform float tint; uniform float textured; uniform float gain; uniform float time;
+    varying vec2 vUv; varying float vS; varying float vO;
+    void main() {
+      vec4 t = texture2D(map, vUv);
+      if (textured > 0.5 && t.a < 0.5) discard;
+      vec3 base = textured > 0.5 ? t.rgb : vec3(0.6);
+      vec3 c = base * (gain > 0.0 ? min(vS * gain, 1.6) : 1.0);
+      if (tint > 0.5 && vO > 0.5) c = mix(c, vec3(1.0, 0.17, 0.84), 0.38 + 0.14 * sin(time * 4.0));
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`,
+});
+const lineMat = c => new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: 0.9 });
+const ownLines = lineMat(0xff2bd6), ghostLines = lineMat(0x3fe0ff);
+const sqMat = { f: new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }),
+                c: new THREE.MeshBasicMaterial({ color: 0x5d8bff, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }) };
+const sqLine = { f: lineMat(0xff9a3c), c: lineMat(0x5d8bff) };
+
+let place = null, built = [];     // built: per room, its objects per side
+const opts = { layout: 'side', current: 's', only: true, ghost: true, squares: false, flip: false };
+
+function segments(arr, c) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+  const l = new THREE.LineSegments(g, c);
+  l.renderOrder = 5;
+  return l;
+}
+
+// a room of one console: its faces, the outlines of those the other lacks, and those outlines to show on the other side
+function roomObjects(R) {
+  const AW = D.atlas.w, AH = D.atlas.h, rects = D.atlas.rects;
+  const pos = [], uv = [], shade = [], only = [], edges = [];
+  const P = i => G(R.v[i * 3], R.v[i * 3 + 1], R.v[i * 3 + 2]);
+  for (const f of R.f) {
+    const r = rects[f.t];
+    const tri = f.c[2] === f.c[3];
+    const put = j => {
+      const p = P(f.c[j]);
+      pos.push(p.x, p.y, p.z);
+      uv.push((r[0] + f.u[j * 2] * r[2]) / AW, (r[1] + f.u[j * 2 + 1] * r[3]) / AH);
+      shade.push(R.l[f.c[j]] / 16);
+      only.push(f.o);
+    };
+    (tri ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]).forEach(put);
+    if (f.o) {
+      const n = tri ? 3 : 4;
+      for (let k = 0; k < n; k++) {
+        const a = P(f.c[k]), b = P(f.c[(k + 1) % n]);
+        edges.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('shade', new THREE.Float32BufferAttribute(shade, 1));
+  geo.setAttribute('only', new THREE.Float32BufferAttribute(only, 1));
+  return { mesh: new THREE.Mesh(geo, mat), edges };
+}
+
+function squareObjects(list, key) {
+  const group = new THREE.Group(), fill = { f: [], c: [] }, line = { f: [], c: [] };
+  for (const q of list) {
+    const [floor, ceil] = q[key];
+    for (const [k, hs, nudge] of [['f', floor, -6], ['c', ceil, 6]]) {
+      if (!hs) continue;
+      const c = [[0, 0], [1024, 0], [1024, 1024], [0, 1024]].map(([dx, dz], j) => G(q.x + dx, hs[j] + nudge, q.z + dz));
+      for (const j of [0, 1, 2, 0, 2, 3]) fill[k].push(c[j].x, c[j].y, c[j].z);
+      for (let j = 0; j < 4; j++) line[k].push(c[j].x, c[j].y, c[j].z, c[(j + 1) % 4].x, c[(j + 1) % 4].y, c[(j + 1) % 4].z);
+    }
+  }
+  for (const k of ['f', 'c']) {
+    if (!fill[k].length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(fill[k], 3));
+    const m = new THREE.Mesh(g, sqMat[k]);
+    m.renderOrder = 4;
+    group.add(m, segments(line[k], sqLine[k]));
+  }
+  return group;
+}
+
+function clear() {
+  for (const b of built) for (const k of ['s', 'p']) {
+    scenes[k].remove(b[k]);
+    b[k].traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  }
+  built = [];
+}
+
+function build(P) {
+  clear();
+  for (const R of P.rooms) {
+    const made = { s: roomObjects(R.s), p: roomObjects(R.p) };
+    const b = { R };
+    for (const [k, other] of [['s', 'p'], ['p', 's']]) {
+      const g = new THREE.Group();
+      g.add(made[k].mesh);
+      const own = made[k].edges.length ? segments(made[k].edges, ownLines) : new THREE.Group();
+      own.name = 'own';
+      const ghost = made[other].edges.length ? segments(made[other].edges, ghostLines) : new THREE.Group();
+      ghost.name = 'ghost';
+      const sq = R.sq.length ? squareObjects(R.sq, k) : new THREE.Group();
+      sq.name = 'squares';
+      g.add(own, ghost, sq);
+      scenes[k].add(g);
+      b[k] = g;
+    }
+    built.push(b);
+  }
+  $('flipBox').hidden = !P.flips;
+  opts.flip = P.flipFirst;      // a change only in a flipped room starts flipped
+  $('flip').checked = opts.flip;
+  const [ns, np, nq] = P.counts;
+  $('note').textContent = `${P.title}. ${P.note ? P.note + ' ' : ''}${ns} faces only on the Saturn, ${np} only on the PS1, ${nq} collision squares differ.`;
+  applyOptions();
+  toChange();
+}
+
+function shown(R) { return opts.flip ? (R.copy || R.alt < 0) : !R.copy; }
+function applyOptions() {
+  for (const b of built) for (const k of ['s', 'p']) {
+    b[k].visible = shown(b.R);
+    b[k].getObjectByName('own').visible = opts.only;
+    b[k].getObjectByName('ghost').visible = opts.ghost;
+    b[k].getObjectByName('squares').visible = opts.squares;
+  }
+  mat.uniforms.tint.value = opts.only ? 1 : 0;
+}
+
+// ---- the camera
+function aim(from, at) {
+  view.pos.copy(from);
+  const d = at.clone().sub(from);
+  view.yaw = Math.atan2(d.x, -d.z);
+  view.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+}
+function changeBox() {
+  const box = new THREE.Box3();
+  for (const b of built) {
+    if (!shown(b.R)) continue;
+    for (const k of ['s', 'p']) {
+      const R = b.R[k];
+      for (const f of R.f) if (f.o) for (const i of f.c) box.expandByPoint(G(R.v[i * 3], R.v[i * 3 + 1], R.v[i * 3 + 2]));
+    }
+    for (const q of b.R.sq) for (const k of ['s', 'p']) for (const hs of q[k]) if (hs) {
+      box.expandByPoint(G(q.x, hs[0], q.z)); box.expandByPoint(G(q.x + 1024, hs[2], q.z + 1024));
+    }
+  }
+  return box;
+}
+function roomCentre() {
+  const box = new THREE.Box3();
+  for (const b of built) {
+    if (!shown(b.R) || !place.changed.includes(b.R.i) && !place.changed.includes(b.R.alt)) continue;
+    const v = b.R.s.v;
+    for (let i = 0; i < v.length; i += 3) box.expandByPoint(G(v[i], v[i + 1], v[i + 2]));
+  }
+  return box.getCenter(new THREE.Vector3());
+}
+// a place to look from: around the change, toward the room it belongs to first, the first from which nothing the
+// game would draw stands between the camera and the change's middle
+const ray = new THREE.Raycaster();
+function occluded(from, to, box) {
+  const d = to.clone().sub(from), len = d.length();
+  ray.set(from, d.normalize());
+  ray.far = len;
+  const meshes = [];
+  for (const b of built) if (shown(b.R)) for (const k of ['s', 'p']) meshes.push(b[k].children[0]);
+  return ray.intersectObjects(meshes, false).some(h => !box.containsPoint(h.point));
+}
+function toChange() {
+  const box = changeBox();
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+  const grown = box.clone().expandByScalar(300);
+  const toRoom = roomCentre().sub(c);
+  toRoom.y = 0;
+  if (toRoom.length() < 1) toRoom.set(1, 0, 1);
+  toRoom.normalize();
+  const tries = [];
+  for (let a = 0; a < 16; a++) for (const up of [0.35, 0, 0.8, -0.3]) {
+    const angle = a / 16 * Math.PI * 2, dir = new THREE.Vector3(Math.cos(angle), up, Math.sin(angle)).normalize();
+    tries.push({ dir, score: dir.x * toRoom.x + dir.z * toRoom.z - Math.abs(up - 0.35) * 0.5 });
+  }
+  tries.sort((a, b) => b.score - a.score);
+  const base = Math.max(2500, Math.min(10000, size * 1.1 + 1500));
+  for (const dist of [base, base * 0.6, base * 1.6]) for (const t of tries) {
+    const from = c.clone().addScaledVector(t.dir, dist);
+    if (!occluded(from, c, grown)) { aim(from, c); return; }
+  }
+  aim(c.clone().addScaledVector(tries[0].dir, base), c);
+}
+function fromAbove() {
+  const box = changeBox();
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+  aim(new THREE.Vector3(c.x, box.max.y + Math.max(5000, size * 1.2), c.z + 1), c);
+}
+
+const held = new Set();
+let dragging = false, speed = 3000;
+const look = (dx, dy) => {
+  view.yaw += dx * 0.0025;
+  view.pitch = Math.max(-1.55, Math.min(1.55, view.pitch - dy * 0.0025));
+};
+canvas.addEventListener('pointerdown', e => {
+  canvas.focus();
+  dragging = true;
+  try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) { /* dragging still works */ }
+});
+window.addEventListener('pointerup', () => { dragging = false; });
+window.addEventListener('mousemove', e => { if (document.pointerLockElement === canvas || dragging) look(e.movementX, e.movementY); });
+canvas.addEventListener('wheel', e => { e.preventDefault(); speed = Math.max(250, Math.min(32000, Math.round(speed * (e.deltaY < 0 ? 1.25 : 0.8)))); }, { passive: false });
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === ' ' && e.target.tagName !== 'SELECT') {
+    e.preventDefault();
+    if (opts.layout === 'one') opts.current = opts.current === 's' ? 'p' : 's';
+    return;
+  }
+  if (k.startsWith('arrow')) e.preventDefault();
+  held.add(k);
+});
+window.addEventListener('keyup', e => held.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => held.clear());
+
+// ---- the page's controls
+const sel = $('place');
+D.places.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = p.title; sel.appendChild(o); });
+sel.onchange = () => { place = D.places[+sel.value]; history.replaceState(null, '', '#place=' + sel.value); build(place); canvas.focus(); };
+$('toChange').onclick = toChange;
+$('fromAbove').onclick = fromAbove;
+function setLayout(l) {
+  opts.layout = l;
+  $('layoutSide').classList.toggle('on', l === 'side');
+  $('layoutOne').classList.toggle('on', l === 'one');
+  $('blinkBox').hidden = l !== 'one';
+  $('divider').hidden = l !== 'side';
+  if (l === 'side') { $('blink').checked = false; }
+}
+$('layoutSide').onclick = () => setLayout('side');
+$('layoutOne').onclick = () => setLayout('one');
+for (const id of ['only', 'ghost', 'squares', 'flip']) $(id).onchange = e => { opts[id] = e.target.checked; applyOptions(); if (id === 'flip') toChange(); };
+$('both').onchange = e => { mat.side = e.target.checked ? THREE.DoubleSide : FRONT; mat.needsUpdate = true; };
+$('textured').onchange = e => { mat.uniforms.textured.value = e.target.checked ? 1 : 0; };
+$('light').onchange = e => { mat.uniforms.gain.value = +e.target.value; };
+
+function layoutLabels(w) {
+  const top = $('bar').offsetHeight + 8;
+  $('note').style.top = top + 'px';
+  const y = top + $('note').offsetHeight + 8;
+  const ls = $('labelS').style, lp = $('labelP').style;
+  ls.top = lp.top = y + 'px';
+  if (opts.layout === 'side') {
+    ls.display = lp.display = '';
+    ls.left = '12px'; lp.left = (w / 2 + 12) + 'px';
+  } else {
+    const k = opts.current === 's' ? 'labelS' : 'labelP';
+    $('labelS').style.display = k === 'labelS' ? '' : 'none';
+    $('labelP').style.display = k === 'labelP' ? '' : 'none';
+    $(k).style.left = '12px';
+  }
+}
+
+let last = performance.now(), blinkAt = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  mat.uniforms.time.value = now / 1000;
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  const fwd = new THREE.Vector3(sy * cp, sp, -cy * cp), right = new THREE.Vector3(cy, 0, sy);
+  const step = (held.has('shift') ? speed * 4 : speed) * dt;
+  if (held.has('w')) view.pos.addScaledVector(fwd, step);
+  if (held.has('s')) view.pos.addScaledVector(fwd, -step);
+  if (held.has('d')) view.pos.addScaledVector(right, step);
+  if (held.has('a')) view.pos.addScaledVector(right, -step);
+  if (held.has('q')) view.pos.y += step;
+  if (held.has('e')) view.pos.y -= step;
+  const turn = 1.6 * dt / 0.0025;
+  if (held.has('arrowleft')) look(-turn, 0);
+  if (held.has('arrowright')) look(turn, 0);
+  if (held.has('arrowup')) look(0, -turn);
+  if (held.has('arrowdown')) look(0, turn);
+  if (opts.layout === 'one' && $('blink').checked && now > blinkAt) { opts.current = opts.current === 's' ? 'p' : 's'; blinkAt = now + 700; }
+
+  camera.position.copy(view.pos);
+  camera.rotation.set(view.pitch, -view.yaw, 0);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+  renderer.setScissorTest(true);
+  const halves = opts.layout === 'side' ? [['s', 0, w / 2], ['p', w / 2, w / 2]] : [[opts.current, 0, w]];
+  for (const [k, x, width] of halves) {
+    camera.aspect = width / h;
+    camera.updateProjectionMatrix();
+    renderer.setViewport(x, 0, width, h);
+    renderer.setScissor(x, 0, width, h);
+    renderer.render(scenes[k], camera);
+  }
+  layoutLabels(w);
+  const deg = Math.round(((view.yaw * 180 / Math.PI) % 360 + 360) % 360);
+  $('foot').textContent = `camera x ${Math.round(view.pos.x)}  y ${Math.round(-view.pos.y)}  z ${Math.round(-view.pos.z)}  heading ${deg}°  speed ${speed}`;
+}
+
+atlasImg.onload = () => {
+  atlasTex.needsUpdate = true;
+  const m = /place=(\d+)/.exec(location.hash);
+  sel.value = m && D.places[+m[1]] ? m[1] : '0';
+  place = D.places[+sel.value];
+  build(place);
+  requestAnimationFrame(frame);
+};
+atlasImg.src = 'data:image/png;base64,' + D.atlas.png;
+</script>
+</body>
+</html>
