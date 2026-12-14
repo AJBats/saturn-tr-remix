@@ -247,7 +247,7 @@ void screenFramesHidden(bool hidden)
 void screenPlaneLevel(bool on)
 {
     gPlaneLevel = on;
-    gPlaneSteps[0] = gPlaneSteps[1] = 0;
+    gPlaneSteps[0] = gPlaneSteps[1] = uint8_t(on ? planeLineSteps() : 0);
     showLayers();
     fadeWrite();
 }
