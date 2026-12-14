@@ -49,6 +49,10 @@ void texturesInit(const TextureSet &set)
     gSet = set;
 }
 
+#ifdef VRAM_STUDY
+uint32_t gTexturesRefused[4];   // by pool, then the upload queue full
+#endif
+
 int32_t texturesMiss(TextureQueue &queue, uint32_t frame, uint32_t key, uint32_t texSize, uint32_t variant)
 {
     uint32_t w = (texSize >> 8) * 16;   // the whole texture's
@@ -60,7 +64,12 @@ int32_t texturesMiss(TextureQueue &queue, uint32_t frame, uint32_t key, uint32_t
     w >>= level;
     h >>= level;
     if (queue.count == TEXTURE_UPLOADS)
+    {
+#ifdef VRAM_STUDY
+        gTexturesRefused[3]++;
+#endif
         return -1;
+    }
 
     // least recently drawn slot of the level's pool not in use this frame
     DetailSlot* pool = gSlots + detailPoolStart(level);
@@ -75,7 +84,12 @@ int32_t texturesMiss(TextureQueue &queue, uint32_t frame, uint32_t key, uint32_t
         }
     }
     if (victim < 0)
+    {
+#ifdef VRAM_STUDY
+        gTexturesRefused[level]++;
+#endif
         return -1;
+    }
 
     DetailSlot &slot = pool[victim];
     if (slot.key != NO_KEY) {

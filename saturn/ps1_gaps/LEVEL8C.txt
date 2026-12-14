@@ -1,0 +1,4 @@
+# LEVEL8C: the PlayStation's level where it differs and the user chose it (written by tools/ps1gaps.py, whose TAKE says what each line is for)
+floor 44 1 1 8404 3e00 0035 003f 003e 003d 8036
+item 83 9 56832 -8576 56832 0 -1 0x0
+item 83 44 24064 512 44544 0 -1 0x0

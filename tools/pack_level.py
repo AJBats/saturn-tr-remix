@@ -83,6 +83,7 @@ with the room textures' grain rework too, each in place in its own colour
 table (TextureTable.object_art); they have no mip levels.
 """
 import bisect
+import collections
 import math
 import os
 import re
@@ -134,6 +135,7 @@ def item_types():
 
 
 ITEM = item_types()
+LARA_SPEC_LEVELS = {"GYM", "LEVEL6", "LEVEL3A"}    # the levels that draw Lara's special model (Packer.undrawn_meshes)
 
 
 def vram_tex_base():
@@ -142,6 +144,36 @@ def vram_tex_base():
 
 
 VRAM_TEX_BASE = vram_tex_base()
+
+
+def header_number(path, name):
+    """A #define's number from one of the game's headers (its comment left off)."""
+    src = open(os.path.join(ROOT, path)).read()
+    return int(eval(re.search(rf"#define\s+{name}\s+(.*)", src).group(1).split("//")[0], {}, {}))
+
+
+def vram_check(name, blob, sub, items):
+    """The level's blob must leave VDP1 VRAM what the renderer takes at level load (saturn/detail.cpp
+    detailInit, saturn/render.cpp renderLevelInit): the far pools where the level has mip levels, the
+    full-res pool's floor, the shimmers' slot and the two caches of shaded copies, which the fog's and the
+    dark's deepest steps draw on (issue 435). The game leaves out what doesn't fit without a word, so the
+    pack stops here instead. The inventory's item textures must fit under the floor."""
+    slot = header_number("renderer/types.h", "DETAIL_SLOT_SIZE")
+    floor = header_number("saturn/detail.h", "DETAIL_MIN_FULL_SLOTS")
+    mips = header_number("renderer/types.h", "DETAIL_MIP_SLOTS") * (slot // 4 + slot // 16)
+    shimmers = header_number("renderer/faces.h", "SHIMMER_VRAM_BYTES")
+    copies = 2 * 256 * header_number("renderer/types.h", "SHADE_TABLE_SIZE")
+    full = sub // 21 * 16
+    has_mips = full % DETAIL_UNIT == 0 and full // 16 * 21 == sub
+    have = (0x80000 - ((VRAM_TEX_BASE + blob + 31) & ~31)) // slot
+    want = [("the far pools", mips // slot if has_mips else 0), ("the full-res floor", floor),
+            ("the shimmers", -(-shimmers // slot)), ("the shaded copies", copies // slot)]
+    if have < sum(n for _, n in want):
+        sys.exit(f"{name}: {blob} bytes of textures leave {have} slots of {slot} bytes of VDP1 VRAM, "
+                 f"{sum(n for _, n in want)} needed (" + ", ".join(f"{w} {n}" for w, n in want) + ")")
+    if -(-items // slot) > floor:
+        sys.exit(f"{name}: the inventory's item textures take {-(-items // slot)} slots, past the floor of {floor}")
+    return have - sum(n for _, n in want)
 
 # VDP1 CMDCTRL direction bits, kept in texture attributes
 TEX_ATTR_FLIP_H = 0x10
@@ -434,6 +466,78 @@ def fix_walls(lvl):
             room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
             room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
             print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
+
+
+# The PlayStation's level where it differs from the Saturn's and the user chose it (OPEN_ISSUES.md 402-407; the
+# PC's level files have them too): saturn/ps1_gaps/<level>.txt, written by tools/ps1gaps.py, whose header says
+# what each line does. Numbers, not the PlayStation's files, so a build from the Saturn disc alone plays the same;
+# a file of its own, so a change repacks that level alone.
+def ps1_gaps(lvl):
+    made = collections.Counter()
+    dropped = set()     # rooms faces left: their corners no face uses any more go too
+    for words in level_lines("ps1_gaps", lvl.name):
+        kind = words[0]
+        if kind in ("floor", "heights"):
+            room = lvl.rooms[int(words[1])]
+            index = int(words[2]) * room.z_sectors + int(words[3])
+            sector = room.sectors[index]
+            if kind == "floor":
+                data = [int(w, 16) for w in words[4:]]
+                room.sectors[index] = (len(lvl.floors) if data else 0,) + sector[1:]
+                lvl.floors += data
+            else:
+                room.sectors[index] = sector[:3] + (int(words[4]), sector[4], int(words[5]))
+        elif kind == "item":
+            t, room, x, y, z, yaw, light = (int(v) for v in words[1:8])
+            lvl.items.append(dict(type=t, room=room, x=x, y=y, z=z, rotation=yaw, intensity=light,
+                                  intensity2=light, flags=int(words[8], 16)))
+        elif kind == "flags":
+            lvl.items[int(words[1])]["flags"] = int(words[2], 16)
+        elif kind in ("drop", "face"):
+            room = lvl.rooms[int(words[1])]
+            see = kind == "face" and words[3] == "see"
+            spots = [tuple(int(v) for v in c.split(":")) for c in words[(4 if see else 3) if kind == "face" else 2:]]
+            local = [(x - room.x, y, z - room.z) for x, y, z in spots]
+            if kind == "drop":
+                faces = room.quads if len(local) == 4 else room.triangles
+                found = [k for k, f in enumerate(faces)
+                         if {room.vertices[i][:3] for i in f[:len(local)]} == set(local)]
+                if len(found) != 1:
+                    raise ValueError(f"{lvl.name} room {room.index}: {len(found)} faces at {words[2:]}")
+                del faces[found[0]]
+                dropped.add(room)
+            else:
+                fine = getattr(room, "fine", None)
+                at = []
+                for c in local:
+                    i = next((k for k, v in enumerate(room.vertices) if v[:3] == c), None)
+                    if i is None:
+                        near = min(room.vertices, key=lambda v: sum(abs(a - b) for a, b in zip(v[:3], c)))
+                        room.vertices.append((*c, near[3]))
+                        i = len(room.vertices) - 1
+                        if fine is not None:
+                            fine[room.vertices[i]] = fine.get(near, 31 - shade_from_color16(near[3]))
+                    at.append(i)
+                texture = int(words[2])
+                if len(at) == 4:
+                    room.quads.append((*at, texture, see))
+                else:
+                    room.triangles.append((*at, texture))
+        else:
+            raise ValueError(f"{lvl.name}: ps1_gaps line {' '.join(words)}")
+        made[kind] += 1
+    if made:
+        print(f"{lvl.name}: the PlayStation's level taken, " + ", ".join(f"{n} {k}" for k, n in sorted(made.items())))
+    for room in dropped:
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = set(range(len(room.vertices))) - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
 
 
 def close_gaps(lvl):
@@ -1029,8 +1133,23 @@ class TextureTable:
         down: the level's data holds them all as one block, among them those
         only the meshes the diet replaced read. A colour table stays 32-byte
         aligned and texels 8-byte. Call when the faces are packed and the art
-        done, before pack."""
+        done, before pack. Texel blocks and colour tables alike are read
+        once: an entry whose block or table repeats one before it reads that
+        one (the level's data stores some pictures several times, Lara's
+        skin among her weapon models for one)."""
         end = len(self.lvl.object_tex_data)
+        first_block, first_table = {}, {}
+        for i, e in enumerate(self.entries):
+            srca, colr, size = e[:3]
+            pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
+            if srca and 0 <= pix < end:
+                n = (size >> 8) * 8 * (size & 0xFF) // 2
+                e[0] = (VRAM_TEX_BASE + first_block.setdefault(bytes(self.blob[pix:pix + n]), pix)) >> 3
+            if 0 <= lut < end:
+                at = first_table.setdefault(bytes(self.blob[lut:lut + TABLE_BYTES]), lut)
+                e[1] = (VRAM_TEX_BASE + at) >> 3
+                pixels, colors, was, ends = self.sources[i]
+                self.sources[i] = (pixels, colors, at if was == lut else was, ends)
         spans = []
         for srca, colr, size, *_ in self.entries:
             pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
@@ -1228,6 +1347,20 @@ class Packer:
         entered = {k for m in lvl.models if m["type"] == ITEM["CABIN"]      # Natla's Mines' hut: Lara walks into it
                    for k in range(m["start"], m["start"] + m["count"])}
         solid_boxes(self.meshes, self.inventory_meshes | entered)
+        self.undrawn = self.undrawn_meshes()
+
+    def undrawn_meshes(self):
+        """The meshes the game never draws in this level, packed without faces so that their textures
+        leave the blob: Lara's special model outside the levels that swap it onto her (openlara/lara.h
+        meshSwap: the Gym's tracksuit, Midas's gold, Lost Valley's T-rex kill; its animations are still
+        played elsewhere). A mesh whose data another mesh shares stays as it is. Cutscenes keep theirs."""
+        lvl = self.lvl
+        if lvl.name in LARA_SPEC_LEVELS or lvl.name.startswith("CUT"):
+            return set()
+        spec = {k for m in lvl.models if m["type"] == ITEM["LARA_SPEC"]
+                for k in range(m["start"], m["start"] + m["count"])}
+        offsets = {lvl.mesh_offsets[k] for k in range(len(lvl.mesh_offsets)) if k not in spec}
+        return {k for k in spec if k < len(lvl.mesh_offsets) and lvl.mesh_offsets[k] not in offsets}
 
     def color_index(self, color):
         if self.ps1_art or BASE_LIGHT is not None:
@@ -1411,8 +1544,9 @@ class Packer:
         return self.mesh_face_flags(index, ftype, flags), idx, arrangement
 
     def mesh_record(self, index, mesh):
-        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 4]
-        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 3]
+        faces = [] if index in self.undrawn else mesh.faces
+        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 4]
+        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 3]
         out = Out()
         write_mesh_record(out, f"mesh {index}", mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
                           mesh.intensities or None, quads, tris)
@@ -1427,7 +1561,7 @@ class Packer:
         for i, (src_offset, mesh) in enumerate(zip(lvl.mesh_offsets, self.meshes)):
             if i in simplified:
                 faces = [f[:3] for f in simplified[i].faces if not isinstance(f, dict)]
-            elif src_offset in seen or i in self.inventory_meshes:
+            elif src_offset in seen or i in self.inventory_meshes or i in self.undrawn:
                 continue
             else:
                 seen.add(src_offset)
@@ -2358,6 +2492,7 @@ def main():
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
+    ps1_gaps(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")
@@ -2419,8 +2554,10 @@ def main():
     with open(tex_path, "wb") as f:
         f.write(packer.textures.blob)
     sub_path = os.path.splitext(out_path)[0] + ".SUB"
+    detail = packer.textures.detail_set()
     with open(sub_path, "wb") as f:
-        f.write(packer.textures.detail_set())
+        f.write(detail)
+    spare = vram_check(name, len(packer.textures.blob), len(detail), len(lvl.item_tex_data))
     sfx_path = os.path.splitext(out_path)[0] + ".SFX"
     with open(sfx_path, "wb") as f:
         f.write(packer.sfx)
@@ -2431,7 +2568,7 @@ def main():
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
           f"{len(lvl.room_tex_sub)} bytes -> {sub_path}, {len(packer.sfx)} bytes -> {sfx_path}, "
-          f"{len(packer.textures.entries)} textures, "
+          f"{len(packer.textures.entries)} textures ({spare} slots of VDP1 VRAM spare), "
           f"{len(store)} bytes of meshes for the renderer")
 
 

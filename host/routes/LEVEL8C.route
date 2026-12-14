@@ -271,9 +271,10 @@ switch 17
 pickup 44
 pickup 45
 pickup 53
-# the two mutants met with the shotgun halfway down the hallway
+# the two mutants met with the shotgun halfway down the hallway (a sector
+# short of the save crystal there)
 weapon shotgun
-goto 44 24064 44544
+goto 44 23040 44544
 fight 8192
 # the centaur: out to the stairs' foot, and shot jumping side to side
 # (Stella's way: its rockets fly to where she was)

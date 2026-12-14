@@ -1,0 +1,14 @@
+# LEVEL10B: the PlayStation's level where it differs and the user chose it (written by tools/ps1gaps.py, whose TAKE says what each line is for)
+floor 12 1 1 8004 3f00 0c00 a410
+floor 12 1 6 
+floor 12 2 6 
+floor 85 1 5 0002 ffff 0003 ff01 8004 3f00 a005
+floor 85 1 6 
+floor 85 1 7 8004 3e00 0016 0019 8018
+floor 85 2 5 0002 ff01 0003 ffff 8004 3f00 a005
+floor 85 2 6 
+floor 85 2 7 8004 3e00 0016 0019 8018
+floor 88 3 3 8204 3e00 00aa 2408 8c02
+floor 89 1 1 8204 3e00 00ab 2408 9402
+floor 78 4 9 8204 3e00 0097 009d 0098 18a2 0405 8002
+flags 37 0x0

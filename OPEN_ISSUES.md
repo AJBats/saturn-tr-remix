@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 436 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -264,6 +264,28 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 
 ## Level logic, traps and objects
 
+### 434. A shut door doesn't block the flipped copy of the room beyond it (122's fix half done)
+*Closed 2026-12-13: branch `ps1-gaps`, the room beyond's flipped copy shut too (retail's d2flip); Atlantis' start keeps the camera behind Lara in the dark (seen in Mednafen, the user agreed). Door sectors copied at most 88 more (Great Pyramid), of 40,000-60,000 the levels leave.*
+
+*Severity: visible / gameplay · Confidence: confirmed (overlay, code) · Fix: small (object.h Door::setDoorState)*
+
+- **Retail:** InitialiseDoor (TR1X door.c) shuts four sectors: the door's own
+  room's and its flipped copy's (d1, d1flip), and the room beyond's and its
+  flipped copy's (d2, d2flip).
+- **Ours:** `Door::action` shuts d1, d1flip and d2; the room beyond's flipped
+  copy (d2flip) is left open. Flips swap the rooms' sector arrays, so with the
+  map flipped the room beyond has no shut sector.
+- **Seen:** Atlantis' start. Lara starts on the square that flips rooms 12, 9
+  and 7 to their dark copies. With room 12's copy open at the shut doors behind
+  her (room 63's two DOOR_3, 128 and 129), the camera backs through the
+  doorway into room 63 (overlay: cam 63 at z 9250) and shows the doors close
+  up, Lara out of sight, until the lights come back (main: when she walks
+  five squares on; with 406, after the flicker's 3 s). The PS1 shows her in
+  the dark corridor.
+- **Also:** with the map flipped Lara could walk into such a doorway; every
+  level with a door whose far room has a flipped copy (122's list).
+
+
 ## Inventory, HUD, saves and game flow
 
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with
@@ -319,6 +341,39 @@ files (and PC TR1, which TRX plays) still have.
 
 ## Scene look: lighting and effects
 
+### 436. Lara under water has no caustics; treading water, only her body below the surface should get them
+*Severity: visible · Confidence: ours confirmed (code); retail seen by the user in play, its code not read · Fix: medium (the mesh shading path; the water line per vertex is new)*
+
+- **Retail Saturn (the user, 2026-12-13):** with Lara under water and the
+  camera above it, the moving ripples of light (caustics) that play over the
+  underwater rooms play over Lara too.
+- **Ours:** only rooms get them. Each vertex of a water room has its shade
+  raised by a wave table that moves each tick (`renderer/roomproject.s`,
+  phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
+  water room gets the teal fade alone: `setPaletteIndex` sets `FACE_WATER`
+  (`saturn/render.cpp`), which picks the water shading (`MESH_WATER`,
+  `renderer/facesmesh.s`), so nothing moves on her.
+- **The user's step past retail:** treading water with her head above the
+  surface, her head stays as it is and only the part of her body under the
+  surface gets the caustics.
+- **To read in retail first:** `060417e2`, the underwater version of mesh
+  vertex lighting (`docs/retail-anchors.md`), beside the room vertices'
+  `06042D34` (caustic table `0608C2F4` >> 1, each vertex's offset into it
+  from `06063B24`). Whether it is every mesh in a water room or Lara alone,
+  and whether it also runs with the camera under water.
+- **To check in ours:** treading water, Lara's room is the water room (her
+  height is the surface's, and a height on a room's floor belongs to the room
+  below), so her head likely gets the teal fade today, not seen yet. If it
+  does, whether the water line splits the fade as well is the user's call.
+- **Shape of a fix:** after a mesh vertex's light (`renderer/meshproject.s`
+  and its shade pass), add the caustics wave by vertex index, as rooms do.
+  For the split, only vertices below the surface get it: the vertex's world
+  height against the water's (the water room's ceiling at Lara's sector).
+  Gouraud blends the step over the faces that cross the surface. Saturn price
+  not known: a test and an add per vertex, in water only.
+- **Spot:** `tools/hwtest.sh pool` (LEVEL2 room 30, the pool by the stone
+  houses): Lara can dive, swim under the camera, and tread at the surface.
+
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
 
@@ -356,6 +411,20 @@ files (and PC TR1, which TRX plays) still have.
 - The suspected cause: the factor changes in steps from cell to cell, by up to 12 parts in 512 between neighbours at the frame's edge, about 1.8% of the distance. At a distance of 2,000 that is about 36 units, two buckets. A face whose middle crosses a cell line as the view turns jumps that far at once, past faces a bucket or two from it. True straight-line distance does not change at all when the camera turns on the spot.
 - To settle it: a state saved with the vines in the wrong order (the user stops turning mid-flicker), then the two faces' numbers read in `tools/depth3d.py --trial factor`: a cell line between them or not.
 - If it is the steps: a factor that changes smoothly, from a finer table, or worked out from how far the face's middle is from the frame's centre (two multiplies and a short table). Either changes the per-face code of `facesmesh.s` and `facesroom.s`.
+
+### 435. Seven levels can't take rooms or objects past 16 steps dark: no VDP1 room for the darkened colour tables
+*Severity: visible (dark doorways and the fog's last stretch step into black, the Colosseum's old pop-in look) · Confidence: confirmed at Midas in Mednafen; the other six worked out from their texture sizes · Fix: small to medium, the user's call between the options below*
+
+- Reported 2026-12-13, the user on the Saturn (a release build) and in Mednafen (main f6f02f8, HW_LOG): Palace Midas, room 29 (the hub: tall pillars, three gorillas), facing the dark doorway ahead. The ceiling's last textured row ends on a dim texture and the faces past it are solid black: a hard edge that reads as pop-in, as the Colosseum's fog did before 398's rebase. Spot `midas-hub` (`tools/hwtest.sh`: Lara 29@26554:-4352:36646 heading 09fb); the user's state `build/midas_hub/user.mc0` in the main checkout, made on `build/disc_midas_main` (f6f02f8, HW_LOG, Remix).
+- The frame (`tools/stepwise.py capture` from that state, VDP1's list read back): all 504 textured faces draw on their texture's own colour table, none on a darkened copy. The ceiling texture (7eca0, its table's brightest 20 of 31) is on 38 faces; the last row's far corners sit at gouraud -16, and the faces past them are flat black polygons (every corner past the texture's black). So the row keeps texels up to 4 of 31 and its neighbour is 0.
+- The shades ask for more: the texture's class (38) ends 16 steps (0x0000), then deep 18, 19, 20, 20, 20, 20 (`SHADE_DEEP`), so the dark corners go to `rebaseDeep` for a darkened copy. None can be made: `gShadeCaches[0]` and `[1]` hold `vram = 0`. `renderLevelInit` gives the shaded copies 16 KB of VDP1 VRAM (2 x 256 tables of 32 bytes) only when the full-res texture pool can spare it above `DETAIL_MIN_FULL_SLOTS` (40 slots of 2 KB; the inventory's items take 36). Midas's pool is 47 slots, 46 after the shimmers' 1 KB: 12 KB spare. `darkenedCopy` returns 0 and each deep face falls back to gouraud alone, which stops at 16 steps.
+- Every level, the spare worked out from its .TEX size as `detailInit` places the pool (Midas's figure matches the game's `gSet.pools[0]` = 46), both Lighting choices alike: Lost Valley 4 KB, Qualopec 10, Midas 12, Tihocan 12, Obelisk 2, Natla's Mines 14, Atlantis 0 have no copies; Gym 104, Caves 62, Vilcabamba 28, Folly 22, Colosseum 40, Cistern 66, Khamoon 24, Sanctuary 36, Pyramid 28 have them.
+- What those seven lose: no room face darker than 16 steps off its own table, so nothing brighter than 16 of 31 reaches black (very dark rooms, and the fog's last stretch: 398's fade-out is off there); objects alike (their 17 to 22 steps ride the same copies); and the copies' own saving, one-shade faces drawn without gouraud.
+- Ways to make room, none chosen: (a) a smaller cache where space is short, 128 tables a CPU in 8 KB (Midas, Tihocan, Qualopec and the Mines fit; more misses, so more faces back on gouraud alone in a busy frame); (b) `DETAIL_MIN_FULL_SLOTS` 40 to 36, the inventory's floor (8 KB more in every level; fewer slots for near full-res textures); (c) part of the mip pools (64 + 64 slots, 40 KB in all); (d) less of the level's own textures in VRAM. Lost Valley, Obelisk and Atlantis need more than (a) or (b) alone.
+- **The study, 2026-12-13** (`tools/vramstudy.py`; the user's page of Sanctuary's blob, owner by owner): VDP1's 512 KB are 70 KB of command list and gouraud tables, the level's blob (objects' textures 133-238 KB, sprites 50-84, room colour tables 8-26, turned copies 0-20, the diet's cards 0-20), then the room texture cache. Sanctuary and the Great Pyramid had no far pools at all (768 bytes and 9.8 KB short), their far faces drawn from full-res slots. In the blob: Lara's special model (`LARA_SPEC`, 19-32 KB) in every level though only the Gym, Midas and Lost Valley swap it onto her; and texel blocks stored twice (19-71 KB a level: Lara's skin among her weapon models, the centaur's among the winged mutant's, door 6's among door 5's).
+- **Fixed on branch `deep-copies`, the user's call** (they also named streaming objects' textures as a later candidate): the packer packs Lara's special model without faces where the game never draws it (`Packer.undrawn_meshes`; a mesh sharing data with a drawn one stays), and `drop_unread` reads each identical texel block and colour table once. Every texture of every level (cutscenes and the title too) draws the same pixels and colours by the key that made it (old and new packs compared); the blob is 21-74 KB smaller, the mesh store up to 4 KB. Every level now has the shaded copies AND the far pools, 18 KB spare above the floor at the tightest (Obelisk), 108 KB at most. Mednafen: the user's Midas doorway fades to black (`build/midas_hub/ab` in the main checkout); the Colosseum's arena-fog frames are pixel-identical, the level loading 16 frames sooner; Sanctuary and Atlantis start and draw, Sanctuary's pools read back 64 full-res + 64 + 64 with the copies in. Saturn not run yet.
+- **What the game uses a frame** (a `VRAM_STUDY` soak of the bot's chain from `../trs_gaps`, Caves to Atlantis, every frame; that build gave every level the copies off its full-res pool, so the seven above ran 8 slots short there): commands at most 1,726 of 1,792 (Sanctuary), so the list stays; full-res slots at most 41-50; far pools at most 64 of 64 in the Cistern, the Folly and Khamoon, so they stay too. The shaded copies were refused (both slots of a pair live) in 4-40% of frames (the Colosseum 40%, the Caves 39%, Midas 32%): such a face falls back to gouraud alone that frame, a step back on a deep face. Not yet split into deep and plain refusals; a bigger cache (16 KB more fits every level now) is the open question.
+- **Checked in the game, every level, 2026-12-13:** a `VRAM_STUDY` build reports how rebaseInit left each room texture (`gRebaseReport`); each level of the chain loaded from its carry (`build/ps_check`), the Gym and the Pyramid from spot discs, Remix lighting. All 16: every room texture its own curve (none left on the level's shades for want of tables, high RAM or slots; the most tables 144 of 192, Khamoon), the copies in VRAM, the far pools 64 + 64. With Original lighting the rebase is off by design (rebaseInit returns: the Saturn's own shading).
 
 ## Rendering: the new renderer's open work
 
@@ -404,6 +473,7 @@ issue says otherwise.
   2. Share the mesh drawing with the slave: it idles 11 to 16 ms a frame here while the master runs 12 to 22 ms over.
   3. Lighter lion and gorilla meshes, as the geometry diet did for the raptor and the T-rex (memory: geometry-diet).
   Measure each at tick 345,820 on the Saturn. Bodies only pile up as a level goes on, so this is the level's worst state, not a passing one.
+- **Over the mesh budget here (2026-12-13, branch `seam-fix`):** the scene wants more mesh vertices than gMeshOut holds (2,816; the overlay's mv 2881 at room 74). Draws that don't fit are left out; before `seam-fix` a later, smaller dieted gorilla segment could still get the last slots with its parent left out, and its seam read leftover vertices: bodies stretched up the screen, VDP1 at 8 fps, then the watchdog's blue screen (seen on the Saturn and in Mednafen, main with no fog DMA). Now a joined segment goes with its parent. What's left out is the draw list's last pieces, not the farthest, and piece by piece: the user wants objects dropped rather than RAM added; dropping whole animals or the farthest first stays open if part-drawn bodies show.
 
 ### 430. Sample replays hang on the Saturn at Qualopec as drawing resumes after a long skip
 *Kind: test tool · Size: one sample of the 87 left out · Fix: unknown*
@@ -1155,62 +1225,107 @@ given where it is known. The sound data the Saturn lost (380, 381) is fixed on
 branch `psx-sounds`.
 
 ### 402. Pickups and traps only the PS1 has
-*PS1 gap · Severity: gameplay · Confidence: confirmed (both files read) · Fix: small (packer)*
+*Closed 2026-12-13: the PS1's taken (the user's call), branch `ps1-gaps`: tools/ps1gaps.py writes saturn/ps1_gaps/<level>.txt, the packer's ps1_gaps step reads it.*
 
-- PS1 only: save crystals in St Francis' Folly (LEVEL6) room 41, the Obelisk
-  of Khamoon (LEVEL8B) room 41, the Sanctuary of the Scion (LEVEL8C) rooms 9
-  and 44; a large medipack in the Folly room 45; two spike traps and a small
-  medipack in the Cistern (LEVEL7A) room 61.
-- Saturn only: a keyhole in the Obelisk room 24 that no trigger names.
-- Fix: the packer appends the PS1's items at the end of the item list, so no
-  trigger's item number moves (none names them). `build/ps1audit/data/out/crystals.txt`.
+*PS1 gap · Severity: gameplay · Confidence: confirmed (both files read; the PC's files have them too) · Fix: small (packer)*
 
-### 403. City of Khamoon: secret 2 can't be collected once the map is flipped
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data both files) · Fix: small (packer)*
+- PS1 only: save crystals in Palace Midas (LEVEL6) room 41, the Obelisk of
+  Khamoon (LEVEL8B) room 41, the Sanctuary of the Scion (LEVEL8C) rooms 9
+  and 44; a large medipack in Palace Midas room 45; two spike traps and a
+  small medipack in the Cistern (LEVEL7A) room 61, in the pits under three
+  of its five crumbling tiles.
+- The Midas medipack lies in a nook in room 45's north wall that the Saturn
+  leaves shut (ceiling on the floor, sectors 11-13,1): the PS1's ceilings,
+  floor data and ten faces for it come along (that part of 409).
+- Saturn only: a keyhole in the Obelisk's room 24, a square from Lara's
+  start, that no trigger names (a key put in it is lost): hidden.
+- The items go after the level's last, so no trigger's item number moves.
+  Stella's pickup counts (Midas 23, the Cistern 28) are the PS1's.
 
-- Room 60 is room 54's flipped version. The PS1 has the secret's trigger in
-  both; the Saturn only in room 54, so with the map flipped stepping there
-  gives nothing.
-- Fix: copy the PS1 sector's floor data. Check retail Saturn (and the bot's
-  route, which collects it unflipped) before calling the level 100% either way.
+### 403. City of Khamoon: secret 3 can't be collected once the map is flipped
+*Closed 2026-12-13: the PS1's taken, branch `ps1-gaps`.*
 
-### 404. Palace Midas: the second gorilla wakes with the first
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
 
-- Saturn: room 3's trigger wakes both gorillas at once. PS1: the second wakes
-  from rooms 4 and 16.
+- Room 60 is room 54's flipped version, the lit hall (trapdoor switch 25
+  flips it in). The PS1 and the PC have the secret's trigger (index 2, Stella's
+  third) in both; the Saturn only in room 54, so with the map flipped
+  stepping there gives nothing (the bot's route pulled switch 25 twice).
+
+### 404. Palace Midas: the courtyard's gorillas
+*Closed 2026-12-13: the PS1's taken, branch `ps1-gaps`.*
+
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
+
+- Saturn: room 3's west doorway squares wake both courtyard gorillas (9, 10).
+  PS1 and PC: they wake gorilla 9 only; gorilla 10 (the south-west one)
+  wakes from room 4's squares and room 16's, a square or two before the
+  courtyard, from the west or the north. From the east both versions wake
+  both at once.
 
 ### 405. Natla's Mines: triggers the PS1 redid
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+*Closed 2026-12-13: the cowboy's and Mr T's taken from the PS1, branch `ps1-gaps`.*
 
-- The PS1 adds a second trigger that wakes the cowboy, in lava room 23, with
-  music track 52.
-- Mr T's music trigger (rooms 67 and 68) also works a door on the PS1.
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
+
+- The cowboy wakes from a ring of squares round the fuse in room 17; one of
+  them, (6,2), is a hole down to the lava river, and a hole's own triggers are
+  never read (the floor at its bottom's are). The PS1 puts the same trigger
+  (music 52, the cowboy) on the lava under it, room 23 (6,2), so a jump over
+  the hole wakes him too.
+- Mr T's music squares (rooms 67, 68) also open gold door F (item 70) for
+  good on the PS1; the Saturn's opens only while Lara stands on one spot.
 - The hidden pistols' trigger (rooms 96-98) fires once on the PS1, every
-  time on the Saturn.
+  time on the Saturn: no effect in play (a picked-up item has left its
+  room's list), not taken.
 
 ### 406. Atlantis: flip and Uzi-room triggers the PS1 redid
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+*Closed 2026-12-13: the PS1's taken, flip effect 16 (Flicker) back in the game, branch `ps1-gaps`.*
 
-- Rooms 88 and 89: the Saturn's triggers don't need the switch; walking onto
-  the square flips the map and the switches there do nothing. The PS1 needs
-  the switch.
-- The Uzi room (12, flipped 85): the Saturn's Uzis start hidden and appear
-  when Lara steps on a square, which also flips the map back. The PS1's are
-  visible from the start, and its flip adds a flicker and music track 5. In
-  the flipped room the mutant eggs hatch on the PS1 but not on the Saturn.
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data, all three files) · Fix: small (packer, and the flicker effect)*
 
-### 407. Sanctuary of the Scion: room 44's doors and centaur wait for the puzzle piece on the PS1
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+- The start: Lara starts on the square that flips the start rooms (12, 9, 7)
+  to their black copies (85, 95, 96). The Saturn, whose program has no
+  flicker effect, brings the lights back when she walks five squares on
+  (rooms 85/12 (1-2,6)), the hidden Uzis appearing then. The PS1 and the PC
+  run flip effect 16 with the flip: about 3 s later the lights flicker back
+  by themselves (flips at its ticks 90, 92, 105, 107 and 126, PS1
+  80027d60); the Uzis lie there from the first; music 5 plays four squares
+  in, and the eggs hatch, in the dark copy too.
+- Rooms 88 and 89: the Saturn's triggers don't need the levers; walking onto
+  the square before each does its flip, and the levers do nothing. The PS1
+  and the PC need the levers pulled (Stella: "pulling a switch... alters the
+  terrain in the next room").
+- Room 78's lever (the egg room's door) holds its camera 2 s on the PS1;
+  the Saturn's timer 0 holds it only while she stands at the lever.
 
-- PS1: two doors and a centaur trigger when Lara picks up the puzzle piece.
-  Saturn: when she steps on the square.
+### 407. Sanctuary of the Scion: the Scarab's gate waits for the pickup on the PS1
+*Closed 2026-12-13: the PS1's taken, branch `ps1-gaps`.*
 
-### 408. Obelisk of Khamoon: room 83's mutants wake with Lara in the air
-*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data) · Fix: small (packer)*
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
 
-- The Saturn's trigger fires with Lara in the air; the PS1's needs her on the
-  floor.
+- PS1 and PC: the gate (item 54) opens and the centaur and two mutants come
+  when Lara picks up the Scarab (Stella: "When you pick up the SCARAB the gate
+  opens"). Saturn: when she steps on its square.
+
+### 408. Obelisk of Khamoon: room 83's mummies wake with Lara in the air
+*Closed 2026-12-13: the PS1's pads taken (the user's call), branch `ps1-gaps`; the bot drops into the room to wake them, then shoots them from the block above.*
+
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files; the PS1's trigger code) · Fix: small (packer)*
+
+- Room 83's two mummies (101, 102) start hidden, an ambush in the room under
+  the dark room's opening (room 30, its save crystal). Their 49 squares are
+  plain triggers on the Saturn, so they wake with Lara anywhere over the room:
+  jumping across the opening above, or hanging from its edge. The PS1 and the
+  PC make them pads, which need her on the floor (PS1 8001fea4 returns unless
+  Lara's height is the floor's; TR1X control.c and TRX floor_data.c the same).
+  TRX plays the PC's file and leaves these squares alone.
+- Stella's "hang from the edge of the doorway to rouse the 2 mummies in the
+  room below and then pull up" ("don't slide down or you'll be ambushed") is
+  this pair, and the bot's route did it on the Saturn's data. With the pads
+  it no longer wakes them: on the PS1's and PC's files, by the code of all
+  three, they need Lara on the floor. Not seen on a running PS1 (the
+  automation reads no PS1 memory).
 
 ### 409. Room shapes the PS1 changed
 *PS1 gap · Severity: visible / gameplay · Confidence: confirmed (both files) · Fix: medium (packer: that level's rooms, floor data, boxes, overlaps and zones from the PS1, re-textured)*
@@ -2531,6 +2646,7 @@ SND-3*
 
 ### 216. The flickering-lights effect is off by 1–3 frames
 *PS1 gap (2026-12-05): the PS1 has flip effect 16, Flicker (`80027d60`, table `8007180c`, 17 entries); no Saturn level uses it.*
+*2026-12-13: back in the game with 406 (Atlantis' start takes the PS1's trigger), at the PS1's ticks 90, 92, 105, 107, 126.*
 *Closed 2026-11-18 (see git log): the Saturn has no flicker effect (its table ends at 15, no level uses 16): removed.*
 
 *Severity: subtle · Confidence: confirmed against TR1X (Saturn not checked) ·

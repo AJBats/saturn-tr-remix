@@ -497,6 +497,17 @@ static void updateEffect()
             break;
         }
 
+        case FX_TR1_FLICKER:    // the PS1's (80027d60) and the PC's; the Saturn has none
+        {
+            // the lights go out and come back: the rooms flip back and forth,
+            // and the last flip leaves them as they were before the trigger's
+            done = (t >= 126);
+            if (done || t == 90 || t == 92 || t == 105 || t == 107) {
+                flipMap();
+            }
+            break;
+        }
+
         default:
             done = true;
     }
