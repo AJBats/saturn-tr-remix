@@ -766,7 +766,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         stageBegin(STAGE_DRAW_LIST);
         roomsItemsTest(calls->walked);     // the walk's entries there to test the items by
         draws(calls->calls, calls->count, calls->items, calls->base);
-        verticesDrawsSet(list.draws, list.drawCount, poseXforms());
+        verticesDrawsSet(list.draws, list.drawCount, poseXforms(), gLevel.faceSets);
         poseUse(list);
         shared->drawListDone = 1;
         stageEnd(STAGE_DRAW_LIST);

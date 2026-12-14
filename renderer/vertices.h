@@ -128,10 +128,10 @@ const char* verticesInit(const VerticesLevel &level);
 // their chunks (the order the DSP turns them in stays the plan's).
 void verticesRoomsSet(const FaceRoom* rooms, uint32_t count);
 
-// A frame's draws (a draw list's) and their transforms: each mesh's and
-// shadow's job; after feeding, whether a draw's mesh lies wholly inside the
-// frame (meshxform.s's test, MESH_INSIDE).
-void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms);
+// A frame's draws (a draw list's) and their transforms, and the level's face
+// sets (FaceSet.back): each mesh's and shadow's job; after feeding, whether a
+// draw's mesh lies wholly inside the frame (meshxform.s's test, MESH_INSIDE).
+void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms, const uint8_t* sets);
 int32_t verticesInsideOf(uint32_t draw);
 
 // What a draw's cards' shades take for the side of their segments the camera
