@@ -830,6 +830,35 @@ static void meshNormals(const MeshJob &job)
     }
 }
 
+// Retail's ripple table (0608930c: phd_sin(i * 2048) * 2 >> 14, so the lower
+// half floors to -2) and the frame's phase, the rooms' ripple's.
+static const int8_t kWobble[32] = {
+    0, 0, 0, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 0, 0,
+    0, -1, -1, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -1, -1
+};
+static uint32_t gWobblePhase;
+
+void verticesWobblePhase(uint32_t phase)
+{
+    gWobblePhase = phase;
+}
+
+// A mesh seen across the water's surface, as retail projects one (06041678):
+// each vertex on the frame moved along x by the table at its y, then along y
+// by the table at its new x.
+static void meshWobble(Vertex* v, int32_t count)
+{
+    const uint32_t phase = gWobblePhase;
+    for (int32_t k = 0; k < count; k++)
+    {
+        if (v[k].clip)
+            continue;   // off the frame, or at a plane
+        const int32_t x = v[k].x + kWobble[(v[k].y + phase) & 31];
+        v[k].x = int16_t(x);
+        v[k].y = int16_t(v[k].y + kWobble[(x + phase) & 31]);
+    }
+}
+
 // Job i's vertices projected in place and shaded (mp's divide table and
 // exact set).
 static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, int32_t i)
@@ -1221,6 +1250,9 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
         wait += ticksCycles(w0, ticks());
     }
     meshProject(gPiecesProject, j);
+    if (gDraws[draw].flags & FACE_WOBBLE) {
+        meshWobble(gJobs[j].out, gJobs[j].parts->count);
+    }
     return gJobs[j].out;
 }
 

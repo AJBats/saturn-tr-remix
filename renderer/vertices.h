@@ -207,6 +207,12 @@ void verticesMeshesFeed(int32_t from = 0, int32_t to = -1);
 bool verticesMeshesTryStart();
 void verticesMeshesStart(uint32_t &wait);
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait);
+
+// A draw's flag (DrawScene.flags, render.cpp's call's): its mesh lies across
+// the water's surface from the camera, and wobbles as the rooms' ripple, by
+// the phase given for the frame.
+#define FACE_WOBBLE     (1u << 29)
+void verticesWobblePhase(uint32_t phase);
 void verticesEnd(const volatile uint32_t* nextRooms = nullptr);
 
 // The work the plan's counts predict, in cycles: the master's (the draws)

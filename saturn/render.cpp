@@ -36,7 +36,8 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
               sizeof(RoomTriangle) == sizeof(render::RoomQuad) && sizeof(RoomVertex) == sizeof(render::RoomVertex),
               "the renderer reads the game's layouts");
 
-#define FACE_WATER      (1u << 30)  // the faces' flags: under water
+#define FACE_DRY_HEAD   (1u << 31)  // the faces' flags: a model's last joint, Lara's head, keeps still (renderer/draws.s)
+#define FACE_WATER      (1u << 30)  // ... under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
 #define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
@@ -65,8 +66,9 @@ static render::PoseLit gGivenLights[MAX_GIVEN];     // and the light each is lit
 static uint32 gGivenCount;
 static uint32 gDrawStart;       // the frame's drawing began (clear)
 
-// Meshes drawn while this is set (items in water rooms, or everything while
-// the camera is under water) get FACE_WATER.
+// Meshes drawn while this is set get FACE_WATER (items in water rooms, or
+// everything while the camera is under water), and FACE_WOBBLE across the
+// water's surface from the camera (renderer/vertices.h).
 #define gMeshFaceFlags  (cpuState()->meshFaceFlags)
 static bool gCameraWater;
 static bool gSceneClear;        // the scene's frame cleared all the same (setSceneClear)
@@ -98,10 +100,13 @@ void setViewport(const RectMinMax &vp)
     }
 }
 
-// OpenLara selects palette 1 for whatever is in a water room.
+// OpenLara selects palette 1 for whatever is in a water room. Retail's water
+// effects for the meshes drawn next (S_SetupBelowWater 0603944c,
+// S_SetupAboveWater 0603947c): the red fade for a water room's or with the
+// camera under water, the wobble when one of them is.
 void setPaletteIndex(int32 index)
 {
-    gMeshFaceFlags = index || gCameraWater ? FACE_WATER : 0;
+    gMeshFaceFlags = (index || gCameraWater ? FACE_WATER : 0) | ((index != 0) != gCameraWater ? FACE_WOBBLE : 0);
 }
 
 void setCameraWater(bool water)
@@ -269,6 +274,9 @@ void renderModel(const ItemObj* item)
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
+    if (item == (const ItemObj*)(const void*)players[0] && item->waterState == WATER_STATE_SURFACE) {
+        c->flags |= FACE_DRY_HEAD;  // treading water, her head above it wobbles with nothing
+    }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
         c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
     }
@@ -2157,6 +2165,7 @@ void flush_c()
     calls.inventory = gInventoryFrame;
     calls.started = gWalked;
     shadesFade();
+    render::verticesWobblePhase(uint32(gCausticsFrame));    // the rooms' ripple's
     render::FrameTimes s = render::frameRun(calls, gBias);
     gBias = X_MAX(X_MIN(gBias + s.late / 2, BIAS_MAX), -BIAS_MAX);
     traceBegin(TRACE_MASTER, TR_CRYSTAL);
