@@ -13,7 +13,6 @@
 namespace render {
 
 #define FACE_WATER  (1u << 30)
-#define FACE_UNDER  (1u << 29)  // render.cpp's: a thing wholly under the floor on VDP2, its room the low byte
 #define FACE_ON_TOP (1u << 28)  // render.cpp's: a mesh drawn over what it lies on
 #define FACE_GRID   (1u << 27)  // ... a push block's (faces.h MESH_GRID)
 #define FACE_HIDDEN_SHIFT   18  // ... and what of it isn't drawn (faces.h MESH_HIDDEN_SHIFT's bits)
@@ -870,9 +869,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             facesOtherAsm(&face, v, OT_SIZE - 1, &gMeshList);
         }
     }
-#ifndef RENDER_LAB
-    facesUnderThingsBegin();
-#endif
     for (uint32_t i = 0; i < drawCount; i++)
     {
         if (!slaveEnd && shared->roomsDone) {
@@ -882,9 +878,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
 #ifdef STEPWISE
         stepMark(1, gMeshList, STEP_DRAW | d.type << 16 | d.mesh);
 #endif
-#ifndef RENDER_LAB
-        const int32_t slot = facesSlot(gMeshList.link);
-#endif
         if (d.type == DRAW_COPY)
         {
             // a sprite's or rectangle's face: the draw list's made, or given
@@ -893,23 +886,18 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             } else {
                 facesOtherAsm(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
             }
+            continue;
         }
-        else if (!posed || verticesJobOfDraw(i) >= 0)   // else its vertices past gMeshOut's end (verticesDrawsSet)
-        {
-            const Vertex* vertices = verticesDraw(i, s.masterWait);
-            const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
-                                                       : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
-            int32_t inside = posed ? verticesInsideOf(i) : d.inside;
-            uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
-                            (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                            (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
-            frameMesh(i, set, vertices, mode);
-        }
-#ifndef RENDER_LAB
-        if (d.flags & FACE_UNDER) {
-            facesUnderThing(d.flags & 0xFF, slot, facesSlot(gMeshList.link));
-        }
-#endif
+        if (posed && verticesJobOfDraw(i) < 0)
+            continue;   // its vertices past gMeshOut's end (verticesDrawsSet)
+        const Vertex* vertices = verticesDraw(i, s.masterWait);
+        const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
+                                                   : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
+        int32_t inside = posed ? verticesInsideOf(i) : d.inside;
+        uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
+                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
+                        (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+        frameMesh(i, set, vertices, mode);
     }
     frameHintsPlace(true, s.masterWait);
     shared->hintsFree = 1;

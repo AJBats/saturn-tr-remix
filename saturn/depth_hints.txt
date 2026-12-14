@@ -16,6 +16,14 @@
 #                               (from its first), as the renderer draws it:
 #                               for a mesh the diet simplifies (tools/diet.py),
 #                               the diet's
+#   under                       (an item, anywhere) it lies wholly under the
+#                               floor on VDP2 (saturn/planes.txt), which can't
+#                               hide it as a floor of polygons did. Seen from a
+#                               camera over the floor, it isn't drawn where it
+#                               falls outside every way into the rooms under the
+#                               floor joined to its room (the pit's openings),
+#                               and is kept to the openings where it falls partly
+#                               in (render.cpp underThing)
 #
 # The old renderer's polygon hunt (debug menu, before step 8) read these off:
 # Lara's room and block, the face drawn "over" and the one "under" it.
@@ -50,3 +58,10 @@ LVL_TR1_10B   *              item 4         behind room 1 q43 q47
 # 35's other state.
 LVL_TR1_7B    *              item 25        behind room 35 q1 q2
 LVL_TR1_7B    *              item 25        behind room 10 q1 q2
+
+# The Colosseum: the four spikes on the bottom of the pit in room 27, seen through the floor on VDP2 past the
+# pit's rim from room 66 looking down (issue 283, tools/hwtest.sh colosseum-spikes).
+LVL_TR1_5     *              item 28        under
+LVL_TR1_5     *              item 29        under
+LVL_TR1_5     *              item 30        under
+LVL_TR1_5     *              item 31        under

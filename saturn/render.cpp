@@ -36,7 +36,6 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
               "the renderer reads the game's layouts");
 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
-#define FACE_UNDER      (1u << 29)  // ... a thing wholly under the floor on VDP2, its room the low byte (renderer/frame.cpp)
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
 #define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
@@ -155,38 +154,112 @@ static uint32 blockHidden(const ItemObj* item)
     return hidden | (open ? 0 : 16);
 }
 
-static int32 gObjectsRoom = -1;       // renderObjectsRoom's
-static int32 gUnderY = 0x7FFFFFFF;    // the floor on VDP2's height (none: past every room)
+// --- things under the floor on VDP2, named by hand ------------------------------
 
-// Whether the room whose objects are drawn reaches under the floor on VDP2: then what of them lies wholly
-// under it shows only through its openings and doorways (renderer/faces.cpp facesUnderFloor).
-static inline bool underRoom()
+// An item lying wholly under the floor on VDP2 that the floor hides from some views (saturn/depth_hints.txt
+// "under"), and the ways into the rooms wholly under the floor joined to its room (tools/depth_hints.py, from
+// the level as it starts): the portals from them to a room that isn't, each a rectangle on a plane across one
+// axis. A line from a camera over the floor to the item comes in by one of them. Seen from the camera, where the
+// item misses them all the floor hides it, and it isn't drawn: VDP1 would paint it over the floor, and the
+// renderer keeps only room faces to the openings. Anywhere else it is drawn whole, a part of it past a rim too
+// (the Colosseum's rims cover that).
+#define UNDER_THINGS    8
+#define UNDER_SLACK     64      // round the item's frame's box: the frames it lerps to, the reckoning's steps
+struct UnderWay
 {
-    return gObjectsRoom >= 0 && rooms[gObjectsRoom].info->yBottom > gUnderY;
+    int32 axis;                 // across which the portal lies: 0 x, 1 y, 2 z
+    int32 at;                   // where on it
+    int32 lo[2], hi[2];         // its rectangle on the other two, in their order
+};
+struct UnderHint
+{
+    uint8 level;
+    uint8 room;                 // the item's as the level starts
+    uint8 first, count;         // its ways in gUnderWays
+    uint16 item;
+};
+static const UnderHint* gUnderThings[UNDER_THINGS];     // the level's
+static const UnderWay* gUnderWayTable;          // depth_hints.h's gUnderWays
+static uint32 gUnderThingCount, gUnderMask;     // the mask: a bit for each item's index & 31
+static int32 gUnderY = 0x7FFFFFFF;              // the floor on VDP2's height (none: past every room)
+
+// a * b / c by the divider, its 64 bit dividend (renderer/faces.cpp mulDiv)
+static inline int32 underMulDiv(int32 a, int32 b, int32 c)
+{
+    const int64_t n = int64_t(a) * b;
+    volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
+    divider[0] = c;                 // DVSR
+    divider[4] = int32_t(n >> 32);  // DVDNTH
+    divider[5] = int32_t(n);        // DVDNTL: divides
+    return divider[5];
 }
 
-// A thing whose top is at top, the faces' flags for it: under the floor, with its room.
-static inline uint32 underFlags(int32 top)
+// a * b >> 16 (renderer/faces.cpp mulQ16)
+static inline int32 underMulQ16(int32 a, int32 b)
 {
-    return top >= gUnderY ? FACE_UNDER | uint32(gObjectsRoom) : 0;
+    int32_t high, low;
+    asm volatile("dmuls.l %2, %3\n\tsts mach, %0\n\tsts macl, %1\n\txtrct %0, %1"
+                 : "=&r"(high), "=&r"(low) : "r"(a), "r"(b) : "macl", "mach");
+    return low;
 }
 
-// An item's top as it stands in its frame, with room for the frames it lerps to; tilted, as far up as its box's
-// corners can turn.
-static int32 itemTop(const ItemObj* item)
+// Whether the floor hides a hinted item this frame.
+static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
 {
+    const vec3i &c = gCameraViewPos;
+    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
+        return false;
+    // its box in the world, as far round as it turns, from the camera
     const AABBs &box = item->getBoundingBox(false);
-    if (!item->angle.x && !item->angle.z)
-        return item->pos.y + box.minY - 64;
-    const int32 x = X_MAX(abs(box.minX), abs(box.maxX)), y = X_MAX(abs(box.minY), abs(box.maxY));
-    const int32 z = X_MAX(abs(box.minZ), abs(box.maxZ));
-    return item->pos.y - x - y - z;
+    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
+    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
+    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
+    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
+    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
+    const int32 cam[3] = { c.x, c.y, c.z };
+    static const uint8 kOther[3][2] = { { 1, 2 }, { 0, 2 }, { 0, 1 } };
+    int32 planeAxis = -1, planeAt = 0, fNear = 0, fFar = 0;
+    for (uint32 k = t.first; k < uint32(t.first + t.count); k++)
+    {
+        const UnderWay &w = gUnderWayTable[k];
+        const int32 a = w.axis, p = w.at - cam[a];
+        const int32 near = p < 0 ? hi[a] : lo[a], far = p < 0 ? lo[a] : hi[a];
+        if (p < 0 ? far > p : far < p)
+            continue;       // the box on the camera's side of its plane: no line from one to the other crosses it
+        if (p < 0 ? near >= p : near <= p)
+            return false;   // the box across its plane: can't tell
+        // seen from the camera on the plane: the box's near side spreads it most, its far side least, so each
+        // bound from the one its sign takes (the last way's, if it was on the same plane)
+        if (a != planeAxis || p != planeAt)
+        {
+            planeAxis = a;
+            planeAt = p;
+            fNear = underMulDiv(p, 1 << 16, near);
+            fFar = underMulDiv(p, 1 << 16, far);
+        }
+        bool seen = true;
+        for (int32 o = 0; o < 2 && seen; o++)
+        {
+            const int32 j = kOther[a][o];
+            seen = underMulQ16(hi[j], hi[j] > 0 ? fNear : fFar) + cam[j] >= w.lo[o] &&
+                   underMulQ16(lo[j], lo[j] < 0 ? fNear : fFar) + cam[j] <= w.hi[o];
+        }
+        if (seen)
+            return false;   // seen through it
+    }
+    return true;
 }
 
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
         return;
+    const uint32 index = uint32(item - items);
+    for (uint32 i = 0; gUnderMask >> (index & 31) & 1 && i < gUnderThingCount; i++)
+    {
+        if (gUnderThings[i]->item == index && underThing(item, *gUnderThings[i]))
+            return;     // the floor hides it
+    }
     render::CallRecord* c = call(render::CALL_MODEL, gItemCount);
     if (!c)
         return;
@@ -197,9 +270,6 @@ void renderModel(const ItemObj* item)
     c->args[0] = item - items;
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
         c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
-    }
-    if (underRoom()) {
-        c->flags |= underFlags(itemTop(item));
     }
 }
 
@@ -271,9 +341,6 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
     {
         c->args[0] = floor;
         c->args[1] = size;
-        if (underRoom()) {
-            c->flags |= underFlags(floor);
-        }
     }
 }
 
@@ -287,12 +354,10 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
         c->args[3] = ry;
         c->args[4] = rz;
         c->args[5] = index;
-        if (underRoom()) {
-            c->flags |= underFlags((int32(mesh->xy) << 16 >> 16) + level.staticMeshes[STATIC_MESH_ID(mesh->zf)].vbox.minY);
-        }
     }
 }
 
+static int32 gObjectsRoom = -1;       // renderObjectsRoom's
 static render::PoseEased* gEased;       // renderLevelLow's
 
 void renderLevelLow()
@@ -315,9 +380,6 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
         c->args[2] = vz;
         c->args[3] = vg;
         c->args[4] = gObjectsRoom + 1;
-        if (underRoom()) {
-            c->flags |= underFlags(vy + level.sprites[index].t);
-        }
     }
 }
 
@@ -768,7 +830,7 @@ static void shadeTablesReset()
 // layout.
 typedef render::DepthHint DepthHint;
 enum DepthHintKind { DEPTH_HINT_ITEM, DEPTH_HINT_STATIC };
-#include "depth_hints.h"
+#include "depth_hints.h"     // ... and its things under the floor on VDP2 (underThing)
 
 #define MAX_LEVEL_HINTS 32
 static DepthHint gLevelHints[MAX_LEVEL_HINTS];
@@ -1495,6 +1557,17 @@ void renderLevelInit()
         }
     }
     render::hintsInit(gLevelHints, hints);
+
+    gUnderThingCount = gUnderMask = 0;
+    gUnderWayTable = gUnderWays;
+    for (uint32 i = 0; i < sizeof(gUnderHints) / sizeof(gUnderHints[0]) && gUnderThingCount < UNDER_THINGS; i++)
+    {
+        if (gUnderHints[i].level == gLevelID && gUnderY != 0x7FFFFFFF)
+        {
+            gUnderThings[gUnderThingCount++] = gUnderHints + i;
+            gUnderMask |= 1u << (gUnderHints[i].item & 31);
+        }
+    }
 
     uint32 boxes = 0;
     for (uint32 i = 0; i < sizeof(gOccluders) / sizeof(gOccluders[0]) && boxes < MAX_LEVEL_BOXES; i++)

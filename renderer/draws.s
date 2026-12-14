@@ -272,8 +272,8 @@
     bra     .Ldraw
     mov     #DRAW_MESH, r4
 
-! a copy's face (flags r5, bucket r6) and its draw, with the call's flags: its
-! two vertices at r7 (filled after); r0 .. r6
+! a copy's face (flags r5, bucket r6) and its draw: its two vertices at r7
+! (filled after); r0 .. r6
 .Lcopy:
     sts.l   pr, @-r15
     mov.l   @(D_FACE_COUNT,gbr), r0
@@ -297,7 +297,7 @@
     mov.l   r1, @-r15
     mov     #DRAW_COPY, r4
     mov     #0, r5
-    mov.l   @(C_FLAGS,r14), r6
+    mov     #0, r6
     bsr     .Ldraw
     mov     #2, r7
     mov.l   @r15+, r1

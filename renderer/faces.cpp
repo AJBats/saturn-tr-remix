@@ -1494,9 +1494,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
 
 #ifndef RENDER_LAB
 
-#define UNDER_ROOMS     12
-#define THINGS_MAX      8
-#define UNDER_MAX       (UNDER_ROOMS + THINGS_MAX)  // facesUnderFloor's done: 32 at most
+#define UNDER_MAX       12
 #define DIPS_MAX        8
 #define OPENING_NEAR    (1 << 8)
 #define OPENING_BAND    8       // an outline kept to x and y within this times z of the view's middle: 2048 pixels
@@ -1510,9 +1508,6 @@ static int32_t gFloorY = FACES_NO_FLOOR, gCeilingY = FACES_NO_FLOOR;
 static struct { int16_t first, end; uint8_t through, dips; } gUnder[UNDER_MAX];
 static int32_t gUnderCount;
 static const UnderOnly* gUnderOnly;     // the rooms seen only through the openings, and those
-// the draws' commands wholly under the floor, each run with its room: the master's, as it makes them
-static struct { int16_t first, end; uint8_t room; } gThings[THINGS_MAX];
-static int32_t gThingCount;
 static FloorDip gDips[DIPS_MAX];
 static int32_t gDipCount;
 #define MASKS_MAX       8
@@ -1545,20 +1540,11 @@ void facesFloorBegin(const UnderOnly* under)
     gDipBox[2] = gDipBox[3] = -0x7FFF;
 }
 
-// A command's box on the frame. A polygon or distorted sprite's four corners, as the list makes them; a
-// scaled sprite's two (facesother.s: A top left, C bottom right).
+// A command's box on the frame. A polygon or distorted sprite's four corners, as the list makes them.
 static inline void commandBox(const uint32_t* w, int32_t &x0, int32_t &y0, int32_t &x1, int32_t &y1)
 {
-    const int32_t ax = int16_t(w[3] >> 16), ay = int16_t(w[3]), cx = int16_t(w[5] >> 16), cy = int16_t(w[5]);
-    if ((w[0] >> 16 & 15) == CMD_SCALED_SPRITE)
-    {
-        x0 = min(ax, cx);
-        y0 = min(ay, cy);
-        x1 = max(ax, cx);
-        y1 = max(ay, cy);
-        return;
-    }
-    const int32_t bx = int16_t(w[4] >> 16), by = int16_t(w[4]), dx = int16_t(w[6] >> 16), dy = int16_t(w[6]);
+    const int32_t ax = int16_t(w[3] >> 16), ay = int16_t(w[3]), bx = int16_t(w[4] >> 16), by = int16_t(w[4]);
+    const int32_t cx = int16_t(w[5] >> 16), cy = int16_t(w[5]), dx = int16_t(w[6] >> 16), dy = int16_t(w[6]);
     x0 = min(min(ax, bx), min(cx, dx));
     y0 = min(min(ay, by), min(cy, dy));
     x1 = max(max(ax, bx), max(cx, dx));
@@ -1639,7 +1625,7 @@ void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, in
     while (k >= 0 && gUnderOnly->rooms[k] != room.room) {
         k--;
     }
-    if (first == end || k < 0 || gUnderCount == UNDER_ROOMS)
+    if (first == end || k < 0 || gUnderCount == UNDER_MAX)
         return;
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);
@@ -1647,28 +1633,6 @@ void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, in
     gUnder[gUnderCount].dips = 0;
     gUnderCount++;
     facesFloorDip(cmds, first, end);    // the masks round its openings drawn there
-}
-
-void facesUnderThingsBegin()
-{
-    gThingCount = 0;
-}
-
-void facesUnderThing(uint32_t room, int32_t first, int32_t end)
-{
-    if (first == end)
-        return;
-    if (gThingCount && gThings[gThingCount - 1].room == room && gThings[gThingCount - 1].end == first)
-    {
-        gThings[gThingCount - 1].end = int16_t(end);
-        return;
-    }
-    if (gThingCount == THINGS_MAX)
-        return;
-    gThings[gThingCount].first = int16_t(first);
-    gThings[gThingCount].end = int16_t(end);
-    gThings[gThingCount].room = uint8_t(room);
-    gThingCount++;
 }
 
 void facesFloorDipRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end)
@@ -1680,7 +1644,7 @@ void facesFloorDipRoom(const FaceRoom &room, const Command* cmds, int32_t first,
     for (int32_t d = 0; d < gDipCount; d++) {
         dips |= gDips[d].room == room.room ? 1 << d : 0;
     }
-    if (!dips || gUnderCount == UNDER_ROOMS)
+    if (!dips || gUnderCount == UNDER_MAX)
         return;
     gUnder[gUnderCount].first = int16_t(first);
     gUnder[gUnderCount].end = int16_t(end);
@@ -2063,10 +2027,10 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
         uint32_t* w = cmds[s].w;
         if (w[0] & (CMD_SKIP << 16))
             continue;
-        int32_t fx0, fy0, fx1, fy1;
-        commandBox(w, fx0, fy0, fx1, fy1);
-        fx0 = max(fx0, 0);
-        fx1 = min(fx1, FRAME_WIDTH - 1);
+        const int32_t ax = int16_t(w[3] >> 16), ay = int16_t(w[3]), bx = int16_t(w[4] >> 16), by = int16_t(w[4]);
+        const int32_t cx = int16_t(w[5] >> 16), cy = int16_t(w[5]), dx = int16_t(w[6] >> 16), dy = int16_t(w[6]);
+        const int32_t fx0 = max(min(min(ax, bx), min(cx, dx)), 0), fx1 = min(max(max(ax, bx), max(cx, dx)), FRAME_WIDTH - 1);
+        const int32_t fy0 = min(min(ay, by), min(cy, dy)), fy1 = max(max(ay, by), max(cy, dy));
         if (fx0 > fx1)
             continue;
         int32_t top = 0x7FFF, bottom = -0x7FFF, left = 0x7FFF, right = -0x7FFF;
@@ -2108,25 +2072,10 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
     }
 }
 
-// Each set of commands kept to what it shows through, those that show through the same together: the draws'
-// under the floor with their rooms'.
+// Each set of commands kept to what it shows through, those that show through the same together.
 void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds)
 {
     masksDraw(list, cmds);
-    for (int32_t t = 0; t < gThingCount && gUnderOnly && gUnderCount < UNDER_MAX; t++)
-    {
-        int32_t k = gUnderOnly->count - 1;
-        while (k >= 0 && gUnderOnly->rooms[k] != gThings[t].room) {
-            k--;
-        }
-        if (k < 0)
-            continue;       // its room seen as well as through the openings
-        gUnder[gUnderCount].first = gThings[t].first;
-        gUnder[gUnderCount].end = gThings[t].end;
-        gUnder[gUnderCount].through = gUnderOnly->through[k];
-        gUnder[gUnderCount].dips = 0;
-        gUnderCount++;
-    }
     uint32_t done = 0;
     for (int32_t i = 0; i < gUnderCount; i++)
     {

@@ -385,8 +385,7 @@ void facesRoom(const FaceRoom &room, RoomRun &run);
 // facesFloorDipRoom note those commands as they're made; facesUnderFloor, the buckets joined, finds the
 // openings, doorways and mouths each was seen through on the frame, as the rows they cover in each of
 // its columns, and keeps those commands to them: a face that misses them is left out, one partly in
-// them is drawn clipped to those rows. The draws of things wholly under the floor in such a room, the
-// master's (facesUnderThing), go with that room's.
+// them is drawn clipped to those rows.
 #define FACES_NO_FLOOR  0x7FFFFFFF
 
 // Water's sparkle as a few flat shimmers. The level has no quads for it: a room's table (RoomGeometry.water)
@@ -462,10 +461,6 @@ bool facesFloorDipDrawn();
 // box this frame (none outside it, never split); then their commands, first to end, noted for masksDraw.
 void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list);
 void facesFloorMasks(int32_t first, int32_t end);
-// Before the draws, then a draw's commands, first to end, if its thing lies wholly under the floor (render.cpp
-// FACE_UNDER): kept to what its room is seen through, if that room is one seen only through them.
-void facesUnderThingsBegin();
-void facesUnderThing(uint32_t room, int32_t first, int32_t end);
 void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds);
 
 // A face's shading in facesroom.s.
