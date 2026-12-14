@@ -12,6 +12,9 @@ The rules, over the main checkout and every worktree, for anything older than MA
   - A trace dump goes: a .txt of over BIG_TRACE_MB anywhere under build/.
   - A Saturn recording goes: build/night/TAG.mkv, once TAG.json holds what was read from it.
 
+At any age, a copy of one of the retail disc's audio tracks under build/ becomes a hard link to the retail track
+(its bytes compared first): a disc folder copied whole costs its data track alone, as tools/snapshot.sh makes it.
+
 What always stays:
   - build/disc itself, each tree's current disc.
   - A folder with a file called KEEP in it: `touch build/disc_NAME/KEEP`.
@@ -38,7 +41,10 @@ DUE_SECONDS = 3600
 IDLE_DAYS = 7
 LEFTOVER_MAX_MB = 10
 DISC_FILES = {'.iso', '.bin', '.cue', '.elf', '.map'}
+RETAIL_CUE = ('external_resources', 'tomb_raider_usa', 'Tomb Raider (USA).cue')
+MAX_NAMES = 1023                # names NTFS allows one file
 DELETING = '.housekeep-del'
+LINKING = '.housekeep-link'
 HERE = os.path.dirname(os.path.abspath(__file__))
 GB = 1024 ** 3
 MB = 1024 ** 2
@@ -169,6 +175,85 @@ def disc_verdict(folder, cutoff, commands):
     return size, hold
 
 
+def same_bytes(a, b):
+    with open(a, 'rb') as fa, open(b, 'rb') as fb:
+        while True:
+            x, y = fa.read(MB), fb.read(MB)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
+class Relinker:
+    """Turns copies of the retail disc's audio tracks into hard links to them. A file is one only if its bytes equal a
+    retail track's. The link is made beside it and then put in its place, so a copy a program has open stays as it was.
+    NTFS allows 1023 names a file: once a retail track is full, the copy that couldn't be linked keeps its bytes and
+    the copies after it link to it instead."""
+
+    def __init__(self, main):
+        cue = os.path.join(main, *RETAIL_CUE)
+        self.anchors = {}
+        self.retail = set()
+        try:
+            names = re.findall(r'FILE "([^"]+)"', open(cue).read())[1:]
+        except OSError:
+            names = []
+        for name in names:
+            path = os.path.join(os.path.dirname(cue), name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            self.anchors.setdefault(st.st_size, []).append([path])
+            self.retail.add((st.st_dev, st.st_ino))
+        self.done = set()
+        self.files = 0
+        self.size = 0
+
+    def offer(self, path, st, dry):
+        """Links path to its retail track if it is a copy of one; True if it was (or would be, in a dry run)."""
+        if (not path.lower().endswith('.bin') or st.st_size not in self.anchors or not stat.S_ISREG(st.st_mode)
+                or is_link(st) or (st.st_dev, st.st_ino) in self.retail):
+            return False
+        for anchors in self.anchors[st.st_size]:
+            stats = [os.stat(a) for a in anchors]
+            if (st.st_dev, st.st_ino) in {(a.st_dev, a.st_ino) for a in stats}:
+                return False
+            if not same_bytes(path, anchors[0]):
+                continue
+            room = [a for a, s in zip(anchors, stats) if s.st_nlink < MAX_NAMES]
+            if not room:
+                anchors.append(path)
+                return False
+            if not dry and not self.link(path, room):
+                return False
+            self.files += 1
+            if (st.st_dev, st.st_ino) not in self.done:
+                self.done.add((st.st_dev, st.st_ino))
+                self.size += st.st_size
+            return True
+        return False
+
+    @staticmethod
+    def link(path, anchors):
+        temp = path + LINKING
+        for anchor in anchors:
+            try:
+                os.link(anchor, temp)
+                break
+            except OSError:
+                continue
+        else:
+            return False
+        try:
+            os.replace(temp, path)
+            return True
+        except OSError:
+            os.remove(temp)
+            return False
+
+
 def sweep(dry, quiet):
     commands = running_commands()
     if commands is None:
@@ -179,6 +264,7 @@ def sweep(dry, quiet):
     cutoff = time.time() - MAX_AGE_DAYS * 86400
     log_path = os.path.join(main, 'build', 'housekeep.log')
     removed = []
+    relinker = Relinker(main)
 
     def gone(path, size, why):
         removed.append(size)
@@ -210,6 +296,11 @@ def sweep(dry, quiet):
         except OSError:
             walkable = False
         for path, st in (walk(build) if walkable else ()):
+            if path.endswith(LINKING) and not dry:
+                os.remove(path)
+                continue
+            if relinker.offer(path, st, dry):
+                continue
             if (path.endswith('.txt') and st.st_size > BIG_TRACE_MB * MB and st.st_mtime < cutoff
                     and stat.S_ISREG(st.st_mode) and not is_link(st) and not named_by(commands, path)):
                 try:
@@ -235,19 +326,39 @@ def sweep(dry, quiet):
         else:
             print(f'housekeep: freed {sum(removed) / GB:.1f} GB in {len(removed)} items older than {MAX_AGE_DAYS} days; '
                   f'a list is in build/housekeep.log; put a file called KEEP in a disc folder to hold it')
+    if relinker.files:
+        print(f'housekeep: {"would make" if dry else "made"} {relinker.files} copies of retail audio tracks hard links to them, '
+              f'{relinker.size / GB:.1f} GB')
+        if not dry:
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            with open(log_path, 'a') as f:
+                f.write(f'{time.strftime("%Y-%m-%d %H:%M")}  {relinker.size / MB:6.0f} MB  {relinker.files} retail audio copies made links\n')
     if quiet:
         return
     print(f'\n{"data tracks left":>18}  discs  marked KEEP  tree')
     for tree, (total, count, kept) in sorted(stock.items(), key=lambda kv: -kv[1][0]):
         print(f'{total / GB:15.1f} GB  {count:5}  {kept:11}  {os.path.basename(tree)}')
     print(f'\nfree on this drive: {shutil.disk_usage(main).free / GB:.0f} GB')
-    idle = []
+    idle, finished = [], []
     for tree, head, branch in trees[1:]:
+        if is_finished(tree, head, main):
+            finished.append(os.path.basename(tree))
+            continue
         newest = max((st.st_mtime for _, st in walk(tree) if not stat.S_ISDIR(st.st_mode)), default=0)
         if newest < time.time() - IDLE_DAYS * 86400:
             idle.append(os.path.basename(tree))
+    if finished:
+        print(f'worktrees finished, their commit in main and nothing uncommitted (housekeep.py drop NAME, at once): {" ".join(finished)}')
     if idle:
-        print(f'worktrees with no file written in {IDLE_DAYS} days (housekeep.py drop NAME): {" ".join(idle)}')
+        print(f'worktrees with work not in main and no file written in {IDLE_DAYS} days: {" ".join(idle)}')
+
+
+def is_finished(tree, head, main):
+    """Its commit is in main and it has no uncommitted change to a tracked file: dropping it loses no work."""
+    if not head or git('merge-base', '--is-ancestor', head, 'HEAD', cwd=main).returncode:
+        return False
+    status = git('status', '--porcelain', '-uno', cwd=tree)
+    return not status.returncode and not status.stdout.strip()
 
 
 def tree_fingerprint(path):
@@ -261,7 +372,8 @@ def tree_fingerprint(path):
 
 def drop(name):
     """Takes a worktree away, keeping what's only there: uncommitted changes become a patch and untracked files a copy,
-    both in build/worktree_leftovers. Refuses if it would lose commits, is in use, or has been written to within a day.
+    both in build/worktree_leftovers. Refuses if it would lose commits or is in use. A finished tree (is_finished) goes
+    at once; one with work not in main must also have gone a day unwritten, as a sign no session is still on it.
     A branch stays; only the folder goes. Links are removed one by one first, and what they point at is checked afterwards."""
     trees = worktrees()
     main = trees[0][0]
@@ -278,8 +390,9 @@ def drop(name):
         sys.exit(f'{name}: a running program names it')
     items = list(walk(tree))
     newest = max((st.st_mtime for _, st in items if not stat.S_ISDIR(st.st_mode)), default=0)
-    if newest > time.time() - 86400:
-        sys.exit(f'{name}: written to within a day ({time.strftime("%m-%d %H:%M", time.localtime(newest))})')
+    if newest > time.time() - 86400 and not is_finished(tree, head, main):
+        sys.exit(f'{name}: written to within a day ({time.strftime("%m-%d %H:%M", time.localtime(newest))}), '
+                 f'and not finished: its commit is not in main, or it has uncommitted changes')
 
     untracked = git('ls-files', '--others', '--exclude-standard', '-z', cwd=tree).stdout.split('\0')
     untracked = [u for u in untracked if u and not is_link(os.lstat(os.path.join(tree, u)))]
