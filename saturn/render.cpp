@@ -36,6 +36,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
               "the renderer reads the game's layouts");
 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
+#define FACE_UNDER      (1u << 29)  // ... a thing wholly under the floor on VDP2, its room the low byte (renderer/frame.cpp)
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
 #define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
@@ -154,6 +155,34 @@ static uint32 blockHidden(const ItemObj* item)
     return hidden | (open ? 0 : 16);
 }
 
+static int32 gObjectsRoom = -1;       // renderObjectsRoom's
+static int32 gUnderY = 0x7FFFFFFF;    // the floor on VDP2's height (none: past every room)
+
+// Whether the room whose objects are drawn reaches under the floor on VDP2: then what of them lies wholly
+// under it shows only through its openings and doorways (renderer/faces.cpp facesUnderFloor).
+static inline bool underRoom()
+{
+    return gObjectsRoom >= 0 && rooms[gObjectsRoom].info->yBottom > gUnderY;
+}
+
+// A thing whose top is at top, the faces' flags for it: under the floor, with its room.
+static inline uint32 underFlags(int32 top)
+{
+    return top >= gUnderY ? FACE_UNDER | uint32(gObjectsRoom) : 0;
+}
+
+// An item's top as it stands in its frame, with room for the frames it lerps to; tilted, as far up as its box's
+// corners can turn.
+static int32 itemTop(const ItemObj* item)
+{
+    const AABBs &box = item->getBoundingBox(false);
+    if (!item->angle.x && !item->angle.z)
+        return item->pos.y + box.minY - 64;
+    const int32 x = X_MAX(abs(box.minX), abs(box.maxX)), y = X_MAX(abs(box.minY), abs(box.maxY));
+    const int32 z = X_MAX(abs(box.minZ), abs(box.maxZ));
+    return item->pos.y - x - y - z;
+}
+
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
@@ -168,6 +197,9 @@ void renderModel(const ItemObj* item)
     c->args[0] = item - items;
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
         c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
+    }
+    if (underRoom()) {
+        c->flags |= underFlags(itemTop(item));
     }
 }
 
@@ -239,6 +271,9 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
     {
         c->args[0] = floor;
         c->args[1] = size;
+        if (underRoom()) {
+            c->flags |= underFlags(floor);
+        }
     }
 }
 
@@ -252,10 +287,12 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
         c->args[3] = ry;
         c->args[4] = rz;
         c->args[5] = index;
+        if (underRoom()) {
+            c->flags |= underFlags((int32(mesh->xy) << 16 >> 16) + level.staticMeshes[STATIC_MESH_ID(mesh->zf)].vbox.minY);
+        }
     }
 }
 
-static int32 gObjectsRoom = -1;       // renderObjectsRoom's
 static render::PoseEased* gEased;       // renderLevelLow's
 
 void renderLevelLow()
@@ -278,6 +315,9 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
         c->args[2] = vz;
         c->args[3] = vg;
         c->args[4] = gObjectsRoom + 1;
+        if (underRoom()) {
+            c->flags |= underFlags(vy + level.sprites[index].t);
+        }
     }
 }
 
@@ -1334,6 +1374,7 @@ void renderLevelInit()
     gSceneSwept = gLevelID == LVL_TR1_3A || planeLevel();
     render::facesFloorSet(planeFloorY());
     render::roomsFloorSet(planeFloorY());
+    gUnderY = planeFloorY();
     int32_t dips;
     const PlaneDip* dip = planeDips(dips);
     static_assert(sizeof(PlaneDip) == sizeof(render::FloorDip), "faces.h FloorDip");

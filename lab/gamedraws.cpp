@@ -471,13 +471,15 @@ static void drawRoomStatic(const CallRecord &call)
     addDraw(DRAW_MESH, mesh, call.flags, meshVertices(mesh));
 }
 
+static uint32_t gCallFlags;     // the call's whose draws are made: a copy's draw has them
+
 static Vertex* addCopy(uint32_t flags, int32_t depth)
 {
     Face &f = gList.faces[gList.faceCount];
     f.flags = flags;
     f.next = nullptr;
     memset(f.indices, 0, sizeof(f.indices));
-    addDraw(DRAW_COPY, 0, 0, 2);
+    addDraw(DRAW_COPY, 0, gCallFlags, 2);
     DrawScene &d = gList.draws[gList.drawCount - 1];
     d.first = gList.faceCount;
     d.count = 1;
@@ -664,6 +666,7 @@ void gameDraws(int32_t fills)
     {
         const CallRecord &c = gCalls[i];
         bool hinted = hintedOpen(c);
+        gCallFlags = c.flags;
         switch (c.kind)
         {
             case CALL_VIEWPORT:
