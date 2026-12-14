@@ -1,5 +1,6 @@
 // Pose (pose.h): the items through pose.s.
 #include "pose.h"
+#include "bodies.h"
 #include "draws.h"
 #include "platform.h"
 #include "rooms.h"
@@ -346,6 +347,27 @@ void poseGiven()
 void poseShadows()
 {
     poseShadowsAsm(gShadows, gShadowCount, &gCtx);
+}
+
+BODY_COLD void poseBodySpace(const PoseItem &item, DrawXform* out)
+{
+    PoseContext ctx __attribute__((aligned(16))) = gCtx;
+    PoseMatrix stack[POSE_STACK] __attribute__((aligned(16)));
+    PoseLit lit = {};
+    memset(stack, 0, sizeof(stack));
+    stack[0].m[0] = stack[0].m[5] = stack[0].m[10] = 1 << 14;
+    ctx.stack = stack;
+    ctx.out = out;
+    ctx.frames = nullptr;
+    ctx.lit = &lit;
+    PoseItem it = item;
+    it.firstDraw = 0;
+    it.matrix = 0;
+    it.angle[0] = it.angle[1] = it.angle[2] = 0;
+    for (int32_t i = 0; i < 3; i++) {
+        ctx.camera[i] = item.pos[i];
+    }
+    poseAsm(&it, 1, &ctx);
 }
 
 PoseContext& poseContext(int32_t cpu)

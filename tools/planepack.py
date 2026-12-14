@@ -76,12 +76,14 @@ B1_END = 0x7FF00            # saturn/plane.cpp
 NO_ORIGIN = -32768          # saturn/plane.cpp: a set's map repeats
 FOG_LEVELS = 32             # saturn/plane.cpp: the room shades' levels of fog
 DIPS = 8                    # ... PLANE_DIPS: each a room's dip, its mouth (pack_level.py take_masks)
-INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
+LINE_FOG_MOST = 14          # the deepest line-colour fog planes.txt's default takes: past 17 of 31 cut
+INFO_BYTES = 16 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
 
 
 class Plan:
-    def __init__(self, level, heights, region, look='', rims=0):
+    def __init__(self, level, heights, region, look='', rims=0, fog=None):
         self.level = level
+        self.fog = fog              # planes.txt's fog: 'lines', a line-colour depth, or None for the default
         self.rims = rims            # planes.txt's rims: sectors round an opening into a room under the floor masked
         self.heights = heights      # set -> y
         self.region = region        # 'x', 'z' -> first and last sector of the stretch
@@ -116,7 +118,7 @@ def levels_planned():
             words = line.split('#')[0].split()
             if not words:
                 continue
-            heights, region, look, rims, i = {}, {}, '', 0, 1
+            heights, region, look, rims, fog, i = {}, {}, '', 0, None, 1
             while i < len(words):
                 if words[i] in ('x', 'z'):
                     region[words[i]] = (int(words[i + 1]), int(words[i + 2]))
@@ -127,10 +129,13 @@ def levels_planned():
                 elif words[i] == 'rims':
                     rims = int(words[i + 1])
                     i += 2
+                elif words[i] == 'fog':
+                    fog = words[i + 1] if words[i + 1] == 'lines' else int(words[i + 1])
+                    i += 2
                 else:
                     heights[words[i]] = int(words[i + 1])
                     i += 2
-            plans[words[0]] = Plan(words[0], heights, region, look, rims)
+            plans[words[0]] = Plan(words[0], heights, region, look, rims, fog)
     return plans
 
 
@@ -282,7 +287,7 @@ def take_faces(lvl, plan):
     rooms = lvl.rooms
     primary = {r.alternate: r.index for r in rooms if 0 <= r.alternate < len(rooms)}
     gone = {}           # room index -> quad indices
-    tiled = {'heights': plan.heights, 'floods': False, 'origin': {}, 'look': plan.look}
+    tiled = {'heights': plan.heights, 'floods': False, 'origin': {}, 'look': plan.look, 'fog': plan.fog}
     for kind in SETS:
         height = plan.heights.get(kind)
         if height is None:
@@ -728,6 +733,36 @@ def cells_of(rows):
     return bytes(out)
 
 
+def line_fog(chosen, fog, cells, names, cram, maps, name):
+    """The line colour screen's fog depth, steps of 8 (saturn/plane.cpp Info lineSteps), or 0 for the fog by
+    line: planes.txt's or PLANE_FOG's choice, else the deepest of the sets' fog, LINE_FOG_MOST at most. Says
+    how much of each set's tiles it cuts (a channel past 31 less it)."""
+    chosen = os.environ.get('PLANE_FOG', chosen)
+    if chosen == 'lines':
+        print(f'{name}: the plane\'s fog by line')
+        return 0
+    sets = [s for s in range(len(SETS)) if any(maps[s * MAP_PLANES * MAP_PLANES:(s + 1) * MAP_PLANES * MAP_PLANES])]
+    steps = int(chosen) if chosen is not None else min(LINE_FOG_MOST, max(fog[s][-1] for s in sets))
+    first = CELLS_AT // 0x20
+    top = np.array([max(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in cram])
+    for s in sets:
+        texels, over = 0, 0
+        for page in maps[s * MAP_PLANES * MAP_PLANES:(s + 1) * MAP_PLANES * MAP_PLANES]:
+            if not page:
+                continue
+            for n in range(PAGE_TILES * PAGE_TILES):
+                palette, char = struct.unpack_from('>HH', names, page * PAGE_BYTES + n * 4)
+                at = (char - first) * 0x20
+                tile = np.frombuffer(bytes(cells[at:at + TILE_BYTES]), np.uint8)
+                texel = np.concatenate([tile >> 4, tile & 15])
+                texel = texel[texel != 0].astype(np.int32) + (palette & 0x7F) * 16
+                texels += len(texel)
+                over += int((top[texel] > 31 - steps).sum())
+        print(f'{name}: the {SETS[s]}\'s fog by line colours, {steps} steps: {100 * over / max(texels, 1):.2f}% of its '
+              f'texels cut at {31 - steps} of 31 (its own fog {fog[s][-1]} steps deep)')
+    return steps
+
+
 def write_art(base, lvl, textures, tiled):
     """base.PLC and base.PLN from the textures as the packer leaves them, the same art
     VDP1 draws. Both empty for a level with no plane."""
@@ -939,7 +974,9 @@ def write_art(base, lvl, textures, tiled):
     if len(cells) > room:
         raise ValueError(f'{len(cells)} bytes of cells, room for {room}')
 
-    info = struct.pack('>iii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), int(tiled['floods']))
+    line_steps = line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
+    info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), int(tiled['floods']),
+                       line_steps)
     origins = [v for kind in SETS for v in tiled['origin'].get(kind, (NO_ORIGIN, NO_ORIGIN))]
     with open(base + '.PLC', 'wb') as f:
         f.write(bytes(cells))

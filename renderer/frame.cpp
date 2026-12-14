@@ -2,6 +2,7 @@
 #include "frame.h"
 #include "draws.h"
 #include "platform.h"
+#include "bodies.h"
 #include "pose.h"
 #include "rooms.h"
 #include "vertices.h"
@@ -388,6 +389,9 @@ enum { WALK_NONE, WALK_SLAVE, WALK_MASTER };   // SlaveStages.walks
 // slave poses.
 static uint8_t gPoseSlave[MAX_DRAW_ITEMS];
 
+// The frame's bodies at rest (bodies.h), each drawn as one job.
+static BodyRun gBodies[MAX_DRAW_ITEMS];
+
 // The next frame's rooms (walked ahead) laid out and the DSP started on them,
 // this frame's rooms done (every chunk projected from the DSP's rotations)
 // and the master's hints placed (they wait on this frame's chunks).
@@ -766,7 +770,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         stageBegin(STAGE_DRAW_LIST);
         roomsItemsTest(calls->walked);     // the walk's entries there to test the items by
         draws(calls->calls, calls->count, calls->items, calls->base);
-        verticesDrawsSet(list.draws, list.drawCount, poseXforms());
+        int32_t bodyCount = bodiesFrame(calls->calls, calls->count, calls->items, list, gBodies);
+        verticesDrawsSet(list.draws, list.drawCount, poseXforms(), gLevel.faceSets, gBodies, bodyCount);
         poseUse(list);
         shared->drawListDone = 1;
         stageEnd(STAGE_DRAW_LIST);

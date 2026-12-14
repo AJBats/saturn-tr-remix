@@ -353,7 +353,7 @@ int cdInit()
     return 0;
 }
 
-int cdRead(uint32_t lba, uint32_t size, void* dst)
+static int readOnce(uint32_t lba, uint32_t size, void* dst)
 {
     int ret;
 
@@ -386,6 +386,22 @@ int cdRead(uint32_t lba, uint32_t size, void* dst)
     }
 
     return 0;
+}
+
+// The drive answers WAIT to a command it can't take yet (ERR_REJECT): a read is tried again a vblank later, two
+// seconds at most. Seen on the Saturn loading a level straight after another: the .PLN read halted the load.
+// (The benches link this file alone: VDP2's flag waited on here.)
+#define READ_TRIES  120
+
+int cdRead(uint32_t lba, uint32_t size, void* dst)
+{
+    int ret;
+    for (int32_t tries = 0; (ret = readOnce(lba, size, dst)) == ERR_REJECT && tries < READ_TRIES; tries++)
+    {
+        while (VDP2_TVSTAT & TVSTAT_VBLANK);
+        while (!(VDP2_TVSTAT & TVSTAT_VBLANK));
+    }
+    return ret;
 }
 
 int cdStreamStartFad(uint32_t fad, uint32_t sectors)

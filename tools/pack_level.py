@@ -135,6 +135,7 @@ def item_types():
 
 
 ITEM = item_types()
+LARA_SPEC_LEVELS = {"GYM", "LEVEL6", "LEVEL3A"}    # the levels that draw Lara's special model (Packer.undrawn_meshes)
 
 
 def vram_tex_base():
@@ -143,6 +144,36 @@ def vram_tex_base():
 
 
 VRAM_TEX_BASE = vram_tex_base()
+
+
+def header_number(path, name):
+    """A #define's number from one of the game's headers (its comment left off)."""
+    src = open(os.path.join(ROOT, path)).read()
+    return int(eval(re.search(rf"#define\s+{name}\s+(.*)", src).group(1).split("//")[0], {}, {}))
+
+
+def vram_check(name, blob, sub, items):
+    """The level's blob must leave VDP1 VRAM what the renderer takes at level load (saturn/detail.cpp
+    detailInit, saturn/render.cpp renderLevelInit): the far pools where the level has mip levels, the
+    full-res pool's floor, the shimmers' slot and the two caches of shaded copies, which the fog's and the
+    dark's deepest steps draw on (issue 435). The game leaves out what doesn't fit without a word, so the
+    pack stops here instead. The inventory's item textures must fit under the floor."""
+    slot = header_number("renderer/types.h", "DETAIL_SLOT_SIZE")
+    floor = header_number("saturn/detail.h", "DETAIL_MIN_FULL_SLOTS")
+    mips = header_number("renderer/types.h", "DETAIL_MIP_SLOTS") * (slot // 4 + slot // 16)
+    shimmers = header_number("renderer/faces.h", "SHIMMER_VRAM_BYTES")
+    copies = 2 * 256 * header_number("renderer/types.h", "SHADE_TABLE_SIZE")
+    full = sub // 21 * 16
+    has_mips = full % DETAIL_UNIT == 0 and full // 16 * 21 == sub
+    have = (0x80000 - ((VRAM_TEX_BASE + blob + 31) & ~31)) // slot
+    want = [("the far pools", mips // slot if has_mips else 0), ("the full-res floor", floor),
+            ("the shimmers", -(-shimmers // slot)), ("the shaded copies", copies // slot)]
+    if have < sum(n for _, n in want):
+        sys.exit(f"{name}: {blob} bytes of textures leave {have} slots of {slot} bytes of VDP1 VRAM, "
+                 f"{sum(n for _, n in want)} needed (" + ", ".join(f"{w} {n}" for w, n in want) + ")")
+    if -(-items // slot) > floor:
+        sys.exit(f"{name}: the inventory's item textures take {-(-items // slot)} slots, past the floor of {floor}")
+    return have - sum(n for _, n in want)
 
 # VDP1 CMDCTRL direction bits, kept in texture attributes
 TEX_ATTR_FLIP_H = 0x10
@@ -1102,8 +1133,23 @@ class TextureTable:
         down: the level's data holds them all as one block, among them those
         only the meshes the diet replaced read. A colour table stays 32-byte
         aligned and texels 8-byte. Call when the faces are packed and the art
-        done, before pack."""
+        done, before pack. Texel blocks and colour tables alike are read
+        once: an entry whose block or table repeats one before it reads that
+        one (the level's data stores some pictures several times, Lara's
+        skin among her weapon models for one)."""
         end = len(self.lvl.object_tex_data)
+        first_block, first_table = {}, {}
+        for i, e in enumerate(self.entries):
+            srca, colr, size = e[:3]
+            pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
+            if srca and 0 <= pix < end:
+                n = (size >> 8) * 8 * (size & 0xFF) // 2
+                e[0] = (VRAM_TEX_BASE + first_block.setdefault(bytes(self.blob[pix:pix + n]), pix)) >> 3
+            if 0 <= lut < end:
+                at = first_table.setdefault(bytes(self.blob[lut:lut + TABLE_BYTES]), lut)
+                e[1] = (VRAM_TEX_BASE + at) >> 3
+                pixels, colors, was, ends = self.sources[i]
+                self.sources[i] = (pixels, colors, at if was == lut else was, ends)
         spans = []
         for srca, colr, size, *_ in self.entries:
             pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
@@ -1301,6 +1347,20 @@ class Packer:
         entered = {k for m in lvl.models if m["type"] == ITEM["CABIN"]      # Natla's Mines' hut: Lara walks into it
                    for k in range(m["start"], m["start"] + m["count"])}
         solid_boxes(self.meshes, self.inventory_meshes | entered)
+        self.undrawn = self.undrawn_meshes()
+
+    def undrawn_meshes(self):
+        """The meshes the game never draws in this level, packed without faces so that their textures
+        leave the blob: Lara's special model outside the levels that swap it onto her (openlara/lara.h
+        meshSwap: the Gym's tracksuit, Midas's gold, Lost Valley's T-rex kill; its animations are still
+        played elsewhere). A mesh whose data another mesh shares stays as it is. Cutscenes keep theirs."""
+        lvl = self.lvl
+        if lvl.name in LARA_SPEC_LEVELS or lvl.name.startswith("CUT"):
+            return set()
+        spec = {k for m in lvl.models if m["type"] == ITEM["LARA_SPEC"]
+                for k in range(m["start"], m["start"] + m["count"])}
+        offsets = {lvl.mesh_offsets[k] for k in range(len(lvl.mesh_offsets)) if k not in spec}
+        return {k for k in spec if k < len(lvl.mesh_offsets) and lvl.mesh_offsets[k] not in offsets}
 
     def color_index(self, color):
         if self.ps1_art or BASE_LIGHT is not None:
@@ -1484,8 +1544,9 @@ class Packer:
         return self.mesh_face_flags(index, ftype, flags), idx, arrangement
 
     def mesh_record(self, index, mesh):
-        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 4]
-        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 3]
+        faces = [] if index in self.undrawn else mesh.faces
+        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 4]
+        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 3]
         out = Out()
         write_mesh_record(out, f"mesh {index}", mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
                           mesh.intensities or None, quads, tris)
@@ -1500,7 +1561,7 @@ class Packer:
         for i, (src_offset, mesh) in enumerate(zip(lvl.mesh_offsets, self.meshes)):
             if i in simplified:
                 faces = [f[:3] for f in simplified[i].faces if not isinstance(f, dict)]
-            elif src_offset in seen or i in self.inventory_meshes:
+            elif src_offset in seen or i in self.inventory_meshes or i in self.undrawn:
                 continue
             else:
                 seen.add(src_offset)
@@ -1529,6 +1590,39 @@ class Packer:
                 originals[src_offset] = self.mesh_record(i, mesh)
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
         return records
+
+    # --- distant dead bodies (tools/diet.py far_body) -----------------------
+
+    def far_bodies(self):
+        """Each placed animal's death poses' distant versions (diet.ANIMALS "far"), as [(the animation a body
+        rests in, its record, the distance it is drawn from in units)]: for each of the model's animations whose
+        end makes its item inactive (ANIM_KILL), the one it goes on to and its frame there. DIET=0: none."""
+        lvl, out = self.lvl, []
+        if os.environ.get("DIET") == "0":
+            return out
+        placed = {it["type"] for it in lvl.items}
+        names = {v: k for k, v in ITEM.items()}
+        for m in lvl.models:
+            spec = diet.ANIMALS.get(names.get(m["type"], ""), {}).get("far")
+            if not spec or m["type"] not in placed:
+                continue
+            rests = []
+            for ai in diet.model_anims(lvl, m):
+                a = lvl.anims[ai]
+                if any(c[0] == ANIM_KILL for c in anim_commands(lvl.commands, a)) and \
+                        (a["next_anim"], a["next_frame"]) not in rests:
+                    rests.append((a["next_anim"], a["next_frame"]))
+            for anim, frame in rests:
+                body = diet.far_body(lvl, m, self.meshes, spec, anim, frame)
+                quads = [self.mesh_quad(mi, ftype, flags, tuple(c)) for mi, ftype, flags, c in body["quads"]]
+                vs = body["vertices"]
+                centre = [(min(v[q] for v in vs) + max(v[q] for v in vs)) // 2 for q in range(3)]
+                radius = int(max(math.dist(v, centre) for v in vs)) + 1
+                rec = Out()
+                write_mesh_record(rec, f"model {m['type']}'s distant body {anim}", centre, radius, vs,
+                                  body["normals"], None, quads, [])
+                out.append((anim, bytes(rec.b), spec["from"] * 1024))
+        return out
 
     # --- the save crystal (tools/crystalart.py) ---------------------------
 
@@ -1780,6 +1874,7 @@ class Packer:
         simplified = self.diet()
         self.turn_textures(simplified)
         self.records = self.mesh_records(simplified)
+        self.far = self.far_bodies()
 
         # the game's own table: each mesh's collision sphere (common.h Mesh's
         # first fields), once for the indices sharing it
@@ -2195,6 +2290,7 @@ def ps1_objects(lvl, psx):
 
 
 ANIM_ARGS = {1: 3, 2: 2, 5: 2, 6: 2}     # an animation command's arguments by its op
+ANIM_KILL = 4                           # the command that makes the item inactive at its animation's end
 ANIM_SOUND = 5
 
 
@@ -2310,19 +2406,24 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records, crystal=None):
+def mesh_store(data, records, crystal=None, far=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
-    save crystal's section from those indices (Packer.crystal_section)."""
+    save crystal's section from those indices (Packer.crystal_section); far:
+    the distant dead bodies' records (Packer.far_bodies), after the level's,
+    and their table (renderer/bodies.h BodyFar: a count, then each one's rest
+    animation, record and distance)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
     index = [place.setdefault(record, len(place)) for record in records]
     textures = [struct.unpack_from(">5H", data, offsets[15] + 16 * i) for i in range(counts[8])]
     palette = struct.unpack_from(">256H", data, offsets[0])
+    table = [(anim, place.setdefault(record, len(place)), at) for anim, record, at in far]
+    bodies = struct.pack(f">H{3 * len(table)}H", len(table), *[x for row in table for x in row]) if table else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"")
+                           crystal(index, data) if crystal else b"", bodies)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -2453,19 +2554,21 @@ def main():
     with open(tex_path, "wb") as f:
         f.write(packer.textures.blob)
     sub_path = os.path.splitext(out_path)[0] + ".SUB"
+    detail = packer.textures.detail_set()
     with open(sub_path, "wb") as f:
-        f.write(packer.textures.detail_set())
+        f.write(detail)
+    spare = vram_check(name, len(packer.textures.blob), len(detail), len(lvl.item_tex_data))
     sfx_path = os.path.splitext(out_path)[0] + ".SFX"
     with open(sfx_path, "wb") as f:
         f.write(packer.sfx)
     with open(os.path.splitext(out_path)[0] + ".ITX", "wb") as f:
         f.write(lvl.item_tex_data)
-    store = mesh_store(data, packer.records, packer.crystal_section)
+    store = mesh_store(data, packer.records, packer.crystal_section, packer.far)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
           f"{len(lvl.room_tex_sub)} bytes -> {sub_path}, {len(packer.sfx)} bytes -> {sfx_path}, "
-          f"{len(packer.textures.entries)} textures, "
+          f"{len(packer.textures.entries)} textures ({spare} slots of VDP1 VRAM spare), "
           f"{len(store)} bytes of meshes for the renderer")
 
 

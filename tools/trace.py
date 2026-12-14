@@ -48,6 +48,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import medguard  # noqa: E402
+
 LWRAM = 0x00200000
 LWRAM_BYTES = 0x100000
 HEADER = 0x002FFF00
@@ -390,6 +393,8 @@ def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0)
             reply = ack()
             if reply and reply != before and expect in reply:
                 return reply
+            if medguard.ended(proc):
+                sys.exit(f'{cmd}: Mednafen has ended (code {proc.returncode})')
             time.sleep(0.05)
         sys.exit(f'{cmd}: no reply with "{expect}" (last: {ack()})')
 
@@ -398,6 +403,7 @@ def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0)
     with open(stderr_path, 'w') as stderr:
         proc = subprocess.Popen([exe, '--sound', '0', '-cd.image_memcache', '1', '--automation', ipc, cue],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr, env=env)
+    medguard.guard(proc, 'trace')
     try:
         deadline = time.time() + 60
         while 'ready' not in ack():

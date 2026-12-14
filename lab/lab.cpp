@@ -799,13 +799,20 @@ static void stageTogether()
     gLab.stagesDsp = s.dsp;
 }
 
+// The scene's face sets (FaceSet.back for verticesDrawsSet).
+static const uint8_t* labFaceSets()
+{
+    const MeshStore* store = sceneArray<const MeshStore>("MSTO");
+    return (const uint8_t*)store + store->faceSets;
+}
+
 // The frame so far: stages 1, 2 and 3 together, the meshes' transforms the
 // new pose's.
 static void stageFrame()
 {
     roomsFills(gFills);
     FrameTimes s = togetherMeasured(true, gLab.frameBad);
-    verticesDrawsSet(sceneArray<const DrawScene>("DRAW"), sceneInfo().draws, sceneArray<const DrawXform>("XFRM"));
+    verticesDrawsSet(sceneArray<const DrawScene>("DRAW"), sceneInfo().draws, sceneArray<const DrawXform>("XFRM"), labFaceSets());
     poseLabUse(nullptr);
     gLab.frame = s.wall;
     gLab.frameMaster = s.masterWork;
@@ -945,7 +952,7 @@ static void stageRun()
     gRoomTextures.frame = textureFrame;
     gFrameTextures = uploads;
     texturesUpload(gFrameTextures);
-    verticesDrawsSet(sceneArray<const DrawScene>("DRAW"), sceneInfo().draws, sceneArray<const DrawXform>("XFRM"));
+    verticesDrawsSet(sceneArray<const DrawScene>("DRAW"), sceneInfo().draws, sceneArray<const DrawXform>("XFRM"), labFaceSets());
     poseLabUse(nullptr);
 }
 
