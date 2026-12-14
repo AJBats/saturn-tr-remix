@@ -19,7 +19,9 @@ What always stays:
   - build/disc itself, each tree's current disc.
   - A folder with a file called KEEP in it: `touch build/disc_NAME/KEEP`.
   - A folder holding anything a build can't remake, such as save states or pictures.
-  - Anything a running program names on its command line or has open.
+  - Anything a running program names on its command line or has open. A log watcher (tail -f) doesn't count:
+    sessions start them to follow a log and on Windows they outlive the session by days, so they say nothing
+    about what is in use. They stay running, harmless, until the PC restarts; housekeep works around them.
   - builds/ (the video's discs) and everything outside build/.
 
 Every removal is written to build/housekeep.log in the main checkout. No link is ever followed:
@@ -29,6 +31,7 @@ import argparse
 import glob
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -45,6 +48,7 @@ RETAIL_CUE = ('external_resources', 'tomb_raider_usa', 'Tomb Raider (USA).cue')
 MAX_NAMES = 1023                # names NTFS allows one file
 DELETING = '.housekeep-del'
 LINKING = '.housekeep-link'
+WATCHERS = {'tail'}             # programs a session starts to follow a log as it grows
 HERE = os.path.dirname(os.path.abspath(__file__))
 GB = 1024 ** 3
 MB = 1024 ** 2
@@ -65,7 +69,9 @@ def worktrees():
 
 
 def running_commands():
-    """All running programs' command lines, or None if they can't be read. This tool's own are left out: they name what it's asked to drop."""
+    """(all running programs' command lines as one text, the files log watchers follow), or None if they can't be read.
+    The text is lowercase with forward slashes, and leaves out the log watchers (see the docstring at the top) and this
+    tool's own lines, which name what it's asked to drop."""
     if os.name == 'nt':
         cmd = ['powershell', '-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }']
     else:
@@ -76,8 +82,53 @@ def running_commands():
         return None
     if r.returncode or not r.stdout.strip():
         return None
-    lines = r.stdout.replace('\\', '/').lower().splitlines()
-    return '\n'.join(line for line in lines if 'housekeep.py' not in line)
+    text, followed = [], []
+    for line in r.stdout.replace('\\', '/').lower().splitlines():
+        if 'housekeep.py' in line:
+            continue
+        files = followed_files(line)
+        if files is None:
+            text.append(line)
+        else:
+            followed.extend(files)
+    return '\n'.join(text), followed
+
+
+def followed_files(line):
+    """The files a log watcher's command line follows, or None if it is no log watcher."""
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        return None
+    if not argv or os.path.splitext(os.path.basename(argv[0]))[0] not in WATCHERS:
+        return None
+    files, follow, value = [], False, False
+    for a in argv[1:]:
+        if value:
+            value = False
+        elif a in ('-n', '-c', '-s', '--lines', '--bytes', '--sleep-interval', '--pid', '--max-unchanged-stats'):
+            value = True
+        elif a.startswith('--'):
+            follow |= a.startswith('--follow')
+        elif a.startswith('-') and len(a) > 1:
+            follow |= 'f' in a
+        else:
+            files.append(a)
+    return files if follow else None
+
+
+def win_path(path):
+    """A path as running_commands spells it: lowercase, forward slashes, Git Bash's /c/ as c:/."""
+    return re.sub(r'^/([a-z])/', r'\1:/', path.replace('\\', '/').lower())
+
+
+def watched_in(tree, followed):
+    """The files under tree that a log watcher follows: by full path, or by name where it gave a relative one."""
+    full = {win_path(f) for f in followed if re.match(r'[a-z]:/', win_path(f))}
+    names = {os.path.basename(f) for f in followed if not re.match(r'[a-z]:/', win_path(f))}
+    for path, st in walk(tree):
+        if stat.S_ISREG(st.st_mode) and (win_path(path) in full or os.path.basename(win_path(path)) in names):
+            yield path
 
 
 def is_link(st):
@@ -255,10 +306,11 @@ class Relinker:
 
 
 def sweep(dry, quiet):
-    commands = running_commands()
-    if commands is None:
+    running = running_commands()
+    if running is None:
         print('housekeep: running programs could not be read, so nothing was cleared')
         return
+    commands = running[0]
     trees = worktrees()
     main = trees[0][0]
     cutoff = time.time() - MAX_AGE_DAYS * 86400
@@ -383,9 +435,10 @@ def drop(name):
     tree, head, branch = match[0]
     if not branch and git('merge-base', '--is-ancestor', head, 'HEAD', cwd=main).returncode:
         sys.exit(f'{name}: {head[:7]} is on no branch and not in main; dropping it would lose the commit. Make a branch first')
-    commands = running_commands()
-    if commands is None:
+    running = running_commands()
+    if running is None:
         sys.exit('running programs could not be read')
+    commands, followed = running
     if re.search(r'(?<![a-z0-9_\-])' + re.escape(os.path.basename(tree).lower()) + r'(?![a-z0-9_\-])', commands):
         sys.exit(f'{name}: a running program names it')
     items = list(walk(tree))
@@ -421,6 +474,12 @@ def drop(name):
     left = [path for path, st in walk(tree) if is_link(st)]
     if left:
         sys.exit(f'{name}: links still there, stopping: {left[:5]}')
+    # A log watcher holds its file open, and Windows won't move a folder with an open file in it; it allows the delete.
+    for path in list(watched_in(tree, followed)):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
     if not remove_unless_open(tree):
         sys.exit(f'{name}: something has a file open in it; its links are gone, the rest stays')
     for t, was in before.items():
