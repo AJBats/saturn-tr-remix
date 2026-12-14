@@ -280,15 +280,20 @@ hop 270.0 0 0 14 38400 40448
 safe 72 14 38400 40448
 safe 71 14 38400 40448
 # through the gold door (by its middle: the frame catches a corner) to the
-# room of checkerboard floor; the block behind the switch at the back pulled
+# room of checkerboard floor (from the room's middle: the planner found no
+# way from where the lion fight left her); the crumbling tile by the east
+# wall brought down, the small medipack in the pit under it; the block behind the switch at the back pulled
 # off the shaft twice, then out into the room from its side four times and
 # pushed back once: up by it to the balcony's large medipack; the magnum
 # clips along the balcony; down behind the angled block (two rats, and the
 # lions in their room wake), the rats fought; the lions hunted down into
 # their room, its switch for the door out; down the shaft where the block
 # stood: the level's end
+creep 14 38414 40698
 goto 14 40448 37888
 goto 61 40448 35328
+collapse 73
+pickup 111
 pull 69 270 2
 pull 69 0 1
 pull 69 0 1
