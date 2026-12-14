@@ -965,7 +965,7 @@ over 14.6, at most 188 · Fix: medium, parked*
   It can't help a face that pokes out over the rim, which is what the kept faces are for.
 
 ### 283. VDP1's faces show through a plane where they lie past it
-*Kind: look · Size: Cistern room 103 from the start, a green patch of pool wall on the floor · Fix: rooms under the floor built, Saturn read to come; dips built; things under the floor by hand hints on branch under-floor*
+*Kind: look · Size: Cistern room 103 from the start, a green patch of pool wall on the floor · Fix: rooms under the floor built, Saturn read to come; dips built; things under the floor by hand hints on main (bcd43e9)*
 
 - VDP1 is always in front of VDP2. A floor face used to hide what lay past it; on the plane (269) it can't, so a pit's far wall paints over the near floor when it reaches past the rim on screen.
 - The user's plan, 2026-11-04: nearly all of them just want trimming, which solid boxes (281) can do with a flat rectangle at the floor's height. A face flush against a ledge, straddling a view above and below the plane, can't be trimmed that way and wants a mask: a colour 0 polygon in its place in the list, as Sonic World does at its river (docs/vdp2-lab.md). Pinned till solid boxes are better understood.
