@@ -395,6 +395,23 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   29.8 -> 28.8, the master 27.4 -> 28.7 (its draws 16.65 -> 17.95: a dozen trees, more corners and commands each),
   4.5 ms of the frame spare, the slave 9.2 idle. RAM: Midas's high work RAM 4.5 KB more (six tree records for two),
   50.4 KB left; Tihocan 26.6 KB.
+- **The tree as one record (c970084), the user: the 4.5 KB was an implementation mistake.** It was six records (a
+  plane left out each, and each drawn small), each its own corners and faces: 5,632 bytes for 1,496 before. Now one
+  record and its small one, sharing their corners (the store keeps a record's header and corners once when another
+  has the same: across the game too). Each plane's corners and quads are a run of their own; draws.s .Lplant puts
+  the run of the plane most nearly edge on into the draw (DrawScene.bucket), its corners aren't projected and its
+  quads skipped in facesmesh.s (mode's high half). Same lists (Mednafen, gate spot). High work RAM: Midas 56.7 KB
+  left (54.9 before the trees' rebuild, 50.4 with six records), Tihocan 29.8 (26.6). The price: the DSP turns the
+  plane left out too (Saturn 7.0 -> 7.4 ms) and the master waits on it, 1.0 ms more than with six records at
+  `midas-gate-bars` (31.2) and `midas-passage` (29.7, 3.5 spare). Every level loads (levelsmoke).
+- **The user at the open gate (2026-12-15, after the rebuild): `midas-gate-bars`, 68@58200:512:53687 heading 3e4a,
+  the camera back in the passage (56677:-55:53635).** Saturn: 19.8 fps, VDP1 33.8 ms (0.5 over), the master 31.2.
+  Mednafen VDP1 39.05: the garden (room 69) 13.6 (37% of its pixels seen; 2.7 ms of its faces wholly hidden), the
+  passage by the camera (room 68, its railings) 5.9 (87% seen), the trees 5.5, room 70 past the arcade 4.1, the gate
+  itself (DOOR_7) 2.0, Lara 1.7; small objects behind the hedges (statics 12, 21, 27-30) and the gorilla 3.1 ms of
+  commands that leave nothing, static 30 0.74 of it (the gate fix's). 57% of VDP1's time goes on pixels painted over.
+  The gate's bars hide little: what's behind them is drawn as it would be without them. Edge-on faces (half a pixel
+  a line) -1.14 ms for 9 px here.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
