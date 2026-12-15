@@ -426,6 +426,18 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   DSP 0.6 to 0.9: each half was one face, so its strips are four times the faces and three times the corners (the
   vines' strips went the other way: a tube's 96 tiles became 32). Leaving the plane most nearly edge on out pays:
   VDP1 -0.3 to -0.6, the master -0.2 to -1.1. Mednafen had the strips 0.1 to 0.3 ms ahead on VDP1.
+- **Whole halves (d21324d), then the edge-on rule (40cd59f), then static 30 (72c9747), the user's go-ahead; Saturn,
+  standing (build/night/sv_v3_*, sv2_*):** VDP1 / the master's work, ms:
+
+  | Spot | whole halves | + edge-on room faces | + static 30 cut to its room's window |
+  |---|---|---|---|
+  | `midas-gate-bars` | 33.5 / 29.2, 19.7 fps | 32.9 / 28.6, 25.6 fps | **32.1 / 28.0, 29.8 fps** |
+  | `midas-passage` | 28.5 / 27.9 | 28.5 / 27.7 | **27.8 / 27.0** |
+
+  The edge-on rule: a room face over 8 lines with under half a pixel of area for each (its diagonals' cross product
+  under its lines) is left out, in facesroom.s DECIDE and faces.cpp's near path; every level. Static 30 (room 73)
+  reaches up into room 74 through its ceiling: the reach table now names the room beyond (MSH9) and draws.cpp flags
+  those the frame's walk lists, so a reaching static goes uncut only while a room it reaches into is in view.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
