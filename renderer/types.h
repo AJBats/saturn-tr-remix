@@ -543,7 +543,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534837  // 'MSH7'
+#define MESH_STORE_MAGIC    0x4D534838  // 'MSH8'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -560,21 +560,26 @@ struct MeshStore
     uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
     uint32_t waterline;         // the MeshWaterline's offset; 0: none
     uint32_t mips;              // the MeshMips' offset; 0: none
-    uint32_t plants;            // the MeshPlants' offset; 0: none
+    uint32_t plants;            // the trees' MeshPlants' offset; 0: none
     uint32_t reach;             // the statics reaching through a portal of their room (tools/pack_level.py
                                 // static_reaches_out): a count and a pad, then each one's room << 8 | its index
                                 // there, in order, uint16s; 0: none
 };
 
-// A see-through plant's mesh drawn small (tools/diet.py plant_far: half its texels across): its level mesh, the
-// record drawn while its sphere's radius on the screen is under px pixels (draws.s .Lstatic). The section: their
-// count and a pad, then these.
+// A tree (tools/diet.py tree_diet: upright planes through its trunk, the trunk a card): its level mesh; the radius
+// of its sphere on the screen in pixels it's drawn small below; a record for each of its planes left out, each
+// placement drawing the one that leaves out the plane most nearly edge on to the camera (draws.s .Lplant); the same
+// drawn small (half their texels across, plant_far); its planes' normals in the mesh (x, z; 16384 = 1). The section:
+// their count and a pad, then these.
+#define PLANT_PLANES 3
+
 struct MeshPlant
 {
     uint16_t mesh;
-    uint16_t record;
     uint16_t px;
-    uint16_t pad;
+    uint16_t record[PLANT_PLANES];
+    uint16_t small[PLANT_PLANES];
+    int16_t plane[PLANT_PLANES][2];
 };
 
 // A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/

@@ -22,14 +22,14 @@ the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 faces; then the crystal's section (renderer/types.h CrystalArt); then the
 distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
 (renderer/types.h MeshWaterline: tools/waterline.py's masks by record); then
-the panels drawn simpler far off (renderer/types.h MeshMip); then the plants drawn small (renderer/types.h
-MeshPlant); then the statics reaching through a portal of their room (renderer/types.h MeshStore.reach).
+the panels drawn simpler far off (renderer/types.h MeshMip); then the trees (renderer/types.h MeshPlant); then the
+statics reaching through a portal of their room (renderer/types.h MeshStore.reach).
 """
 import struct
 
 import facepack
 
-MAGIC = 0x4D534837          # 'MSH7'
+MAGIC = 0x4D534838          # 'MSH8'
 HEADER = struct.Struct('>14I')
 NO_MESH = 0xFFFF
 

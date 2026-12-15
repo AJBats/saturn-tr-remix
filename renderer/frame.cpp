@@ -282,10 +282,14 @@ bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uin
 int32_t gFaceNearCut = 700;
 
 // A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner. Drawn as
-// it is when no vertex of draw i is that near (the garden's trees, a dozen at once and mostly far).
+// it is when no vertex of draw i is that near (the garden's trees, a dozen at once and mostly far). Its cards (a
+// tree's trunk) are placed first, and go as its other quads do.
 static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet* set, const Vertex* vertices,
                                                        uint32_t mode)
 {
+    if (set->cards) {
+        facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i));
+    }
     const Vertex* v = vertices;
     const Vertex* const end = vertices + verticesCountOf(i);
     while (v < end && v->z >= gFaceNearCut) {
@@ -303,17 +307,19 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
     } kept;
     const FaceQuad* q = (const FaceQuad*)(set + 1);
     const uint8_t* const at = (const uint8_t*)vertices;
-    int32_t n = 0;
+    const int32_t firstCard = set->quads - set->cards;
+    int32_t n = 0, cards = 0;
     for (int32_t k = 0; k < set->quads; k++, q++)
     {
         if (((const Vertex*)(at + q->corners[0]))->z < gFaceNearCut || ((const Vertex*)(at + q->corners[1]))->z < gFaceNearCut ||
             ((const Vertex*)(at + q->corners[2]))->z < gFaceNearCut || ((const Vertex*)(at + q->corners[3]))->z < gFaceNearCut)
             continue;
         kept.quads[n++] = *q;
+        cards += k >= firstCard;
     }
     kept.set.quads = uint16_t(n);
     kept.set.triangles = 0;
-    kept.set.cards = 0;
+    kept.set.cards = uint16_t(cards);
     kept.set.back = 0;
     facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
 }

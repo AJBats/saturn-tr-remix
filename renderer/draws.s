@@ -83,7 +83,7 @@
     .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
     .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
     .equ    D_WINDOWED,     268     ! a static's sphere reaches past the viewport (.Lsphere, .Lstatic, .Ldraw)
-    .equ    D_PLANTS,       272     ! the plants drawn small (types.h MeshPlant), or none (.Lplant)
+    .equ    D_PLANTS,       272     ! the trees (types.h MeshPlant), or none (.Lplant)
     .equ    D_REACH,        276     ! the statics reaching through a portal of their room, or none (.Lreach)
 
     .equ    CALL_BYTES,     32      ! CallRecord
@@ -1340,7 +1340,7 @@
     mov.l   @(D_PLANTS,gbr), r0
     tst     r0, r0
     bt      1f
-    bsr     .Lplant                 ! a plant small on the frame: drawn small
+    bsr     .Lplant                 ! a tree: the record of its planes most face on
     nop
 1:  bsr     .Lmesh
     mov.l   @(C_FLAGS,r14), r6
@@ -1741,9 +1741,17 @@
     .align  2
 .Lglyph_type: .long  6 << 14
 
-! A plant drawn small (types.h MeshPlant): the table at r0, the static's
-! level mesh r3, its sphere's radius on the frame r7 (.Lsphere's): r5 its
-! small record when it's listed and the radius is under its px; r0 r1 r4
+! A tree (types.h MeshPlant): the table at r0, the static's level mesh r3, its
+! sphere's radius on the frame r7 (.Lsphere's), its place in the world r8 (x)
+! and r10 (z), the call at r14 (its quarter turns): when listed, r5 its record
+! that leaves out the plane most nearly edge on to the camera (the least
+! |normal . the way to the camera|), its small one while the radius is under
+! its px; r0 r1 r2 r3 r4 r6 r9
+    .equ    PLANT_PLANES,   3       ! types.h's
+    .equ    PLANT_BYTES,    28
+    .equ    PLANT_RECORDS,  4
+    .equ    PLANT_SMALL,    10
+    .equ    PLANT_NORMALS,  16
 .Lplant:
     mov     r0, r4
     mov.w   @r4, r1
@@ -1755,17 +1763,60 @@
     bt      2f
     dt      r1
     bf/s    1b
-    add     #8, r4
+    add     #PLANT_BYTES, r4
     rts
     nop
-2:  mov.w   @(4,r4), r0
+2:  mov.l   @(D_CAMERA,gbr), r0
+    sub     r8, r0
+    shar    r0
+    shar    r0
+    mov     r0, r1                  ! x to the camera / 4: within 16 bits
+    mov.l   @(D_CAMERA+8,gbr), r0
+    sub     r10, r0
+    shar    r0
+    shar    r0
+    mov     r0, r2                  ! z to the camera / 4
+    mov.l   @(C_ARGS+4,r14), r0     ! zf
+    tst     #0x40, r0
+    bt      3f                      ! an even number of quarter turns: a plane's normal lies as in the mesh, or reversed
+    mov     r1, r0
+    neg     r2, r1
+    mov     r0, r2                  ! an odd number: the way to the camera turned a quarter back
+3:  mov     #-1, r6
+    shlr    r6                      ! the least so far: none
+    mov     #0, r3                  ! plane k's normal, 4k bytes on
+4:  mov     r4, r5
+    add     r3, r5
+    add     #PLANT_NORMALS, r5
+    mov.w   @r5+, r0
+    muls.w  r0, r1
+    mov.w   @r5, r0
+    sts     macl, r5
+    muls.w  r0, r2
+    sts     macl, r0
+    add     r5, r0
+    cmp/pz  r0
+    bt      5f
+    neg     r0, r0
+5:  cmp/hs  r6, r0
+    bt      6f
+    mov     r0, r6
+    mov     r3, r9                  ! the plane left out so far
+6:  add     #4, r3
+    mov     r3, r0
+    cmp/eq  #4 * PLANT_PLANES, r0
+    bf      4b
+    shlr    r9                      ! its record, 2k bytes on
+    mov.w   @(2,r4), r0
     extu.w  r0, r0
     cmp/ge  r0, r7
-    bt      3f                      ! not small: its own
-    mov.w   @(2,r4), r0
-    extu.w  r0, r5
-3:  rts
-    nop
+    bt      7f                      ! not small
+    add     #PLANT_SMALL - PLANT_RECORDS, r9
+7:  add     #PLANT_RECORDS, r9
+    mov     r4, r0
+    mov.w   @(r0,r9), r5
+    rts
+    extu.w  r5, r5
 
 ! A static reaching through a portal of its room (types.h MeshStore.reach): the
 ! table at r0, the call at r14 (its room, its index there): when listed, its

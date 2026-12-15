@@ -1871,9 +1871,10 @@ class Packer:
         for the indices sharing it."""
         self.crystal = self.crystal_art()
         diet_records = {i: self.diet_mesh(dm) for i, dm in simplified.items()}
-        # plants drawn small at half their texels across (diet.plant_far): their level mesh, that record, the radius
-        # on the screen below which
-        self.plants = [(i, self.diet_mesh(dm.far[0]), dm.far[1]) for i, dm in simplified.items() if dm.far]
+        # trees (diet.tree_diet): their level mesh, a record for each plane left out, the same drawn small (half their
+        # texels across, diet.plant_far), the radius on the screen they're drawn small below, the planes' normals
+        self.plants = [(i, [self.diet_mesh(r) for r in dm.plant["near"]], [self.diet_mesh(r) for r in dm.plant["far"]],
+                        dm.plant["px"], dm.plant["planes"]) for i, dm in simplified.items() if dm.plant]
         self.mips = self.mip_records(simplified)
         originals = {}
         if self.crystal:
@@ -2813,9 +2814,9 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     she treads (waterline.py), by level mesh index; mips: the panels drawn
     simpler far off (Packer.mip_records), their records after the level's, and
     their table (renderer/types.h MeshMip: a count and a pad, then each
-    one's); plants: the plants drawn small (Packer.plants), their records after the level's, and their table
-    (renderer/types.h MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a
-    portal of their room (Packer.reach: room << 8 | index, a count first)."""
+    one's); plants: the trees (Packer.plants), their records after the level's, and their table (renderer/types.h
+    MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
+    (Packer.reach: room << 8 | index, a count first)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -2834,7 +2835,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
                 for record, below in levels]
         panels += struct.pack(">2H6i", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
     panels = struct.pack(">2H", len(mips), 0) + panels if mips else b""
-    small = b"".join(struct.pack(">4H", mesh, place.setdefault(record, len(place)), px, 0) for mesh, record, px in plants)
+    small = b"".join(struct.pack(">8H6h", mesh, px, *[place.setdefault(r, len(place)) for r in near + far],
+                                 *[c for n in planes for c in n]) for mesh, near, far, px, planes in plants)
     small = struct.pack(">2H", len(plants), 0) + small if plants else b""
     out = struct.pack(f">2H{len(reach)}H", len(reach), 0, *sorted(reach)) if reach else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
