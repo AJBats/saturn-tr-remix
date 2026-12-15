@@ -4,6 +4,10 @@
     python -I tools/housekeep.py --dry-run    what's there and what would go, clearing nothing
     python -I tools/housekeep.py --if-due     clears, at most once an hour, quiet unless it removed something
     python -I tools/housekeep.py drop NAME    takes a worktree away: see drop() below
+        --asked    the user asked for this tree to go, with the safe word: no day's wait for work not in
+                   main, and untracked files too big to keep aside go with it (named in the log)
+        --branch   its branch goes too, if merged (git branch -d); an unmerged branch stays: deleting
+                   one is git branch -D, which nothing here runs (git safety, the user's rule)
 
 The rules, over the main checkout and every worktree, for anything older than MAX_AGE_DAYS:
   - A test disc goes: build/NAME holding a data track and cue, or the disc/ folder of a build
@@ -422,11 +426,12 @@ def tree_fingerprint(path):
     return count, size
 
 
-def drop(name):
+def drop(name, asked=False, branch_too=False):
     """Takes a worktree away, keeping what's only there: uncommitted changes become a patch and untracked files a copy,
     both in build/worktree_leftovers. Refuses if it would lose commits or is in use. A finished tree (is_finished) goes
-    at once; one with work not in main must also have gone a day unwritten, as a sign no session is still on it.
-    A branch stays; only the folder goes. Links are removed one by one first, and what they point at is checked afterwards."""
+    at once; one with work not in main must also have gone a day unwritten, as a sign no session is still on it, unless
+    the user asked (asked: then untracked files too big to keep aside go with the tree too). Its branch stays, unless
+    branch_too and it is merged. Links are removed one by one first, and what they point at is checked afterwards."""
     trees = worktrees()
     main = trees[0][0]
     match = [t for t in trees[1:] if os.path.basename(t[0]).lower() == name.lower()]
@@ -443,15 +448,16 @@ def drop(name):
         sys.exit(f'{name}: a running program names it')
     items = list(walk(tree))
     newest = max((st.st_mtime for _, st in items if not stat.S_ISDIR(st.st_mode)), default=0)
-    if newest > time.time() - 86400 and not is_finished(tree, head, main):
+    if not asked and newest > time.time() - 86400 and not is_finished(tree, head, main):
         sys.exit(f'{name}: written to within a day ({time.strftime("%m-%d %H:%M", time.localtime(newest))}), '
                  f'and not finished: its commit is not in main, or it has uncommitted changes')
 
     untracked = git('ls-files', '--others', '--exclude-standard', '-z', cwd=tree).stdout.split('\0')
     untracked = [u for u in untracked if u and not is_link(os.lstat(os.path.join(tree, u)))]
     too_big = [u for u in untracked if os.path.getsize(os.path.join(tree, u)) > LEFTOVER_MAX_MB * MB]
-    if too_big:
+    if too_big and not asked:
         sys.exit(f'{name}: untracked files too big to keep aside: {too_big[:5]}')
+    untracked = [u for u in untracked if u not in too_big]
 
     leftovers = os.path.join(main, 'build', 'worktree_leftovers')
     os.makedirs(leftovers, exist_ok=True)
@@ -486,25 +492,39 @@ def drop(name):
         if tree_fingerprint(t) != was:
             sys.exit(f'STOP: {t} changed while {name} was dropped: {was} before, {tree_fingerprint(t)} now')
     git('worktree', 'prune', cwd=main)
+    short = branch.split('/')[-1] if branch else ''
     line = f'{time.strftime("%Y-%m-%d %H:%M")}  dropped worktree {name} at {head[:7]}{" on " + branch if branch else ""}'
+    if asked:
+        line += ', the user asked' + (f'; untracked files too big to keep went with it: {" ".join(too_big)}' if too_big else '')
+    print(f'{name}: gone, {len(links)} links removed first, what they point at unchanged. '
+          f'To have it back: git worktree add ../{os.path.basename(tree)} {short or head[:7]}')
+    if branch_too and short:
+        gone = git('branch', '-d', short, cwd=main)
+        if gone.returncode:
+            print(f'{short}: branch kept, not merged into main (only git branch -D would take it, and nothing here runs that)')
+        else:
+            line += f'; branch {short} deleted (merged)'
+            print(f'{short}: branch deleted, it was merged')
     with open(os.path.join(main, 'build', 'housekeep.log'), 'a') as f:
         f.write(line + '\n')
-    print(f'{name}: gone, {len(links)} links removed first, what they point at unchanged. '
-          f'To have it back: git worktree add ../{os.path.basename(tree)} {branch.split("/")[-1] if branch else head[:7]}')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--if-due', action='store_true')
+    ap.add_argument('--asked', action='store_true')
+    ap.add_argument('--branch', action='store_true')
     ap.add_argument('command', nargs='?', choices=['drop'])
     ap.add_argument('name', nargs='?')
     args = ap.parse_args()
     if args.command == 'drop':
         if not args.name:
             ap.error('drop needs a worktree name')
-        drop(args.name)
+        drop(args.name, args.asked, args.branch)
         return
+    if args.asked or args.branch:
+        ap.error('--asked and --branch go with drop')
     if args.if_due:
         stamp = os.path.join(worktrees()[0][0], 'build', 'housekeep.stamp')
         try:
