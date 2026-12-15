@@ -1,8 +1,8 @@
 # The music room's harp (static 12, room 8): its strings, one texel wide and one apart in four 16 x 16
-# textures, fill into a sheet or break up once the panel is narrower on screen than its 32 texels. Far off
-# the panel is one quad with fewer strings: 8 below 32 pixels across, 4 below 16, below 8 two, each two
-# texels wide (so the fast shrink, reading every other texel, still finds them).
+# textures, fill into a sheet or break up once the panel is narrower on screen than its 32 texels. Its own
+# 15 strings down to 24 pixels across; then 8 of them (harp_1.png); below 12, four (harp_2.png) with the
+# four between them half-transparent (harp_3.png), all eight where the fast shrink reads them. Every
+# picture keeps the strings' 32 rows, so their ends meet the frame as the original's do.
 mesh 161 quad 34 35 32 33 textures 400 481 482 483
-harp_1.png 32
-harp_2.png 16
-harp_3.png 8
+24 harp_1.png:no_fast
+12 harp_2.png harp_3.png:half

@@ -114,6 +114,7 @@ TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
 TEX_ATTR_NO_FAST = facepack.TEX_ATTR_NO_FAST
+TEX_ATTR_HALF = facepack.TEX_ATTR_HALF
 SPARSE_EMPTY = 0.8
 MASK_RING = 1           # sectors round a dip whose plane tiles are masks too
 FACE_TEXTURE_MAX = 0x3FFF
@@ -401,29 +402,44 @@ def no_fast(name):
 
 # An object's panel drawn simpler far off: saturn/mips/<level>.txt. A line
 #     mesh M quad TL TR BR BL textures T ...
-# names a level mesh, the corners of its panel's whole quad (the picture's top left, top right, bottom right,
+# names a level mesh, the corners of its panel's whole quad (a picture's top left, top right, bottom right,
 # bottom left) and the object textures of the faces that make the panel up; each line after it
-#     PICTURE BELOW
-# a picture (saturn/mips/<level>/PICTURE, see-through where its alpha is 0) drawn on that quad in their place
-# while the panel is narrower on screen than BELOW pixels, the narrowest's last. The faces' backs (their
-# mirrored kinds) get the picture mirrored on the quad's back.
+#     BELOW PICTURE[:FLAGS] ...
+# the pictures (saturn/mips/<level>/PICTURE, see-through where their alpha is 0) drawn on the panel in place of
+# those textures while the panel is narrower on screen than BELOW pixels, the narrowest's last. Each picture
+# is drawn through the panel's own faces, each face the piece of it its corners stand at, mirrored on a face
+# that mirrors its texture (the panel's back). FLAGS, by commas: no_fast (drawn without the fast shrink),
+# half (half-transparent).
+MIP_FLAGS = {"no_fast": TEX_ATTR_NO_FAST, "half": TEX_ATTR_HALF}
+
+
 def mip_specs(name):
     folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", "mips", name)
+    where = f"saturn/mips/{name}.txt"
     specs = []
     for words in level_lines("mips", name):
         if words[0] == "mesh":
             if len(words) < 9 or words[2] != "quad" or words[7] != "textures":
-                raise ValueError(f"saturn/mips/{name}.txt: {' '.join(words)}")
+                raise ValueError(f"{where}: {' '.join(words)}")
             specs.append({"mesh": int(words[1]), "quad": [int(w) for w in words[3:7]],
                           "textures": {int(w) for w in words[8:]}, "levels": []})
-        elif len(words) == 2 and specs:
-            specs[-1]["levels"].append((os.path.join(folder, words[0]), int(words[1])))
+        elif len(words) >= 2 and words[0].isdigit() and specs:
+            pictures = []
+            for word in words[1:]:
+                picture, _, flags = word.partition(":")
+                attr = 0
+                for flag in filter(None, flags.split(",")):
+                    if flag not in MIP_FLAGS:
+                        raise ValueError(f"{where}: {flag}?")
+                    attr |= MIP_FLAGS[flag]
+                pictures.append((os.path.join(folder, picture), attr))
+            specs[-1]["levels"].append((int(words[0]), pictures))
         else:
-            raise ValueError(f"saturn/mips/{name}.txt: {' '.join(words)}")
+            raise ValueError(f"{where}: {' '.join(words)}")
     for s in specs:
-        belows = [below for _, below in s["levels"]]
+        belows = [below for below, _ in s["levels"]]
         if not belows or belows != sorted(belows, reverse=True) or len(set(belows)) != len(belows):
-            raise ValueError(f"saturn/mips/{name}.txt, mesh {s['mesh']}: its levels' widths must fall")
+            raise ValueError(f"{where}, mesh {s['mesh']}: its levels' widths must fall")
     return specs
 
 
@@ -1663,44 +1679,80 @@ class Packer:
             mesh = self.meshes[i]
             panel = [f for f in mesh.faces if len(f[1]) == 4 and f[0] in trsat.MESH_QUADS and
                      f[0] != trsat.MESH_R_COLOR and f[2] >> 4 in spec["textures"]]
-            fronts = [f for f in panel if f[0] not in (trsat.MESH_R_FLIP_TEX, trsat.MESH_R_FLIP_TRANSP)]
             transp = {f[0] in (trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP) for f in panel}
-            corners = {c for f in panel for c in f[1]}
-            if (not fronts or len(transp) != 1 or not set(spec["quad"]) <= corners or
-                    {f[2] >> 4 for f in panel} != spec["textures"]):
+            if not panel or len(transp) != 1 or {f[2] >> 4 for f in panel} != spec["textures"]:
                 raise ValueError(f"{where}: its panel's faces aren't the quads of those textures")
-            backs = len(fronts) < len(panel)
             transp = transp.pop()
+            pieces = [(idx, *self.panel_piece(mesh, spec["quad"], idx, where)) for _, idx, _ in panel]
             tl, tr, br, bl = (mesh.vertices[c] for c in spec["quad"])
             sides = [(a + b) // 2 for a, b in zip(tl, bl)] + [(a + b) // 2 for a, b in zip(tr, br)]
             kept = [f for f in mesh.faces if f not in panel]
             levels = [(None, 0)]
-            for picture, below in spec["levels"]:
-                front, back = self.mip_texture(picture, transp)
-                tl, tr, br, bl = spec["quad"]
+            for below, pictures in spec["levels"]:
                 quads = [self.mesh_quad(i, ftype, flags, idx) for ftype, idx, flags in kept if len(idx) == 4]
-                quads.append((front, (tl, tr, br, bl)))
-                if backs:
-                    quads.append((back, (tr, tl, bl, br)))
+                for picture, attr in pictures:
+                    quads += self.panel_quads(picture, attr, transp, pieces, where)
                 tris = [self.mesh_triangle(i, ftype, flags, idx) for ftype, idx, flags in kept if len(idx) == 3]
                 rec = Out()
-                write_mesh_record(rec, f"mesh {i}'s {os.path.basename(picture)}", mesh.center, mesh.radius,
-                                  mesh.vertices, mesh.normals or None, mesh.intensities or None, quads, tris)
+                write_mesh_record(rec, f"mesh {i}'s {' '.join(os.path.basename(p) for p, _ in pictures)}",
+                                  mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
+                                  mesh.intensities or None, quads, tris)
                 levels.append((bytes(rec.b), below))
             out.append((i, sides, levels))
         return out
 
-    def mip_texture(self, path, transparent):
-        """A panel picture's face flags, and its back's (the picture mirrored)."""
+    @staticmethod
+    def panel_piece(mesh, quad, idx, where):
+        """The piece of a picture panel face idx draws: (left, top, right, bottom) as fractions of the picture,
+        and whether it draws it mirrored. Its corners lie on the panel's quad, each at a corner of the piece."""
+        tl, tr, br, bl = (np.array(mesh.vertices[c], float) for c in quad)
+        at = []
+        for c in idx:
+            p = np.array(mesh.vertices[c], float)
+            u = v = 0.5
+            for _ in range(20):     # the quad's u, v at p (as VDP1 lays a texture: rows between the side edges)
+                left, right = tl + (bl - tl) * v, tr + (br - tr) * v
+                q = left + (right - left) * u
+                step = np.linalg.lstsq(np.stack([right - left, (bl - tl) + ((br - tr) - (bl - tl)) * u], 1),
+                                       p - q, rcond=None)[0]
+                u, v = u + step[0], v + step[1]
+            left, right = tl + (bl - tl) * v, tr + (br - tr) * v
+            if np.linalg.norm(left + (right - left) * u - p) > 1:
+                raise ValueError(f"{where}: corner {c} isn't on the panel's quad")
+            at.append((u, v))
+        u0, u1 = min(u for u, _ in at), max(u for u, _ in at)
+        v0, v1 = min(v for _, v in at), max(v for _, v in at)
+        mirrored = at[0][0] > at[1][0]
+        a, b = (u1, u0) if mirrored else (u0, u1)
+        if any(abs(x - y) > 0.01 for p, q in zip(at, [(a, v0), (b, v0), (b, v1), (a, v1)]) for x, y in zip(p, q)):
+            raise ValueError(f"{where}: face {idx} doesn't draw an upright piece of the panel")
+        return (u0, v0, u1, v1), mirrored
+
+    def panel_quads(self, path, attr, transparent, pieces, where):
+        """A panel picture's quads: each piece's of it on its face, through a texture of that piece (none
+        where the piece is wholly see-through)."""
         from PIL import Image   # only here: a level without mips needs no Pillow
         image = Image.open(path).convert("RGBA")
         w, h = image.size
-        pixels, colors = diet.quantize(w, h, image.tobytes())
-        front = self.diet_texture(pixels, colors, w, h, transparent)
-        back = self.textures.mirrored(front & FACE_TEXTURE_MAX)
-        if back > FACE_TEXTURE_MAX:
-            raise ValueError("texture index does not fit the face flags")
-        return front, (front & ~FACE_TEXTURE_MAX) | back
+        quads = []
+        for idx, frac, mirrored in pieces:
+            box = [frac[0] * w, frac[1] * h, frac[2] * w, frac[3] * h]
+            if any(abs(x - round(x)) > 0.05 for x in box):
+                raise ValueError(f"{where}: {os.path.basename(path)} doesn't split into the panel's faces' pieces")
+            box = [round(x) for x in box]
+            piece = image.crop(box)
+            if piece.getchannel("A").getbbox() is None:
+                continue
+            pw, ph = piece.size
+            pixels, colors = diet.quantize(pw, ph, piece.tobytes())
+            flags = self.diet_texture(pixels, colors, pw, ph, transparent, attr)
+            if mirrored:
+                entry = self.textures.mirrored(flags & FACE_TEXTURE_MAX)
+                if entry > FACE_TEXTURE_MAX:
+                    raise ValueError("texture index does not fit the face flags")
+                flags = (flags & ~FACE_TEXTURE_MAX) | entry
+            quads.append((flags, idx))
+        return quads
 
     # --- distant dead bodies (tools/diet.py far_body) -----------------------
 
