@@ -353,6 +353,30 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   under one pixel, -1.97 ms for 235 pixels; no pixel left unwritten. Most are room 69's hedge tops and ledges at
   the camera's height. The same at the gate spot's start (59413): -0.85 / -1.71. Not built; not yet checked
   elsewhere for holes (a far floor at the horizon is thin too).
+- **Edge-on faces, the user's ask (2026-12-15), what-ifs only, nothing built.** Every face under half a pixel of
+  area for each line VDP1 walks left out, over 33 stepwise captures from other levels (Cistern, Lost Valley,
+  Colosseum, Caves ledge, wolves, zoo, Khamoon, Natla's mines; scratchpad edgeon_sweep.py): -7.0 ms of 900.5, 403
+  pixels changed in all, no hole anywhere; the Cistern views -0.76 to -0.90 ms each, most others -0.03 to -0.3.
+  Under one pixel: -16.2 ms, 1,874 pixels, and holes (Lost Valley's sky view 71 px, its cave 13): half a pixel is
+  the safe line. Most of what goes is room faces; Lara gives up 2-9 pixels a view.
+  The garden's tree (static 24, a star of crossed panels, each cut into strips) on its own rule, the user's idea:
+  a tree face out when it's seen at a slant, its width on the frame over its height under T times its texture's
+  (face on reads 0.8-1.0; scratchpad tree_whatif.py), with the half-pixel rule for everything:
+
+  | View | as now | edge-on only | + trees T 0.3 | + trees T 0.5 |
+  |---|---|---|---|---|
+  | gate square (`g4_bars_walk`) | 41.37 | -1.11 (13 px) | -1.86 (254 px) | -2.34 (973 px) |
+  | in the garden (`midas-garden-in`) | 40.85 | -1.51 (10 px) | -2.95 (553 px) | -4.06 (1,182 px) |
+  | path (`midas-garden-path`, before the gate fix) | 46.21 | -1.07 (11 px) | -2.26 (438 px) | -3.43 (1,017 px) |
+  | camera in a tree (`midas-garden-tree`) | 35.31 | -0.53 (10 px) | -0.87 (182 px) | -3.00 (2,578 px) |
+  | gate leaf (`midas-gate-leaf`) | 32.29 | -0.54 (9 px) | -0.70 (158 px) | -1.38 (953 px) |
+
+  Mednafen ms of VDP1's list; no holes in any. Pictures (as now, each cut, where it changed): scratchpad
+  treecut2/sheet_*.png. In the game: room quads already count their lines (facesroom.s DECIDE) and already drop
+  one kind of face there (sparse textures), so the half-pixel test is a few instructions there; the tree's test
+  about 16 instructions a face, for its own faces only (a flag from tools/diet.py, as the near cut's). Cards
+  (faces too thin to have a side, drawn as a line edge on by design) would keep their line. Stills can't show a
+  panel going as it turns past T while the camera moves: that needs the game.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
