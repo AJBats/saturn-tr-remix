@@ -132,7 +132,7 @@ def load(data_dir, name):
     n = r.u32()
     lvl.commands = list(r.unpack(f"{n}h"))
     r.skip(r.u32(), 4)  # mesh tree
-    r.skip(r.u32(), 2)  # frames
+    lvl.frames = list(r.unpack(f"{r.u32()}H"))
     lvl.models = []
     for _ in range(r.u32()):
         t, count, start, node, frame, anim = r.unpack("IHHIIH")

@@ -1336,6 +1336,7 @@ branch `psx-sounds`.
   same 64 x 48 picture).
 
 ### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
+*Closed 2026-12-14: the PS1's taken (the user's call, with 40): its last frame, commands and keyframes 21-96 (the PC's are the same) written over the Saturn's in every level (saturn/ps1_gaps/LARA.txt from tools/ps1gaps.py, pack_level.py ps1_lara). On the host, the Obelisk's first hang: the handstand ends where the plain pull-up does; the Saturn's animation ran 15 frames longer and left her 111 to the side.*
 *PS1 gap · Severity: visible · Confidence: confirmed (keyframes both files) · Fix: small (packer)*
 
 - The first 21 keyframes match; after them the Saturn's runs 15 frames
@@ -3341,6 +3342,7 @@ LARA-15*
 - **Fix:** always 61.
 
 ### 40. Walk+Up while hanging does a handstand retail Saturn never does
+*Reopened and done the PS1's way 2026-12-14 (the user's call): Walk + Up while hanging does the handstand, as the PS1 (`800301f8`), the PC and TRX (lara.h STATE_HANG). Two whole bot chains (502,111 and 1,065,310 ticks) replay tick for tick the same: no route climbs out with Walk held, so retail's runs aren't touched.*
 *PS1 gap (2026-12-05): the PS1 (`800301f8`) and TRX do the handstand on Walk+Up; the Saturn never does. Its climb-out animation also differs on the Saturn: 410.*
 *Closed 2026-11-18 (see git log): always the plain pull-up.*
 
