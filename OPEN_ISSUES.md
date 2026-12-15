@@ -277,7 +277,34 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   30 more cross the opening's edge, 2.8 ms. Commands that end wholly covered: 467, 12.6 ms.
 - Deeper in, among the trees by the gate, the bot's run reads worse (Mednafen soak `poses`, Lara in room 69 at
   about 59000-60700, 51900-56200): lists 49-57 ms on average over a second, up to 75-90 ms.
-- Next: a Saturn trace at the spot to confirm; then the user picks among the levers above.
+- **Saturn, 2026-12-14 (main ebb9ab0, HW_LOG Remix trace):** midas-garden 19.7 fps, VDP1 38.5 ms a list, the
+  master's work 28.7 ms; `midas-garden-in` (two steps into the garden between the trees, Lara 69@59904:512:53760)
+  19.7 fps, VDP1 37.3.
+- **Worked on overnight, branch `midas-garden` (../trs_garden), Saturn traces at the gate as each went in:**
+  1. Objects cut to their room's window: a draw whose sphere reaches past its room's window has its vertices
+     flagged past the window's edges (renderer/frame.cpp frameWindow), so faces wholly past one are left out.
+  2. The trees' trunk halves as strips round what's filled, 64 wide, trimmed (tools/diet.py PLANT_STATICS);
+     1 and 2: VDP1 38.5 -> 35.7 ms, the master +0.7.
+  3. One VDP1 user clip a list, round every window smaller than the frame, on levels without a VDP2 floor: the
+     commands of those rooms and of the draws reaching past their window are drawn inside it, and VDP1 leaves a
+     line as it passes out of the clip: 35.7 -> 34.6 (Mednafen said -3.0; the Saturn -1.1).
+  4. The trees drawn at half their texels across while their sphere is under 64 pixels on the frame (a second
+     record, renderer/types.h MeshPlant, draws.s .Lplant): 34.6 -> 33.4.
+  5. Near quads split in quadrants drawn along their shorter side, through the transposed texture's quadrants
+     (DETAIL_QUADS_TURNED, faces.cpp nearTurned): VDP1 steps a line for each pixel of a quad's AD and BC sides,
+     and a near floor seen low had its lines far closer than a pixel. 33.4 -> 30.3: 19.7 -> 29.8 fps. The slave's
+     rooms 10.0 -> 13.7 ms (such quads go to C's near path), 11.9 ms of it idle.
+  6. The trees' upright panels drawn along their sides (transposed textures, Packer.diet_quad): 30.3 -> 29.8.
+  Now: midas-garden 29.9 fps, VDP1 29.8 ms, the master's work 30.1 with 3.3 of tick wait; midas-garden-in 29.9
+  fps, VDP1 30.9, the master 26.3. The Cistern spot on the Saturn: 29.9 fps both, the slave's rooms +0.3 ms,
+  VDP1 -0.6. Mednafen elsewhere: Vilcabamba's houses VDP1 26.2 -> 25.1, Khamoon's panther pit 20.6 -> 18.4;
+  pictures differ only by texels landing a pixel apart on turned quads and strips. Release build: code +2.4 KB,
+  bss +1.1 KB (Tihocan 31.0 -> 27.9 KB free), Midas's mesh store +1.2 KB.
+- Not done, for the user: the trees' top (the canopy disc, static 24's horizontal face) seen edge on walks about
+  8 times its pixels (in-garden 1.5 ms Mednafen for 400 seen): leaving it out seen edge on is a look change;
+  turned quads' C path is slow on the Saturn (3.6 ms of slave at the gate for about a dozen quads): an asm path
+  would take it back; the two gorillas behind the hedges and four kinds of small plant there draw nothing seen
+  at the gate (master's mesh work), with no test for objects hidden.
 
 ## Lara: movement, collision, water, controls
 
