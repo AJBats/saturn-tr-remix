@@ -36,8 +36,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
               sizeof(RoomTriangle) == sizeof(render::RoomQuad) && sizeof(RoomVertex) == sizeof(render::RoomVertex),
               "the renderer reads the game's layouts");
 
-#define FACE_DRY_HEAD   (1u << 31)  // the faces' flags: a model's last joint, Lara's head, wobbles as the rest doesn't (renderer/draws.s)
-#define FACE_WATER      (1u << 30)  // ... under water
+#define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
 #define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
@@ -276,9 +275,9 @@ void renderModel(const ItemObj* item)
     c->args[0] = item - items;
     if (item == (const ItemObj*)(const void*)players[0] && item->waterState == WATER_STATE_SURFACE)
     {
-        // treading water: her body under the surface wobbles seen from above it, her head
-        // above the surface seen from under it (draws.s turns the head's round)
-        c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_DRY_HEAD;
+        // treading water: what of her is under the surface wobbles seen from above it, what
+        // is above it seen from under it (renderer/vertices.h FACE_WATERLINE)
+        c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
     }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
         c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;

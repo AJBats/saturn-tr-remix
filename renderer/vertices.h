@@ -208,9 +208,14 @@ bool verticesMeshesTryStart();
 void verticesMeshesStart(uint32_t &wait);
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait);
 
-// A draw's flag (DrawScene.flags, render.cpp's call's): its mesh lies across
-// the water's surface from the camera, and wobbles as the rooms' ripple, by
-// the phase given for the frame.
+// A draw's flags (DrawScene.flags, render.cpp's call's). FACE_WOBBLE: its
+// mesh lies across the water's surface from the camera, and wobbles as the
+// rooms' ripple, by the phase given for the frame. FACE_WATERLINE: Lara
+// treading water, her mesh split by its record's waterline (MeshWaterline):
+// the points under the surface wobble with FACE_WOBBLE (the camera above
+// it), those above it without (the camera under it); a mesh with none, whole
+// by FACE_WOBBLE.
+#define FACE_WATERLINE  (1u << 31)
 #define FACE_WOBBLE     (1u << 29)
 void verticesWobblePhase(uint32_t phase);
 void verticesEnd(const volatile uint32_t* nextRooms = nullptr);

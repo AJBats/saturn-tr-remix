@@ -1018,20 +1018,10 @@
     add     r5, r5
     mov.l   @(D_MESH_INDEX,gbr), r0
     mov.w   @(r0,r5), r5
-    mov     r9, r0
-    cmp/eq  #1, r0                  ! her last joint, her head (JOINT_HEAD)
-    bf      8f
-    cmp/pz  r6
-    bt      8f                      ! not treading water (FACE_DRY_HEAD, bit 31)
-    mov     #0x20, r0
-    shll16  r0
-    shll8   r0
-    xor     r0, r6                  ! her head above the water: FACE_WOBBLE (bit 29) as her body's isn't
-8:  bsr     .Lmesh
+    bsr     .Lmesh
     extu.w  r5, r5
     dt      r9
     bf      7b
-    mov.l   @(C_FLAGS,r14), r6      ! the call's, her head's put back
     ! her guns' muzzle flashes (draw.h drawFlash): a draw for each arm's that
     ! shows, after her meshes, under its hand's (pose.cpp poseFlash)
     mov     r8, r10
