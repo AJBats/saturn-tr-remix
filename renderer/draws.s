@@ -83,6 +83,7 @@
     .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
     .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
     .equ    D_WINDOWED,     268     ! the last sphere tested reaches past the viewport (.Lsphere, .Ldraw)
+    .equ    D_PLANTS,       272     ! the plants drawn small (types.h MeshPlant), or none (.Lplant)
 
     .equ    CALL_BYTES,     32      ! CallRecord
     .equ    C_ROOM,         1       ! a room's sprite
@@ -1319,12 +1320,18 @@
     add     r0, r2
     mov.w   @(2,r2), r0             ! its mesh in level.meshes
     extu.w  r0, r0
+    mov     r0, r3
     add     r0, r0
     mov     r0, r5
     mov.l   @(D_MESH_INDEX,gbr), r0
     mov.w   @(r0,r5), r5
     extu.w  r5, r5
-    bsr     .Lmesh
+    mov.l   @(D_PLANTS,gbr), r0
+    tst     r0, r0
+    bt      1f
+    bsr     .Lplant                 ! a plant small on the frame: drawn small
+    nop
+1:  bsr     .Lmesh
     mov.l   @(C_FLAGS,r14), r6
     lds.l   @r15+, pr
     rts
@@ -1720,6 +1727,32 @@
 
     .align  2
 .Lglyph_type: .long  6 << 14
+
+! A plant drawn small (types.h MeshPlant): the table at r0, the static's
+! level mesh r3, its sphere's radius on the frame r7 (.Lsphere's): r5 its
+! small record when it's listed and the radius is under its px; r0 r1 r4
+.Lplant:
+    mov     r0, r4
+    mov.w   @r4, r1
+    extu.w  r1, r1
+    add     #4, r4
+1:  mov.w   @r4, r0
+    extu.w  r0, r0
+    cmp/eq  r3, r0
+    bt      2f
+    dt      r1
+    bf/s    1b
+    add     #8, r4
+    rts
+    nop
+2:  mov.w   @(4,r4), r0
+    extu.w  r0, r0
+    cmp/ge  r0, r7
+    bt      3f                      ! not small: its own
+    mov.w   @(2,r4), r0
+    extu.w  r0, r5
+3:  rts
+    nop
 
 ! setViewport: the call at r14
 .Lviewport:

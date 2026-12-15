@@ -1643,6 +1643,7 @@ void renderLevelInit()
     d.flashMesh = flash.count > 0 ? d.meshIndex[flash.start] : NO_MESH;
     extern bool isCutsceneLevel();      // level.h
     d.actors = isCutsceneLevel();
+    d.plants = store->plants ? (const uint16_t*)(storeBytes + store->plants) : nullptr;
     render::drawsInit(d);
 
     render::PoseLevel p;

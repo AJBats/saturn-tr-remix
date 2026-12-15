@@ -27,6 +27,7 @@ void drawsLabInit()
     level.anims = sceneArray<const GameAnim>("ANIM");
     level.frames = sceneArray<const uint8_t>("AFRM") - 2 * AFRM_BASE;
     level.models = sceneArray<const GameModel>("MODL");
+    level.plants = nullptr;
     const MeshStore* store = sceneArray<const MeshStore>("MSTO");
     level.meshIndex = (const uint16_t*)((const uint8_t*)store + store->index);
     level.modelNodes = sceneArray<const uint32_t>("MNOD");

@@ -1590,6 +1590,7 @@ def solid_boxes(meshes, skip):
 class Packer:
     def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
+        self.plants = []            # mesh_records': the plants drawn small
         self.sounds = sounds
         self.object_art = object_art
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
@@ -1847,6 +1848,9 @@ class Packer:
         for the indices sharing it."""
         self.crystal = self.crystal_art()
         diet_records = {i: self.diet_mesh(dm) for i, dm in simplified.items()}
+        # plants drawn small at half their texels across (diet.plant_far): their level mesh, that record, the radius
+        # on the screen below which
+        self.plants = [(i, self.diet_mesh(dm.far[0]), dm.far[1]) for i, dm in simplified.items() if dm.far]
         self.mips = self.mip_records(simplified)
         originals = {}
         if self.crystal:
@@ -2775,7 +2779,7 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records, crystal=None, far=(), dry=None, mips=()):
+def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -2786,7 +2790,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=()):
     she treads (waterline.py), by level mesh index; mips: the panels drawn
     simpler far off (Packer.mip_records), their records after the level's, and
     their table (renderer/types.h MeshMip: a count and a pad, then each
-    one's)."""
+    one's); plants: the plants drawn small (Packer.plants), their records after the level's, and their table
+    (renderer/types.h MeshPlant: a count and a pad, then each one's)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -2805,8 +2810,10 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=()):
                 for record, below in levels]
         panels += struct.pack(">2H6i", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
     panels = struct.pack(">2H", len(mips), 0) + panels if mips else b""
+    small = b"".join(struct.pack(">4H", mesh, place.setdefault(record, len(place)), px, 0) for mesh, record, px in plants)
+    small = struct.pack(">2H", len(plants), 0) + small if plants else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"", bodies, by_record, panels)
+                           crystal(index, data) if crystal else b"", bodies, by_record, panels, small)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -2951,7 +2958,7 @@ def main():
     dry = waterline.masks(lvl, packer.records, ITEM, report)
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
-    store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips)
+    store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

@@ -542,7 +542,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534835  // 'MSH5'
+#define MESH_STORE_MAGIC    0x4D534836  // 'MSH6'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -559,6 +559,18 @@ struct MeshStore
     uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
     uint32_t waterline;         // the MeshWaterline's offset; 0: none
     uint32_t mips;              // the MeshMips' offset; 0: none
+    uint32_t plants;            // the MeshPlants' offset; 0: none
+};
+
+// A see-through plant's mesh drawn small (tools/diet.py plant_far: half its texels across): its level mesh, the
+// record drawn while its sphere's radius on the screen is under px pixels (draws.s .Lstatic). The section: their
+// count and a pad, then these.
+struct MeshPlant
+{
+    uint16_t mesh;
+    uint16_t record;
+    uint16_t px;
+    uint16_t pad;
 };
 
 // A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/

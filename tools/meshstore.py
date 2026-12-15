@@ -22,14 +22,15 @@ the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 faces; then the crystal's section (renderer/types.h CrystalArt); then the
 distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
 (renderer/types.h MeshWaterline: tools/waterline.py's masks by record); then
-the panels drawn simpler far off (renderer/types.h MeshMip).
+the panels drawn simpler far off (renderer/types.h MeshMip); then the plants drawn small (renderer/types.h
+MeshPlant).
 """
 import struct
 
 import facepack
 
-MAGIC = 0x4D534835          # 'MSH5'
-HEADER = struct.Struct('>12I')
+MAGIC = 0x4D534836          # 'MSH6'
+HEADER = struct.Struct('>13I')
 NO_MESH = 0xFFFF
 
 
@@ -77,7 +78,7 @@ def waterline_section(dry):
                        *[x for e in entries for x in e], *words)
 
 
-def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b''):
+def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b''):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -105,9 +106,11 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     waterline_at = (at + len(body) + len(crystal) + len(bodies)) if waterline else 0
     waterline = waterline + bytes(-len(waterline) % 4)
     mips_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline)) if mips else 0
+    mips = mips + bytes(-len(mips) % 4)
+    plants_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips)) if plants else 0
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
                                 index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at,
-                                mips_at))
+                                mips_at, plants_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
@@ -118,4 +121,5 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     out += bodies
     out += waterline
     out += mips
+    out += plants
     return bytes(out)

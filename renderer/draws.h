@@ -82,6 +82,7 @@ struct DrawsContext
     uint32_t actors;            // +260 a cutscene's level (DrawsLevel.actors)
     const uint8_t* fades;       // +264 the frame's fades by room (rooms.h roomsFades), or none
     uint32_t windowed;          // +268 draws.s's own: the last sphere tested reaches past the viewport
+    const uint16_t* plants;     // +272 the plants drawn small (types.h MeshPlant: a count and a pad, then each), or none
 };
 
 extern "C" void drawsAsm(DrawsContext* ctx);
@@ -111,6 +112,7 @@ struct DrawsLevel
     const Sprite* sprites;
     uint16_t flashMesh;
     uint16_t actors;
+    const uint16_t* plants;     // the mesh store's plants drawn small (types.h MeshPlant), or none
 };
 void drawsInit(const DrawsLevel &level);
 

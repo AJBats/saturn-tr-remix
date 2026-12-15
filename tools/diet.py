@@ -152,9 +152,11 @@ VINE_MERGE = 64
 VINE_LOSE = 1.0     # a strip goes when its leaves on the other's outnumber those seen once this many times
 VINE_NEAR_QUADS = 96    # renderer/faces.h FACE_NEAR_QUADS: the most quads a near cut mesh may have
 # See-through plants whose quads become strips round what's filled, each face alone (plant_diet), as the vines' sides
-# do: by level, static id: (strip width in texels, each strip's empty columns trimmed too). Palace Midas's small trees
-# by the garden's gate (static 24): each panel's trunk half is a tenth filled, and VDP1 walks the rest.
-PLANT_STATICS = {"LEVEL6": {24: (64, True)}}
+# do: by level, static id: (strip width in texels, each strip's empty columns trimmed too, the radius on the screen
+# in pixels its sphere is drawn below at half its texels across, plant_far). Palace Midas's small trees by the
+# garden's gate (static 24): each panel's trunk half is a tenth filled, and VDP1 walks the rest; seen past the gate,
+# a panel's half is drawn about 20 to 35 pixels across from 64 texels.
+PLANT_STATICS = {"LEVEL6": {24: (64, True, 64)}}
 # A face's strips are kept only where they leave at most this share of its texels: a strip costs the master its
 # corners and its command, as a face does, and VDP1 a command's and its lines' time besides its texels'.
 PLANT_KEEP = 0.75
@@ -702,6 +704,7 @@ class DietMesh:
         self.back = 0       # the vertices from its parent's job's first to its own (a seam's)
         self.seam_reach = 0     # how far a corner on its parent's can lie from its centre
         self.near_cut = False   # a quad with a corner near the camera is left out (frame.cpp)
+        self.far = None         # a plant's (its mesh drawn small, the sphere's radius on the screen below which)
 
     def vertex_count(self):
         """As the packer writes it: its cards' four each, one for none."""
@@ -1098,7 +1101,10 @@ def level_diet(lvl, meshes, model_name):
         if st["id"] in plants:
             if st["mesh"] in out:
                 raise ValueError(f"mesh {st['mesh']} simplified twice")
-            out[st["mesh"]] = plant_diet(meshes[st["mesh"]], st["mesh"], atlas, *plants[st["id"]])
+            width, trim, far_px = plants[st["id"]]
+            dm = plant_diet(meshes[st["mesh"]], st["mesh"], atlas, width, trim)
+            dm.far = (plant_far(dm, meshes[st["mesh"]], st["mesh"], atlas), far_px)
+            out[st["mesh"]] = dm
     if getattr(lvl, "vine_merges", None):
         out.update(vine_merge_meshes(lvl.vine_merges, meshes, atlas))
     # a seam's corners lie in the job its model's draws put before the mesh's:
@@ -1225,6 +1231,28 @@ def plant_diet(mesh, index, atlas, width, trim):
     if len(out.vertices) > 255:
         raise ValueError(f"plant mesh {index}: {len(out.vertices)} vertices, a mesh takes 255")
     return out
+
+
+def plant_far(dm, mesh, index, atlas):
+    """A plant diet's mesh (plant_diet) drawn small: each see-through face with half its texels across, the even
+    columns (as VDP1's Fast shrink reads a texture), where that keeps a width VDP1 takes (a multiple of 8)."""
+    far = copy.copy(dm)
+    far.faces = []
+    for f in dm.faces:
+        if not isinstance(f, dict):
+            ftype, idx, flags, src, fi = f
+            if len(idx) != 4 or ftype not in TRANSP_TYPES:
+                far.faces.append(f)
+                continue
+            m = merge_tiles(mesh, [fi], atlas)
+            f = {"merged": True, "c": list(idx), "image": m["image"], "transp": True, "src": index, "from": [fi]}
+        w, h, rgba = f["image"]
+        if w % 16:
+            far.faces.append(f)
+            continue
+        px = np.frombuffer(rgba, np.uint8).reshape(h, w, 4)[:, ::2]
+        far.faces.append(dict(f, image=(w // 2, h, px.tobytes())))
+    return far
 
 
 def placed(st, p):
