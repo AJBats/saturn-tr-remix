@@ -412,6 +412,20 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   commands that leave nothing, static 30 0.74 of it (the gate fix's). 57% of VDP1's time goes on pixels painted over.
   The gate's bars hide little: what's behind them is drawn as it would be without them. Edge-on faces (half a pixel
   a line) -1.14 ms for 9 px here.
+- **The tree's variants on the Saturn (2026-12-15, the user: Mednafen is no measuring stick for differences this
+  thin; HW_LOG Remix traces, standing, build/night/sv_*).** VDP1 ms / the master's work ms / DSP ms:
+
+  | Spot | strips 16, 2 planes (c970084) | strips, all 3 | whole halves, all 3 | whole halves, 2 planes |
+  |---|---|---|---|---|
+  | `midas-gate-bars` | 33.8 / 31.1 / 7.4 | 34.4 / 32.2 / 7.4 | 33.8 / 29.4 / 6.5 | 33.5 / 29.2 / 6.5 |
+  | `midas-passage` | 28.8 / 29.8 / 7.5 | 29.4 / 30.5 / 7.5 | 28.8 / 28.1 / 6.6 | 28.5 / 27.9 / 6.6 |
+  | `midas-garden-in` | 29.2 / 26.7 / 6.7 | | | 29.2 / 25.4 / 6.1 |
+  | `midas-garden-tree` | 27.2 / 24.7 / 6.1 | | | 27.1 / 23.4 / 5.4 |
+
+  The canopy's strips save VDP1 nothing on the Saturn (0 to 0.3 ms worse) and cost the master 1.3 to 1.9 ms and the
+  DSP 0.6 to 0.9: each half was one face, so its strips are four times the faces and three times the corners (the
+  vines' strips went the other way: a tube's 96 tiles became 32). Leaving the plane most nearly edge on out pays:
+  VDP1 -0.3 to -0.6, the master -0.2 to -1.1. Mednafen had the strips 0.1 to 0.3 ms ahead on VDP1.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
