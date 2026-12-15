@@ -563,9 +563,10 @@ struct MeshStore
 
 // A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/
 // pack_level.py mip_records): its level mesh, its levels, its panel's side
-// points in the mesh's space (the middles of its left and right edges), then
-// each level's record and the width on screen in pixels it is drawn below,
-// the mesh's own first. The section: their count and a pad, then these.
+// points in the world (the middles of its left and right edges, as its one
+// static places them), then each level's record and the width on screen in
+// pixels it is drawn below, the mesh's own first. The section: their count
+// and a pad, then these.
 struct MeshMipLevel
 {
     uint16_t record;
@@ -576,7 +577,7 @@ struct MeshMip
 {
     uint16_t mesh;
     uint16_t levels;
-    int16_t left[3], right[3];
+    int32_t left[3], right[3];
     MeshMipLevel level[];
 };
 

@@ -1664,9 +1664,9 @@ class Packer:
 
     def mip_records(self, simplified):
         """Each panel of saturn/mips/<level>.txt: (its level mesh, its panel's side points (the middles of its
-        quad's left and right edges, in the mesh's space), [(a record, the width on screen it is drawn below)],
-        the mesh's own first (None: its record as the level has it)). The mesh must stand in one placed static
-        alone: the game picks its record for the frame."""
+        quad's left and right edges, in the world as its static places them), [(a record, the width on screen it
+        is drawn below)], the mesh's own first (None: its record as the level has it)). The mesh must stand in
+        one placed static alone: the game picks its record for the frame."""
         lvl, out = self.lvl, []
         for spec in mip_specs(lvl.name):
             i = spec["mesh"]
@@ -1685,7 +1685,14 @@ class Packer:
             transp = transp.pop()
             pieces = [(idx, *self.panel_piece(mesh, spec["quad"], idx, where)) for _, idx, _ in panel]
             tl, tr, br, bl = (mesh.vertices[c] for c in spec["quad"])
-            sides = [(a + b) // 2 for a, b in zip(tl, bl)] + [(a + b) // 2 for a, b in zip(tr, br)]
+            at = placed[0]
+            if at["rotation"] & 0x3FFF:
+                raise ValueError(f"{where}: its static isn't turned by quarters")
+            cos, sin = ((1, 0), (0, 1), (-1, 0), (0, -1))[at["rotation"] >> 14]
+            sides = []
+            for p, q in ((tl, bl), (tr, br)):
+                x, y, z = ((a + b) // 2 for a, b in zip(p, q))
+                sides += [at["x"] + x * cos + z * sin, at["y"] + y, at["z"] + z * cos - x * sin]
             kept = [f for f in mesh.faces if f not in panel]
             levels = [(None, 0)]
             for below, pictures in spec["levels"]:
@@ -2597,7 +2604,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=()):
     for mesh, sides, levels in mips:
         rows = [(index[mesh] if record is None else place.setdefault(record, len(place)), below)
                 for record, below in levels]
-        panels += struct.pack(">2H6h", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
+        panels += struct.pack(">2H6i", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
     panels = struct.pack(">2H", len(mips), 0) + panels if mips else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
                            crystal(index, data) if crystal else b"", bodies, by_record, panels)

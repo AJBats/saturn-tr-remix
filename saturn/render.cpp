@@ -355,14 +355,8 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
     }
 }
 
-static const uint8* gMips;      // the store's panels drawn simpler far off (MeshMip); none: null
-static void staticMip(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz);
-
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index)
 {
-    if (gMips) {
-        staticMip(mesh, rx, ry, rz);
-    }
     if (render::CallRecord* c = call(render::CALL_STATIC, room))
     {
         c->args[0] = int32(mesh->xy);
@@ -609,59 +603,44 @@ static void view(int32_t camera[3], int32_t m[12])
 // its own after the scene behind it).
 static int32_t gSceneCamera[3], gSceneView[12];
 
-// A point of a static's mesh placed (its quarter turn, as draws.s .Lstatic
-// turns its sphere) at x y z from the camera, on the screen from its centre;
-// false when it lies too near or behind the camera to project.
-static bool staticPoint(const int16_t* p, int32 quarter, int32 x, int32 y, int32 z, int32 &sx, int32 &sy)
+// The store's panels drawn simpler far off (MeshMip); none: null.
+static const uint8* gMips;
+
+#define MIP_UNSEEN  0x7FFFFFFF
+
+// World point p's x on the screen from its centre, in the scene's view; MIP_UNSEEN too near or behind it.
+// In quarter units, so that no product overflows within 2^19 units of the camera.
+static __attribute__((noinline)) int32 mipsScreenX(const int32_t* p)
 {
-    int32 px = p[0], pz = p[2];
-    switch (quarter)
-    {
-        case 0: px = -p[0]; pz = -p[2]; break;
-        case 1: px = -p[2]; pz = p[0]; break;
-        case 3: px = p[2]; pz = -p[0]; break;
-    }
-    const int32 d[3] = { x + px, y + p[1], z + pz };
-    int32 v[3];
-    for (int32 r = 0; r < 3; r++)
-    {
-        const int32_t* m = gSceneView + r * 4;
-        v[r] = int32((int64_t(m[0]) * d[0] + int64_t(m[1]) * d[1] + int64_t(m[2]) * d[2]) >> FIXED_SHIFT);
-    }
-    if (v[2] < 64)
-        return false;
-    sx = (v[0] << 8) / v[2];    // the view's x and y rows are scaled to a focal length of 256 (gFocalScale)
-    sy = (v[1] << 8) / v[2];
-    return true;
+    const int32 dx = (p[0] - gSceneCamera[0]) >> 2, dy = (p[1] - gSceneCamera[1]) >> 2;
+    const int32 dz = (p[2] - gSceneCamera[2]) >> 2;
+    const int32_t* m = gSceneView;
+    const int32 z = (m[8] * dx + m[9] * dy + m[10] * dz) >> FIXED_SHIFT;
+    if (z < 16)
+        return MIP_UNSEEN;
+    return (((m[0] * dx + m[1] * dy + m[2] * dz) >> FIXED_SHIFT) << 8) / z;    // the view's x row: a focal length of 256
 }
 
-// The record static mesh's panel is drawn with this frame (MeshMip): the
-// simplest whose width is still past the panel's on screen. rx ry rz: its
-// room's place from the camera (draw.h drawRoom). The mesh stands in one
-// placed static alone (the packer's check), so its slot in the mesh table is
-// the static's.
-static void staticMip(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz)
+// Each panel's record for the frame (MeshMip): the simplest whose width is
+// still past how wide across the screen the panel's middle line is. The mesh
+// stands in one placed static alone (the packer's check), so its slot in the
+// mesh table is that static's.
+static void mipsPick()
 {
-    const uint16 meshIndex = level.staticMeshes[STATIC_MESH_ID(mesh->zf)].meshIndex;
     const uint8* at = gMips + 4;
     for (uint32 n = *(const uint16*)gMips; n; n--)
     {
         const render::MeshMip* mip = (const render::MeshMip*)at;
         at += sizeof(render::MeshMip) + mip->levels * sizeof(render::MeshMipLevel);
-        if (mip->mesh != meshIndex)
-            continue;
-        const int32 quarter = STATIC_MESH_QUADRANT(mesh->zf);
-        const int32 x = rx + int16(mesh->xy >> 16), y = ry + int16(mesh->xy), z = rz + int16(mesh->zf >> 16);
-        int32 lx, ly, rxs, rys, k = 0;
-        if (staticPoint(mip->left, quarter, x, y, z, lx, ly) && staticPoint(mip->right, quarter, x, y, z, rxs, rys))
+        const int32 left = mipsScreenX(mip->left), right = mipsScreenX(mip->right);
+        int32 k = 0;
+        if (left != MIP_UNSEEN && right != MIP_UNSEEN)
         {
-            const int32 across = X_MAX(abs(rxs - lx), abs(rys - ly));
-            while (k + 1 < mip->levels && across < mip->level[k + 1].below) {
+            while (k + 1 < mip->levels && abs(right - left) < mip->level[k + 1].below) {
                 k++;
             }
         }
-        gMeshIndex[meshIndex] = mip->level[k].record;
-        return;
+        gMeshIndex[mip->mesh] = mip->level[k].record;
     }
 }
 
@@ -701,6 +680,9 @@ Room** renderWalk(Room* cameraRoom)
 {
     static Room* visible[ROOMS_LISTED + 1];
     view(gSceneCamera, gSceneView);
+    if (gMips) {
+        mipsPick();
+    }
     planeView(gSceneCamera, gSceneView, gSaveGame.flipped != 0);
     int32_t vp[4] = { viewport.x0, viewport.y0, viewport.x1, viewport.y1 };
     uint32_t room = uint32(cameraRoom - rooms);
