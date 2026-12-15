@@ -1230,6 +1230,20 @@ def plant_diet(mesh, index, atlas, width, trim):
         vine_strips(out, mesh, index, [fi], m, width, fi, trim=trim)
     if len(out.vertices) > 255:
         raise ValueError(f"plant mesh {index}: {len(out.vertices)} vertices, a mesh takes 255")
+    # its upright see-through faces drawn along their sides (Packer.diet_quad turns them): seen from about their
+    # height, an upright panel is as wide on the frame as it's tall or narrower, and VDP1 draws a line for each
+    # pixel of its AD and BC sides
+    for k, f in enumerate(out.faces):
+        if not isinstance(f, dict):
+            ftype, idx, flags, src, fi = f
+            if len(idx) != 4 or ftype not in TRANSP_TYPES:
+                continue
+            m = merge_tiles(mesh, [fi], atlas)
+            f = {"merged": True, "c": list(idx), "image": m["image"], "transp": True, "src": index, "from": [fi]}
+        v = [out.vertices[i] for i in f["c"]]
+        n = unit(cross(sub(v[1], v[0]), sub(v[3], v[0])))
+        if abs(n[1]) < 0.5:
+            out.faces[k] = dict(f, turn=True)
     return out
 
 

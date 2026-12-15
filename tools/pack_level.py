@@ -2106,7 +2106,7 @@ class Packer:
         from PIL import Image   # only here: packing a level without the diet's quads needs no Pillow
         w, h, rgba = face["image"]
         corners = tuple(face["c"])
-        if h >= 2 * w and h % 8 == 0:
+        if (h >= 2 * w or face.get("turn")) and h % 8 == 0:
             image = Image.frombytes("RGBA", (w, h), rgba).transpose(Image.TRANSPOSE)
             w, h, rgba = h, w, image.tobytes()
             corners = (corners[3], corners[0], corners[1], corners[2])
