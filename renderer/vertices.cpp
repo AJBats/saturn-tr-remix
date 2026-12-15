@@ -1257,14 +1257,17 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
         }
         wait += ticksCycles(w0, ticks());
     }
-    meshProject(gPiecesProject, j);
+    // a mesh wholly inside the frame wobbles as it's projected; any other, and
+    // Lara's split by her waterline, after (a shadow's draw names no record)
     const DrawScene &d = gDraws[draw];
     const uint32_t flags = d.flags;
-    if (flags & (FACE_WOBBLE | FACE_WATERLINE))
+    const MeshJob &job = gJobs[j];
+    const uint32_t* dry = flags & FACE_WATERLINE && d.type == DRAW_MESH ? waterlineOf(d.mesh) : nullptr;
+    const bool projected = flags & FACE_WOBBLE && !dry && job.inside && !job.far;
+    gPiecesProject.wobble = projected ? gWobble : nullptr;
+    meshProject(gPiecesProject, j);
+    if (flags & (FACE_WOBBLE | FACE_WATERLINE) && !projected)
     {
-        // (a shadow's draw names no record)
-        const MeshJob &job = gJobs[j];
-        const uint32_t* dry = flags & FACE_WATERLINE && d.type == DRAW_MESH ? waterlineOf(d.mesh) : nullptr;
         if (dry)
         {
             // the points on the other side of the surface from the camera: with
@@ -1278,7 +1281,7 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
         }
         else if (flags & FACE_WOBBLE && job.parts->count)
         {
-            meshWobbleAsm(job.out, job.parts->count, gWobble, job.inside);
+            meshWobbleAsm(job.out, job.parts->count, gWobble, job.inside);   // across the frame's edge
         }
     }
     return gJobs[j].out;

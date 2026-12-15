@@ -90,6 +90,8 @@ struct MeshProject
     const struct MeshJob* job;  // +12 for exact
     int32_t farScaled;          // +16 verticesFarScaled's
     const int16_t* divScaled;   // +20 0x1000000 / z by z >> 4 from z 1024
+    const int8_t* wobble;       // +24 a mesh inside the frame wobbled as it's projected by this
+                                // table (verticesWobblePhase's), or none
 };
 
 // A vertex past the far plane takes its depth there (and the plane's clip
