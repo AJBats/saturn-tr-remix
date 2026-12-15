@@ -1399,6 +1399,7 @@ branch `psx-sounds`.
 - Saturn `060163d8` / PS1 `80028090`.
 
 ### 416. CUT4: actor 4 and its length
+*2026-12-14, looked at (four ways side by side, ../trs_shapes build/ps1compare/416_cut4.mp4): actor 4 is a one-mesh object both rules put at the same place with the Saturn's data, so nothing shows. What does show: ours lost Natla and Lara for much of 15.8-41.8 s, where retail Saturn and the PS1 show them. Retail draws every room in a cutscene; ours walks the rooms from the camera's, and CUT4's camera sits in the doorway strip between rooms 15 and 16. 26.1-41.8 s (both gone, the camera in room 16 with its follow left in room 15): fixed on ps1-round3 (8f87e5c, camera.h cinematicRoom). 15.8-26.1 s (Natla gone, the camera in room 15 with the doorway to 16 behind it): open. Ours also runs about a second ahead of both consoles around 22-26 s, in step again by 47 s: not looked into.*
 *PS1 gap · Severity: visible · Confidence: likely (code read, not watched) · Fix: none in code (ours is the PS1's); data left*
 
 - The Saturn gives actor 4 (object 80) the control of actors 1-3
@@ -2563,6 +2564,7 @@ Audit: SND-8*
   - Spheres and joints turn with a creature's head and neck (GetSpheres, GetJointAbsPosition), and an item's floor is set as it's created (item->floor) - 19c82ab.
 
 ### 139. The Gym ending waits 90 trigger hits; retail waits 150
+*2026-12-14: kept as it is (the user's call, again).*
 *PS1 gap (2026-12-05): the PS1 (`800217dc`) and TRX end the Gym after 120 hits and reset the count.*
 *Closed 2026-11-18: the Saturn's 150 trigger hits (5 s), counted from 0 each visit as TRX's (retail never resets its count, so a second visit would end at once); the user's call.*
 
@@ -2913,6 +2915,7 @@ INV-36*
 - **Ours:** there's no Gamma item; see issue 145.
 
 ### 171. The medipack sound plays at the wrong moment and place
+*Reopened and done the PS1's way 2026-12-14 (the user's call): the sound with a heal only (lara.h useItem), as the PS1 and TRX.*
 *PS1 gap (2026-12-05): the PS1 and TRX play the medipack sound only after a real heal (UseItem), not on choosing it at full health.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
@@ -3127,6 +3130,7 @@ checked) · Fix: small · Audit: GUN-16*
 - **Ours:** `openlara/enemy.h:449` uses speed 0 and angle 0.
 
 ### 60. Selecting the current, holstered weapon in the ring draws it
+*Reopened and done the PS1's way 2026-12-14 (the user's call): the gun she has, holstered, chosen again is drawn (lara.h changeWeapon). The 502,111-tick bot chain replays as before; a route that picks its holstered gun would now draw it, and a retail run would need retail patched to follow.*
 *PS1 gap (2026-12-05): the PS1 (`800343a4`) and TRX draw the gun: `if (gun_status == 0 && gun_type == req) gun_type = 0`.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
@@ -6203,6 +6207,7 @@ decision) · Audit: CAM-1, MATH-1, GFX near plane*
   original so far measured our narrower view.
 
 ### 9. The chase camera catches up 1/8 per tick; retail's catches up 1/12
+*Closed 2026-12-14: kept ours (the user's call): it catches up 1/12 (camera.h CHASE_SPEED), as retail Saturn, TR1X 2.0 (the PC's) and TRX's TR1 camera; the PS1's 10 is TRX's TR2 camera's.*
 *PS1 gap (2026-12-05): the PS1 passes 10 to MoveCamera here (`8001a894`), the Saturn and TRX 12: a PS1 retune, not a Saturn bug.*
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: CAM-2*
 
