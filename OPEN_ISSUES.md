@@ -339,6 +339,20 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   the master's draws 19.67 -> 16.65 ms, its spare 2.9 -> 5.9, the slave helping 4.2 (15.5 to 19.7) and idle 9.4 at
   the end; midas-garden draws 19.56 -> 17.62. Release code +904 bytes, bss +256 (the claim table). The next step,
   the slave making its draws' faces too, is parked for its RAM: issue 438.
+- **The user on the Saturn, 2026-12-15 (3957c4b):** Lara 69@58530:512:53643 heading 4163, a step through the gate,
+  the camera back in the passage (68@57006:-55:53684) between the gate's leaves and the passage's railings:
+  20 fps, VDP1 102-103%, CPU 85, slave 27. VDP1 alone. No spot for it: started on the gate's square, Lara is
+  pushed off it to 59413 by the shut gate before the start's trigger opens it. Reached in Mednafen by walking:
+  `midas-passage`, UP held 87 vblanks from frame 2400, 150 more (Lara 58532:512:53634, camera 56986:-74:53586).
+  Stepwise (`g4_bars_walk`), Mednafen 41.37 ms: room 69 14.43 (40% of its pixels seen), trees 6.35 (36%),
+  room 70 4.10, room 68 4.09 (six railing faces beside the camera 2.4 of it: their gaps' texels read too),
+  the gate 2.41, sprites 1.83, Lara 1.74. 57% of VDP1's time goes on pixels painted over; 422 commands leave
+  nothing, 7.14 ms: room 69 2.49 (50 faces), hidden small objects 2.56 (statics 12, 21, 25-30: static 30 0.69, the
+  gate fix's leftover), the gorilla 0.76. What-ifs (the list replotted, scratchpad edgeon_whatif.py): faces seen
+  edge on left out, those under half a pixel of area for each line VDP1 walks, -1.11 ms for 13 pixels changed;
+  under one pixel, -1.97 ms for 235 pixels; no pixel left unwritten. Most are room 69's hedge tops and ledges at
+  the camera's height. The same at the gate spot's start (59413): -0.85 / -1.71. Not built; not yet checked
+  elsewhere for holes (a far floor at the horizon is thin too).
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
