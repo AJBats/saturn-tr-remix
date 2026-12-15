@@ -156,10 +156,15 @@ def load(data_dir, name):
     r.skip(r.u32(), 8)  # sprite sequences
     lvl.cameras = [r.unpack("iiihH") for _ in range(r.u32())]
     lvl.sound_sources = [r.unpack("iiiHH") for _ in range(r.u32())]
-    boxes = r.u32()
-    r.skip(boxes, 20)
-    r.skip(r.u32(), 2)  # overlaps
-    r.skip(6 * boxes, 2)  # zones
+    count = r.u32()
+    # pathfinding boxes (z from, z to, x from, x to, floor, overlap index and flags), their overlap lists and
+    # zones, as tools/trsat.py's
+    lvl.boxes = [r.unpack("iiiihH") for _ in range(count)]
+    lvl.overlaps = list(r.unpack(f"{r.u32()}H"))
+    lvl.zones = {}
+    for flipped in (False, True):
+        for tag in ("GND_ZONE", "GND_ZON2", "FLY_ZONE"):
+            lvl.zones[(tag, flipped)] = list(r.unpack(f"{count}H"))
     r.skip(r.u32(), 2)  # animated textures
     lvl.items = []
     for _ in range(r.u32()):

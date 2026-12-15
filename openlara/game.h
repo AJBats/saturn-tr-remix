@@ -30,8 +30,9 @@ bool gInvincible;
 // level with a demo after the last level started (Vilcabamba, then Lost
 // Valley): Lara with that level's start but her pistols holstered, both
 // random seeds as at power-on, and DEMODATA's pad input, a word each tick in
-// place of the pad's. START, the input's end, or her death (10 s, or 2 s at
-// any input) goes back to the title, and the level's start is put back.
+// place of the pad's. Any button (the PlayStation's rule; retail Saturn's
+// only START, whose words it keeps), the input's end, or her death (10 s, or
+// 2 s at any input) goes back to the title, and the level's start is put back.
 EWRAM_DATA bool gDemo;
 EWRAM_DATA uint16 gDemoInput;
 static const int32* gDemoWords;
@@ -92,8 +93,8 @@ static void demoBegin()
     gRandSeedLogic = gRandSeedDraw = int32(0xD371F947);
 }
 
-// Retail's input bits (S_UpdateInput, 060374b4) as ours; OPTION (0x100) ends
-// a demo at the pad, never in its data.
+// Retail's input bits (S_UpdateInput, 060374b4) as ours; OPTION (0x100) is
+// the pad's, never in the data.
 static uint16 demoInput(int32 word)
 {
     static const uint16 kBits[13] = {
@@ -116,7 +117,7 @@ static bool demoTick()
     if (gNextLevel != LVL_MAX)
         return false;
     int32 word = (gDemoAt < DEMO_WORDS) ? gDemoWords[gDemoAt] : -1;
-    if ((keys & IK_SELECT) || word == -1)
+    if (keys || word == -1)
     {
         gameDemoEnd();
         return false;
@@ -133,15 +134,27 @@ static bool isPlayLevel(LevelID id)
            (id != LVL_TR1_CUT_3) && (id != LVL_TR1_CUT_4);
 }
 
+// A play level whose statistics and "Save Game?" come before the cutscene
+// after it: Natla's Mines, so that CUT3 runs on into Atlantis's video (the
+// PlayStation's order, 80028090, and the PC's; retail Saturn's 060163d8 shows
+// them after CUT3). Qualopec, Tihocan and Atlantis show theirs after the
+// cutscene on every version.
+static bool statsBeforeCutscene(LevelID id)
+{
+    return id == LVL_TR1_10A;
+}
+
 void nextLevel(LevelID next)
 {
     // a level's end: what she takes into the next level she plays (retail's
     // CreateStartInfo, past the cutscene between), which is reached now; her
     // position saved before is behind her (retail clears start[21]). Coming
-    // into a level from the one before, or its cutscene, "Save Game?" first.
+    // into a level from the one before, or its cutscene, "Save Game?" first
+    // (the Mines: before its cutscene).
     // the finished play level's statistics, shown on the way to the next
     // play level past any cutscene between (retail's level-complete
-    // sequencer, 060163d8), or after the Pyramid before the ending
+    // sequencer, 060163d8), or after the Pyramid before the ending; the
+    // Mines' before its cutscene (statsBeforeCutscene)
     if (next > gLevelID && isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM)
     {
         gLevelStats.time = gSaveGame.time;
@@ -168,7 +181,9 @@ void nextLevel(LevelID next)
             startInfoCreate(isPlayLevel(next) ? next : LevelID(next + 1), players[0]->extraL);
             gProgress.position = 0;
         }
-        if (isPlayLevel(next) && (isPlayLevel(gLevelID) || isCutsceneLevel()) && gLevelID != LVL_TR1_GYM) {
+        bool fromPlay = isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM;
+        bool fromFilm = isCutsceneLevel() && !statsBeforeCutscene(LevelID(gLevelID - 1));    // its level's offered before it
+        if ((isPlayLevel(next) && (fromPlay || fromFilm)) || statsBeforeCutscene(gLevelID)) {
             gSavePromptDue = true;
         }
     }
@@ -777,7 +792,7 @@ void gameUpdate(int32 frames, bool items = true)
     }
 
     if ((gNextLevel != LVL_MAX) && (inventory.state == INV_STATE_NONE) && gStatsDue &&
-        (isPlayLevel(gNextLevel) || gNextLevel == LVL_TR1_TITLE))
+        (isPlayLevel(gNextLevel) || gNextLevel == LVL_TR1_TITLE || statsBeforeCutscene(gLevelID)))
     {
         gStatsDue = false;
         osFadeOut();    // retail's stats screen fades to black first (06016558)

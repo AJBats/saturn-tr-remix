@@ -74,21 +74,59 @@ static int32 soundVolume(const SoundInfo* b, const vec3i* pos)
     return volume;
 }
 
-// A level as the driver takes it, 1..64; 0 below hearing (retail's lowest
-// level for any above none, its 06046d60)
-static int32 soundLevel(int32 volume)
+// The DIPAN steps' cuts (none, 2.5 dB, 6, 8.5, 12 and on), the ratio of the
+// far side's level to the near side's (of 4096) halfway between each step
+// and the next
+static const uint16 kPanSteps[14] = {
+    3547, 2508, 1774, 1254, 887, 627, 443, 314, 222, 157, 111, 78, 55, 39
+};
+
+// A sound's level as the PlayStation mixes it (issue 411,
+// docs/sound-balance.md), at its start-up effects setting (200 of 255, 50 of
+// 64): its two sides in 7 bits as its driver works them out (80058474), 0.625
+// of the level each for a sound in front, to one side 1.0 near and 0.25 far
+// by the pan's sine (of 0x4000). A sound with no place that isn't a loop
+// starts squared and stays so: its sound library starts every sound so
+// (80065520), and only a placed sound's or a loop's level is set again after.
+// The music goes in at 0.5 of full under the master volume's 0.75
+// (saturn/sound.cpp) where the PlayStation plays it at 0.39, so the levels are
+// its own times 1.28: both come out 0.4 dB under the PlayStation's.
+// Returns the driver's level for the near side, 1..64 (1 for a sound the
+// PlayStation leaves silent, as quiet as it gets), 0 for a volume of none,
+// and *pan the SCSP's DIPAN, the far side's cut (bit 4: the right's, for a
+// place on the left; 15 silent).
+static int32 soundMix(int32 volume, int32 sine, bool squared, int32* pan)
 {
+    *pan = 0;
     if (volume <= 0)
         return 0;
-    return (X_MIN(volume, 0x7FFF) >> 9) + 1;
+    int32 v = (X_MIN(volume, 0x7FFF) * 50) >> 6;
+    int32 centre = (v >> 1) + (v >> 3);
+    int32 side = (((v >> 2) + (v >> 3)) * abs(sine)) >> 14;
+    int32 nearSide = (centre + side) >> 8;
+    int32 farSide = (centre - side) >> 8;
+    int32 level = squared ? (nearSide * nearSide * 5326 + (1 << 19)) >> 20 : (nearSide * 661 + 512) >> 10;
+    if (farSide < nearSide)
+    {
+        int32 step = 15;
+        if (farSide > 0)
+        {
+            int32 ratio = (farSide << 12) / nearSide;
+            step = 0;
+            while (step < 14 && ratio < kPanSteps[step]) {
+                step++;
+            }
+        }
+        *pan = step | ((sine < 0) ? 0x10 : 0);
+    }
+    return X_CLAMP(level, 1, 64);
 }
 
-// The pan as TRX's (sound/common.c M_GetPan, issue 179): the place's turn
-// from the camera's heading, heard from a point the focal length in front
-// of the camera, its sine taken through TRX's curve (the far side down
-// 10 dB at the most, at 90 degrees) to the SCSP's pan steps; none with no
-// place or the sound's no-pan flag.
-static int32 soundPan(const SoundInfo* b, const vec3i* pos)
+// The pan's direction as TRX's (sound/common.c M_GetPan, issue 179): the
+// place's turn from the camera's heading, heard from a point the focal length
+// in front of the camera, as its sine (of 0x4000, negative on the left);
+// none with no place or the sound's no-pan flag.
+static int32 soundSine(const SoundInfo* b, const vec3i* pos)
 {
     if (!pos || SI_CAMERA(b->flags))
         return 0;
@@ -105,12 +143,7 @@ static int32 soundPan(const SoundInfo* b, const vec3i* pos)
 
     int16 turn = int16(phd_atan(dz, dx) - heading);
     sincos(turn, s, c);
-
-    // the steps nearest TRX's attenuation (1 - |sin| / 2) ^ (5/3): 0, 2.5,
-    // 6 and 8.5 dB; bit 4 attenuates the right, for a place on the left
-    int32 u = abs(s);
-    int32 step = (u < 2703) ? 0 : (u < 8323) ? 1 : (u < 12910) ? 2 : 3;
-    return step | ((s < 0) ? 0x10 : 0);
+    return s;
 }
 
 void soundSlotsClear()
@@ -138,14 +171,15 @@ void soundSlotsUpdate()
             continue;
 
         const SoundInfo* b = level.soundsInfo + level.soundMap[slot.id];
-        int32 volume = soundLevel(soundVolume(b, slot.pos));
+        int32 pan;
+        int32 volume = soundMix(soundVolume(b, slot.pos), soundSine(b, slot.pos), false, &pan);
         if (!volume)
         {
             sndStopHandle(slot.handle);
             slot.handle = -1;
             continue;
         }
-        sndSetSample(slot.handle, volume, soundPan(b, slot.pos));
+        sndSetSample(slot.handle, volume, pan);
     }
 }
 
@@ -192,15 +226,9 @@ void soundPlay(int16 id, const vec3i* pos, int32 where)
         volume -= rand_draw() >> 2;
     }
 
-    // retail halves these at key-on (its table at 0x06063218); its frame
-    // update gives a placed sound its full level back, so only an unplaced
-    // one stays halved: the ring's turn, the controls, the medipack, the
-    // earthquake's rumble
-    if (!pos && (id == 0 || id == 2 || id == 22 || id == 37 || id == 108 || id == 110 || id == 116 || id == 147)) {
-        volume >>= 1;
-    }
-
-    volume = soundLevel(volume);
+    int32 mode = SI_MODE(b->flags);
+    int32 pan;
+    volume = soundMix(volume, soundSine(b, pos), !pos && mode != LOOP, &pan);
     if (!volume)
         return;
 
@@ -217,9 +245,6 @@ void soundPlay(int16 id, const vec3i* pos, int32 where)
     if (SI_COUNT(b->flags) > 1) {
         index += (rand_draw() * SI_COUNT(b->flags)) >> 15;
     }
-
-    int32 pan = soundPan(b, pos);
-    int32 mode = SI_MODE(b->flags);
 
     if (mode == LOOP)
     {

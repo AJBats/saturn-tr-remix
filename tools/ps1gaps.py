@@ -1,5 +1,5 @@
 """Writes saturn/ps1_gaps/<LEVEL>.txt: the places where the PlayStation's level differs from the Saturn's and
-the user chose the PlayStation's (OPEN_ISSUES.md 402-408; the PC's level files have them too). The packer
+the user chose the PlayStation's (OPEN_ISSUES.md 402-409, 378, 422; the PC's level files have them too). The packer
 (tools/pack_level.py ps1_gaps) reads those files, so a build from the Saturn disc alone plays the same.
 
     python -I tools/ps1gaps.py <Saturn DATA dir> <PSXDATA dir>
@@ -7,15 +7,27 @@ the user chose the PlayStation's (OPEN_ISSUES.md 402-408; the PC's level files h
 What each file holds, one change a line, the Saturn level's own numbers:
     floor ROOM X Z [WORD...]        the sector's floor data in place of its own (none: no floor data)
     heights ROOM X Z FLOOR CEILING  the sector's floor and ceiling, in clicks of 256
+    links ROOM X Z BELOW ABOVE      the rooms through the sector's floor and ceiling (255: none)
     item TYPE ROOM X Y Z YAW LIGHT FLAGS   an item added after the level's last, so no trigger's number moves
     flags ITEM HEX                  an item's flags
     drop ROOM X:Y:Z ...             the room's face with these corners (world units) taken out
     face ROOM TEXTURE [see] X:Y:Z ...   a face added; a corner the room lacks is made, with its nearest's light
+    box N ZFROM ZTO XFROM XTO FLOOR     pathfinding box N's place (N one past the last: a box added)
+    overlaps N FLAGS [BOX...]       box N's overlap list (the boxes it opens onto) and its flags, put at the
+                                    list's end
+    sectorbox ROOM X Z BOX          the sector's box
+    zone TAG FLIPPED N ZONE         box N's zone in one of the six zone lists (TAG GND_ZONE, GND_ZON2 or FLY_ZONE)
+    sprites SEQ LEVEL               sprite sequence SEQ (an object's pictures) copied from the Saturn's LEVEL
+    unplaced model TYPE             a model the PlayStation's level lacks and nothing places (no item; the code
+                                    never makes one), left out with the meshes and animations only it uses
+    unplaced static ID              so a static
 """
 import difflib
 import os
 import sys
 from collections import Counter
+
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trpsx  # noqa: E402
@@ -34,8 +46,10 @@ TAKE = {
             (3, 1, 4), (3, 1, 5), (3, 1, 6), (4, 4, 1), (4, 4, 2), (4, 4, 3), (16, 3, 3),
             # 402: the nook in room 45's north wall that holds the large medipack, opened up to 512 high
             (45, 11, 1), (45, 12, 1), (45, 13, 1),
+            (78, 2, 3),     # 409: the slope in the switch room's corner, and its box's floor with it
         ],
-        rooms=[45],
+        rooms=[45, 78],
+        boxes=True,
         items=[95, 107],    # 402: a save crystal in room 41; the large medipack in room 45's nook
     ),
     "LEVEL7A": dict(    # The Cistern
@@ -46,12 +60,27 @@ TAKE = {
     ),
     "LEVEL8B": dict(    # Obelisk of Khamoon
         # 408: room 83's two mummies wake with Lara on its floor (pads), not with her anywhere over it
-        sectors=[(83, x, z) for x in range(2, 10) for z in range(1, 8) if not (x >= 8 and z >= 5)],
+        sectors=[(83, x, z) for x in range(2, 10) for z in range(1, 8) if not (x >= 8 and z >= 5)] + [
+            (75, 0, 2), (76, 3, 2),     # 409: the doorway between rooms 75 and 76 2,048 high, not 1,024
+        ],
+        rooms=[75, 76],
         items=[48],             # 402: a save crystal in room 41
         hide=[28],              # 402: the keyhole by Lara's start that nothing uses (a key put in it is lost)
+        # 422: City of Khamoon's and the Sanctuary's spikes, boulder, slamming doors, underwater switch, doors 3
+        # and 4, trapdoor 1 and three statics, which nothing in the Obelisk places, ~25 KB (the inventory's models
+        # the PlayStation's level also lacks stay: the ring draws them)
+        unplaced=dict(model=[37, 38, 42, 56, 59, 60, 65], static=[31, 38, 39]),
     ),
     "LEVEL8C": dict(    # Sanctuary of the Scion
-        sectors=[(44, 1, 1)],   # 407: the Scarab's gate, centaur and mutants go when she picks it up
+        sectors=[
+            (44, 1, 1),     # 407: the Scarab's gate, centaur and mutants go when she picks it up
+            # 409: the opening between rooms 13 and 14 sealed with a slope, which gets a box of its own
+            (13, 1, 5), (13, 1, 6), (14, 1, 4), (14, 1, 5),
+            # 409: the flooded room's 15,360-high shaft with no room above (room 21 flipped) given a ceiling
+            (53, 2, 13), (53, 3, 12), (53, 3, 13), (53, 4, 13), (53, 5, 13),
+        ],
+        rooms=[13, 14, 53],
+        boxes=True,
         items=[23, 55],         # 402: save crystals in rooms 9 and 44
     ),
     "LEVEL10A": dict(   # Natla's Mines
@@ -68,8 +97,14 @@ TAKE = {
             (85, 2, 7),
             (88, 3, 3), (89, 1, 1),     # 406: the two levers by the lava room work, not the squares before them
             (78, 4, 9),     # 406: the egg room's lever shows its camera 2 seconds
+            (43, 1, 2),     # 409: the dip in room 43's floor (room 18 flipped) flat, its boxes with it
         ],
+        rooms=[43],
+        boxes=True,
         flags=[37],         # 406: the Uzis lie in the start room from the first, not hidden till the lights
+        # 378: a dart's puff (object 160, 7 pictures), which the PlayStation's Atlantis has and the Saturn's lacks:
+        # the Great Pyramid's, the puff every other level with darts has
+        sprites=[(160, "LEVEL10C")],
     ),
 }
 
@@ -157,6 +192,118 @@ def texture_map(sat, psx):
     return {p: c.most_common(1)[0][0] for p, c in votes.items()}
 
 
+def box_map(sat, psx):
+    """PlayStation box -> the Saturn's: the same boxes in the same order matched, then among the rest the same box,
+    then the one it covers most of; a PlayStation box with none is added after the Saturn's last."""
+    a, b = [x[:5] for x in sat.boxes], [x[:5] for x in psx.boxes]
+    out, rest_s, rest_p = {}, [], []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.update({j1 + k: i1 + k for k in range(i2 - i1)})
+        else:
+            rest_s += range(i1, i2)
+            rest_p += range(j1, j2)
+
+    def shared(i, j):
+        (z0, z1, x0, x1, f), (w0, w1, v0, v1, g) = a[i], b[j]
+        area = max(0, min(z1, w1) - max(z0, w0)) * max(0, min(x1, v1) - max(x0, v0))
+        return (a[i] == b[j], area, f == g)
+    for j in sorted(rest_p, key=lambda j: -max((shared(i, j) for i in rest_s), default=(False, 0, False))[1]):
+        best = max(rest_s, key=lambda i: shared(i, j), default=None)
+        if best is not None and shared(best, j)[1] > 0:
+            out[j] = best
+            rest_s.remove(best)
+    added = len(sat.boxes)
+    for j in sorted(set(range(len(b))) - set(out)):
+        out[j] = added
+        added += 1
+    return out
+
+
+def overlap_list(lvl, box):
+    at, out = box[5] & 0x3FFF, []
+    while at < len(lvl.overlaps):
+        out.append(lvl.overlaps[at] & 0x7FFF)
+        if lvl.overlaps[at] & 0x8000:
+            break
+        at += 1
+    return out
+
+
+def box_lines(sat, psx):
+    """The PlayStation's pathfinding where it differs: boxes, their overlap lists, the sectors' boxes and the zones,
+    in the Saturn's numbers. A Saturn box no PlayStation box maps to is left unused."""
+    m = box_map(sat, psx)
+    back = {i: j for j, i in m.items()}
+    count = max(len(sat.boxes), max(m.values()) + 1)
+    lines = []
+    for i in range(count):
+        if i not in back:
+            continue
+        j = back[i]
+        if i >= len(sat.boxes) or sat.boxes[i][:5] != psx.boxes[j][:5]:
+            lines.append("box %d %d %d %d %d %d" % (i, *psx.boxes[j][:5]))
+    for i in range(count):
+        if i not in back:
+            continue
+        j = back[i]
+        theirs, flags = [m[k] for k in overlap_list(psx, psx.boxes[j])], psx.boxes[j][5] & 0xC000
+        if i >= len(sat.boxes) or sorted(theirs) != sorted(overlap_list(sat, sat.boxes[i])) or \
+                flags != sat.boxes[i][5] & 0xC000:
+            lines.append(f"overlaps {i} {flags:#x} " + " ".join(str(k) for k in theirs))
+    for room, (rs, rp) in enumerate(zip(sat.rooms, psx.rooms)):
+        if len(rs.sectors) != len(rp.sectors):
+            continue
+        for k, (s, p) in enumerate(zip(rs.sectors, rp.sectors)):
+            want = 0xFFFF if p[1] == 0xFFFF else m[p[1]]
+            if s[1] != want:
+                lines.append(f"sectorbox {room} {k // rs.z_sectors} {k % rs.z_sectors} {want}")
+    # zones are names for the sets of boxes a creature can walk between: each of the PlayStation's sets takes
+    # the Saturn name most of its boxes have, or a new one (0xFFFF, a box missing from that flip, stays itself)
+    for (tag, flipped), zs in sat.zones.items():
+        zp = psx.zones[(tag, flipped)]
+        sets = {}
+        for j, z in enumerate(zp):
+            sets.setdefault(z, []).append(m[j])
+        names, used = {0xFFFF: 0xFFFF}, {0xFFFF}
+        for z, boxes in sorted(sets.items(), key=lambda e: -len(e[1])):
+            if z == 0xFFFF:
+                continue
+            old = Counter(zs[i] for i in boxes if i < len(zs)).most_common()
+            name = next((n for n, _ in old if n not in used), None)
+            if name is None:
+                name = max(n for n in list(zs) + list(used) if n != 0xFFFF) + 1
+            names[z] = name
+            used.add(name)
+        for j, z in enumerate(zp):
+            i = m[j]
+            if i >= len(zs) or zs[i] != names[z]:
+                lines.append(f"zone {tag} {int(flipped)} {i} {names[z]}")
+    return lines
+
+
+def replaced_texture(sat, psx, rs, face, gone):
+    """The Saturn texture of the face a PlayStation face takes the place of: a face the PlayStation lacks, in the
+    same plane, sharing area with it, whose texture is the same size as the PlayStation's (none: None)."""
+    cs, t = face
+    pts = np.array(cs, dtype=np.float64)
+    normal = np.cross(pts[1] - pts[0], pts[2] - pts[0])
+    normal /= np.linalg.norm(normal)
+    x0, y0, x1, y1 = trpsx.texture_rect(psx.object_textures[t])
+    for f in gone:
+        n = 4 if len(f) == 6 else 3
+        q = np.array(corners(rs, f, n), dtype=np.float64)
+        if np.abs((q - pts[0]) @ normal).max() > 1 or np.dot(np.cross(q[1] - q[0], q[2] - q[0]), normal) <= 0:
+            continue
+        lo, hi = np.maximum(q.min(axis=0), pts.min(axis=0)), np.minimum(q.max(axis=0), pts.max(axis=0))
+        if (np.sort(hi - lo)[1:] <= 0).any():
+            continue
+        st = sat.room_textures[f[n]]
+        if (st["w"] * 2, st["h"] * 2) == (x1 - x0, y1 - y0):
+            return f[n]
+    return None
+
+
 def at(c):
     return ":".join(str(v) for v in c)
 
@@ -184,8 +331,8 @@ def level_lines(sat, psx, take):
             lines.append(f"floor {room} {x} {z} " + " ".join(f"{w:04x}" for w in theirs))
         if (s[3], s[5]) != (p[3], p[5]):
             lines.append(f"heights {room} {x} {z} {p[3]} {p[5]}")
-        if (s[2], s[4]) != (p[2], p[4]):     # the box stays the Saturn's (the PlayStation's are numbered apart)
-            raise ValueError(f"{sat.name} room {room} {x},{z}: the rooms above or below differ, not taken")
+        if (s[2], s[4]) != (p[2], p[4]):
+            lines.append(f"links {room} {x} {z} {p[2]} {p[4]}")
 
     tex = texture_map(sat, psx) if take.get("rooms") else {}
     for room in take.get("rooms", ()):
@@ -204,10 +351,15 @@ def level_lines(sat, psx, take):
                 lines.append(f"drop {room} " + " ".join(at(c) for c in corners(rs, f, n)))
         for k, (cs, t) in theirs.items():
             if k not in ours:
-                if t not in tex:
+                mine = tex.get(t)
+                if mine is None:    # no face shares its corners anywhere: the texture of the face it replaces
+                    mine = replaced_texture(sat, psx, rs, (cs, t), [f for k, f in ours.items() if k not in theirs])
+                if mine is None:
                     raise ValueError(f"{sat.name} room {room}: PlayStation texture {t} has no Saturn match")
-                mine = tex[t]
                 lines.append(f"face {room} {mine}{' see' if see.get(mine) else ''} " + " ".join(at(c) for c in cs))
+
+    if take.get("boxes"):
+        lines += box_lines(sat, psx)
 
     for p in take.get("items", ()):
         it = psx.items[p]
@@ -217,6 +369,20 @@ def level_lines(sat, psx, take):
         lines.append(f"flags {items[p]} {psx.items[p]['flags']:#x}")
     for s in take.get("hide", ()):
         lines.append(f"flags {s} {sat.items[s]['flags'] | 0x100:#x}")
+    for seq, donor in take.get("sprites", ()):
+        if any(q[0] == seq for q in sat.sprite_sequences):
+            raise ValueError(f"{sat.name}: sprite sequence {seq} is there already")
+        lines.append(f"sprites {seq} {donor}")
+    gone = take.get("unplaced", {})
+    for kind, have, theirs, used in (
+            ("model", {m["type"] for m in sat.models}, {m["type"] for m in psx.models}, {it["type"] for it in sat.items}),
+            ("static", {m["id"] for m in sat.static_meshes}, {m["id"] for m in psx.static_meshes},
+             {m["mesh_id"] for room in sat.rooms for m in room.static_meshes})):
+        for n in gone.get(kind, ()):
+            if n not in have or n in theirs or n in used:
+                raise ValueError(f"{sat.name}: {kind} {n} isn't one the Saturn's level has, the PlayStation's lacks "
+                                 f"and nothing places")
+            lines.append(f"unplaced {kind} {n}")
     return lines
 
 
