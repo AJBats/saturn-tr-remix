@@ -153,10 +153,12 @@ VINE_LOSE = 1.0     # a strip goes when its leaves on the other's outnumber thos
 VINE_NEAR_QUADS = 96    # renderer/faces.h FACE_NEAR_QUADS: the most quads a near cut mesh may have
 # See-through plants whose quads become strips round what's filled, each face alone (plant_diet), as the vines' sides
 # do: by level, static id: (strip width in texels, each strip's empty columns trimmed too, the radius on the screen
-# in pixels its sphere is drawn below at half its texels across, plant_far). Palace Midas's small trees by the
-# garden's gate (static 24): each panel's trunk half is a tenth filled, and VDP1 walks the rest; seen past the gate,
-# a panel's half is drawn about 20 to 35 pixels across from 64 texels.
-PLANT_STATICS = {"LEVEL6": {24: (64, True, 64)}}
+# in pixels its sphere is drawn below at half its texels across (plant_far), a quad with a corner near the camera
+# left out as the vines' are (FACE_NEAR_CUT)). Palace Midas's small trees by the garden's gate (static 24): each
+# panel's trunk half is a tenth filled, and VDP1 walks the rest; seen past the gate, a panel's half is drawn about 20
+# to 35 pixels across from 64 texels; with the camera in a tree's leaves, its panels and its top fill the frame many
+# times over (spot midas-garden-tree: Mednafen VDP1 64.3 ms, 35.3 with the near cut).
+PLANT_STATICS = {"LEVEL6": {24: (64, True, 64, True)}}
 # A face's strips are kept only where they leave at most this share of its texels: a strip costs the master its
 # corners and its command, as a face does, and VDP1 a command's and its lines' time besides its texels'.
 PLANT_KEEP = 0.75
@@ -1101,8 +1103,12 @@ def level_diet(lvl, meshes, model_name):
         if st["id"] in plants:
             if st["mesh"] in out:
                 raise ValueError(f"mesh {st['mesh']} simplified twice")
-            width, trim, far_px = plants[st["id"]]
+            width, trim, far_px, near_cut = plants[st["id"]]
             dm = plant_diet(meshes[st["mesh"]], st["mesh"], atlas, width, trim)
+            dm.near_cut = near_cut
+            if near_cut and (len(dm.faces) > VINE_NEAR_QUADS or
+                             any(not isinstance(f, dict) and len(f[1]) != 4 for f in dm.faces)):
+                raise ValueError(f"plant mesh {st['mesh']}: the renderer's near cut takes {VINE_NEAR_QUADS} quads alone")
             dm.far = (plant_far(dm, meshes[st["mesh"]], st["mesh"], atlas), far_px)
             out[st["mesh"]] = dm
     if getattr(lvl, "vine_merges", None):
