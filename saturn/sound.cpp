@@ -29,7 +29,11 @@
 
 // Effect sends of slots 16 and 17 carry the external input, CD audio left and
 // right. EFPAN bit 4 picks the side attenuated by bits 3-0; 15 mutes it.
-#define EXTS_LEVEL      (5 << 5)            // the original's level
+// The music at 0.5 under the master volume's 0.75: 0.375 of full, the
+// PlayStation's 0.39 at its start-up setting less 0.4 dB (issue 411,
+// openlara/item.h soundMix; retail Saturn's is 0.25 at full master volume)
+#define EXTS_LEVEL      (6 << 5)
+#define MASTER_VOLUME   0xE                 // 0.75
 #define EXTS_LEFT_ONLY  0x1F
 #define EXTS_RIGHT_ONLY 0x0F
 
@@ -229,7 +233,7 @@ void sndInit()
 {
     smpcCommand(SMPC_SNDOFF);
 
-    SCSP_MIXER = (1 << 9) | 0xF;
+    SCSP_MIXER = (1 << 9) | MASTER_VOLUME;
 
     for (int32 s = 0; s < 32; s++) {
         SCSP_SLOT(s, 0) = 0;

@@ -3846,10 +3846,30 @@ static uint32 shootKeys(ItemObj* foe, int32 i)
     return k;
 }
 
+// Whether a side jump lands where she stands now, not down off a ledge: the
+// floor along its way (a jump covers about 2,000) no lower than a click, or a
+// wall that stops her first.
+static bool sideJumpLands(bool left)
+{
+    const Lara* l = lara();
+    int16 a = int16(l->angle.y + (left ? -ANGLE_90 : ANGLE_90));
+    for (int32 d = 512; d <= 2048; d += 512)
+    {
+        int32 x = l->pos.x + (sinRetail(a) * d >> FIXED_SHIFT), z = l->pos.z + (cosRetail(a) * d >> FIXED_SHIFT);
+        Spot sp = spotAt(l->room, x, l->pos.y - 256, z);
+        if (sp.floor == WALL || sp.floor < l->pos.y - 256)
+            return true;
+        if (sp.floor > l->pos.y + 256)
+            return false;
+    }
+    return true;
+}
+
 // Shot at while she jumps side to side facing it, as Stella fights the
 // centaur: a rocket flies to where she was when it fired. Turned to it
 // between jumps; a jump that met a wall (straight up) sends the next one the
-// other way. Only an aimed gun fires (the uzis' ammo is short).
+// other way, and one that would take her off a ledge goes the other way (or
+// not at all). Only an aimed gun fires (the uzis' ammo is short).
 static bool dodge(ItemObj* foe, int32 most)
 {
     bool left = true;
@@ -3883,7 +3903,12 @@ static bool dodge(ItemObj* foe, int32 most)
             if (abs(d) > ANGLE(turning ? 8 : 20)) {
                 k |= d > 0 ? IK_RIGHT : IK_LEFT;
             } else if (l->state == Lara::STATE_STOP && distTo(foe->pos.x, foe->pos.z) < 8192) {
-                k |= IK_A | (left ? IK_LEFT : IK_RIGHT);
+                if (!sideJumpLands(left)) {
+                    left = !left;
+                }
+                if (sideJumpLands(left)) {
+                    k |= IK_A | (left ? IK_LEFT : IK_RIGHT);
+                }
             }
         } else if (l->state == Lara::STATE_COMPRESS) {
             k |= IK_A | (left ? IK_LEFT : IK_RIGHT);    // the jump's way is read as she crouches

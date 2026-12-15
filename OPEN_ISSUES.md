@@ -1301,6 +1301,8 @@ branch `psx-sounds`.
   automation reads no PS1 memory).
 
 ### 409. Room shapes the PS1 changed
+*Closed 2026-12-13: the PS1's taken in five places, the Mines corner kept the Saturn's (the user's calls, after tools/shape_view.py showed them side by side), branch `ps1-shapes`.*
+
 *PS1 gap · Severity: visible / gameplay · Confidence: confirmed (both files) · Fix: medium (packer: that level's rooms, floor data, boxes, overlaps and zones from the PS1, re-textured)*
 
 - Sanctuary room 53: the Saturn has an open shaft 15,360 tall over 5 squares
@@ -1317,6 +1319,21 @@ branch `psx-sounds`.
 - Matched faces give a one-to-one texture lookup PS1 to Saturn in 5 of the 6
   levels (the Sanctuary has one ambiguous texture); in the Obelisk 3 of the 4
   PS1-only faces have no Saturn match. `build/ps1audit/data/out/geometry.txt`, `texmap.txt`.
+- These are every room whose faces differ (all 16 levels compared by the
+  faces' corners); the PC has the PS1's shape everywhere but the Mines corner.
+- Taken (saturn/ps1_gaps, tools/ps1gaps.py `TAKE`): Midas room 78, the Obelisk
+  doorway, the Sanctuary's opening and its flooded room's shaft, the Atlantis
+  dip; Midas room 45 came with 402. Faces, floor data, heights, the rooms
+  through floors and ceilings, and the pathfinding (boxes, overlap lists,
+  sectors' boxes, zones) mapped onto the Saturn's box numbers: the Sanctuary
+  gets an 844th box, Atlantis leaves one box unused. After the packer's step
+  the five places' faces, sectors and pathfinding equal the PS1's.
+- Kept the Saturn's: the Mines rooms 45 and 90. The PS1 opens four nooks off
+  its two corridors (1,536 high where the Saturn's sloping ceilings leave 256
+  to 768) with a box for creatures, and makes a 381-high object an invisible
+  wall 1,381 high; the PC keeps the Saturn's.
+- The Obelisk's new lintel face takes the texture of the face it replaces (the
+  same 64 x 48 picture).
 
 ### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
 *PS1 gap · Severity: visible · Confidence: confirmed (keyframes both files) · Fix: small (packer)*
@@ -1329,6 +1346,8 @@ branch `psx-sounds`.
 - Only reachable if 40's handstand comes back (retail Saturn never does it).
 
 ### 411. Sound settings the PS1 has otherwise
+*2026-12-14, the PS1's mix taken to try (the user's call): openlara/item.h soundMix, the PS1's levels at its start-up setting and its stereo law (a sound in front 0.625 each side, to one side 1.0 near and 0.25 far), a sound with no place squared; the music in at 0.5 under a master volume of 0.75 (saturn/sound.cpp), the levels the PS1's times 1.28 to match. Measured on the attract demo in Mednafen: the sounds as the PS1's (median of 88 matched peaks 0.0 dB), the title music 0.7 dB over (Mednafen's own scaling, +1 dB for the Saturn). The pan still comes from the camera (179); the PS1's comes from Lara's facing. The six settings in the table stay the Saturn's.*
+*2026-12-14, the study (nothing changed; docs/sound-balance.md): the data is the same on both consoles (CD tracks 2-56 the same audio at the same level, ours plays the PS1's samples, the PC's six settings above are the PS1's: the Saturn's data is the odd one). The mix is not: a sound in front of Lara plays at 0.49 of full on the PS1 (its centre pan 0.625 on each side, its effects setting 200 of 255), 0.99 on ours and retail Saturn, 0.68 on the PC (TR1X 2.0); the music at 0.39, 0.25 and 0.80. Sounds over music: PS1 +1.9 dB, PC -1.4 dB, ours and retail Saturn +12 dB. Measured in Mednafen on the attract demo (the same input file on both): ours' sounds 6.4 dB louder than the PS1's, its music 2.9 dB quieter. Clips: build/ps1compare/411_*.wav. The user's call: keep the Saturn's mix or move toward the PS1's or the PC's.*
 *PS1 gap · Severity: audible · Confidence: confirmed (sound infos both files) · Fix: small (packer)*
 
 | Sound | Saturn | PS1 | Levels |
@@ -1344,6 +1363,8 @@ branch `psx-sounds`.
   Saturn's own mix. The user's ears decide.
 
 ### 412. Lara doesn't gasp as she surfaces
+*Closed 2026-12-14: not a gap. Both consoles' Lara animation 114 (under water to treading) plays sound 36 on its first frame, so retail Saturn gasps from the animation, and ours too (host `SOUNDS=1`: the Cistern's 12 surfacings each play it). The PS1's call in its code asks for the same sound in the same tick: tried in ours, the second of the two is dropped as a repeat, so nothing more is heard.*
+
 *PS1 gap · Severity: audible · Confidence: confirmed (both decompiles) · Fix: small*
 
 - PS1 LaraControl (`80033aac`), the underwater-to-surface branch, plays sound
@@ -1361,6 +1382,8 @@ branch `psx-sounds`.
   difference we already don't copy, recorded here.
 
 ### 414. The attract demo ends only on START
+*Closed 2026-12-14: any button ends the demo, as the PS1 and TRX (the user's call); the words stay the Saturn's "Press START button". game.h demoTick; both demos play on the host as before.*
+*2026-12-14: the PS1 shows "DEMO MODE" top left and "Press any button to exit" flashing at the bottom (`800224e8`'s caller); the Saturn "DEMO PLAY" and "Press START button". Any button with the Saturn's words still reads true (START ends it too).*
 *PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
 
 - Saturn ControlPhase checks only `input & 0x100` and shows "Press START
@@ -1368,6 +1391,8 @@ branch `psx-sounds`.
   it on any input.
 
 ### 415. Natla's Mines: the stats screen comes after CUT3 on the Saturn, before it on the PS1
+*Closed 2026-12-14: the PS1's order (the user's call): the Mines' statistics and "Save Game?" come before CUT3, which runs on into Atlantis's opening video (game.h statsBeforeCutscene). The bot's Mines route reaches Atlantis so, with the same totals. To see on the next whole-game retail run: retail plays CUT3 first, then its statistics and "Save Game?" from the same script presses.*
+*2026-12-14: TRX (and TR1X 2.0, the PC's order) follow the PS1: the Mines' stats, then CUT3, then Atlantis's opening video. Qualopec, Tihocan and Atlantis show their cutscene before the stats on every version; only the Mines is the other way round off the Saturn.*
 *PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
 
 - Saturn `060163d8` / PS1 `80028090`.
@@ -1385,6 +1410,8 @@ branch `psx-sounds`.
   Saturn's audio track; leave it.
 
 ### 417. A save crystal makes Restart Level load that save on the PS1
+*Closed 2026-12-14: kept the Saturn's (the user's call): Restart Level goes back to the level's start; the crystal's save stays Load Game's Current Position.*
+*2026-12-14: both consoles' Load Game list every level reached and, after its level, "Current Position" (the crystal's save), chosen first (PS1 `800288ec`, Saturn's 06016a58). The PS1's rule makes Restart Level a second Current Position; the level's start stays in the Load Game list on both.*
 *PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (both decompiles) · Fix: small*
 
 - PS1 crystal collision (`80043b7c`) sets `DAT_8008766c = 0x15` after the
@@ -1409,6 +1436,9 @@ branch `psx-sounds`.
   and ours zero it.
 
 ### 420. Some rooms' object lights sit elsewhere on the PS1
+*Closed 2026-12-14: kept the Saturn's (the user's call): its lights sit on the rooms' own bright spots.*
+*2026-12-14, which is right: the PC's five lights are the PS1's (both released after the Saturn: the later edit). The rooms' own corner light, baked once, is the same on all three, and the Saturn's lights sit where it is brightest; the PS1's and the PC's sit where the room shows no light. Khamoon 28: the Saturn's on the floor, 256 from corners lit 25 of 31; the PS1's 2,112 lower, under the floor inside room 32, 2,188 from any of room 28's corners. Sanctuary 1: the Saturn's at the floor's level on the room's edge; the PS1's 5,150 under the lowest corner, in rock. Khamoon 8: the PS1's in a wall square. In Khamoon 28 the Saturn's lights Lara 27% of full on the two squares by the floor's bright patch, 22-23% round them; the PS1's 21-22% there, so she reads darker than the bright floor she stands on. The user's call: the room's look (Saturn) or the later edit (PS1, PC, TRX). Scratchpad why420.py, spread420.py.*
+*2026-12-14: one light moved in each room. Lit by the packed rule (lightfix.object_bright) on every square Lara stands on: Gym 12 and Tihocan 59 change nothing (0% and under 1% of full light); Khamoon 8 is open floor onto room 9, so only Lara in the air above it; Khamoon 28 a 2 x 2 patch by the light, up to 7% of full light darker (a quarter of her light there); Sanctuary 1 up to 4% darker on its north ledge. Pictures: ../trs_shapes build/ps1compare/420_item_lights.png (discs from scratchpad build420.sh).*
 *PS1 gap · Severity: visible (items only) · Confidence: confirmed (both files) · Fix: small (packer)*
 
 - GYM room 12, the Cistern's twin LEVEL7B room 59, Khamoon (8A) rooms 8 and
@@ -1416,6 +1446,8 @@ branch `psx-sounds`.
   geometry's own light is the same data on both.
 
 ### 421. The Saturn splits big faces the PS1 keeps whole: 158 door, bridge and static meshes
+*Kept the Saturn's 2026-12-14 (the user's call): nothing to see, and doors may be cut finer still for depth sorting.*
+
 *PS1 gap · Severity: none (speed lever) · Confidence: confirmed (both files) · Fix: medium*
 
 - Same size and shape; the PS1's vertices are a subset of the Saturn's (a
@@ -1424,6 +1456,8 @@ branch `psx-sounds`.
   face, near faces) before taking it. `build/ps1audit/data/out/geometry.txt`.
 
 ### 422. Obelisk of Khamoon: 7 models and 3 statics nothing places
+*Closed 2026-12-14 (the user's call): the packer leaves them out with their meshes, animations, frames, state changes and commands (`unplaced` lines in saturn/ps1_gaps/LEVEL8B.txt, pack_level.py drop_objects). tools/ramaudit.py, Original: the Obelisk's spare low work RAM 31.8 -> 50.7 KB, its arena 184.6 -> 173.2 KB used; its VDP1 textures 31 KB fewer. The bot's Obelisk route plays the same replay as before.*
+*2026-12-14: the models are the spikes (37), the boulder (38), the slamming doors (42), the underwater switch (56), doors 3 and 4 (59, 60) and trapdoor 1 (65); the statics 31, 38 and 39. City of Khamoon places six of the models and static 31, the Sanctuary the slamming doors and statics 38 and 39: the Saturn's Obelisk file carries its neighbours' sets. About 25 KB of the file (meshes 4.7 KB, animations 17 KB, statics 3.6 KB), their textures besides.*
 *PS1 gap · Severity: none (memory) · Confidence: confirmed · Fix: small*
 
 - Saturn-only data in LEVEL8B that no item uses: RAM the packer could drop.
@@ -1833,6 +1867,8 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - With the fix its whole fight matches retail's, 14,000 ticks. The chains before the Pyramid are unchanged.
 
 ### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*Closed 2026-12-14: the PS1's taken (the user's call): Atlantis gets the dart puff's 7 pictures, copied at pack time from the Great Pyramid's file (`sprites 160 LEVEL10C` in saturn/ps1_gaps/LEVEL10B.txt, pack_level.py borrow_sprites), so its puff shows and lasts 21 ticks as in the other dart levels and on retail. The retail runs now set retail's object 160 to 7 pictures as Atlantis comes (tools/retailrun.py SMOKE_LEVELS), its count there after Tihocan. The bot's Atlantis run parts from the old one about 79,000 ticks in (both die in room 55 at the same route line, before and after: the route needs a pass).*
+*2026-12-14: Caves, Vilcabamba, Qualopec, Tihocan and the Great Pyramid carry the puff's 7 pictures (sequence 160); Atlantis, with 3 dart traps, is the only dart level without. A test pack copied the Great Pyramid's in (scratchpad pack378.py): pictures in ../trs_shapes build/ps1compare/378_dart_puff.png.*
 *PS1 gap (2026-12-05): the PS1's Atlantis has the dart puff's sprite (type 160, 7 frames); the Saturn's file lacks it. The packer could take it.*
 *Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
 
@@ -2662,6 +2698,7 @@ Audit: SND-C9*
   room face of the next room; not traced.
 
 ### 177. Retail's per-sample volume halving isn't reproduced
+*2026-12-14: with the PS1's mix (411) the halving gives way to the PS1's square law, which every sound with no place that isn't a loop takes.*
 *Closed 2026-11-18 (see git log): unplaced plays of the halved sounds at half level.*
 
 *Severity: subtle to audible · Confidence: confirmed · Fix: small · Audit:

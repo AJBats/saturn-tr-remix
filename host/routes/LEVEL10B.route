@@ -50,7 +50,7 @@ fight 8192
 switch 35
 # through the doors at the stairs' foot and the middle door (the planner
 # takes doors for walls: crept through) to the ledge over the lava pool; the
-# flier that comes down
+# flier that comes down (it may take its time)
 weapon uzis
 goto 11 66048 36352
 creep 11 65024 36352
@@ -61,6 +61,8 @@ creep 6 59904 37376
 goto 6 59904 41472
 fight 16384
 wait 150
+fight 16384
+wait 300
 fight 16384
 # secret 1: hung from the ledge's edge, dropped and caught on the ledge
 # below; the passage behind it: the medipack and clips; on to the bridge
