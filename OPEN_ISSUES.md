@@ -327,6 +327,12 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   mesh faces 4.2 ms, mesh projection 4.2, feed 1.4, shades about 3, for 94-96 meshes, a fifth of whose commands
   draw nothing seen (two gorillas, small plants behind the hedges, static 30). Near cut's copy for far trees:
   0.49 -> 0.14 (a0d9429).
+- **Saturn, 2026-12-15, branch at a0d9429 (HW_LOG Remix traces, standing, build/night/g2_*):**
+  `midas-passage` 29.9 fps, VDP1 29.8 ms, the master 30.4 ms of work (its mesh draws 19.7) + 2.9 waiting for the
+  tick, the slave 19.2 of work and 14.2 idle, DSP 6.8. `midas-garden-path` 19.7 fps, VDP1 34.8 (over), the master
+  28.1, the slave 18.2. `midas-garden` 29.8 fps, VDP1 30.6 (29.8 the night before: the gate fix draws more whole),
+  the master 30.0 + 3.4 waiting on VDP1, the slave 18.0 with 10.2 idle. The user: the gorillas move or aren't
+  there, so they're the scene's load, not something to tune for.
 
 ## Lara: movement, collision, water, controls
 
