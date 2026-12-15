@@ -603,6 +603,47 @@ static void view(int32_t camera[3], int32_t m[12])
 // its own after the scene behind it).
 static int32_t gSceneCamera[3], gSceneView[12];
 
+// The store's panels drawn simpler far off (MeshMip); none: null.
+static const uint8* gMips;
+
+#define MIP_UNSEEN  0x7FFFFFFF
+
+// World point p's x on the screen from its centre, in the scene's view; MIP_UNSEEN too near or behind it.
+// In quarter units, so that no product overflows within 2^19 units of the camera.
+static __attribute__((noinline)) int32 mipsScreenX(const int32_t* p)
+{
+    const int32 dx = (p[0] - gSceneCamera[0]) >> 2, dy = (p[1] - gSceneCamera[1]) >> 2;
+    const int32 dz = (p[2] - gSceneCamera[2]) >> 2;
+    const int32_t* m = gSceneView;
+    const int32 z = (m[8] * dx + m[9] * dy + m[10] * dz) >> FIXED_SHIFT;
+    if (z < 16)
+        return MIP_UNSEEN;
+    return (((m[0] * dx + m[1] * dy + m[2] * dz) >> FIXED_SHIFT) << 8) / z;    // the view's x row: a focal length of 256
+}
+
+// Each panel's record for the frame (MeshMip): the simplest whose width is
+// still past how wide across the screen the panel's middle line is. The mesh
+// stands in one placed static alone (the packer's check), so its slot in the
+// mesh table is that static's.
+static void mipsPick()
+{
+    const uint8* at = gMips + 4;
+    for (uint32 n = *(const uint16*)gMips; n; n--)
+    {
+        const render::MeshMip* mip = (const render::MeshMip*)at;
+        at += sizeof(render::MeshMip) + mip->levels * sizeof(render::MeshMipLevel);
+        const int32 left = mipsScreenX(mip->left), right = mipsScreenX(mip->right);
+        int32 k = 0;
+        if (left != MIP_UNSEEN && right != MIP_UNSEEN)
+        {
+            while (k + 1 < mip->levels && abs(right - left) < mip->level[k + 1].below) {
+                k++;
+            }
+        }
+        gMeshIndex[mip->mesh] = mip->level[k].record;
+    }
+}
+
 // The next frame's walk, what it walked from and that it has been: the
 // slave's, in this frame's render (main.cpp nextFrame); renderWalk takes it
 // if the frame's view is that.
@@ -639,6 +680,9 @@ Room** renderWalk(Room* cameraRoom)
 {
     static Room* visible[ROOMS_LISTED + 1];
     view(gSceneCamera, gSceneView);
+    if (gMips) {
+        mipsPick();
+    }
     planeView(gSceneCamera, gSceneView, gSaveGame.flipped != 0);
     int32_t vp[4] = { viewport.x0, viewport.y0, viewport.x1, viewport.y1 };
     uint32_t room = uint32(cameraRoom - rooms);
@@ -1577,6 +1621,7 @@ void renderLevelInit()
     const uint8* storeBytes = (const uint8*)store;
     crystalLevel(storeBytes, store->crystal);
     render::bodiesFar(store->bodies ? (const uint16_t*)(storeBytes + store->bodies) : nullptr);
+    gMips = store->mips ? storeBytes + store->mips : nullptr;
 
     render::DrawsLevel d;
     d.anims = (const render::GameAnim*)level.anims;

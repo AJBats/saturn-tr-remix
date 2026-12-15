@@ -542,7 +542,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534834  // 'MSH4'
+#define MESH_STORE_MAGIC    0x4D534835  // 'MSH5'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -558,6 +558,27 @@ struct MeshStore
     uint32_t crystal;           // the CrystalArt's offset; 0: none
     uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
     uint32_t waterline;         // the MeshWaterline's offset; 0: none
+    uint32_t mips;              // the MeshMips' offset; 0: none
+};
+
+// A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/
+// pack_level.py mip_records): its level mesh, its levels, its panel's side
+// points in the world (the middles of its left and right edges, as its one
+// static places them), then each level's record and the width on screen in
+// pixels it is drawn below, the mesh's own first. The section: their count
+// and a pad, then these.
+struct MeshMipLevel
+{
+    uint16_t record;
+    uint16_t below;
+};
+
+struct MeshMip
+{
+    uint16_t mesh;
+    uint16_t levels;
+    int32_t left[3], right[3];
+    MeshMipLevel level[];
 };
 
 // Lara's points above the water while she treads (tools/waterline.py, worked
