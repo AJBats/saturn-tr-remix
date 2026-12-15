@@ -305,6 +305,17 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   turned quads' C path is slow on the Saturn (3.6 ms of slave at the gate for about a dozen quads): an asm path
   would take it back; the two gorillas behind the hedges and four kinds of small plant there draw nothing seen
   at the gate (master's mesh work), with no test for objects hidden.
+- **2026-12-15, the user on the Saturn with the branch:** two more views under 30. `midas-garden-path` (Lara
+  69@59737:512:53783 heading 4358, just through the gate, the camera still in the passage; Saturn VDP1 102%):
+  Mednafen 46.2 ms, the open gate leaf (DOOR_7) beside the camera 8.2 of it for 9,600 pixels written: two of its
+  faces reach far off the frame's left, 600 and 623 lines, most of them never on the frame. Not done: meshes have
+  no near split, as rooms do. `midas-garden-tree` (69@60653:512:53302 heading 28e4, the camera in a tree's leaves;
+  Saturn VDP1 136%): Mednafen 64.3 ms, the trees 37.5 of it, the top of one seen edge on 11.4 ms for 876 pixels
+  seen. The trees now leave out a quad with a corner within 700 of the camera, as the Caves vines do
+  (FACE_NEAR_CUT, tools/diet.py PLANT_STATICS): 35.2 ms, the Saturn showing 30; on trial, the user judging the look.
+- The turned near quads moved into facesroom.s (.LnearTurn): no trip to C for them. C keeps its own for the quads
+  it gets anyway (a corner at the near plane). Mednafen at the gate: the slave's rooms 8.00 -> 7.14 ms (7.03 before
+  any turning), VDP1 33.41 -> 33.04. Saturn not yet measured.
 
 ## Lara: movement, collision, water, controls
 
