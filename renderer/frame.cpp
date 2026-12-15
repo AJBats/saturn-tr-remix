@@ -129,6 +129,32 @@ void frameFillColour(uint16_t colour)
     gFillColour = colour;
 }
 
+// What lies past the camera's room is drawn clipped to the windows it's seen through (frameUnionClip): VDP1's user
+// clip, the list's second command, set to the box round every window smaller than the frame, and the commands of
+// those rooms and of the draws that reach past their room's window drawn inside it. VDP1 leaves a line once it
+// passes out of the clip, so a face's tail behind the walls round an opening costs nothing. Off where VDP2's floor
+// sets user clips of its own mid list (its masks, what's under it).
+static volatile bool gUnionClip;    // the master's to set; the slave reads it uncached
+static int32_t gListClip[4];   // the list's user clip: x0 y0 x1 y1, inclusive
+#define UNION_PMOD  (0x0400u << 16)     // hw.h PMOD_USER_CLIP, in a command's second longword
+
+void frameUnionClip(bool on)
+{
+    gUnionClip = on;
+}
+
+static inline bool frameWindowed(const int32_t* clip)
+{
+    return clip[0] > 0 || clip[1] > 0 || clip[2] < 352 || clip[3] < 224;    // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
+}
+
+static inline void frameUnionMark(Command* c, Command* end)
+{
+    for (; c < end; c++) {
+        c->w[1] |= UNION_PMOD;
+    }
+}
+
 #ifdef HW_LOG
 static int16_t gRoomSlots[MAX_FRAME_ROOMS][2];  // each room's first command's slot, and past its last
 static volatile int32_t gPaintRoom = -1;
@@ -278,6 +304,48 @@ static __attribute__((noinline)) void frameMeshNearCut(const FaceSet* set, const
     kept.set.cards = 0;
     kept.set.back = 0;
     facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
+}
+
+// A draw seen through its room's window, smaller than the frame (draws.s .Ldraw: DrawScene.first x0 << 16 | x1, count
+// y0 << 16 | y1; count 0 for none): its vertices flagged past the window's edges as the projection flags those past
+// the frame's, so that a face wholly past one is left out as one wholly off the frame is. What lies past its room's
+// window is behind the nearer rooms' faces that frame the window, so nothing seen goes. False when every vertex lies
+// past one edge: the draw draws nothing; mode loses MESH_INSIDE once it crosses an edge. windowed: whether the window
+// is smaller than the frame.
+#define WINDOW_LEFT     0x02    // faces.cpp CLIP_LEFT ..
+#define WINDOW_RIGHT    0x04
+#define WINDOW_TOP      0x08
+#define WINDOW_BOTTOM   0x10
+#define WINDOW_EDGES    0x1E
+#define WINDOW_FRAME_W  352     // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
+#define WINDOW_FRAME_H  224
+
+static bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, Vertex* v, uint32_t &mode,
+                        bool &windowed)
+{
+    const int32_t x0 = int32_t(d.first) >> 16, x1 = int16_t(d.first);
+    const int32_t y0 = int32_t(d.count) >> 16, y1 = int16_t(d.count);
+    windowed = d.count && (x0 > 0 || y0 > 0 || x1 < WINDOW_FRAME_W - 1 || y1 < WINDOW_FRAME_H - 1);
+    if (!windowed)
+        return true;
+    const int32_t n = verticesCountOf(draw) - 4 * set->cards;    // a card's corners are made after (frameMesh)
+    if (n <= 0)
+        return true;
+    uint32_t all = WINDOW_EDGES, any = 0;
+    for (int32_t k = 0; k < n; k++, v++)
+    {
+        const int32_t x = v->x, y = v->y;
+        uint32_t past = (x < x0 ? WINDOW_LEFT : x > x1 ? WINDOW_RIGHT : 0) |
+                        (y < y0 ? WINDOW_TOP : y > y1 ? WINDOW_BOTTOM : 0);
+        v->clip |= uint8_t(past);
+        all &= past;
+        any |= past;
+    }
+    if (all)
+        return false;
+    if (any)
+        mode &= ~MESH_INSIDE;
+    return true;
 }
 
 void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode)
@@ -596,6 +664,9 @@ static void slaveRooms(void*)
             roomsFadeAsm(const_cast<Vertex*>(gFrameRooms[i].vertices), gFrameRooms[i].verticesCount, fades[gFrameRooms[i].room]);
         }
         facesRoom(gFrameRooms[i], gRoomRun);
+        if (*uncached(&gUnionClip) && frameWindowed(gFrameRooms[i].clip)) {
+            frameUnionMark(gFrameCmds + slot, gFrameCmds + facesSlot(gRoomList.link));
+        }
 #ifndef RENDER_LAB
         facesFloorRoom(gFrameRooms[i], gFrameCmds, slot, facesSlot(gRoomList.link));
         const uint16_t* after = (const uint16_t*)roomsGeometryTable()[gFrameRooms[i].room].water;
@@ -902,7 +973,14 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
                         (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
                         (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+        bool windowed = false;
+        if (posed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode, windowed))
+            continue;
+        Command* const first = (Command*)gMeshList.cmd;
         frameMesh(i, set, vertices, mode);
+        if (gUnionClip && windowed) {
+            frameUnionMark(first, (Command*)gMeshList.cmd);
+        }
     }
     frameHintsPlace(true, s.masterWait);
     shared->hintsFree = 1;
@@ -983,6 +1061,30 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     gListMeshFirst = gMeshFirst;
     gListEnd = gFrameEnd;
+    gListClip[0] = gListClip[1] = 0;
+    gListClip[2] = 352 - 1;
+    gListClip[3] = 224 - 1;
+    if (gUnionClip)
+    {
+        int32_t box[4] = { 0x7FFF, 0x7FFF, -0x7FFF, -0x7FFF };
+        for (uint32_t i = 0; i < gFrameRoomCount; i++)
+        {
+            const int32_t* clip = gFrameRooms[i].clip;
+            if (!frameWindowed(clip))
+                continue;
+            box[0] = clip[0] < box[0] ? clip[0] : box[0];
+            box[1] = clip[1] < box[1] ? clip[1] : box[1];
+            box[2] = clip[2] > box[2] ? clip[2] : box[2];
+            box[3] = clip[3] > box[3] ? clip[3] : box[3];
+        }
+        if (box[0] <= box[2])
+        {
+            gListClip[0] = box[0] < 0 ? 0 : box[0];
+            gListClip[1] = box[1] < 0 ? 0 : box[1];
+            gListClip[2] = box[2];     // a window's right and bottom are past its last pixel: one more kept
+            gListClip[3] = box[3];
+        }
+    }
     // the slave's next-frame work after its rooms (the last time it ran) ends
     // the slave's part of the frame: the master's draws may end that much
     // later than the slave's rooms, less what the master does after them
@@ -1144,6 +1246,11 @@ uint32_t frameUpload()
 #endif
     texturesUpload(gFrameTextures);
     int32_t rooms = gListRooms, first = gListMeshFirst, meshes = gListEnd + 1 - first;
+    volatile uint16_t* const userClip = (volatile uint16_t*)(VDP1_VRAM + 0x20);  // render.cpp: the list's second
+    userClip[6] = uint16_t(gListClip[0]);
+    userClip[7] = uint16_t(gListClip[1]);
+    userClip[10] = uint16_t(gListClip[2]);
+    userClip[11] = uint16_t(gListClip[3]);
     dmaToVdp1(gFrameCmds, VRAM_FRAME_CMDS, rooms * sizeof(Command));
     dmaToVdp1(gFrameCmds + first, VRAM_FRAME_CMDS + first * sizeof(Command), meshes * sizeof(Command));
     dmaToVdp1(gFrameGrd, VRAM_GOURAUD_BASE, rooms * sizeof(gFrameGrd[0]));

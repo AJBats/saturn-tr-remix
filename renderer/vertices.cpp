@@ -432,6 +432,15 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
+int32_t verticesCountOf(uint32_t draw)
+{
+    const int32_t j = gJobOfDraw[draw];
+    if (j < 0)
+        return 0;
+    // a body's pieces share its job: each its own mesh's
+    return j >= BODY_PIECE || jobBody(gJobs[j]) ? gParts[gDraws[draw].mesh].count : gJobs[j].parts->count;
+}
+
 int32_t verticesCardShade(uint32_t draw)
 {
     const DrawXform &x = *gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].xform;

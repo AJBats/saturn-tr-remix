@@ -82,6 +82,7 @@
     .equ    D_BARE,         256     ! the model out of sight, posed for its shadow alone
     .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
     .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
+    .equ    D_WINDOWED,     268     ! the last sphere tested reaches past the viewport (.Lsphere, .Ldraw)
 
     .equ    CALL_BYTES,     32      ! CallRecord
     .equ    C_ROOM,         1       ! a room's sprite
@@ -237,7 +238,10 @@
     .endm
 
 ! a draw at r12: type r4, mesh r5, faces' flags r6, its vertices r7 (the
-! next draw's first after); r0
+! next draw's first after), the window it's seen through (the viewport: its
+! room's) as first x0 << 16 | x1, count y0 << 16 | y1, which a mesh's draw
+! has no other use for (frame.cpp frameWindow), when the last sphere tested
+! reaches past it (D_WINDOWED), else none (0); r0
 .Ldraw:
     mov     r4, r0
     mov.b   r0, @r12
@@ -247,9 +251,28 @@
     mov.w   r0, @(2,r12)
     mov.l   r6, @(4,r12)
     mov.l   r11, @(8,r12)
-    mov     #0, r0
+    mov.l   @(D_WINDOWED,gbr), r0
+    tst     r0, r0
+    bt      1f                      ! wholly inside it: none
+    mov.l   r1, @-r15
+    mov.l   @(D_VIEWPORT+8,gbr), r0
+    extu.w  r0, r1
+    mov.l   @(D_VIEWPORT,gbr), r0
+    shll16  r0
+    or      r1, r0
     mov.l   r0, @(12,r12)
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    extu.w  r0, r1
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    shll16  r0
+    or      r1, r0
     mov.l   r0, @(16,r12)
+    bra     2f
+    mov.l   @r15+, r1
+1:  mov.l   r0, @(12,r12)
+    mov.l   r0, @(16,r12)
+2:
+    mov     #0, r0
     mov.l   r0, @(20,r12)
     add     r7, r11
     add     #DRAW_BYTES, r12
@@ -335,8 +358,8 @@
     neg     r0, r0
 1:  cmp/gt  r0, r7
     bf      2f
-    rts
-    sett
+    bra     .LsphereWide
+    nop
 2:  mov.l   @(D_VIEW,gbr), r0
     mov     r0, r3
     ROW     32, r2, r1              ! z
@@ -409,6 +432,32 @@
     mov.l   @(D_VIEWPORT+4,gbr), r0
     cmp/gt  r2, r0
     bt      5f
+    ! seen: whether the box reaches past the viewport, for its draws (.Ldraw)
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    cmp/gt  r0, r2
+    bt      .LsphereWide            ! past its bottom
+    mov     r4, r2
+    sub     r7, r2                  ! rMinY
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    cmp/gt  r2, r0
+    bt      .LsphereWide
+    mov     r1, r2
+    add     r7, r2                  ! rMaxX
+    mov.l   @(D_VIEWPORT+8,gbr), r0
+    cmp/gt  r0, r2
+    bt      .LsphereWide
+    mov     r1, r2
+    sub     r7, r2                  ! rMinX
+    mov.l   @(D_VIEWPORT,gbr), r0
+    cmp/gt  r2, r0
+    bt      .LsphereWide
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)
+    rts
+    sett
+.LsphereWide:
+    mov     #1, r0
+    mov.l   r0, @(D_WINDOWED,gbr)
     rts
     sett
 5:  rts

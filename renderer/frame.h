@@ -49,6 +49,10 @@ FrameVoids frameVoids();
 // The colour rooms' fills are drawn in, to see them: 0, transparent, as played.
 void frameFillColour(uint16_t colour);
 
+// Whether what lies past the camera's room is drawn clipped to the windows it's seen through (VDP1's user clip):
+// not with a floor on VDP2, whose masks set clips of their own.
+void frameUnionClip(bool on);
+
 // The frame's rooms (the walk's jobs), the room texture cache as their faces
 // take it, the room textures' materials, the uploads the faces queued, where
 // quads split near the camera put their corners, the room faces' run.

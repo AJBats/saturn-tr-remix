@@ -74,6 +74,7 @@
 #   midas-garden LEVEL6, room 68, in the passage to the garden of small trees (room 69), its gate
 #               (item 124) open, looking east into the garden: the view the room 78 switch's
 #               cutscene first shows
+#   midas-garden-in LEVEL6, room 69, two steps into the garden between its small trees, looking on east
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -163,6 +164,7 @@ case "${1:-ledge}" in
     arena-fog)  level=LEVEL5 id=LVL_TR1_5 start=63@42496:-768:38400 yaw=0x0000 ;;
     midas-hub)  level=LEVEL6 id=LVL_TR1_6 start=29@26554:-4352:36646 yaw=0x09FB ;;
     midas-garden) level=LEVEL6 id=LVL_TR1_6 start=68@56832:256:53760 yaw=0x4000 trigger=124 ;;
+    midas-garden-in) level=LEVEL6 id=LVL_TR1_6 start=69@59904:512:53760 yaw=0x4000 trigger=124 ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;

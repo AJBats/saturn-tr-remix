@@ -151,6 +151,13 @@ VINE_GAP = 12       # rows
 VINE_MERGE = 64
 VINE_LOSE = 1.0     # a strip goes when its leaves on the other's outnumber those seen once this many times
 VINE_NEAR_QUADS = 96    # renderer/faces.h FACE_NEAR_QUADS: the most quads a near cut mesh may have
+# See-through plants whose quads become strips round what's filled, each face alone (plant_diet), as the vines' sides
+# do: by level, static id: (strip width in texels, each strip's empty columns trimmed too). Palace Midas's small trees
+# by the garden's gate (static 24): each panel's trunk half is a tenth filled, and VDP1 walks the rest.
+PLANT_STATICS = {"LEVEL6": {24: (64, True)}}
+# A face's strips are kept only where they leave at most this share of its texels: a strip costs the master its
+# corners and its command, as a face does, and VDP1 a command's and its lines' time besides its texels'.
+PLANT_KEEP = 0.75
 STATIC_IDS = 50         # openlara/common.h MAX_STATIC_MESHES
 
 
@@ -1086,6 +1093,12 @@ def level_diet(lvl, meshes, model_name):
     for st in lvl.static_meshes:
         if st["id"] in VINE_STATICS.get(lvl.name, ()):
             out[st["mesh"]] = vine_diet(meshes[st["mesh"]], st["mesh"], atlas)
+    plants = PLANT_STATICS.get(lvl.name, {})
+    for st in lvl.static_meshes:
+        if st["id"] in plants:
+            if st["mesh"] in out:
+                raise ValueError(f"mesh {st['mesh']} simplified twice")
+            out[st["mesh"]] = plant_diet(meshes[st["mesh"]], st["mesh"], atlas, *plants[st["id"]])
     if getattr(lvl, "vine_merges", None):
         out.update(vine_merge_meshes(lvl.vine_merges, meshes, atlas))
     # a seam's corners lie in the job its model's draws put before the mesh's:
@@ -1100,10 +1113,11 @@ def level_diet(lvl, meshes, model_name):
     return out, still
 
 
-def strip_rects(m, width):
+def strip_rects(m, width, trim=False):
     """The strips of a curtain's side, its tiles pasted together (m, merge_tiles), width texels across: each column's
     run of filled rows, (x0, y0, tall) in m's image, on the 8 texel steps VDP1's size wants. Rows empty for VINE_GAP
-    or more split a run."""
+    or more split a run. trim: each strip's empty columns either side left out too, to 8 texel steps:
+    (x0, y0, tall, wide)."""
     w, h, rgba = m["image"]
     filled = [[rgba[4 * (y * w + x) + 3] != 0 for x in range(w)] for y in range(h)]
     rects = []
@@ -1118,13 +1132,19 @@ def strip_rects(m, width):
         for y0, y1 in runs:
             tall = (y1 - y0 + 8) & ~7
             y1 = min(h, y0 + tall)
-            rects.append((x0, y1 - tall, tall))
+            if not trim:
+                rects.append((x0, y1 - tall, tall))
+                continue
+            cols = [x for x in range(x0, min(w, x0 + width)) if any(filled[y][x] for y in range(y0, y1))]
+            a, b = cols[0] & ~7, min(w, (cols[-1] + 8) & ~7)
+            rects.append((a, y1 - tall, tall, b - a))
     return rects
 
 
-def vine_strips(out, mesh, index, fis, m, width, side, skip=()):
+def vine_strips(out, mesh, index, fis, m, width, side, skip=(), trim=False):
     """A side of a curtain as tall strips hanging down (strip_rects), each a quad of its own with its own texture,
-    but those whose (x0, y0) skip holds. Corners are shared across a mesh, as a strip's are with its neighbours'."""
+    but those whose (x0, y0) skip holds. Corners are shared across a mesh, as a strip's are with its neighbours'.
+    trim: each strip as narrow as its filled columns (strip_rects)."""
     w, h, rgba = m["image"]
     corners = [list(mesh.vertices[i]) for i in m["c"]]
     light = [mesh.intensities[i] for i in m["c"]] if out.intensities is not None else None
@@ -1145,18 +1165,20 @@ def vine_strips(out, mesh, index, fis, m, width, side, skip=()):
                 out.normals.append([round(mix([n[k] for n in normals], u, v)) for k in range(3)])
         return shared[at]
 
-    for x0, y0, tall in strip_rects(m, width):
+    for rect in strip_rects(m, width, trim):
+        x0, y0, tall = rect[:3]
+        wide = rect[3] if trim else width
         if (x0, y0) in skip:
             continue
         y1 = y0 + tall
         image = bytearray()
         for y in range(y0, y1):
             start = 4 * (y * w + x0)
-            image += rgba[start:start + 4 * width]
-        u0, u1, v0, v1 = x0 / w, (x0 + width) / w, y0 / h, y1 / h
+            image += rgba[start:start + 4 * wide]
+        u0, u1, v0, v1 = x0 / w, (x0 + wide) / w, y0 / h, y1 / h
         out.faces.append({"merged": True, "c": [vertex(u0, v0), vertex(u1, v0), vertex(u1, v1), vertex(u0, v1)],
-                          "image": (width, tall, bytes(image)), "transp": m["transp"], "src": index, "from": fis,
-                          "side": side, "rect": (x0, y0, width, tall), "mosaic": m["image"]})
+                          "image": (wide, tall, bytes(image)), "transp": m["transp"], "src": index, "from": fis,
+                          "side": side, "rect": (x0, y0, wide, tall), "mosaic": m["image"]})
 
 
 def vine_side_faces(mesh):
@@ -1181,6 +1203,27 @@ def vine_diet(mesh, index, atlas, width=None, skips=None):
     quads = sum(isinstance(f, dict) for f in out.faces)
     if quads > VINE_NEAR_QUADS:
         raise ValueError(f"vine mesh {index}: {quads} strips, the renderer's near cut takes {VINE_NEAR_QUADS}")
+    return out
+
+
+def plant_diet(mesh, index, atlas, width, trim):
+    """A see-through plant static (PLANT_STATICS) with each of its see-through textured quads as strips round what's
+    filled (vine_strips), each face on its own, where the strips leave out enough (PLANT_KEEP); its other faces as
+    they are."""
+    out = DietMesh(mesh)
+    stripped = {}
+    for fi, (ftype, idx, _) in enumerate(mesh.faces):
+        if len(idx) == 4 and ftype in TRANSP_TYPES:
+            m = merge_tiles(mesh, [fi], atlas)
+            w, h, _ = m["image"]
+            rects = strip_rects(m, width, trim)
+            if sum(r[2] * (r[3] if trim else width) for r in rects) <= PLANT_KEEP * w * h:
+                stripped[fi] = m
+    out.add_mesh(mesh, index, skip=set(stripped))
+    for fi, m in stripped.items():
+        vine_strips(out, mesh, index, [fi], m, width, fi, trim=trim)
+    if len(out.vertices) > 255:
+        raise ValueError(f"plant mesh {index}: {len(out.vertices)} vertices, a mesh takes 255")
     return out
 
 

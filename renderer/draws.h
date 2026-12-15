@@ -81,6 +81,7 @@ struct DrawsContext
     uint32_t bare;              // +256 draws.s's own: the model out of sight, posed for its shadow alone
     uint32_t actors;            // +260 a cutscene's level (DrawsLevel.actors)
     const uint8_t* fades;       // +264 the frame's fades by room (rooms.h roomsFades), or none
+    uint32_t windowed;          // +268 draws.s's own: the last sphere tested reaches past the viewport
 };
 
 extern "C" void drawsAsm(DrawsContext* ctx);

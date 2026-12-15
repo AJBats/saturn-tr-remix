@@ -702,6 +702,7 @@ Room** renderWalk(Room* cameraRoom)
     gAheadWalked = false;
     gWalked = true;
     renderPoll();   // the last list up if VDP1 is done: the slave's faces may follow at once
+    render::frameUnionClip(!planeLevel());  // a floor on VDP2 sets user clips of its own
     render::frameRoomsStart(!gListPending);  // the slave on them at once
 
     const render::RoomsContext &walk = render::roomsContext();
