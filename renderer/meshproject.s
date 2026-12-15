@@ -455,3 +455,77 @@ _meshShadesAsm:
 .LcoordMax:     .short  1023        ! VDP1_COORD_MAX
 .LviewDist:     .short  20480       ! VIEW_MAX_F >> FIXED_SHIFT
 .LnearLast:     .short  1023        ! the near table's last z here
+
+! The wobble of a mesh seen across the water's surface (vertices.cpp
+! verticesDraw), as retail projects one (06041678): a vertex x << 16 | y moved
+! along x by the table at its y, then along y by the table at its new x. The
+! table is the ripple's with the frame's phase turned in (verticesWobblePhase):
+! its entry at a coordinate's low 5 bits. r4 the vertex, r6 the table; r0 r1 r2
+! and \t.
+    .macro  WOBBLE t
+    mov.l   @r4, r1             ! x << 16 | y
+    mov     r1, r0
+    and     #31, r0
+    mov.b   @(r0,r6), r0        ! the table at y
+    mov     r1, r2
+    shlr16  r2
+    add     r0, r2              ! x' in the low half
+    mov     r2, r0
+    and     #31, r0
+    mov.b   @(r0,r6), r0        ! the table at x'
+    add     r0, r1              ! y' in the low half
+    swap.w  r1, \t
+    xtrct   r2, \t              ! x' << 16 | y'
+    mov.l   \t, @r4
+    .endm
+
+! void meshWobbleAsm(Vertex* v, int32 count, const int8* table, int32 inside)
+!   count vertices (more than none) wobbled: each, if the mesh lies inside the
+!   frame; else those on the frame (clip byte 0)
+    .align 2
+    .global _meshWobbleAsm
+_meshWobbleAsm:
+    tst     r7, r7
+    bt      2f
+1:  WOBBLE  r3
+    dt      r5
+    bf/s    1b
+    add     #8, r4
+    rts
+    nop
+2:  mov.l   @(4,r4), r0         ! z << 16 | shade << 8 | clip
+    tst     #255, r0
+    bf      3f                  ! off the frame, or at a plane
+    WOBBLE  r3
+3:  dt      r5
+    bf/s    2b
+    add     #8, r4
+    rts
+    nop
+
+! void meshWobbleSplitAsm(Vertex* v, int32 count, const int8* table, const uint32* bits)
+!   count vertices (more than none): vertex k wobbled if bit k of the bits
+!   (word k >> 5, from its lowest) is set and it lies on the frame
+    .align 2
+    .global _meshWobbleSplitAsm
+_meshWobbleSplitAsm:
+    mov.l   r8, @-r15
+    mov.l   r9, @-r15
+1:  mov.l   @r7+, r8            ! the next 32 vertices' bits
+    mov     #32, r9
+2:  shlr    r8
+    bf      3f
+    mov.l   @(4,r4), r0
+    tst     #255, r0
+    bf      3f
+    WOBBLE  r3
+3:  dt      r5
+    bt/s    4f
+    add     #8, r4
+    dt      r9
+    bf      2b
+    bra     1b
+    nop
+4:  mov.l   @r15+, r9
+    rts
+    mov.l   @r15+, r8

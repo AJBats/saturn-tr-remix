@@ -833,52 +833,24 @@ static void meshNormals(const MeshJob &job)
 }
 
 // Retail's ripple table (0608930c: phd_sin(i * 2048) * 2 >> 14, so the lower
-// half floors to -2) and the frame's phase, the rooms' ripple's.
+// half floors to -2), and as the frame's phase turns it: its entry at a
+// coordinate's low 5 bits, the rooms' ripple's phase in.
 static const int8_t kWobble[32] = {
     0, 0, 0, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 0, 0,
     0, -1, -1, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -1, -1
 };
-static uint32_t gWobblePhase;
+static int8_t gWobble[32];
 
 void verticesWobblePhase(uint32_t phase)
 {
-    gWobblePhase = phase;
-}
-
-static inline void wobble(Vertex &v, uint32_t phase)
-{
-    const int32_t x = v.x + kWobble[(v.y + phase) & 31];
-    v.x = int16_t(x);
-    v.y = int16_t(v.y + kWobble[(x + phase) & 31]);
-}
-
-// A mesh seen across the water's surface, as retail projects one (06041678):
-// each vertex on the frame (none off it, or at a plane) moved along x by the
-// table at its y, then along y by the table at its new x.
-static void meshWobble(Vertex* v, int32_t count)
-{
-    const uint32_t phase = gWobblePhase;
-    for (int32_t k = 0; k < count; k++)
-    {
-        if (!v[k].clip) {
-            wobble(v[k], phase);
-        }
+    for (uint32_t i = 0; i < 32; i++) {
+        gWobble[i] = kWobble[(i + phase) & 31];
     }
 }
 
-// Lara's mesh while she treads water: the points on the other side of the
-// surface from the camera, by the record's waterline (dry: above it).
-static void meshWobbleSplit(Vertex* v, int32_t count, const uint32_t* dry, bool cameraAbove)
-{
-    const uint32_t phase = gWobblePhase;
-    for (int32_t k = 0; k < count; k++)
-    {
-        const bool above = dry[k >> 5] >> (k & 31) & 1;
-        if (above != cameraAbove && !v[k].clip) {
-            wobble(v[k], phase);
-        }
-    }
-}
+// A mesh seen across the water's surface (meshproject.s).
+extern "C" void meshWobbleAsm(Vertex* v, int32_t count, const int8_t* table, int32_t inside);
+extern "C" void meshWobbleSplitAsm(Vertex* v, int32_t count, const int8_t* table, const uint32_t* bits);
 
 // Record's waterline words, or none.
 static const uint32_t* waterlineOf(uint32_t record)
@@ -1291,11 +1263,22 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
     if (flags & (FACE_WOBBLE | FACE_WATERLINE))
     {
         // (a shadow's draw names no record)
+        const MeshJob &job = gJobs[j];
         const uint32_t* dry = flags & FACE_WATERLINE && d.type == DRAW_MESH ? waterlineOf(d.mesh) : nullptr;
-        if (dry) {
-            meshWobbleSplit(gJobs[j].out, gJobs[j].parts->count, dry, flags & FACE_WOBBLE);
-        } else if (flags & FACE_WOBBLE) {
-            meshWobble(gJobs[j].out, gJobs[j].parts->count);
+        if (dry)
+        {
+            // the points on the other side of the surface from the camera: with
+            // it above, those under the water (dry's clear), else those above
+            const uint32_t flip = flags & FACE_WOBBLE ? ~0u : 0;
+            uint32_t bits[8];       // a mesh's 255 vertices at most
+            for (int32_t k = 0; k < (job.parts->count + 31) >> 5; k++) {
+                bits[k] = dry[k] ^ flip;
+            }
+            meshWobbleSplitAsm(job.out, job.parts->count, gWobble, bits);
+        }
+        else if (flags & FACE_WOBBLE && job.parts->count)
+        {
+            meshWobbleAsm(job.out, job.parts->count, gWobble, job.inside);
         }
     }
     return gJobs[j].out;
