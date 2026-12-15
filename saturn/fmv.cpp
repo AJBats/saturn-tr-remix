@@ -750,8 +750,14 @@ static void playFilm(const char* name)
 #define STREAM_FRAME_BYTES  (128 * 1024)
 static_assert(STREAM_LOW + STREAM_RING_BYTES + STREAM_FRAME_BYTES <= LOW_LEVEL_TOP, "the stream runs into the save area");
 // high work RAM past the program (the level's, free between levels): the
-// picture, CORELOGO's 320 x 208 in 24-bit, and the CPUs' codebooks
+// picture, CORELOGO's 320 x 208 in 24-bit; the CPUs' codebooks go in the
+// frame's command buffer (renderScratch), idle while a video plays
 #define STREAM_PICTURE_BYTES (320 * 208 * 4)
+#ifndef HW_LOG
+// A game build's link checks the picture fits past the program (saturn.ld);
+// a debug build's bigger program may leave it none (WHY_NO_ROOM).
+asm(".global __fmv_picture_bytes\n.set __fmv_picture_bytes, 320 * 208 * 4");
+#endif
 
 #define SMPC_SNDON          0x06
 #define SMPC_SNDOFF         0x07
@@ -826,8 +832,8 @@ void fmvHostOnVblank(void (*fn)())
 }
 
 // The PlayStation's video name, from its Form 2 track. Its tables (saturn.ld's
-// .fmvbss) and then the picture and codebooks take the high work RAM past the
-// program, which the level that comes next takes again.
+// .fmvbss) and then the picture take the high work RAM past the program, which
+// the level that comes next takes again; the codebooks the frame's commands'.
 static void playStream(const char* name)
 {
     if (!fmvHas(name))
@@ -839,8 +845,8 @@ static void playStream(const char* name)
     mem.frame = (uint8_t*)(STREAM_LOW + STREAM_RING_BYTES);
     mem.frameBytes = STREAM_FRAME_BYTES;
     mem.picture = (uint32_t*)high;
-    mem.books = high + STREAM_PICTURE_BYTES;
-    if (uintptr_t(high) + STREAM_PICTURE_BYTES + 2 * FMV_BOOK_BYTES > uintptr_t(_stack_top) - MASTER_STACK)
+    mem.books = renderScratch(2 * FMV_BOOK_BYTES);
+    if (uintptr_t(high) + STREAM_PICTURE_BYTES > uintptr_t(_stack_top) - MASTER_STACK)
         NO_ROOM(name);
 
     gVideoName = name;

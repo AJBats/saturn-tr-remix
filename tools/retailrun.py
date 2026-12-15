@@ -461,7 +461,7 @@ def main():
         os.makedirs(sav, exist_ok=True)
         for f in os.listdir(clean):
             shutil.copyfile(os.path.join(clean, f), os.path.join(sav, f))
-    m = Mednafen(CUE, args.name, fast=True)
+    m = Mednafen(CUE, args.name, fast=True, life=24 * 3600)     # the whole game
     recs = Records(RETAIL_FIELDS + (WATCH_FIELDS if args.watch else ()))
     window = Window(keys, kept)
     load = args.start or (args.state if not args.save_at else None)

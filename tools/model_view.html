@@ -71,7 +71,7 @@ aside button.small { font: inherit; padding: 4px 8px; border-radius: 6px; border
 <body>
 <header>
   <h1>Asset Diet Viewer</h1>
-  <div class="tabs"><button data-tab="wolf" class="on">Wolf</button><button data-tab="rat">Rat</button><button data-tab="croc">Crocodile</button><button data-tab="gorilla">Gorilla</button><button data-tab="bear">Bear</button><button data-tab="raptor">Raptor</button><button data-tab="rex">T-rex</button><button data-tab="bridge">Bridges</button><button data-tab="vines">Vines</button></div>
+  <div class="tabs"><button data-tab="wolf" class="on">Wolf</button><button data-tab="rat">Rat</button><button data-tab="croc">Crocodile</button><button data-tab="gorilla">Gorilla</button><button data-tab="bear">Bear</button><button data-tab="raptor">Raptor</button><button data-tab="rex">T-rex</button><button data-tab="lion">Lion</button><button data-tab="lioness">Lioness</button><button data-tab="puma">Puma</button><button data-tab="bridge">Bridges</button><button data-tab="vines">Vines</button></div>
   <span class="note">left: as the Saturn data has it · right: simplified · drag to orbit, wheel to zoom</span>
 </header>
 <main>
@@ -110,6 +110,10 @@ aside button.small { font: inherit; padding: 4px 8px; border-radius: 6px; border
     <div class="row"><span>Light up</span><input type="range" id="lightEl" min="-90" max="90" step="5" value="50"></div>
     <h2>View</h2>
     <div class="row"><button class="small" id="animalClose">Close up</button><button class="small" id="animalFar">About 7 blocks off</button></div>
+    <h2>Your choices</h2>
+    <span class="sub" id="choicesWhere"></span>
+    <pre id="choicesText" class="sub" style="white-space:pre-wrap;margin:4px 0"></pre>
+    <div class="row"><button class="small" id="choicesCopy">Copy them</button></div>
   </div>
   <div class="pane" id="pane-bridge">
     <h2>Planks (12 items)</h2>
@@ -445,10 +449,14 @@ function makeAnimal(W, name) {
   for (let j = 0; j < NJ; j++) standR.push(rotYXZ(W.ref[j*3], W.ref[j*3+1], W.ref[j*3+2]));
   return { W, name, NJ, awake, standR, typicalR: null, typical: false,
            state: { anim: Math.max(0, W.anims.findIndex(a => a.state === 'RUN' && a.kf.length > 4)), time: 0, playing: true, speed: 1 },
-           fused: new Set(W.defaults.fuses), choice: {}, cards: new Set(W.defaults.cards), merged: new Set(), seamOff: new Set() };
+           fused: new Set(W.defaults.fuses), choice: {}, cards: new Set(W.defaults.cards), merged: new Set(), seamOff: new Set(),
+           geo: Object.assign({}, GEO_START), changed: false };
 }
+// the geometry choices each animal keeps for itself, as the page starts them
+const GEO_START = { insideCopies: true, join: true, seamShade: 'shared', plates: true, ribbon: false };
+const GEO_IDS = Object.keys(GEO_START);
 const ANIMALS = {};
-for (const k of ['wolf', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex']) ANIMALS[k] = makeAnimal(D[k], D[k].title);
+for (const k of ['wolf', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex', 'lion', 'lioness', 'puma']) ANIMALS[k] = makeAnimal(D[k], D[k].title);
 let A = ANIMALS.wolf;
 
 // per joint, the awake keyframe's turn closest to all the others (the medoid)
@@ -490,6 +498,7 @@ function fusedJoints() {
 // the panel for the animal shown
 function fillAnimal() {
   const W = A.W;
+  for (const id of GEO_IDS) { if (typeof GEO_START[id] === 'boolean') ui(id).checked = A.geo[id]; else ui(id).value = A.geo[id]; }
   ui('anim').innerHTML = '';
   W.anims.forEach((a, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${a.name} (${a.kf.length} keyframes)`; ui('anim').appendChild(o); });
   ui('anim').value = A.state.anim;
@@ -512,9 +521,9 @@ function fillAnimal() {
   }
   m.querySelectorAll('[data-fuse]').forEach(el => el.addEventListener('change', () => {
     if (el.checked) A.fused.add(el.dataset.fuse); else A.fused.delete(el.dataset.fuse);
-    fusedJoints();
+    fusedJoints(); chosen();
   }));
-  m.querySelectorAll('[data-choice]').forEach(el => el.addEventListener('change', () => { A.choice[el.dataset.choice] = +el.value; fusedJoints(); }));
+  m.querySelectorAll('[data-choice]').forEach(el => el.addEventListener('change', () => { A.choice[el.dataset.choice] = +el.value; fusedJoints(); chosen(); }));
   const g = ui('cardGroups');
   g.innerHTML = '';
   for (const c of W.cardGroups) {
@@ -524,7 +533,7 @@ function fillAnimal() {
   }
   g.querySelectorAll('[data-cards]').forEach(el => el.addEventListener('change', () => {
     if (el.checked) A.cards.add(el.dataset.cards); else A.cards.delete(el.dataset.cards);
-    dirty = true;
+    dirty = true; chosen();
   }));
   const copies = Object.values(W.insideCopies).reduce((n, x) => n + x.length, 0);
   ui('insideInfo').textContent = `${copies} faces: closed boxes have some sides drawn twice, once each way round; the copy facing in can never be seen`;
@@ -537,7 +546,7 @@ function fillAnimal() {
   ui('seams').innerHTML = Object.entries(W.join).map(([j, r]) => `<label><input type="checkbox" data-seam="${j}"${A.seamOff.has(+j) ? '' : ' checked'}><span>${W.names[j]} to ${W.names[r.p]}<span class="sub">${Object.keys(r.map).length} corners, moved ${r.gap} units at most, ${r.caps.length + r.pcaps.length} faces gone; ${motionText([+j])}</span></span></label>`).join('');
   ui('seams').querySelectorAll('[data-seam]').forEach(el => el.addEventListener('change', () => {
     if (el.checked) A.seamOff.delete(+el.dataset.seam); else A.seamOff.add(+el.dataset.seam);
-    dirty = true;
+    dirty = true; chosen();
   }));
   drawCardTextures();
 }
@@ -1029,7 +1038,12 @@ ui('vineWidth').onchange = () => { drawVineArt(); dirty = true; };
 ui('dist').oninput = (e) => setDist(DIST_MIN * Math.pow(DIST_MAX / DIST_MIN, +e.target.value));
 ui('play').onclick = () => { A.state.playing = !A.state.playing; ui('play').textContent = A.state.playing ? 'Pause' : 'Play'; };
 ui('speed').oninput = (e) => A.state.speed = +e.target.value;
-ui('hold').onchange = (e) => { A.typical = e.target.value === 'typical'; dirty = true; };
+ui('hold').onchange = (e) => { A.typical = e.target.value === 'typical'; dirty = true; chosen(); };
+for (const id of GEO_IDS) ui(id).addEventListener('change', () => {
+  if (!ANIMALS[tab]) return;
+  A.geo[id] = typeof GEO_START[id] === 'boolean' ? ui(id).checked : ui(id).value;
+  chosen();
+});
 ui('anim').onchange = (e) => { A.state.anim = +e.target.value; A.state.time = 0; dirty = true; };
 ui('frame').oninput = (e) => { const a = A.W.anims[A.state.anim]; A.state.time = +e.target.value / 100 * animLength(a); dirty = true; };
 ['ambient', 'lightRange', 'lightAz', 'lightEl'].forEach(id => ui(id).addEventListener('input', () => dirty = true));
@@ -1166,12 +1180,81 @@ function draw() {
   }
 }
 
+// The user's choices, animal by animal: kept in this browser (localStorage) and, when tools/model_view_serve.py
+// serves the page, in model_view_choices.json beside it, where Claude reads them. Only animals the user changed.
+const SERVED = location.protocol.startsWith('http');
+const CHOICES_KEY = 'modelViewChoices';
+function choicesOf(a) {
+  return { fused: [...a.fused], choice: Object.assign({}, a.choice), cards: [...a.cards], seamOff: [...a.seamOff].sort((x, y) => x - y),
+           hold: a.typical ? 'typical' : 'stand', geo: Object.assign({}, a.geo) };
+}
+function choicesText() {
+  const lines = [];
+  for (const [k, a] of Object.entries(ANIMALS)) {
+    if (!a.changed) continue;
+    const W = a.W, parts = [];
+    parts.push('fused: ' + (W.fuses.filter(f => a.fused.has(f.key)).map(f => f.label).join(', ') || 'none'));
+    for (const c of W.choices) parts.push(c.options[a.choice[c.key] || 0].label);
+    parts.push('cards: ' + (W.cardGroups.filter(g => a.cards.has(g.key)).map(g => g.label).join(', ') || 'none'));
+    if (W.ribbon) parts.push('tail as one ribbon: ' + (a.geo.ribbon ? 'yes' : 'no'));
+    if (Object.keys(W.plates).length) parts.push('hands as flat plates: ' + (a.geo.plates ? 'yes' : 'no'));
+    parts.push('drop the inside copies: ' + (a.geo.insideCopies ? 'yes' : 'no'));
+    parts.push('join the segments: ' + (a.geo.join ? 'yes' : 'no'));
+    parts.push(ui('seamShade').querySelector(`option[value=${a.geo.seamShade}]`).textContent);
+    const off = [...a.seamOff].sort((x, y) => x - y).map(j => `${W.names[j]} to ${W.names[W.join[j] ? W.join[j].p : W.parents[j]]}`);
+    parts.push('seams off: ' + (off.join(', ') || 'none'));
+    parts.push(a.typical ? 'fused bones hold their most typical awake pose' : 'fused bones hold the standing pose');
+    lines.push(`${W.title}: ${parts.join('; ')}`);
+  }
+  return lines.join('\n');
+}
+function showChoices() {
+  ui('choicesText').textContent = choicesText() || 'None yet: the page as it starts.';
+  ui('choicesWhere').textContent = SERVED ? 'Each change is kept on disk beside the page (model_view_choices.json), where Claude can read it, and in this browser.'
+                                          : 'Each change is kept in this browser. Opened through tools/model_view_serve.py, it is also kept on disk where Claude can read it.';
+}
+function saveChoices() {
+  const animals = {};
+  for (const [k, a] of Object.entries(ANIMALS)) if (a.changed) animals[k] = choicesOf(a);
+  const body = JSON.stringify({ animals, text: choicesText() });
+  try { localStorage.setItem(CHOICES_KEY, body); } catch (e) { /* storage refused: the disk copy still holds them */ }
+  if (SERVED) fetch('choices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+    .catch(() => { ui('choicesWhere').textContent = 'The server stopped: changes are kept in this browser only.'; });
+}
+function chosen() { A.changed = true; saveChoices(); showChoices(); }
+function applyChoices(saved) {
+  for (const [k, s] of Object.entries((saved && saved.animals) || {})) {
+    const a = ANIMALS[k];
+    if (!a) continue;
+    const W = a.W;
+    a.fused = new Set((s.fused || []).filter(key => W.fuses.some(f => f.key === key)));
+    a.choice = {};
+    for (const c of W.choices) if ((s.choice || {})[c.key] < c.options.length) a.choice[c.key] = s.choice[c.key];
+    a.cards = new Set((s.cards || []).filter(key => W.cardGroups.some(g => g.key === key)));
+    a.seamOff = new Set((s.seamOff || []).filter(j => W.join[j]));
+    a.typical = s.hold === 'typical';
+    for (const id of GEO_IDS) if (s.geo && typeof s.geo[id] === typeof GEO_START[id]) a.geo[id] = s.geo[id];
+    a.changed = true;
+  }
+}
+async function loadChoices() {
+  if (SERVED) {
+    try { const r = await fetch('choices', { cache: 'no-store' }); if (r.ok) return await r.json(); } catch (e) { /* no server copy yet */ }
+  }
+  try { return JSON.parse(localStorage.getItem(CHOICES_KEY)); } catch (e) { return null; }
+}
+ui('choicesCopy').onclick = () => {
+  const text = choicesText();
+  if (navigator.clipboard) navigator.clipboard.writeText(text);
+  else { const r = document.createRange(); r.selectNodeContents(ui('choicesText')); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('copy'); }
+};
+
 // the page's state from its address: #bridge,tiles,ropes,pixels / #jaw,ears,cards,anim=9,t=0.4,pause /
 // #vines,vineWidth=16
 function fromHash() {
   const tokens = decodeURIComponent(location.hash.slice(1)).split(',').filter(Boolean);
   const kv = Object.fromEntries(tokens.map(t => t.split('=')).map(([k, v]) => [k, v === undefined ? true : v]));
-  const start = ['bridge', 'vines', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex'].find(k => kv[k]) || 'wolf';
+  const start = ['bridge', 'vines', 'rat', 'croc', 'gorilla', 'bear', 'raptor', 'rex', 'lion', 'lioness', 'puma'].find(k => kv[k]) || 'wolf';
   if (ANIMALS[start]) A = ANIMALS[start];
   if (kv.none) { A.fused.clear(); A.cards.clear(); }    // none of the animal's chosen toggles
   for (const f of A.W.fuses) if (kv[f.key]) A.fused.add(f.key);
@@ -1188,6 +1271,7 @@ function fromHash() {
     if (id in kv) ui(id).checked = kv[id] !== '0';
   for (const id of ['seamShade', 'cardLight', 'cardLook', 'ambient', 'lightRange', 'lightAz', 'lightEl', 'vineWidth']) if (kv[id]) ui(id).value = kv[id];
   if (kv.seamOff) kv.seamOff.split(':').forEach(j => A.seamOff.add(+j));
+  if (ANIMALS[start]) for (const id of GEO_IDS) if (id in kv) A.geo[id] = typeof GEO_START[id] === 'boolean' ? ui(id).checked : ui(id).value;
   opt.cardsOnly = !!kv.cardsOnly;      // debugging: only the joints that can be cards
   if (kv.far) animalFar();
   // debugging: both sides of every face, and/or no see-through texels
@@ -1202,8 +1286,12 @@ function fromHash() {
   }
   dirty = true;
 }
-fromHash();
-requestAnimationFrame(frame);
+loadChoices().then(saved => {
+  applyChoices(saved);
+  fromHash();
+  showChoices();
+  requestAnimationFrame(frame);
+});
 </script>
 </body>
 </html>

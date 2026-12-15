@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 436 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -341,39 +341,6 @@ files (and PC TR1, which TRX plays) still have.
 
 ## Scene look: lighting and effects
 
-### 436. Lara under water has no caustics; treading water, only her body below the surface should get them
-*Severity: visible · Confidence: ours confirmed (code); retail seen by the user in play, its code not read · Fix: medium (the mesh shading path; the water line per vertex is new)*
-
-- **Retail Saturn (the user, 2026-12-13):** with Lara under water and the
-  camera above it, the moving ripples of light (caustics) that play over the
-  underwater rooms play over Lara too.
-- **Ours:** only rooms get them. Each vertex of a water room has its shade
-  raised by a wave table that moves each tick (`renderer/roomproject.s`,
-  phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
-  water room gets the teal fade alone: `setPaletteIndex` sets `FACE_WATER`
-  (`saturn/render.cpp`), which picks the water shading (`MESH_WATER`,
-  `renderer/facesmesh.s`), so nothing moves on her.
-- **The user's step past retail:** treading water with her head above the
-  surface, her head stays as it is and only the part of her body under the
-  surface gets the caustics.
-- **To read in retail first:** `060417e2`, the underwater version of mesh
-  vertex lighting (`docs/retail-anchors.md`), beside the room vertices'
-  `06042D34` (caustic table `0608C2F4` >> 1, each vertex's offset into it
-  from `06063B24`). Whether it is every mesh in a water room or Lara alone,
-  and whether it also runs with the camera under water.
-- **To check in ours:** treading water, Lara's room is the water room (her
-  height is the surface's, and a height on a room's floor belongs to the room
-  below), so her head likely gets the teal fade today, not seen yet. If it
-  does, whether the water line splits the fade as well is the user's call.
-- **Shape of a fix:** after a mesh vertex's light (`renderer/meshproject.s`
-  and its shade pass), add the caustics wave by vertex index, as rooms do.
-  For the split, only vertices below the surface get it: the vertex's world
-  height against the water's (the water room's ceiling at Lara's sector).
-  Gouraud blends the step over the faces that cross the surface. Saturn price
-  not known: a test and an add per vertex, in water only.
-- **Spot:** `tools/hwtest.sh pool` (LEVEL2 room 30, the pool by the stone
-  houses): Lara can dive, swim under the camera, and tread at the surface.
-
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
 
@@ -411,6 +378,20 @@ files (and PC TR1, which TRX plays) still have.
 - The suspected cause: the factor changes in steps from cell to cell, by up to 12 parts in 512 between neighbours at the frame's edge, about 1.8% of the distance. At a distance of 2,000 that is about 36 units, two buckets. A face whose middle crosses a cell line as the view turns jumps that far at once, past faces a bucket or two from it. True straight-line distance does not change at all when the camera turns on the spot.
 - To settle it: a state saved with the vines in the wrong order (the user stops turning mid-flicker), then the two faces' numbers read in `tools/depth3d.py --trial factor`: a cell line between them or not.
 - If it is the steps: a factor that changes smoothly, from a finer table, or worked out from how far the face's middle is from the frame's centre (two multiplies and a short table). Either changes the per-face code of `facesmesh.s` and `facesroom.s`.
+
+### 435. Seven levels can't take rooms or objects past 16 steps dark: no VDP1 room for the darkened colour tables
+*Severity: visible (dark doorways and the fog's last stretch step into black, the Colosseum's old pop-in look) · Confidence: confirmed at Midas in Mednafen; the other six worked out from their texture sizes · Fix: small to medium, the user's call between the options below*
+
+- Reported 2026-12-13, the user on the Saturn (a release build) and in Mednafen (main f6f02f8, HW_LOG): Palace Midas, room 29 (the hub: tall pillars, three gorillas), facing the dark doorway ahead. The ceiling's last textured row ends on a dim texture and the faces past it are solid black: a hard edge that reads as pop-in, as the Colosseum's fog did before 398's rebase. Spot `midas-hub` (`tools/hwtest.sh`: Lara 29@26554:-4352:36646 heading 09fb); the user's state `build/midas_hub/user.mc0` in the main checkout, made on `build/disc_midas_main` (f6f02f8, HW_LOG, Remix).
+- The frame (`tools/stepwise.py capture` from that state, VDP1's list read back): all 504 textured faces draw on their texture's own colour table, none on a darkened copy. The ceiling texture (7eca0, its table's brightest 20 of 31) is on 38 faces; the last row's far corners sit at gouraud -16, and the faces past them are flat black polygons (every corner past the texture's black). So the row keeps texels up to 4 of 31 and its neighbour is 0.
+- The shades ask for more: the texture's class (38) ends 16 steps (0x0000), then deep 18, 19, 20, 20, 20, 20 (`SHADE_DEEP`), so the dark corners go to `rebaseDeep` for a darkened copy. None can be made: `gShadeCaches[0]` and `[1]` hold `vram = 0`. `renderLevelInit` gives the shaded copies 16 KB of VDP1 VRAM (2 x 256 tables of 32 bytes) only when the full-res texture pool can spare it above `DETAIL_MIN_FULL_SLOTS` (40 slots of 2 KB; the inventory's items take 36). Midas's pool is 47 slots, 46 after the shimmers' 1 KB: 12 KB spare. `darkenedCopy` returns 0 and each deep face falls back to gouraud alone, which stops at 16 steps.
+- Every level, the spare worked out from its .TEX size as `detailInit` places the pool (Midas's figure matches the game's `gSet.pools[0]` = 46), both Lighting choices alike: Lost Valley 4 KB, Qualopec 10, Midas 12, Tihocan 12, Obelisk 2, Natla's Mines 14, Atlantis 0 have no copies; Gym 104, Caves 62, Vilcabamba 28, Folly 22, Colosseum 40, Cistern 66, Khamoon 24, Sanctuary 36, Pyramid 28 have them.
+- What those seven lose: no room face darker than 16 steps off its own table, so nothing brighter than 16 of 31 reaches black (very dark rooms, and the fog's last stretch: 398's fade-out is off there); objects alike (their 17 to 22 steps ride the same copies); and the copies' own saving, one-shade faces drawn without gouraud.
+- Ways to make room, none chosen: (a) a smaller cache where space is short, 128 tables a CPU in 8 KB (Midas, Tihocan, Qualopec and the Mines fit; more misses, so more faces back on gouraud alone in a busy frame); (b) `DETAIL_MIN_FULL_SLOTS` 40 to 36, the inventory's floor (8 KB more in every level; fewer slots for near full-res textures); (c) part of the mip pools (64 + 64 slots, 40 KB in all); (d) less of the level's own textures in VRAM. Lost Valley, Obelisk and Atlantis need more than (a) or (b) alone.
+- **The study, 2026-12-13** (`tools/vramstudy.py`; the user's page of Sanctuary's blob, owner by owner): VDP1's 512 KB are 70 KB of command list and gouraud tables, the level's blob (objects' textures 133-238 KB, sprites 50-84, room colour tables 8-26, turned copies 0-20, the diet's cards 0-20), then the room texture cache. Sanctuary and the Great Pyramid had no far pools at all (768 bytes and 9.8 KB short), their far faces drawn from full-res slots. In the blob: Lara's special model (`LARA_SPEC`, 19-32 KB) in every level though only the Gym, Midas and Lost Valley swap it onto her; and texel blocks stored twice (19-71 KB a level: Lara's skin among her weapon models, the centaur's among the winged mutant's, door 6's among door 5's).
+- **Fixed on branch `deep-copies`, the user's call** (they also named streaming objects' textures as a later candidate): the packer packs Lara's special model without faces where the game never draws it (`Packer.undrawn_meshes`; a mesh sharing data with a drawn one stays), and `drop_unread` reads each identical texel block and colour table once. Every texture of every level (cutscenes and the title too) draws the same pixels and colours by the key that made it (old and new packs compared); the blob is 21-74 KB smaller, the mesh store up to 4 KB. Every level now has the shaded copies AND the far pools, 18 KB spare above the floor at the tightest (Obelisk), 108 KB at most. Mednafen: the user's Midas doorway fades to black (`build/midas_hub/ab` in the main checkout); the Colosseum's arena-fog frames are pixel-identical, the level loading 16 frames sooner; Sanctuary and Atlantis start and draw, Sanctuary's pools read back 64 full-res + 64 + 64 with the copies in. Saturn not run yet.
+- **What the game uses a frame** (a `VRAM_STUDY` soak of the bot's chain from `../trs_gaps`, Caves to Atlantis, every frame; that build gave every level the copies off its full-res pool, so the seven above ran 8 slots short there): commands at most 1,726 of 1,792 (Sanctuary), so the list stays; full-res slots at most 41-50; far pools at most 64 of 64 in the Cistern, the Folly and Khamoon, so they stay too. The shaded copies were refused (both slots of a pair live) in 4-40% of frames (the Colosseum 40%, the Caves 39%, Midas 32%): such a face falls back to gouraud alone that frame, a step back on a deep face. Not yet split into deep and plain refusals; a bigger cache (16 KB more fits every level now) is the open question.
+- **Checked in the game, every level, 2026-12-13:** a `VRAM_STUDY` build reports how rebaseInit left each room texture (`gRebaseReport`); each level of the chain loaded from its carry (`build/ps_check`), the Gym and the Pyramid from spot discs, Remix lighting. All 16: every room texture its own curve (none left on the level's shades for want of tables, high RAM or slots; the most tables 144 of 192, Khamoon), the copies in VRAM, the far pools 64 + 64. With Original lighting the rebase is off by design (rebaseInit returns: the Saturn's own shading).
 
 ## Rendering: the new renderer's open work
 
@@ -459,6 +440,8 @@ issue says otherwise.
   2. Share the mesh drawing with the slave: it idles 11 to 16 ms a frame here while the master runs 12 to 22 ms over.
   3. Lighter lion and gorilla meshes, as the geometry diet did for the raptor and the T-rex (memory: geometry-diet).
   Measure each at tick 345,820 on the Saturn. Bodies only pile up as a level goes on, so this is the level's worst state, not a passing one.
+- **Fixed on branch `body-poses` (2026-12-14), the design in [docs/body-poses.md](docs/body-poses.md):** a body at rest is posed at its root alone and drawn as one DSP job, meshrot.dsp placing its pieces from a record made once per death animation (every creature with 10 pieces or more, not only these); the lion's and lioness's diets (the user's viewer choices); lions, lionesses and gorillas 6 blocks off and more drawn as box silhouettes in their death pose (the user's). Saturn, the seats spot from its spot save (LOAD_SPOT, a trace): 44.1 ms a frame on main 4200a61, 33.4 on the branch, 30 fps with 3.5 to 4.3 ms of the master's to spare; the user played it there: "a huge difference", some drops here and there. Whole game in Mednafen (perfsoak, both builds): the Colosseum's frames past two vertical blanks 5.3% -> 0.7%, no level worse. Its RAM, the shipping build with Remix lighting: the box silhouettes 13.3 KB of high work RAM where all three animals are (Folly, Colosseum, Cistern), 8.6 to 8.9 where two are (Midas, Tihocan), the lion diets 3 KB back, the code 5.4 KB everywhere; Tihocan the tightest at 34 KB free (47 on main). Debug discs that replay into the Colosseum (HW_LOG with REPLAY) no longer fit its 48 KB room block: about 61.5 KB of debug code and rings on top of the game's.
+- **Over the mesh budget here (2026-12-13, branch `seam-fix`):** the scene wants more mesh vertices than gMeshOut holds (2,816; the overlay's mv 2881 at room 74). Draws that don't fit are left out; before `seam-fix` a later, smaller dieted gorilla segment could still get the last slots with its parent left out, and its seam read leftover vertices: bodies stretched up the screen, VDP1 at 8 fps, then the watchdog's blue screen (seen on the Saturn and in Mednafen, main with no fog DMA). Now a joined segment goes with its parent. What's left out is the draw list's last pieces, not the farthest, and piece by piece: the user wants objects dropped rather than RAM added; dropping whole animals or the farthest first stays open if part-drawn bodies show.
 
 ### 430. Sample replays hang on the Saturn at Qualopec as drawing resumes after a long skip
 *Kind: test tool · Size: one sample of the 87 left out · Fix: unknown*
@@ -950,7 +933,7 @@ over 14.6, at most 188 · Fix: medium, parked*
   It can't help a face that pokes out over the rim, which is what the kept faces are for.
 
 ### 283. VDP1's faces show through a plane where they lie past it
-*Kind: look · Size: Cistern room 103 from the start, a green patch of pool wall on the floor · Fix: rooms under the floor built, Saturn read to come; dips and meshes left*
+*Kind: look · Size: Cistern room 103 from the start, a green patch of pool wall on the floor · Fix: rooms under the floor built, Saturn read to come; dips built; things under the floor by hand hints on main (bcd43e9)*
 
 - VDP1 is always in front of VDP2. A floor face used to hide what lay past it; on the plane (269) it can't, so a pit's far wall paints over the near floor when it reaches past the rim on screen.
 - The user's plan, 2026-11-04: nearly all of them just want trimming, which solid boxes (281) can do with a flat rectangle at the floor's height. A face flush against a ledge, straddling a view above and below the plane, can't be trimmed that way and wants a mask: a colour 0 polygon in its place in the list, as Sonic World does at its river (docs/vdp2-lab.md). Pinned till solid boxes are better understood.
@@ -961,6 +944,11 @@ over 14.6, at most 188 · Fix: medium, parked*
 - What's left in the valley is rooms 56 and 51 painting over themselves, a dip 256 deep with no opening to go by. Their worst 10 floor faces back on VDP1 (`tools/floor_paint.py`) take 96% of it for 2.6% of the plane's pixels.
 - The dip, `tools/hwtest.sh valley-dip`: 2 sectors, 6 faces, at sectors x 36, z 27-28 across rooms 56 and 51; retail and the floor on polygons show floor to the rock. Kept to its rim like a room under the floor (tried): it clears most of it but VDP1's clip is a rectangle and the rim a diagonal on the frame, so a wedge stays. Built: the plane's tiles round a dip stay in their rooms as quads too, drawn as polygons of colour 0 in a floor face's own place in the draw order, which clears what the dip painted and shows the plane. Picture at the spot the same as the floor on polygons, VDP2's pixels kept. `pack_level.py take_masks` finds them with no hand data: any face wholly at or under the floor in a room with part of its floor on the plane. The Cistern has none.
 - Neither way covers meshes or sprites: items, creatures and room sprites under the floor still paint over it. The user's report, 2026-11-04, `cistern-stamp` walked to room 105: the pool's plants (sprite 142 on room 0's bottom, 3 px by 10 at that view) showing through the plane left of Lara. The plan: tag what's wholly under the floor, by its room and its top, and send its commands through the same column check. A thing poking above the floor stays out of it, or the check would cut off the part above: Lara treading water, a crocodile surfacing.
+- The user's report, 2026-12-13, the Colosseum in Mednafen with a photo: "spikes are drawing through the plane here if you look down", a tiny white spike painted over the floor. Lara in room 66 at 49197, -768, 54697, heading dc16; the camera above her at 49920, -2510, 54101, pitch e656 (looking down). `tools/hwtest.sh colosseum-spikes` starts there; Y + UP looks down. The pit under the rim, room 27 (top at the floor's -768, bottom 2816), has four spikes on its bottom (items 28-31). The rims (`rims 2`) cover what lies under the floor 2 sectors round the opening; looking down this steeply the spikes land past them.
+- First try (0bc51b0, branch `under-floor`): every thing whose top lay under the floor kept to the openings command by command, as the rooms' faces. It fixed the spike, but cost the master on every frame such things showed, leak or none: Saturn at the spike spot 11.27 -> 11.83 ms (54 commands, about 13 us each); Mednafen counted 40-65 such commands a frame at the Cistern rim.
+- Built instead, the user's idea (2026-12-14: a hand hint, as the draw order hints; the plane levels are bespoke): `saturn/depth_hints.txt` names a thing `under` (`LVL_TR1_5 * item 28 under`). `tools/depth_hints.py` finds, from the level as it starts, the ways into the rooms wholly under the floor joined to its room (the portals from them to a room that isn't); render.cpp `underThing` projects the item's box from the camera onto each way's plane, and where it misses them all the floor hides it, so it isn't drawn at all: no pose, no projection, no faces. Anywhere else it is drawn whole; a part past the rim is left to the rims (`rims 2`), and keeping those parts to the openings changed no pixel at this spot (Mednafen, every second frame through both looks). The four spikes, items 28-31, are hinted.
+- Mednafen: at `colosseum-spikes`, looking down slowly, the spike by Lara's feet gone in every frame main shows it, nothing else changed; that spot, `colosseum-arena` and `colosseum-pits` played looking about: one frame differs from main in 570, main's spikes by Lara's feet. Saturn, master work, 7 frames each, look + UP held (HW_LOOK=IK_UP) then frozen: 15 ticks (the user's view, two spikes hidden) 11.27 -> 10.63 ms; 40 ticks (looking straight into the pit, all four seen) 11.13 -> 11.32 ms, the judging of four items. Shipping build +1,064 bytes code, +102 rodata, +48 data and bss: the level arena 1,184 bytes smaller.
+- Not covered: a thing not hinted, a thing in a dip, a thing poking above the floor, a hinted item that walks into another room (judged in the room it starts in), rooms a flip map changes (the ways are the level's as it starts), and the ceiling.
 - Built on that rule with a table of the frame's columns in place of a rectangle cut per face (docs/vdp2-production.md, `Under floor` in the menu): hall 0.7 / 0 / 0, worst 260 px. Master 0.5 ms at room 103, 1.2 ms with the pool in front of Lara, in C.
 
 ### 284. On a plane level the trace holds about 8 frames
@@ -1494,6 +1482,82 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 436. Models across the water's surface from the camera don't wobble as retail's; treading, Lara should split at the waterline
+*Closed 2026-12-14: merged 9f7a2d5. Retail's wobble on every model across the water's surface from the camera, folded into meshProjectAsm; treading, Lara split at a waterline worked out as the level is packed, both ways round. Saturn, Lara treading: +0.28 ms of the master's draws, 29.9 fps.*
+
+*Severity: visible · Confidence: confirmed (both read; the user watched retail's with the wobble switched off and on) · Fix: done on branch `lara-caustics`*
+
+- **Retail Saturn as the user remembers it (2026-12-13):** with Lara under
+  water and the camera above it, the moving ripples of light (caustics) that
+  play over the underwater rooms play over Lara too.
+- **Ours:** only rooms get them. Each vertex of a water room has its shade
+  raised by a wave table that moves each tick (`renderer/roomproject.s`,
+  phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
+  water room gets the teal fade alone: `setPaletteIndex` sets `FACE_WATER`
+  (`saturn/render.cpp`), which picks the water shading (`MESH_WATER`,
+  `renderer/facesmesh.s`), so nothing moves on her.
+- **The user's step past retail:** treading water with her head above the
+  surface, her head stays as it is and only the part of her body under the
+  surface gets the caustics.
+- **Read in retail, 2026-12-13 (0MAIN disassembled, `docs/retail-anchors.md`):
+  no mesh gets caustics, Lara included.** Two flags pick how the next rooms
+  and meshes are drawn: shade (`06063b20`) and wibble (`06063b1c`). Before
+  Lara (`DrawLara` `06013438`) and before each room, retail sets them from
+  that room's water flag and the camera's, as TR1 PC does: a water room gets
+  shade on and wibble when the camera is dry (`0603944c`); a dry room gets
+  both only when the camera is under water (`0603947c`).
+  - Shade on: rooms take the caustics' shade offsets (`06042440`, reading
+    the table `0608c2f4` and each vertex's offset `06063b24`); a mesh takes
+    the underwater lighting `060417e2`, which only fades red by 2 a 1024
+    units past 1024. The caustics tables are read nowhere else.
+  - Wibble on: the mesh draw (`0603e1a4`) projects through `06041678`,
+    which moves each projected vertex by the ripple table (`0608930c`,
+    phase `06063b18`): x by the entry at y + phase, y by the entry at
+    x + phase. Lara in water seen from above the surface wobbles with the
+    room around her.
+- **Ours against that:** the red fade matches (`waterColour`,
+  `renderer/faces.cpp`), on the same rule. The wobble is missing on meshes:
+  only rooms ripple (`kWibble`, `renderer/faces.cpp` and `facesroom.s`). So
+  what the user saw on Lara in retail is either that wobble or the room's
+  caustics around her; a look at retail settles which. Caustics on Lara
+  herself would go past retail.
+- **The user's call, 2026-12-14:** it was the wobble (retail's Gym pool,
+  the models' wobble switched off and on: no caustics on her, her light
+  steady). Add retail's wobble to every model; treading water, only what of
+  Lara is across the surface from the camera wobbles, by a divide worked out
+  offline, nothing reckoned at run time.
+- **Built (branch `lara-caustics`):** `setPaletteIndex` gives a model
+  `FACE_WOBBLE` when its room's water flag and the camera's differ (retail's
+  rule); `verticesDraw` moves each of its projected vertices on the frame by
+  retail's ripple table (`kWobble`, `renderer/vertices.cpp`), x by the entry
+  at y, then y by the entry at the new x, at the rooms' ripple phase.
+  Treading, Lara's call gets `FACE_WATERLINE`: each point above the water
+  (a bit a point in the mesh store's waterline section, MSH4) wobbles only
+  with the camera under water, each point under it only with the camera
+  above. `tools/waterline.py` works the bits out as the level is packed: her
+  surface animations' keyframes posed, a point above the water when it
+  stands higher than the surface (her origin - 1) in most of them. The water
+  reaches her neck: her body, arms and legs are under it, 32 of her head's
+  46 points above. Only meshes with a point above get bits: 3 or 4 a level.
+- **Saturn price, 2026-12-14** (self-tracing discs, `hwtable.py`, branch
+  `lara-caustics-measure`; the master's draws stage, mean of 45 frames, Lara
+  treading at 30@68623:1:30629 heading E3E9 (LEVEL2), camera above, 29.9 fps
+  in every run): the first C loop +0.44 ms (5.55 -> 5.99); a separate pass
+  in assembly +0.37; the wobble folded into `meshProjectAsm` for meshes
+  wholly inside the frame (`.LinsideW`, `WOBBLE_REG`), the pass kept for
+  meshes across the frame's edge and for her waterline split: +0.33 against
+  a disc without the code, +0.28 against the same code with the wobble
+  dropped by a data word (5.66 -> 5.94), so +0.28 is the wobble's work and
+  the rest code placement. About 330 of her points wobble a frame: about 24
+  cycles a point all in. The Cistern rim (`cistern-look`), two crocodiles in
+  the pool (7 frames): +0.1 to +0.2 ms, 29.9 fps both; its master's wait
+  for the slave takes it. Checked in Mednafen against the C it replaced
+  (`CHECK_WOBBLE`): 407,160 points, none different. Shipping build: code
+  +620 in C, the loops in assembly besides; the level's high RAM -1,104
+  bytes (.rodata starts on the next 1 KB); each level's store +44 to +56.
+- **Spot:** LEVEL2 room 30 at 68623:1:30629, heading E3E9, treading (the
+  user's); `tools/hwtest.sh pool` starts in the underwater tunnel beside it.
 
 ### 433. Khamoon room 17: near walls left undrawn, the old frame shows through (issue 428's share too small)
 *Closed 2026-12-11: listShare guesses both shares from last frame's with half the spare each and gives the rooms their faces' count when that is more and fits (687e3a8, branch issue433). Mednafen: the spot drawn whole, no share full in 428's bridge sweep or two Cistern sweeps; Saturn at the spot 29.9 fps, VDP1 12.3 -> 18.1 ms (the missing wall drawn).*

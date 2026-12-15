@@ -111,7 +111,7 @@ def capture(disc, name, first, last, every, replay):
     elf = f'{ROOT}/{disc}/0MAIN.elf'
     syms = symbols(elf)
     ids = level_ids()
-    m = cap.Mednafen(f'{ROOT}/{disc}/disc/tomb.cue', f'ds{name}', fast=True)
+    m = cap.Mednafen(f'{ROOT}/{disc}/disc/tomb.cue', f'ds{name}', fast=True, life=12 * 3600)
     window = cursor = None
     if replay:
         import replay as replay_file

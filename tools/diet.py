@@ -101,13 +101,22 @@ ANIMALS = {
     "RAT_WATER": _RAT,
     "CROCODILE_LAND": {"apart": [9]},
     "CROCODILE_WATER": {"apart": [9]},
-    "GORILLA": {"apart": [15], "wide": {14: 50}},
+    "GORILLA": {"apart": [15], "wide": {14: 50}, "far": {"out": [15], "from": 6}},
     "BEAR": {"apart": [17], "wide": {3: 25, 6: 25, 9: 25, 12: 25, 14: 36}},
     "RAPTOR": {"held": RAPTOR_CLAWS, "cards": RAPTOR_CLAWS + [9, 10, 11, 15, 16, 17], "apart": [23, 2, 3, 4, 6, 7, 8],
                "wide": {21: 20, 22: 40}, "only": {22: [1, 5, 13, 14]}, "stay": {22: [16, 17, 18]},
                "attach": {21: {23: 17}}},
     "REX": {"held": [16, 19], "plates": {16: [1, 3], 19: [1, 3]}, "apart": [13, 2, 3, 6, 7, 15, 18], "wide": {9: 25}},
+    # the user's choices, 2026-12-13 (the viewer's Lion and Lioness tabs): the tail's three pieces as cards, the
+    # jaw apart (it opens); the lion's ears held (the lioness's move too much to hold)
+    "LION_MALE": {"held": [22, 23], "cards": [16, 17, 18], "apart": [21],
+                  "far": {"out": [1, 8, 12, 16, 17, 18, 22, 23], "from": 6}},
+    "LION_FEMALE": {"cards": [16, 17, 18], "apart": [21],
+                    "far": {"out": [11, 15, 16, 17, 18, 22, 23], "from": 6}},
 }
+# "far" (the user's choices in the viewer's distant dead body, 2026-12-13: lion, lioness, gorilla): a dead body this
+# many blocks off and
+# more is drawn as one mesh in its death pose, each of its pieces but those "out" a box (far_body).
 
 CARD_UNITS = 5      # model units a texel along a card, about the wolf's own textures
 # A card end's normal, as long as this: a box's corner normals lean out as
@@ -855,6 +864,106 @@ def pin_card(card, parents, offsets, j):
             card[far] = list(offsets[k])
             break
     return card
+
+
+def piece_box(mesh):
+    """A mesh's box in its own space (the viewer's meshBox): its vertices' middle and a standard deviation each
+    way, within their extent."""
+    n = len(mesh.vertices)
+    lo = [min(v[q] for v in mesh.vertices) for q in range(3)]
+    hi = [max(v[q] for v in mesh.vertices) for q in range(3)]
+    mean = [sum(v[q] for v in mesh.vertices) / n for q in range(3)]
+    sd = [math.sqrt(max(0.0, sum(v[q] * v[q] for v in mesh.vertices) / n - mean[q] ** 2)) for q in range(3)]
+    return [max(lo[q], mean[q] - sd[q]) for q in range(3)], [min(hi[q], mean[q] + sd[q]) for q in range(3)]
+
+
+def far_body(lvl, model, meshes, spec, anim, frame):
+    """A dead body's distant version (ANIMALS "far"), in the pose of animation anim at frame (where a body rests
+    after its death animation): each piece but those out its box (piece_box), in the root's space, as the renderer
+    draws it under the root's matrix. A box face turned to the floor (y down), or lying wholly in another box, is
+    left out; each takes the texture of its piece's quad facing most its way by area, its corners from the one
+    nearest the quad's first. {"vertices", "normals" (each corner's from its box's middle), "quads": [(piece's mesh
+    index, face type, flags, corners)]}."""
+    start, count = model["start"], model["count"]
+    parents, offsets = skeleton(lvl, model)
+    a = lvl.anims[anim]
+    keys = keyframes(lvl, model, anim)
+    kf = keys[min(len(keys) - 1, max(0, (frame - a["frame_begin"]) // a["frame_rate"]))]
+    r = kf["r"]
+    M = []
+    for j in range(count):
+        R = rot(r[3 * j], r[3 * j + 1], r[3 * j + 2])
+        if j == 0:
+            M.append((R, list(kf["p"])))
+        else:
+            PR, Pt = M[parents[j]]
+            M.append((matmul(PR, R), apply(M[parents[j]], offsets[j])))
+    R0, t0 = M[0]
+    root = lambda p: [sum(R0[k][i] * (p[k] - t0[k]) for k in range(3)) for i in range(3)]   # R0^T (p - t0)
+    out = set(spec["out"])
+    boxes = [(j, piece_box(meshes[start + j])) for j in range(count) if j not in out and meshes[start + j].vertices]
+
+    def inside(p, other):
+        j, (lo, hi) = other
+        R, t = M[j]
+        q = [sum(R[k][i] * (p[k] - t[k]) for k in range(3)) for i in range(3)]
+        return all(lo[i] + 1 < q[i] < hi[i] - 1 for i in range(3))
+
+    vertices, normals, quads, at = [], [], [], {}
+    for o in boxes:
+        j, (lo, hi) = o
+        mesh = meshes[start + j]
+        mid = [(lo[q] + hi[q]) / 2 for q in range(3)]
+        for axis in range(3):
+            for sign in (-1, 1):
+                b, c = (axis + 1) % 3, (axis + 2) % 3
+
+                def corner(u, v):
+                    p = [0.0, 0.0, 0.0]
+                    p[axis] = lo[axis] if sign < 0 else hi[axis]
+                    p[b] = hi[b] if u else lo[b]
+                    p[c] = hi[c] if v else lo[c]
+                    return p
+                local = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)]
+                nl = [0, 0, 0]
+                nl[axis] = sign
+                n = rotate(M[j], nl)
+                if n[1] > 0.7:
+                    continue
+                placed = [apply(M[j], p) for p in local]
+                if any(other is not o and all(inside(p, other) for p in placed) for other in boxes):
+                    continue
+                if dot(cross(sub(placed[1], placed[0]), sub(placed[2], placed[0])), n) > 0:
+                    local.reverse()
+                    placed.reverse()
+                # the texture: the piece's quad facing most this way by area
+                best, best_score = None, 0.0
+                for ftype, idx, flags in mesh.faces:
+                    if len(idx) != 4:
+                        continue
+                    vs = [mesh.vertices[i] for i in idx]
+                    f = [-x for x in cross(sub(vs[1], vs[0]), sub(vs[2], vs[0]))]
+                    length = norm(f)
+                    score = dot(f, nl) * face_area(mesh, idx) / length if length else 0.0
+                    if score > best_score:
+                        best, best_score = (ftype, idx, flags), score
+                if best is None:
+                    continue
+                ftype, idx, flags = best
+                first = mesh.vertices[idx[0]]
+                k = min(range(4), key=lambda q: norm(sub(local[q], first)))
+                local, placed = local[k:] + local[:k], placed[k:] + placed[:k]
+                corners = []
+                for p, l in zip(placed, local):
+                    key = (j, tuple(round(x, 3) for x in l))
+                    if key not in at:
+                        at[key] = len(vertices)
+                        vertices.append([int(round(x)) for x in root(p)])
+                        d = unit([l[q] - mid[q] for q in range(3)])
+                        normals.append([int(round(x * 16383)) for x in root([t0[q] + x for q, x in enumerate(rotate(M[j], d))])])
+                    corners.append(at[key])
+                quads.append((start + j, ftype, flags, corners))
+    return {"vertices": vertices, "normals": normals, "quads": quads}
 
 
 def animal_diet(lvl, model, meshes, atlas, spec):

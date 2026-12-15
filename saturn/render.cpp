@@ -3,6 +3,7 @@
 
 // The renderer's headers before the game's: common.h's viewport macro would
 // rename their fields of that name.
+#include "bodies.h"
 #include "draws.h"
 #include "frame.h"
 #include "hints.h"
@@ -64,8 +65,9 @@ static render::PoseLit gGivenLights[MAX_GIVEN];     // and the light each is lit
 static uint32 gGivenCount;
 static uint32 gDrawStart;       // the frame's drawing began (clear)
 
-// Meshes drawn while this is set (items in water rooms, or everything while
-// the camera is under water) get FACE_WATER.
+// Meshes drawn while this is set get FACE_WATER (items in water rooms, or
+// everything while the camera is under water), and FACE_WOBBLE across the
+// water's surface from the camera (renderer/vertices.h).
 #define gMeshFaceFlags  (cpuState()->meshFaceFlags)
 static bool gCameraWater;
 static bool gSceneClear;        // the scene's frame cleared all the same (setSceneClear)
@@ -97,10 +99,13 @@ void setViewport(const RectMinMax &vp)
     }
 }
 
-// OpenLara selects palette 1 for whatever is in a water room.
+// OpenLara selects palette 1 for whatever is in a water room. Retail's water
+// effects for the meshes drawn next (S_SetupBelowWater 0603944c,
+// S_SetupAboveWater 0603947c): the red fade for a water room's or with the
+// camera under water, the wobble when one of them is.
 void setPaletteIndex(int32 index)
 {
-    gMeshFaceFlags = index || gCameraWater ? FACE_WATER : 0;
+    gMeshFaceFlags = (index || gCameraWater ? FACE_WATER : 0) | ((index != 0) != gCameraWater ? FACE_WOBBLE : 0);
 }
 
 void setCameraWater(bool water)
@@ -154,10 +159,112 @@ static uint32 blockHidden(const ItemObj* item)
     return hidden | (open ? 0 : 16);
 }
 
+// --- things under the floor on VDP2, named by hand ------------------------------
+
+// An item lying wholly under the floor on VDP2 that the floor hides from some views (saturn/depth_hints.txt
+// "under"), and the ways into the rooms wholly under the floor joined to its room (tools/depth_hints.py, from
+// the level as it starts): the portals from them to a room that isn't, each a rectangle on a plane across one
+// axis. A line from a camera over the floor to the item comes in by one of them. Seen from the camera, where the
+// item misses them all the floor hides it, and it isn't drawn: VDP1 would paint it over the floor, and the
+// renderer keeps only room faces to the openings. Anywhere else it is drawn whole, a part of it past a rim too
+// (the Colosseum's rims cover that).
+#define UNDER_THINGS    8
+#define UNDER_SLACK     64      // round the item's frame's box: the frames it lerps to, the reckoning's steps
+struct UnderWay
+{
+    int32 axis;                 // across which the portal lies: 0 x, 1 y, 2 z
+    int32 at;                   // where on it
+    int32 lo[2], hi[2];         // its rectangle on the other two, in their order
+};
+struct UnderHint
+{
+    uint8 level;
+    uint8 room;                 // the item's as the level starts
+    uint8 first, count;         // its ways in gUnderWays
+    uint16 item;
+};
+static const UnderHint* gUnderThings[UNDER_THINGS];     // the level's
+static const UnderWay* gUnderWayTable;          // depth_hints.h's gUnderWays
+static uint32 gUnderThingCount, gUnderMask;     // the mask: a bit for each item's index & 31
+static int32 gUnderY = 0x7FFFFFFF;              // the floor on VDP2's height (none: past every room)
+
+// a * b / c by the divider, its 64 bit dividend (renderer/faces.cpp mulDiv)
+static inline int32 underMulDiv(int32 a, int32 b, int32 c)
+{
+    const int64_t n = int64_t(a) * b;
+    volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
+    divider[0] = c;                 // DVSR
+    divider[4] = int32_t(n >> 32);  // DVDNTH
+    divider[5] = int32_t(n);        // DVDNTL: divides
+    return divider[5];
+}
+
+// a * b >> 16 (renderer/faces.cpp mulQ16)
+static inline int32 underMulQ16(int32 a, int32 b)
+{
+    int32_t high, low;
+    asm volatile("dmuls.l %2, %3\n\tsts mach, %0\n\tsts macl, %1\n\txtrct %0, %1"
+                 : "=&r"(high), "=&r"(low) : "r"(a), "r"(b) : "macl", "mach");
+    return low;
+}
+
+// Whether the floor hides a hinted item this frame.
+static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
+{
+    const vec3i &c = gCameraViewPos;
+    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
+        return false;
+    // its box in the world, as far round as it turns, from the camera
+    const AABBs &box = item->getBoundingBox(false);
+    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
+    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
+    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
+    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
+    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
+    const int32 cam[3] = { c.x, c.y, c.z };
+    static const uint8 kOther[3][2] = { { 1, 2 }, { 0, 2 }, { 0, 1 } };
+    int32 planeAxis = -1, planeAt = 0, fNear = 0, fFar = 0;
+    for (uint32 k = t.first; k < uint32(t.first + t.count); k++)
+    {
+        const UnderWay &w = gUnderWayTable[k];
+        const int32 a = w.axis, p = w.at - cam[a];
+        const int32 near = p < 0 ? hi[a] : lo[a], far = p < 0 ? lo[a] : hi[a];
+        if (p < 0 ? far > p : far < p)
+            continue;       // the box on the camera's side of its plane: no line from one to the other crosses it
+        if (p < 0 ? near >= p : near <= p)
+            return false;   // the box across its plane: can't tell
+        // seen from the camera on the plane: the box's near side spreads it most, its far side least, so each
+        // bound from the one its sign takes (the last way's, if it was on the same plane)
+        if (a != planeAxis || p != planeAt)
+        {
+            planeAxis = a;
+            planeAt = p;
+            fNear = underMulDiv(p, 1 << 16, near);
+            fFar = underMulDiv(p, 1 << 16, far);
+        }
+        bool seen = true;
+        for (int32 o = 0; o < 2 && seen; o++)
+        {
+            const int32 j = kOther[a][o];
+            seen = underMulQ16(hi[j], hi[j] > 0 ? fNear : fFar) + cam[j] >= w.lo[o] &&
+                   underMulQ16(lo[j], lo[j] < 0 ? fNear : fFar) + cam[j] <= w.hi[o];
+        }
+        if (seen)
+            return false;   // seen through it
+    }
+    return true;
+}
+
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
         return;
+    const uint32 index = uint32(item - items);
+    for (uint32 i = 0; gUnderMask >> (index & 31) & 1 && i < gUnderThingCount; i++)
+    {
+        if (gUnderThings[i]->item == index && underThing(item, *gUnderThings[i]))
+            return;     // the floor hides it
+    }
     render::CallRecord* c = call(render::CALL_MODEL, gItemCount);
     if (!c)
         return;
@@ -166,6 +273,12 @@ void renderModel(const ItemObj* item)
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
+    if (item == (const ItemObj*)(const void*)players[0] && item->waterState == WATER_STATE_SURFACE)
+    {
+        // treading water: what of her is under the surface wobbles seen from above it, what
+        // is above it seen from under it (renderer/vertices.h FACE_WATERLINE)
+        c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
+    }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
         c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
     }
@@ -258,9 +371,76 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
 static int32 gObjectsRoom = -1;       // renderObjectsRoom's
 static render::PoseEased* gEased;       // renderLevelLow's
 
+static_assert(BODY_STATUS == ITEM_FLAG_STATUS && BODY_INACTIVE == ITEM_FLAG_STATUS_INACTIVE, "bodies.h's status");
+
+// Whether anim's commands at its end make its item inactive (ANIM_CMD_KILL: a death animation's).
+static bool animKills(const Anim &anim)
+{
+    const int16* ptr = level.animCommands + anim.commandsStart;
+    for (int32 i = 0; i < anim.commandsCount; i++)
+    {
+        switch (*ptr++)
+        {
+            case ANIM_CMD_KILL:
+                return true;
+            case ANIM_CMD_OFFSET:
+                ptr += 3;
+                break;
+            case ANIM_CMD_JUMP:
+            case ANIM_CMD_SOUND:
+            case ANIM_CMD_EFFECT:
+                ptr += 2;
+                break;
+        }
+    }
+    return false;
+}
+
+// The animations the level's creatures rest in once dead (renderer/bodies.h): of each creature model the level
+// places, the animation after each of its death animations, its records in low work RAM.
+static void bodiesLevelLow()
+{
+    render::BodyAnim anims[32];
+    int32 count = 0;
+    for (int32 type = ITEM_WOLF; type <= ITEM_NATLA; type++)
+    {
+        const Model &model = level.models[type];
+        bool placed = false;
+        for (int32 i = 0; i < level.itemsCount && !placed; i++) {
+            placed = level.itemsInfo[i].type == type;
+        }
+        if (!placed || model.count <= 0)
+            continue;
+        // its animations: from its first to the next model's first (the last's, to the states, which the
+        // pack (pack_level.py) lays right after the animations)
+        int32 end = int32(((const uint8*)level.animStates - (const uint8*)level.anims) / sizeof(Anim));
+        for (int32 m = 0; m < ITEM_MAX; m++)
+        {
+            if (level.models[m].count > 0 && level.models[m].animIndex > model.animIndex && level.models[m].animIndex < end) {
+                end = level.models[m].animIndex;
+            }
+        }
+        for (int32 a = model.animIndex; a < end && count < 32; a++)
+        {
+            if (!animKills(level.anims[a]))
+                continue;
+            uint16 rest = level.anims[a].nextAnimIndex;
+            bool known = false;
+            for (int32 k = 0; k < count; k++) {
+                known = known || anims[k].anim == rest;
+            }
+            if (!known) {
+                anims[count++] = { rest, uint16(model.count) };
+            }
+        }
+    }
+    render::bodiesLevel(anims, count, [](uint32_t bytes) { return osLowAlloc(bytes); });
+}
+
 void renderLevelLow()
 {
     gEased = (render::PoseEased*)osLowAlloc(POSE_EASED_ITEMS * sizeof(render::PoseEased));
+    bodiesLevelLow();
 }
 
 void renderObjectsRoom(int32 room)
@@ -588,6 +768,78 @@ static void shadesBuild(int32 now)
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
 
+#ifdef VRAM_STUDY
+// testing (issue 435, tools/vramstudy.py): each frame's use of VDP1 VRAM as its list was made, the last 256 kept
+// for a driver to read (tools/perfsoak.py beside gPerfRing). Every level is given the shaded copies.
+namespace render { extern uint32_t gTexturesRefused[4]; }
+static uint32 gCopiesRefused[2];
+static uint32 gDeepRefused[2];     // of them, darker than gouraud's 16 steps
+struct VramFrame
+{
+    uint16 faces;               // commands in the list
+    uint8 full, mip1, mip2;     // the room texture cache's slots drawn from, by pool
+    uint8 uploads;              // textures sent to it
+    uint8 refusedFull, refusedMip, refusedQueue;    // textures it had no slot for (all drawn from), or no upload room
+    uint8 fullSlots;            // the full-res pool's slots this level
+    uint16 copies[2];           // the master's and the slave's shaded copies drawn from
+    uint16 deep[2];             // of them, darker than gouraud's 16 steps
+    uint16 live[2];             // drawn from in this frame or the last: not to be replaced
+    uint16 refused[2];          // copies wanted with both their slots live
+    uint16 refusedDeep[2];      // of them, darker than gouraud's 16 steps: drawn 16 steps down at most that frame
+};
+extern VramFrame gVramRing[256] asm("_gVramRing");
+extern uint32 gVramRingAt asm("_gVramRingAt");
+VramFrame gVramRing[256];
+uint32 gVramRingAt;
+
+static void vramStudyFrame()
+{
+    VramFrame &f = gVramRing[gVramRingAt & 255];
+    f.faces = uint16(gStats.faces);
+    const render::DetailSlot* slots = render::texturesSlots();
+    const uint32 frame = render::gRoomTextures.frame;
+    uint32 used[3] = {};
+    for (uint32 i = 0; i < DETAIL_SLOTS; i++)
+    {
+        if (slots[i].frame == frame)
+            used[i < DETAIL_FULL_SLOTS ? 0 : i < DETAIL_FULL_SLOTS + DETAIL_MIP_SLOTS ? 1 : 2]++;
+    }
+    f.full = uint8(used[0]);
+    f.mip1 = uint8(used[1]);
+    f.mip2 = uint8(used[2]);
+    f.uploads = uint8(render::gFrameTextures.count);
+    f.refusedFull = uint8(X_MIN(render::gTexturesRefused[0], 255u));
+    f.refusedMip = uint8(X_MIN(render::gTexturesRefused[1] + render::gTexturesRefused[2], 255u));
+    f.refusedQueue = uint8(X_MIN(render::gTexturesRefused[3], 255u));
+    memset(render::gTexturesRefused, 0, sizeof(render::gTexturesRefused));
+    f.fullSlots = uint8(detailFullSlots());
+    for (int32 c = 0; c < 2; c++)
+    {
+        const render::ShadeCache &cache = gShadeCaches[c];
+        uint32 copies = 0, deep = 0, live = 0;
+        for (int32 i = 0; i < 256; i++)
+        {
+            if (!cache.keys[i])
+                continue;
+            if (cache.frames[i] == cache.frame)
+            {
+                copies++;
+                deep += cache.keys[i] >> 31;
+            }
+            live += cache.frames[i] + 1 >= cache.frame;
+        }
+        f.copies[c] = uint16(copies);
+        f.deep[c] = uint16(deep);
+        f.live[c] = uint16(live);
+        f.refused[c] = uint16(X_MIN(gCopiesRefused[c], 0xFFFFu));
+        f.refusedDeep[c] = uint16(X_MIN(gDeepRefused[c], 0xFFFFu));
+        gCopiesRefused[c] = 0;
+        gDeepRefused[c] = 0;
+    }
+    gVramRingAt++;
+}
+#endif
+
 // A copy for the key, in the pair of slots holding index whose copy was drawn
 // longest ago, unless both are drawn this frame or the last (VDP1 may be
 // drawing that one): its table address / 8, or 0.
@@ -608,6 +860,10 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     {
 #ifdef DEEP_STATS
         render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][5]++;
+#endif
+#ifdef VRAM_STUDY
+        gCopiesRefused[cache == &gShadeCaches[0] ? 0 : 1]++;
+        gDeepRefused[cache == &gShadeCaches[0] ? 0 : 1] += key >> 31;
 #endif
         return 0;
     }
@@ -652,7 +908,7 @@ static void shadeTablesReset()
 // layout.
 typedef render::DepthHint DepthHint;
 enum DepthHintKind { DEPTH_HINT_ITEM, DEPTH_HINT_STATIC };
-#include "depth_hints.h"
+#include "depth_hints.h"     // ... and its things under the floor on VDP2 (underThing)
 
 #define MAX_LEVEL_HINTS 32
 static DepthHint gLevelHints[MAX_LEVEL_HINTS];
@@ -1015,8 +1271,24 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 namespace render { void facesStepShades(); }
 #endif
 static_assert(REBASE_TEXTURES == MAX_ROOM_TEXTURES, "a room texture's shades by its material");
+#ifdef VRAM_STUDY
+// testing (issue 435): how the level's room textures came out of rebaseInit, for a driver to read
+struct RebaseReport
+{
+    uint32 materials, rebased, noTexels, outOfTables, outOfRam, pastSlots, off, classes;
+};
+extern RebaseReport gRebaseReport asm("_gRebaseReport");
+RebaseReport gRebaseReport;
+#define REBASE_REPORT(field) (gRebaseReport.field++)
+#else
+#define REBASE_REPORT(field) ((void)0)
+#endif
 static void rebaseInit(uint32 count)
 {
+#ifdef VRAM_STUDY
+    memset(&gRebaseReport, 0, sizeof(gRebaseReport));
+    gRebaseReport.materials = count;
+#endif
     render::ShadeRebase &r = render::gShadeRebase;
     const render::Texture* textures = (const render::Texture*)level.textures;
     uint32 lo = 0xFFFF, hi = 0;
@@ -1050,7 +1322,10 @@ static void rebaseInit(uint32 count)
     return;
 #endif
     if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
+    {
+        REBASE_REPORT(off);
         return;
+    }
     static uint16 ps1[PS1_BASE][32];
     for (int32 l = 0; l < PS1_BASE; l++)
     {
@@ -1069,8 +1344,13 @@ static void rebaseInit(uint32 count)
     for (uint32 i = 0; i < count; i++)
     {
         const render::RoomMaterial &m = render::gRoomMaterials[i];
-        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || !textures[i].reserved)
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
             continue;
+        if (!textures[i].reserved)
+        {
+            REBASE_REPORT(noTexels);
+            continue;
+        }
         uint16 colours[16];
         const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
         for (int32 c = 0; c < 16; c++) {
@@ -1122,20 +1402,34 @@ static void rebaseInit(uint32 count)
         if (cls == rebaseClasses)
         {
             if (rebaseClasses == REBASE_CLASSES)
+            {
+                REBASE_REPORT(outOfTables);
                 continue;       // out of tables: the level's shades
+            }
 #ifdef FINE_LIGHT
             if (!osHighAlloc(sizeof(shades)))
+            {
+                REBASE_REPORT(outOfRam);
                 continue;       // out of high work RAM: the level's shades
+            }
 #endif
             memcpy(CLASS(cls), shades, sizeof(shades));
             memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
             rebaseClasses++;
         }
         const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
+        if (slot < slots) {
+            REBASE_REPORT(rebased);
+        } else {
+            REBASE_REPORT(pastSlots);
+        }
         for (int32 level = 0; level <= m.mips && slot + level < slots; level++) {
             render::gRebaseClassOf[slot + level] = uint8(cls);
         }
     }
+#ifdef VRAM_STUDY
+    gRebaseReport.classes = rebaseClasses;
+#endif
 #ifdef FINE_COMPACT
     render::facesCompactInit(rebaseClasses);
 #endif
@@ -1220,6 +1514,7 @@ void renderLevelInit()
     gSceneSwept = gLevelID == LVL_TR1_3A || planeLevel();
     render::facesFloorSet(planeFloorY());
     render::roomsFloorSet(planeFloorY());
+    gUnderY = planeFloorY();
     int32_t dips;
     const PlaneDip* dip = planeDips(dips);
     static_assert(sizeof(PlaneDip) == sizeof(render::FloorDip), "faces.h FloorDip");
@@ -1231,7 +1526,11 @@ void renderLevelInit()
 
     // the shaded copies, at the top of the cache, if it can spare them
     uint32 shadeBytes = 2 * 256 * SHADE_TABLE_SIZE;
+#ifdef VRAM_STUDY
+    uint32 vram = detailReserveTop(shadeBytes);     // in every level, to count what they use
+#else
     uint32 vram = detailSpareBytes() >= shadeBytes ? detailReserveTop(shadeBytes) : 0;
+#endif
     for (int32 i = 0; i < 2; i++)
     {
         render::ShadeCache &c = gShadeCaches[i];
@@ -1277,6 +1576,7 @@ void renderLevelInit()
     }
     const uint8* storeBytes = (const uint8*)store;
     crystalLevel(storeBytes, store->crystal);
+    render::bodiesFar(store->bodies ? (const uint16_t*)(storeBytes + store->bodies) : nullptr);
 
     render::DrawsLevel d;
     d.anims = (const render::GameAnim*)level.anims;
@@ -1336,6 +1636,17 @@ void renderLevelInit()
         }
     }
     render::hintsInit(gLevelHints, hints);
+
+    gUnderThingCount = gUnderMask = 0;
+    gUnderWayTable = gUnderWays;
+    for (uint32 i = 0; i < sizeof(gUnderHints) / sizeof(gUnderHints[0]) && gUnderThingCount < UNDER_THINGS; i++)
+    {
+        if (gUnderHints[i].level == gLevelID && gUnderY != 0x7FFFFFFF)
+        {
+            gUnderThings[gUnderThingCount++] = gUnderHints + i;
+            gUnderMask |= 1u << (gUnderHints[i].item & 31);
+        }
+    }
 
     uint32 boxes = 0;
     for (uint32 i = 0; i < sizeof(gOccluders) / sizeof(gOccluders[0]) && boxes < MAX_LEVEL_BOXES; i++)
@@ -1856,6 +2167,7 @@ void flush_c()
     calls.inventory = gInventoryFrame;
     calls.started = gWalked;
     shadesFade();
+    render::verticesWobblePhase(uint32(gCausticsFrame));    // the rooms' ripple's
     render::FrameTimes s = render::frameRun(calls, gBias);
     gBias = X_MAX(X_MIN(gBias + s.late / 2, BIAS_MAX), -BIAS_MAX);
     traceBegin(TRACE_MASTER, TR_CRYSTAL);
@@ -1927,6 +2239,9 @@ void flush_c()
     }
 
     gStats.faces = render::facesSlot(render::gRoomList.link) - 1 + render::gFrameEnd - render::gMeshFirst;
+#ifdef VRAM_STUDY
+    vramStudyFrame();
+#endif
     gStats.rooms = render::gFrameRoomCount;
     gStats.meshes = render::drawsList().drawCount;
     gStats.roomVertices = 0;

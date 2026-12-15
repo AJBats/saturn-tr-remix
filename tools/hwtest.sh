@@ -69,6 +69,8 @@
 #   valley-ledge LEVEL3A, room 56, high over the valley: the CPUs over on the Saturn (issue 285)
 #   arena-fog   LEVEL5, room 63, at the arena's south end looking down its long side: the far
 #               grandstand in fog to the cut (issue 398); best with look held (HW_LOOK=0)
+#   midas-hub   LEVEL6, room 29 (the hub, tall pillars, three gorillas), facing the dark
+#               doorway: the ceiling's last textured row steps into black (issue 435)
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -96,6 +98,8 @@
 #               arena's floor: the water's rooms, under that height, seen through no opening in it
 #   colosseum-arena LEVEL5, room 65, across the arena on its VDP2 floor to the pit in room 63
 #   colosseum-pits LEVEL5, room 63, the other way: the pits in rooms 65 and 13
+#   colosseum-spikes LEVEL5, room 66, at the spike pit's rim (room 27): looking down (Y + UP), its spikes
+#               painted over the floor past the rims (issue 283)
 #
 # PLANES=0 in the environment packs the level without its floor and ceiling on VDP2.
 #
@@ -154,6 +158,7 @@ case "${1:-ledge}" in
     valley-end) level=LEVEL3A id=LVL_TR1_3A start=51@41453:3584:35241 yaw=0x8143 trigger=end ;;
     vilcabamba-end) level=LEVEL2 id=LVL_TR1_2 start=15@66372:0:26074 yaw=0x1ADC trigger=end ;;
     arena-fog)  level=LEVEL5 id=LVL_TR1_5 start=63@42496:-768:38400 yaw=0x0000 ;;
+    midas-hub)  level=LEVEL6 id=LVL_TR1_6 start=29@26554:-4352:36646 yaw=0x09FB ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;
@@ -172,6 +177,7 @@ case "${1:-ledge}" in
     colosseum-pool) level=LEVEL5 id=LVL_TR1_5 start=4@79360:-256:40448 yaw=0x4000 ;;
     colosseum-arena) level=LEVEL5 id=LVL_TR1_5 start=65@41472:-768:49664 yaw=0x6B62 ;;
     colosseum-pits) level=LEVEL5 id=LVL_TR1_5 start=63@43520:-768:44032 yaw=0x0C84 ;;
+    colosseum-spikes) level=LEVEL5 id=LVL_TR1_5 start=66@49197:-768:54697 yaw=0xDC16 ;;
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}

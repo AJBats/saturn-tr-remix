@@ -61,6 +61,7 @@ BIN_TICKS = 112         # the counts' bins: 112 FRT ticks of 128 cycles, half a 
 BINS = 72
 TIGHT_BINS = 4          # under 2 ms
 SOAK = struct.Struct('>2I72I72I8I16I16I')   # saturn/main.cpp PerfSoak
+VRAM = struct.Struct('>H8B10H')              # saturn/render.cpp VramFrame (VRAM_STUDY builds, tools/vramstudy.py)
 FRAME = struct.Struct('>I6H')               # saturn/main.cpp PerfFrame: tick (vertical blanks in its top byte), span,
 RING = 256                                  # spare, vdp1Wait, slaveWait, vdp1, slave (FRT ticks); gPerfRing's frames
 MS = 128 / 28636.36     # an FRT tick in ms
@@ -77,12 +78,14 @@ def wsl(p):
     return f'/mnt/{p[0].lower()}{p[2:]}'
 
 
-def symbol(disc, name):
+def symbol(disc, name, needed=True):
     out = subprocess.run([ds.NM, f'{disc}/0MAIN.elf'], capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
         p = line.split()
         if len(p) == 3 and p[2] == name:
             return int(p[0], 16)
+    if not needed:
+        return None
     sys.exit(f'{disc}/0MAIN.elf has no {name}: build it with PERF_SOAK=1 from a tree with the level carry (61755fa)')
 
 
@@ -157,6 +160,8 @@ def worker(a):
     soak = symbol(a.disc, '_gPerfSoak')
     ring, ring_at = symbol(a.disc, '_gPerfRing'), symbol(a.disc, '_gPerfRingAt')
     kept, taken, lost = [], 0, 0      # each frame's record (saturn/main.cpp PerfFrame), as the ring had it
+    vram, vram_at = symbol(a.disc, '_gVramRing', False), symbol(a.disc, '_gVramRingAt', False)
+    vkept, vtaken, vlost = [], 0, 0   # a VRAM_STUDY build's frames (saturn/render.cpp VramFrame)
     ids = ds.level_ids()
     carries, _ = read_carries(a.replay)
     carry = carries.get(a.level)
@@ -166,7 +171,7 @@ def worker(a):
         t += n
     tag = f'ps{a.name}W{a.level}'
     timed_home(tag)
-    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True)
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True, life=12 * 3600)     # a level, under load
     out = os.path.join(OUT, a.name)
     os.makedirs(out, exist_ok=True)
     try:
@@ -187,6 +192,8 @@ def worker(a):
             mine = ids.index('LVL_TR1_1')
         m.send('breakpoint_clear', 'breakpoint', 10)
         m.send(f'poke {soak:x} ff ff ff ff', 'ok poke', 30)    # another level: the counts start again
+        if vram:
+            vtaken = m.word(vram_at)    # this level's frames from here
         pairs = len(window.pairs)
         frame, frames, idle, last, prev = 0, 0, 0, None, None
         timeline = []
@@ -205,6 +212,14 @@ def worker(a):
                 for i in range(max(taken, written - RING), written):
                     kept.append(FRAME.unpack_from(data, (i % RING) * FRAME.size))
                 taken = written
+            if vram:
+                vw = m.word(vram_at)
+                if vw > vtaken:
+                    data = m.read(vram, RING * VRAM.size)
+                    vlost += max(vw - vtaken - RING, 0)
+                    for i in range(max(vtaken, vw - RING), vw):
+                        vkept.append(VRAM.unpack_from(data, (i % RING) * VRAM.size))
+                    vtaken = vw
             got = SOAK.unpack(raw)
             if got[0] == mine:
                 last = raw
@@ -233,6 +248,9 @@ def worker(a):
     frames = np.array([k for k in kept if (k[0] & 0xFFFFFF) >= (carry[0] if carry else 0)], dtype=np.uint32).reshape(-1, 7)
     np.save(os.path.join(out, f'{a.level}_frames.npy'), frames)
     print(f'{len(frames)} frames kept frame by frame' + (f', {lost} lost' if lost else ''), flush=True)
+    if vram:
+        np.save(os.path.join(out, f'{a.level}_vram.npy'), np.array(vkept, dtype=np.uint16).reshape(-1, len(VRAM.unpack(bytes(VRAM.size)))))
+        print(f'{len(vkept)} frames of VRAM use kept' + (f', {vlost} lost' if vlost else ''), flush=True)
     print(f'done: {rec["level"]} {rec["frames"]} frames', flush=True)
 
 
