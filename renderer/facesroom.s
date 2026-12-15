@@ -1685,6 +1685,7 @@ _facesRoomAsm:
 
     .equ    CLIP_HELD,      0x80    ! over 128 px off the frame
     .equ    NEAR_PLANE,     80
+    .equ    TURN_SAVES,     32      ! faces.cpp's: the fewest lines a near quad turned must save
 
     .equ    RUN_QUADS,      276
     .equ    RUN_PIECE_W0,   292
@@ -1891,8 +1892,13 @@ _facesRoomNear:
     mov     r9, r0
     shlr2   r0
     shlr    r0
+    mov     #TURN_SAVES, r6
+    cmp/gt  r0, r6
+    bf      .LnearEighth
+    mov     r6, r0
+.LnearEighth:
     sub     r0, r9
-    cmp/gt  r10, r9             ! across < along less an eighth
+    cmp/gt  r10, r9             ! across < along less an eighth, and less TURN_SAVES
     mov.l   @r15+, r11
     mov.l   @r15+, r10
     mov.l   @r15+, r9

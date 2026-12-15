@@ -1379,8 +1379,12 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
     return true;
 }
 
+// The fewest lines a near quad drawn along its other side must save: such a quad is split here, not in facesroom.s,
+// which costs the slave more than the lines a smaller saving takes off VDP1.
+#define TURN_SAVES  32
+
 // Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
-// quadrants, DETAIL_QUADS_TURNED): when that makes an eighth fewer lines (VDP1 steps a line for each pixel along a
+// quadrants, DETAIL_QUADS_TURNED): when that makes an eighth fewer lines, TURN_SAVES at least (VDP1 steps a line for each pixel along a
 // quad's AD and BC sides, each across the quad; along a short side they're fewer and longer, and close lines that
 // redraw each other's pixels go), its texture square, no quarter needing tiles or facing away (those stay as they
 // are), the cache having it. srca: that variant's slot's place.
@@ -1391,7 +1395,7 @@ NEAR_CODE static bool nearTurned(RoomTextures &t, const Texture &tex, bool trian
         return false;
     const int32_t along = max(span(&a, &d), span(&b, &c));
     const int32_t across = max(span(&a, &b), span(&d, &c));
-    if (across >= along - (along >> 3))
+    if (across >= along - max(along >> 3, TURN_SAVES))
         return false;
     for (int32_t i = 0; i < 4; i++)
     {
