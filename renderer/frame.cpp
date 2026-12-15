@@ -281,9 +281,21 @@ bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uin
 // whole of a quad, what's see-through and off the frame too, and a hanging vine's close by are the dearest there are.
 int32_t gFaceNearCut = 700;
 
-// A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner.
-static __attribute__((noinline)) void frameMeshNearCut(const FaceSet* set, const Vertex* vertices, uint32_t mode)
+// A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner. Drawn as
+// it is when no vertex of draw i is that near (the garden's trees, a dozen at once and mostly far).
+static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet* set, const Vertex* vertices,
+                                                       uint32_t mode)
 {
+    const Vertex* v = vertices;
+    const Vertex* const end = vertices + verticesCountOf(i);
+    while (v < end && v->z >= gFaceNearCut) {
+        v++;
+    }
+    if (v == end)
+    {
+        facesMeshAsm(set, vertices, mode, &gMeshList);  // FaceSet.back's FACE_NEAR_CUT it doesn't read
+        return;
+    }
     struct
     {
         FaceSet set;
@@ -352,7 +364,7 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
 {
     if (set->back & FACE_NEAR_CUT)
     {
-        frameMeshNearCut(set, vertices, mode);
+        frameMeshNearCut(i, set, vertices, mode);
         return;
     }
     vertices = (const Vertex*)((const uint8_t*)vertices - set->back);
