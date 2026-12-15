@@ -543,7 +543,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534836  // 'MSH6'
+#define MESH_STORE_MAGIC    0x4D534837  // 'MSH7'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -561,6 +561,9 @@ struct MeshStore
     uint32_t waterline;         // the MeshWaterline's offset; 0: none
     uint32_t mips;              // the MeshMips' offset; 0: none
     uint32_t plants;            // the MeshPlants' offset; 0: none
+    uint32_t reach;             // the statics reaching through a portal of their room (tools/pack_level.py
+                                // static_reaches_out): a count and a pad, then each one's room << 8 | its index
+                                // there, in order, uint16s; 0: none
 };
 
 // A see-through plant's mesh drawn small (tools/diet.py plant_far: half its texels across): its level mesh, the

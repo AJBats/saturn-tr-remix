@@ -82,8 +82,9 @@
     .equ    D_BARE,         256     ! the model out of sight, posed for its shadow alone
     .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
     .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
-    .equ    D_WINDOWED,     268     ! the last sphere tested reaches past the viewport (.Lsphere, .Ldraw)
+    .equ    D_WINDOWED,     268     ! a static's sphere reaches past the viewport (.Lsphere, .Lstatic, .Ldraw)
     .equ    D_PLANTS,       272     ! the plants drawn small (types.h MeshPlant), or none (.Lplant)
+    .equ    D_REACH,        276     ! the statics reaching through a portal of their room, or none (.Lreach)
 
     .equ    CALL_BYTES,     32      ! CallRecord
     .equ    C_ROOM,         1       ! a room's sprite
@@ -787,6 +788,8 @@
     mov.l   r0, @(D_BARE,gbr)
 
 .Lshown:
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)   ! drawn whole: a model can reach out of its room (a door swung open)
     mov.l   @(D_ITEM_COUNT,gbr), r0
     mov     #MAX_DRAW_ITEMS, r1
     cmp/hs  r1, r0
@@ -1318,7 +1321,15 @@
     mov.l   @(D_STATICS,gbr), r0
     sts     macl, r2
     add     r0, r2
-    mov.w   @(2,r2), r0             ! its mesh in level.meshes
+    mov.l   @(D_WINDOWED,gbr), r0
+    tst     r0, r0
+    bt      6f
+    mov.l   @(D_REACH,gbr), r0
+    tst     r0, r0
+    bt      6f
+    bsr     .Lreach                 ! one reaching through a portal of its room: drawn whole
+    nop
+6:  mov.w   @(2,r2), r0             ! its mesh in level.meshes
     extu.w  r0, r0
     mov     r0, r3
     add     r0, r0
@@ -1333,6 +1344,8 @@
     nop
 1:  bsr     .Lmesh
     mov.l   @(C_FLAGS,r14), r6
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)   ! for the static alone
     lds.l   @r15+, pr
     rts
     nop
@@ -1753,6 +1766,31 @@
     extu.w  r0, r5
 3:  rts
     nop
+
+! A static reaching through a portal of its room (types.h MeshStore.reach): the
+! table at r0, the call at r14 (its room, its index there): when listed, its
+! draw isn't cut to its room's window (D_WINDOWED 0); r0 r1 r4 r6
+.Lreach:
+    mov     r0, r4
+    mov.w   @(C_INDEX,r14), r0
+    shll8   r0
+    mov     r0, r6
+    mov.l   @(C_ARGS+20,r14), r0
+    or      r0, r6                  ! room << 8 | index
+    mov.w   @r4, r1
+    extu.w  r1, r1
+    add     #4, r4
+1:  mov.w   @r4+, r0
+    extu.w  r0, r0
+    cmp/eq  r6, r0
+    bt      2f
+    dt      r1
+    bf      1b
+    rts
+    nop
+2:  mov     #0, r0
+    rts
+    mov.l   r0, @(D_WINDOWED,gbr)
 
 ! setViewport: the call at r14
 .Lviewport:

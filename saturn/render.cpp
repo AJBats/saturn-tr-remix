@@ -1644,6 +1644,7 @@ void renderLevelInit()
     extern bool isCutsceneLevel();      // level.h
     d.actors = isCutsceneLevel();
     d.plants = store->plants ? (const uint16_t*)(storeBytes + store->plants) : nullptr;
+    d.reach = store->reach ? (const uint16_t*)(storeBytes + store->reach) : nullptr;
     render::drawsInit(d);
 
     render::PoseLevel p;

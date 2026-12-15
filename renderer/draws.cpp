@@ -22,7 +22,7 @@ static_assert(offsetof(DrawsContext, camera) == 60 && offsetof(DrawsContext, vie
               offsetof(DrawsContext, divNear) == 248 && offsetof(DrawsContext, divScaled) == 252 &&
               offsetof(DrawsContext, bare) == 256 && offsetof(DrawsContext, actors) == 260 &&
               offsetof(DrawsContext, fades) == 264 && offsetof(DrawsContext, windowed) == 268 &&
-              offsetof(DrawsContext, plants) == 272,
+              offsetof(DrawsContext, plants) == 272 && offsetof(DrawsContext, reach) == 276,
               "draws.s's DrawsContext");
 static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseLight) == 12 &&
               offsetof(PoseItem, item) == 70 && offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 &&
@@ -95,6 +95,7 @@ void drawsInit(const DrawsLevel &level)
     gCtx.flashMesh = level.flashMesh;
     gCtx.actors = level.actors;
     gCtx.plants = level.plants && level.plants[0] ? level.plants : nullptr;
+    gCtx.reach = level.reach && level.reach[0] ? level.reach : nullptr;
     gCtx.flashMax = MAX_DRAW_FLASHES;
     gCtx.givenMax = MAX_DRAW_MESHES;
     gCtx.view = gView;
