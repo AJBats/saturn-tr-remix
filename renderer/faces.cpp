@@ -1379,6 +1379,32 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
     return true;
 }
 
+// Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
+// quadrants, DETAIL_QUADS_TURNED): when that makes an eighth fewer lines (VDP1 steps a line for each pixel along a
+// quad's AD and BC sides, each across the quad; along a short side they're fewer and longer, and close lines that
+// redraw each other's pixels go), its texture square, no quarter needing tiles or facing away (those stay as they
+// are), the cache having it. srca: that variant's slot's place.
+NEAR_CODE static bool nearTurned(RoomTextures &t, const Texture &tex, bool triangle, const Vertex &a, const Vertex &b,
+                                 const Vertex &c, const Vertex &d, const NearTest* tests, uint32_t &srca)
+{
+    if (triangle || (tex.size >> 8) * 8 != (tex.size & 0xFF))
+        return false;
+    const int32_t along = max(span(&a, &d), span(&b, &c));
+    const int32_t across = max(span(&a, &b), span(&d, &c));
+    if (across >= along - (along >> 3))
+        return false;
+    for (int32_t i = 0; i < 4; i++)
+    {
+        if (tests[i] == NEAR_SPLIT_AGAIN || tests[i] == NEAR_FLIPPED)
+            return false;
+    }
+    const int32_t slot = cachedSlot(t, tex, DETAIL_QUADS_TURNED);
+    if (slot < 0)
+        return false;
+    srca = t.pools[0] + slot * DETAIL_SLOT_SIZE;
+    return true;
+}
+
 // The quad in quadrants (06040038); false when its texture can't have them.
 NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const RoomSplit &split, CommandList &list,
                       const RoomQuad &q, bool triangle)
@@ -1416,10 +1442,27 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE;
     const NearPoint* quarter[4][4] = { { &a, &m[0], &m[4], &m[3] }, { &m[0], &b, &m[1], &m[4] },
                                        { &m[4], &m[1], &c, &m[2] }, { &m[3], &m[4], &m[2], &d } };
+    NearTest tests[4];
+    for (int32_t i = 0; i < 4; i++) {
+        tests[i] = nearTest(quarter[i][0]->v, quarter[i][1]->v, quarter[i][2]->v, quarter[i][3]->v);
+    }
+    if (nearTurned(t, tex, triangle, a.v, b.v, c.v, d.v, tests, srca))
+    {
+        // each quarter along its other side (A D C B) through the transposed texture's quadrant on it
+        static const uint8_t kTurned[4] = { 0, 3, 2, 1 };
+        for (int32_t i = 0; i < 4; i++)
+        {
+            const NearPoint* const* p = quarter[i];
+            if (tests[i] != NEAR_OFF) {
+                nearCommand(list, w, flags, srca + kTurned[i] * bytes, tex.size, *p[0], *p[3], *p[2], *p[1]);
+            }
+        }
+        return true;
+    }
     for (int32_t i = 0; i < 4; i++, srca += bytes)
     {
         const NearPoint* const* p = quarter[i];
-        NearTest test = nearTest(p[0]->v, p[1]->v, p[2]->v, p[3]->v);
+        NearTest test = tests[i];
         if (test == NEAR_OFF)
             continue;
         if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {

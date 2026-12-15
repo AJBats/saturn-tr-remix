@@ -1791,6 +1791,30 @@ _facesRoomAsm:
     mov.l   r0, @(\at + 4, r15)
     .endm
 
+! \dst: how many pixels apart vertices p and q lie along the longer axis (faces.cpp span); r0, r6
+    .macro  LINESPAN p, q, dst
+    mov.w   @\p, r0
+    mov.w   @\q, r6
+    sub     r6, r0
+    cmp/pz  r0
+    bt      .Lspan1_\@
+    neg     r0, r0
+.Lspan1_\@:
+    mov     r0, \dst
+    mov.w   @(2, \p), r0
+    mov     r0, r6
+    mov.w   @(2, \q), r0
+    sub     r0, r6
+    cmp/pz  r6
+    bt      .Lspan2_\@
+    neg     r6, r6
+.Lspan2_\@:
+    cmp/gt  \dst, r6
+    bf      .Lspan3_\@
+    mov     r6, \dst
+.Lspan3_\@:
+    .endm
+
     .align 2
 .LnearWhole:
     lds.l   @r15+, pr
@@ -1823,13 +1847,15 @@ _facesRoomNear:
     cmp/gt  r6, r0
     bf      3f
     mov     r0, r6              ! the farthest corner's depth
-3:  mov.w   .LnearFastFar, r0
+3:  mov     #16, r0
+    shll8   r0                  ! 4096 (.LnearFastFar)
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 4096: whole with Fast, as DECIDE has it
     mov.l   @(4, r15), r0
     or      #CLIP_NO_FAST, r0
     mov.l   r0, @(4, r15)       ! the face's clip flags, under pr
-    mov.w   .LnearSplitFar, r0
+    mov     #12, r0
+    shll8   r0                  ! 3072 (.LnearSplitFar)
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 3072: whole
     mov     #NEAR_PLANE, r6
@@ -1844,6 +1870,32 @@ _facesRoomNear:
     bt      .LnearToC
     mov.w   @(4, r7), r0
     cmp/gt  r0, r6
+    bt      .LnearToC
+    ! an eighth fewer lines along its other side: to C, which splits it through the transposed texture's
+    ! quadrants (faces.cpp nearTurned)
+    mov.l   r9, @-r15
+    mov.l   r10, @-r15
+    mov.l   r11, @-r15
+    LINESPAN r1, r7, r9          ! AD
+    LINESPAN r2, r3, r11         ! BC
+    cmp/gt  r9, r11
+    bf      .LnearAlong
+    mov     r11, r9
+.LnearAlong:                    ! r9 along
+    LINESPAN r1, r2, r10         ! AB
+    LINESPAN r7, r3, r11         ! DC
+    cmp/gt  r10, r11
+    bf      .LnearAcross
+    mov     r11, r10
+.LnearAcross:                   ! r10 across
+    mov     r9, r0
+    shlr2   r0
+    shlr    r0
+    sub     r0, r9
+    cmp/gt  r10, r9             ! across < along less an eighth
+    mov.l   @r15+, r11
+    mov.l   @r15+, r10
+    mov.l   @r15+, r9
     bt      .LnearToC
     MATERIAL
     .ifdef SPLIT_TOGGLE

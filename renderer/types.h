@@ -121,6 +121,7 @@ enum DetailVariant { DETAIL_WHOLE, DETAIL_QUADS, DETAIL_TURNED, DETAIL_MIP1, DET
                      DETAIL_MIP2_TURNED,
 #ifndef RENDER_LAB
                      DETAIL_TILES,  // the lab's captures hold the others'
+                     DETAIL_QUADS_TURNED,   // the transposed texture's quadrants: a near quad split along its other side
 #endif
                      DETAIL_VARIANTS };
 
