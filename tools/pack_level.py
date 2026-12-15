@@ -399,6 +399,34 @@ def no_fast(name):
     return {int(word) for words in level_lines("no_fast", name) for word in words}
 
 
+# An object's panel drawn simpler far off: saturn/mips/<level>.txt. A line
+#     mesh M quad TL TR BR BL textures T ...
+# names a level mesh, the corners of its panel's whole quad (the picture's top left, top right, bottom right,
+# bottom left) and the object textures of the faces that make the panel up; each line after it
+#     PICTURE BELOW
+# a picture (saturn/mips/<level>/PICTURE, see-through where its alpha is 0) drawn on that quad in their place
+# while the panel is narrower on screen than BELOW pixels, the narrowest's last. The faces' backs (their
+# mirrored kinds) get the picture mirrored on the quad's back.
+def mip_specs(name):
+    folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", "mips", name)
+    specs = []
+    for words in level_lines("mips", name):
+        if words[0] == "mesh":
+            if len(words) < 9 or words[2] != "quad" or words[7] != "textures":
+                raise ValueError(f"saturn/mips/{name}.txt: {' '.join(words)}")
+            specs.append({"mesh": int(words[1]), "quad": [int(w) for w in words[3:7]],
+                          "textures": {int(w) for w in words[8:]}, "levels": []})
+        elif len(words) == 2 and specs:
+            specs[-1]["levels"].append((os.path.join(folder, words[0]), int(words[1])))
+        else:
+            raise ValueError(f"saturn/mips/{name}.txt: {' '.join(words)}")
+    for s in specs:
+        belows = [below for _, below in s["levels"]]
+        if not belows or belows != sorted(belows, reverse=True) or len(set(belows)) != len(belows):
+            raise ValueError(f"saturn/mips/{name}.txt, mesh {s['mesh']}: its levels' widths must fall")
+    return specs
+
+
 def cut_walls(lvl):
     """The level's wall cuts made: the quad keeps its number as the top piece, the others are added after the
     room's last, their new corners on the wall's two upright edges with the light between the ends'."""
@@ -991,6 +1019,17 @@ class TextureTable:
         base = VRAM_TEX_BASE + seg
         self.entries.append([(base + 32) >> 3, base >> 3, ((w // 8) << 8) | h, attr, 0])
         return len(self.entries) - 1
+
+    def mirrored(self, index):
+        """Entry index's texels drawn mirrored left to right: an entry of its own, once."""
+        key = ("mirrored", index)
+        if key not in self.index:
+            self.index[key] = len(self.entries)
+            entry = list(self.entries[index])
+            entry[3] ^= TEX_ATTR_FLIP_H
+            self.entries.append(entry)
+            self.sources.append(self.sources[index])
+        return self.index[key]
 
     def dynamic(self, colors, w, h, count, attr):
         """count textures the game fills as it plays (saturn/render.cpp
@@ -1593,6 +1632,7 @@ class Packer:
         for the indices sharing it."""
         self.crystal = self.crystal_art()
         diet_records = {i: self.diet_mesh(dm) for i, dm in simplified.items()}
+        self.mips = self.mip_records(simplified)
         originals = {}
         if self.crystal:
             mi = self.crystal["mesh"]
@@ -1603,6 +1643,64 @@ class Packer:
                 originals[src_offset] = self.mesh_record(i, mesh)
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
         return records
+
+    # --- panels drawn simpler far off (saturn/mips) -------------------------
+
+    def mip_records(self, simplified):
+        """Each panel of saturn/mips/<level>.txt: (its level mesh, its panel's side points (the middles of its
+        quad's left and right edges, in the mesh's space), [(a record, the width on screen it is drawn below)],
+        the mesh's own first (None: its record as the level has it)). The mesh must stand in one placed static
+        alone: the game picks its record for the frame."""
+        lvl, out = self.lvl, []
+        for spec in mip_specs(lvl.name):
+            i = spec["mesh"]
+            where = f"saturn/mips/{lvl.name}.txt, mesh {i}"
+            statics = [s["id"] for s in lvl.static_meshes if s["mesh"] == i]
+            placed = [s for room in lvl.rooms for s in room.static_meshes if s["mesh_id"] in statics]
+            if (i >= len(self.meshes) or i in simplified or i in self.inventory_meshes or i in self.undrawn or
+                    len(placed) != 1 or any(m["start"] <= i < m["start"] + m["count"] for m in lvl.models)):
+                raise ValueError(f"{where}: not one placed static's mesh alone")
+            mesh = self.meshes[i]
+            panel = [f for f in mesh.faces if len(f[1]) == 4 and f[0] in trsat.MESH_QUADS and
+                     f[0] != trsat.MESH_R_COLOR and f[2] >> 4 in spec["textures"]]
+            fronts = [f for f in panel if f[0] not in (trsat.MESH_R_FLIP_TEX, trsat.MESH_R_FLIP_TRANSP)]
+            transp = {f[0] in (trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP) for f in panel}
+            corners = {c for f in panel for c in f[1]}
+            if (not fronts or len(transp) != 1 or not set(spec["quad"]) <= corners or
+                    {f[2] >> 4 for f in panel} != spec["textures"]):
+                raise ValueError(f"{where}: its panel's faces aren't the quads of those textures")
+            backs = len(fronts) < len(panel)
+            transp = transp.pop()
+            tl, tr, br, bl = (mesh.vertices[c] for c in spec["quad"])
+            sides = [(a + b) // 2 for a, b in zip(tl, bl)] + [(a + b) // 2 for a, b in zip(tr, br)]
+            kept = [f for f in mesh.faces if f not in panel]
+            levels = [(None, 0)]
+            for picture, below in spec["levels"]:
+                front, back = self.mip_texture(picture, transp)
+                tl, tr, br, bl = spec["quad"]
+                quads = [self.mesh_quad(i, ftype, flags, idx) for ftype, idx, flags in kept if len(idx) == 4]
+                quads.append((front, (tl, tr, br, bl)))
+                if backs:
+                    quads.append((back, (tr, tl, bl, br)))
+                tris = [self.mesh_triangle(i, ftype, flags, idx) for ftype, idx, flags in kept if len(idx) == 3]
+                rec = Out()
+                write_mesh_record(rec, f"mesh {i}'s {os.path.basename(picture)}", mesh.center, mesh.radius,
+                                  mesh.vertices, mesh.normals or None, mesh.intensities or None, quads, tris)
+                levels.append((bytes(rec.b), below))
+            out.append((i, sides, levels))
+        return out
+
+    def mip_texture(self, path, transparent):
+        """A panel picture's face flags, and its back's (the picture mirrored)."""
+        from PIL import Image   # only here: a level without mips needs no Pillow
+        image = Image.open(path).convert("RGBA")
+        w, h = image.size
+        pixels, colors = diet.quantize(w, h, image.tobytes())
+        front = self.diet_texture(pixels, colors, w, h, transparent)
+        back = self.textures.mirrored(front & FACE_TEXTURE_MAX)
+        if back > FACE_TEXTURE_MAX:
+            raise ValueError("texture index does not fit the face flags")
+        return front, (front & ~FACE_TEXTURE_MAX) | back
 
     # --- distant dead bodies (tools/diet.py far_body) -----------------------
 
@@ -2419,7 +2517,7 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records, crystal=None, far=(), dry=None):
+def mesh_store(data, records, crystal=None, far=(), dry=None, mips=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -2427,7 +2525,10 @@ def mesh_store(data, records, crystal=None, far=(), dry=None):
     the distant dead bodies' records (Packer.far_bodies), after the level's,
     and their table (renderer/bodies.h BodyFar: a count, then each one's rest
     animation, record and distance); dry: Lara's points above the water while
-    she treads (waterline.py), by level mesh index."""
+    she treads (waterline.py), by level mesh index; mips: the panels drawn
+    simpler far off (Packer.mip_records), their records after the level's, and
+    their table (renderer/types.h MeshMip: a count and a pad, then each
+    one's)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -2440,8 +2541,14 @@ def mesh_store(data, records, crystal=None, far=(), dry=None):
     for i, words in (dry or {}).items():
         if by_record.setdefault(index[i], words) != words:
             raise ValueError(f"mesh record {index[i]}: two waterlines")
+    panels = b""
+    for mesh, sides, levels in mips:
+        rows = [(index[mesh] if record is None else place.setdefault(record, len(place)), below)
+                for record, below in levels]
+        panels += struct.pack(">2H6h", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
+    panels = struct.pack(">2H", len(mips), 0) + panels if mips else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"", bodies, by_record)
+                           crystal(index, data) if crystal else b"", bodies, by_record, panels)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -2585,7 +2692,7 @@ def main():
     dry = waterline.masks(lvl, packer.records, ITEM, report)
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
-    store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry)
+    store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
