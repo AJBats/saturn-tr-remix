@@ -256,6 +256,29 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   5,356 for 1,884.
 - For the asset study: crop see-through borders from plant textures and their quads, fewer overlapping leaves.
 
+### 437. Palace Midas: looking into the garden of small trees, 20 fps (VDP1)
+*Kind: speed (VDP1) · Size: Mednafen 45.6 ms a list at the gate, about 35.6 on the Saturn by its 0.78 (line ~33) · Fix: to be costed*
+
+- Reported in play 2026-12-14, the user on the Saturn: the garden behind the gate that the switch in room 78
+  opens (item 132 opens door 124; camera 6 shows it). The garden is room 69 (42 statics), seen from the passage,
+  room 68. Spot `midas-garden` (`tools/hwtest.sh`: Lara 68@56832:256:53760 heading 4000, the gate open by
+  `trigger=124`); the bot's run stood there too and read the same list (45.7 ms).
+- **Mednafen, branch `midas-garden` (main ebb9ab0), HW_LOG, Remix, frame 2400** (`trace.py capture`, 93 frames):
+  20.0 fps, every frame 50.1 ms. VDP1's list 45.6 ms every frame. The master 22.5 ms of work (mesh draws 14.1, draw
+  list 2.2, pose 1.7, feed 1.5) and 27.3 waiting on VDP1; the slave 13.7 ms of work. Only VDP1 is over.
+  Trace, picture and ELF in the main checkout's `build/issue437/`.
+- **Who VDP1 draws for** (`tools/stepwise.py`, a STEPWISE build of the spot, `build/stepwise/garden.html` in the
+  main checkout): 976 commands, 2.24 screens written, 60% of the time on pixels covered later.
+  Room 68 (the passage, near) 16.9 ms, 68% of its pixels seen; static 24 (the small trees by the gate, 8 of
+  them) 9.2 ms for 16,429 pixels written of 46,853 walked, 17% seen (issue 270's kind: the lower half of each
+  tree, 64x56, writes about a tenth of what it walks); room 69 8.8 ms, 24% seen; room 70 2.7; the other statics
+  2.9; Lara 1.7; the gate 1.1; a gorilla out of sight 0.7 (9 pixels seen).
+- Statics wholly outside room 69's window (the gate's opening, x 71-282): 83 commands, 2.3 ms, nothing seen;
+  30 more cross the opening's edge, 2.8 ms. Commands that end wholly covered: 467, 12.6 ms.
+- Deeper in, among the trees by the gate, the bot's run reads worse (Mednafen soak `poses`, Lara in room 69 at
+  about 59000-60700, 51900-56200): lists 49-57 ms on average over a second, up to 75-90 ms.
+- Next: a Saturn trace at the spot to confirm; then the user picks among the levers above.
+
 ## Lara: movement, collision, water, controls
 
 ## Weapons and combat
