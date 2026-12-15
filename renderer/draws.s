@@ -1337,13 +1337,17 @@
     mov.l   @(D_MESH_INDEX,gbr), r0
     mov.w   @(r0,r5), r5
     extu.w  r5, r5
+    mov     #0, r9                  ! no run left out
     mov.l   @(D_PLANTS,gbr), r0
     tst     r0, r0
     bt      1f
-    bsr     .Lplant                 ! a tree: the record of its planes most face on
+    bsr     .Lplant                 ! a tree: its small record far off, its plane most nearly edge on left out
     nop
 1:  bsr     .Lmesh
     mov.l   @(C_FLAGS,r14), r6
+    mov     r12, r0
+    add     #-4, r0
+    mov.l   r9, @r0                 ! the draw's bucket (DrawScene.bucket, the last field)
     mov     #0, r0
     mov.l   r0, @(D_WINDOWED,gbr)   ! for the static alone
     lds.l   @r15+, pr
@@ -1743,15 +1747,16 @@
 
 ! A tree (types.h MeshPlant): the table at r0, the static's level mesh r3, its
 ! sphere's radius on the frame r7 (.Lsphere's), its place in the world r8 (x)
-! and r10 (z), the call at r14 (its quarter turns): when listed, r5 its record
-! that leaves out the plane most nearly edge on to the camera (the least
-! |normal . the way to the camera|), its small one while the radius is under
-! its px; r0 r1 r2 r3 r4 r6 r9
+! and r10 (z), the call at r14 (its quarter turns): when listed, r5 its
+! record, the small one while the radius is under its px, and r9 the run of the
+! plane most nearly edge on to the camera (the least |normal . the way to the
+! camera|), left out of its draw (DrawScene.bucket); r0 r1 r2 r3 r4 r6
     .equ    PLANT_PLANES,   3       ! types.h's
-    .equ    PLANT_BYTES,    28
-    .equ    PLANT_RECORDS,  4
-    .equ    PLANT_SMALL,    10
-    .equ    PLANT_NORMALS,  16
+    .equ    PLANT_BYTES,    32
+    .equ    PLANT_RECORD,   4
+    .equ    PLANT_SMALL,    6
+    .equ    PLANT_NORMALS,  8
+    .equ    PLANT_RUNS,     20
 .Lplant:
     mov     r0, r4
     mov.w   @r4, r1
@@ -1806,17 +1811,17 @@
     mov     r3, r0
     cmp/eq  #4 * PLANT_PLANES, r0
     bf      4b
-    shlr    r9                      ! its record, 2k bytes on
+    mov     r4, r0
+    add     #PLANT_RUNS, r0
+    mov.l   @(r0,r9), r9            ! its run
     mov.w   @(2,r4), r0
     extu.w  r0, r0
     cmp/ge  r0, r7
-    bt      7f                      ! not small
-    add     #PLANT_SMALL - PLANT_RECORDS, r9
-7:  add     #PLANT_RECORDS, r9
-    mov     r4, r0
-    mov.w   @(r0,r9), r5
-    rts
-    extu.w  r5, r5
+    bt/s    7f                      ! not small: its own
+    mov.w   @(PLANT_RECORD,r4), r0
+    mov.w   @(PLANT_SMALL,r4), r0
+7:  rts
+    extu.w  r0, r5
 
 ! A static reaching through a portal of its room (types.h MeshStore.reach): the
 ! table at r0, the call at r14 (its room, its index there): when listed, its

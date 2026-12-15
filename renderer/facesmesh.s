@@ -27,9 +27,12 @@
 ! Through a face: r1, r2, r3, r7 its corners A B C D; r4 the face; r8 the
 ! vertices; r9 its command, r10 its gouraud table, r11 its link, r12 its
 ! last word; r13 the list; r14 its material. The stack: +0 the quads' or
-! triangles' end, +4 the mode (MESH_*), +8 the triangles, +12 a triangle's
-! flags, +16 a parallelogram's fourth corner for its fill (a Vertex), +24
-! the first card. A card is never left for its winding: one under half a
+! triangles' end (or a run of quads left out's first), +4 the mode (MESH_*),
+! +8 the triangles, +12 a triangle's flags, +16 a parallelogram's fourth
+! corner for its fill (a Vertex), +24 the first card, +28 the run left out's
+! end (0: none, or past it), +32 the quads' end past it. mode's high half: a
+! run of quads left out, its first << 8 | its count (a tree's plane, frame.cpp
+! frameMeshNearCut), 0 for none. A card is never left for its winding: one under half a
 ! pixel wide has its corners on its line, a quad of no area that VDP1 still
 ! draws as the line.
 
@@ -403,8 +406,9 @@ _facesMeshAsm:
     mov.l   r13, @-r15
     mov.l   r14, @-r15
     sts.l   pr, @-r15
-    add     #-28, r15
-    mov.l   r6, @(4, r15)       ! mode
+    add     #-36, r15
+    extu.w  r6, r0
+    mov.l   r0, @(4, r15)       ! mode
     mov     r5, r8
     mov     r7, r13
     mov.l   @r13, r9
@@ -437,6 +441,31 @@ _facesMeshAsm:
     mov.l   r1, @r15            ! their end
     sub     r2, r1
     mov.l   r1, @(24, r15)      ! the first card
+    ! a run of quads left out (mode's high half: its first << 8 | its count; a tree's plane): the quads stop at it,
+    ! then go on past it (.LquadsDone)
+    mov     r6, r0
+    shlr16  r0
+    tst     r0, r0
+    bt/s    2f
+    mov     #0, r2
+    mov     r0, r1
+    shlr8   r1                  ! its first
+    mov     r1, r2
+    add     r2, r2
+    add     r1, r2
+    shll2   r2
+    add     r4, r2              ! where it begins
+    extu.b  r0, r0              ! its count
+    mov     r0, r1
+    add     r1, r1
+    add     r0, r1
+    shll2   r1
+    add     r2, r1              ! where it ends
+    mov.l   @r15, r0
+    mov.l   r0, @(32, r15)      ! the quads' end, past it
+    mov.l   r2, @r15            ! stop at it
+    mov     r1, r2
+2:  mov.l   r2, @(28, r15)      ! its end, or 0: none
     mov.l   @(4, r15), r0
     tst     #MESH_WATER, r0
     bt      .LquadTest
@@ -491,7 +520,16 @@ _facesMeshAsm:
     nop
 
 .LquadsDone\sfx:
-    mov.l   @(8, r15), r0
+    mov.l   @(28, r15), r0
+    tst     r0, r0
+    bt      1f
+    mov     r0, r4              ! on past the run left out
+    mov.l   @(32, r15), r0
+    mov.l   r0, @r15            ! to the quads' end
+    mov     #0, r0
+    bra     .LquadTest\sfx
+    mov.l   r0, @(28, r15)
+1:  mov.l   @(8, r15), r0
     mov     r0, r1
     add     r1, r1
     add     r0, r1
@@ -657,7 +695,7 @@ _facesMeshAsm:
     mov.l   r10, @(8, r13)
     mov.l   r11, @(12, r13)
     mov.l   r12, @(16, r13)
-    add     #28, r15
+    add     #36, r15
     lds.l   @r15+, pr
     mov.l   @r15+, r14
     mov.l   @r15+, r13

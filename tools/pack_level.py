@@ -1871,10 +1871,10 @@ class Packer:
         for the indices sharing it."""
         self.crystal = self.crystal_art()
         diet_records = {i: self.diet_mesh(dm) for i, dm in simplified.items()}
-        # trees (diet.tree_diet): their level mesh, a record for each plane left out, the same drawn small (half their
-        # texels across, diet.plant_far), the radius on the screen they're drawn small below, the planes' normals
-        self.plants = [(i, [self.diet_mesh(r) for r in dm.plant["near"]], [self.diet_mesh(r) for r in dm.plant["far"]],
-                        dm.plant["px"], dm.plant["planes"]) for i, dm in simplified.items() if dm.plant]
+        # trees (diet.tree_diet): their level mesh, the record drawn small (half its texels across, diet.plant_far),
+        # the radius on the screen it's drawn small below, the planes' normals and runs
+        self.plants = [(i, self.diet_mesh(dm.plant["far"]), dm.plant["px"], dm.plant["planes"], dm.plant["runs"])
+                       for i, dm in simplified.items() if dm.plant]
         self.mips = self.mip_records(simplified)
         originals = {}
         if self.crystal:
@@ -2835,8 +2835,9 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
                 for record, below in levels]
         panels += struct.pack(">2H6i", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
     panels = struct.pack(">2H", len(mips), 0) + panels if mips else b""
-    small = b"".join(struct.pack(">8H6h", mesh, px, *[place.setdefault(r, len(place)) for r in near + far],
-                                 *[c for n in planes for c in n]) for mesh, near, far, px, planes in plants)
+    small = b"".join(struct.pack(">4H6h12B", mesh, px, index[mesh], place.setdefault(far, len(place)),
+                                 *[c for n in planes for c in n], *[c for r in runs for c in r])
+                     for mesh, far, px, planes, runs in plants)
     small = struct.pack(">2H", len(plants), 0) + small if plants else b""
     out = struct.pack(f">2H{len(reach)}H", len(reach), 0, *sorted(reach)) if reach else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,

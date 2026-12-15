@@ -281,23 +281,32 @@ bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uin
 // whole of a quad, what's see-through and off the frame too, and a hanging vine's close by are the dearest there are.
 int32_t gFaceNearCut = 700;
 
+// Whether a vertex of count from v lies nearer than gFaceNearCut.
+static bool frameNear(const Vertex* v, int32_t count)
+{
+    for (const Vertex* const end = v + count; v < end; v++)
+    {
+        if (v->z < gFaceNearCut)
+            return true;
+    }
+    return false;
+}
+
 // A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner. Drawn as
 // it is when no vertex of draw i is that near (the garden's trees, a dozen at once and mostly far). Its cards (a
-// tree's trunk) are placed first, and go as its other quads do.
+// tree's trunk) are placed first, and go as its other quads do. run: a tree's plane left out (DrawScene.bucket, its
+// corners unprojected), or 0.
 static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet* set, const Vertex* vertices,
-                                                       uint32_t mode)
+                                                       uint32_t mode, uint32_t run)
 {
     if (set->cards) {
         facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i));
     }
-    const Vertex* v = vertices;
-    const Vertex* const end = vertices + verticesCountOf(i);
-    while (v < end && v->z >= gFaceNearCut) {
-        v++;
-    }
-    if (v == end)
+    const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
+    if (!frameNear(vertices, from) && !frameNear(vertices + to, verticesCountOf(i) - to))
     {
-        facesMeshAsm(set, vertices, mode, &gMeshList);  // FaceSet.back's FACE_NEAR_CUT it doesn't read
+        // FaceSet.back's FACE_NEAR_CUT it doesn't read; the run's quads in mode's high half
+        facesMeshAsm(set, vertices, mode | (run & 0xFFFF) << 16, &gMeshList);
         return;
     }
     struct
@@ -308,9 +317,12 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
     const FaceQuad* q = (const FaceQuad*)(set + 1);
     const uint8_t* const at = (const uint8_t*)vertices;
     const int32_t firstCard = set->quads - set->cards;
+    const int32_t skip = run >> 8 & 0xFF, skipEnd = skip + (run & 0xFF);
     int32_t n = 0, cards = 0;
     for (int32_t k = 0; k < set->quads; k++, q++)
     {
+        if (k >= skip && k < skipEnd)
+            continue;
         if (((const Vertex*)(at + q->corners[0]))->z < gFaceNearCut || ((const Vertex*)(at + q->corners[1]))->z < gFaceNearCut ||
             ((const Vertex*)(at + q->corners[2]))->z < gFaceNearCut || ((const Vertex*)(at + q->corners[3]))->z < gFaceNearCut)
             continue;
@@ -366,11 +378,11 @@ static bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, V
     return true;
 }
 
-void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode)
+void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
 {
     if (set->back & FACE_NEAR_CUT)
     {
-        frameMeshNearCut(i, set, vertices, mode);
+        frameMeshNearCut(i, set, vertices, mode, run);
         return;
     }
     vertices = (const Vertex*)((const uint8_t*)vertices - set->back);
@@ -1033,7 +1045,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         if (posed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode, windowed))
             continue;
         Command* const first = (Command*)gMeshList.cmd;
-        frameMesh(i, set, vertices, mode);
+        frameMesh(i, set, vertices, mode, d.type == DRAW_MESH ? d.bucket : 0);
         if (gUnionClip && windowed) {
             frameUnionMark(first, (Command*)gMeshList.cmd);
         }

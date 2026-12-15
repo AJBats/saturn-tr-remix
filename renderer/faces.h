@@ -251,7 +251,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // MESH_ON_TOP_BUCKETS nearer than they lie (frame.cpp frameMesh), the compass's needle
 // over its dial; MESH_GRID: a push block's, the sides in
 // MESH_HIDDEN (a bit each, QUAD_SIDE's - 1; MESH_HIDDEN_TOP: its quads that don't stand upright; from
-// MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn.
+// MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn. mode's high half: a run of its quads left out,
+// its first << 8 | its count (a tree's plane most nearly edge on, frame.cpp frameMeshNearCut), 0 for none.
 #define MESH_INSIDE     1
 #define MESH_WATER      2
 #define MESH_ON_TOP     4

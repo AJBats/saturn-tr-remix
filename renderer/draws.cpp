@@ -28,8 +28,8 @@ static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseL
               offsetof(PoseItem, item) == 70 && offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 &&
               sizeof(PoseStatic) == 20 && sizeof(PoseShadow) == 8 && sizeof(Face) == 16 && sizeof(Vertex) == 8 &&
               sizeof(Sprite) == 16 && sizeof(HintedCall) == 8 && offsetof(ItemRecord, index) == 78 && sizeof(ItemRecord) == 80 &&
-              sizeof(PoseFlash) == 12 && sizeof(PoseMesh) == 4 && sizeof(MeshPlant) == 28 &&
-              offsetof(MeshPlant, record) == 4 && offsetof(MeshPlant, small) == 10 && offsetof(MeshPlant, plane) == 16,
+              sizeof(PoseFlash) == 12 && sizeof(PoseMesh) == 4 && sizeof(MeshPlant) == 32 &&
+              offsetof(MeshPlant, small) == 6 && offsetof(MeshPlant, plane) == 8 && offsetof(MeshPlant, run) == 20,
               "draws.s's records");
 
 #define X_MAX(a, b)         ((a) > (b) ? (a) : (b))

@@ -226,12 +226,12 @@ int32_t frameTextureMiss(uint32_t key, uint32_t texSize, uint32_t variant);
 // The draw order hints of a frame: the faces held out of their buckets
 // (facesMeshHinted) until the rooms' are projected (wait: waited for, the
 // cycles added to waited; else as they stand); the draws whose faces hints
-// move, from; mesh draw i's faces, hinted or not.
+// move, from; mesh draw i's faces, hinted or not (run: a tree's plane left out, DrawScene.bucket, or 0).
 #define MAX_HELD    32
 void frameHintsBegin();
 void frameHintsPlace(bool wait, uint32_t &waited);
 void frameHinted(const HintedDraw* hinted, int32_t count);
-void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode);
+void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run);
 
 // Mesh draw i's faces if hints move them (else false: the caller adds them).
 bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode);

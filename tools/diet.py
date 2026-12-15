@@ -156,8 +156,8 @@ VINE_NEAR_QUADS = 96    # renderer/faces.h FACE_NEAR_QUADS: the most quads a nea
 # and a trunk half either side of the trunk, each with a copy for its other side, and a flat disc in the canopy. The
 # user's rebuild (2026-12-15, tree_diet): the trunk one upright card that turns to face the camera, in bands each as
 # narrow as its filled texels (trunk_bands); each canopy plane's halves in strips round what's filled, as the vines'
-# sides; each placement draws only the two planes most face on to the camera (draws.s .Lplant), so the tree has a
-# record for each plane left out. A quad with a corner near the camera is left out, as the vines' are (FACE_NEAR_CUT).
+# sides; each placement draws only the two planes most face on to the camera, the third's corners and quads left out
+# as it's drawn (draws.s .Lplant). A quad with a corner near the camera is left out, as the vines' are (FACE_NEAR_CUT).
 # By level, static id: (the canopy's strips' width in texels, the trunk's bands, the radius on the screen in pixels
 # its sphere is drawn below at half its texels across (plant_far)).
 TREE_STATICS = {"LEVEL6": {24: (16, 3, 64)}}
@@ -707,7 +707,7 @@ class DietMesh:
         self.back = 0       # the vertices from its parent's job's first to its own (a seam's)
         self.seam_reach = 0     # how far a corner on its parent's can lie from its centre
         self.near_cut = False   # a quad with a corner near the camera is left out (frame.cpp)
-        self.plant = None       # a tree's records, each with a plane left out, and the same drawn small (tree_diet)
+        self.plant = None       # a tree's: drawn small, its planes and their runs (tree_diet)
 
     def vertex_count(self):
         """As the packer writes it: its cards' four each, one for none."""
@@ -1263,10 +1263,12 @@ def trunk_bands(alpha, count, texel, axis):
 
 
 def tree_diet(mesh, index, atlas, width, bands, far_px):
-    """A tree static (TREE_STATICS) as a record for each of its planes left out (the first is the level mesh's own),
-    each the canopy's disc as it is, its other two planes' canopy halves as strips width texels across round what's
-    filled (vine_strips), and the trunk as cards (trunk_bands), with the same drawn small (plant_far): the first's plant
-    holds them all, the radius they're drawn small below and the planes' normals, 16384 = 1."""
+    """A tree static (TREE_STATICS) as one record: the canopy's disc as it is; each plane's canopy halves as strips
+    width texels across round what's filled (vine_strips), a plane's corners and quads each a run of their own; the
+    trunk as cards (trunk_bands), last. Its plant: the same drawn small (plant_far: the same corners, so the store
+    keeps them once), the radius it's drawn small below, the planes' normals (16384 = 1) and runs (first corner,
+    corners, first quad, quads): each placement leaves out the run of the plane most nearly edge on to the camera
+    (draws.s .Lplant)."""
     planes, rest = tree_planes(mesh)
     # the trunk's picture: one plane's two halves from the side its normal faces, side by side
     plane = planes[0]
@@ -1291,35 +1293,32 @@ def tree_diet(mesh, index, atlas, width, bands, far_px):
     cut, lost = trunk_bands(picture[..., 3] > 0, bands, texel, along * w)
     trunk_light = [mesh.intensities[i] for fi in front for i in mesh.faces[fi][1]] if mesh.intensities else None
     light = ("intensities", *[round(sum(trunk_light) / len(trunk_light))] * 2) if trunk_light else ("normals", None, None)
-    cards = []
+    out = DietMesh(mesh)
+    out.near_cut = True
+    out.add_mesh(mesh, index, skip=set(range(len(mesh.faces))) - set(rest))
+    runs = []
+    for p in planes:
+        first, quads = len(out.vertices), len(out.faces)
+        out.shared = {}     # a plane's corners its own (vine_strips shares those at one place): the runs apart
+        for fi in p["canopy"]:
+            vine_strips(out, mesh, index, [fi], merge_tiles(mesh, [fi], atlas), width, fi)
+        runs.append((first, len(out.vertices) - first, quads, len(out.faces) - quads))
+    # upright, drawn along their sides (Packer.diet_quad turns them): VDP1 draws a line for each pixel of AD and BC
+    out.faces = [dict(f, turn=True) if isinstance(f, dict) else f for f in out.faces]
     for r0, rows, c0, cols in cut:
         y0, y1 = (A[1] + (D[1] - A[1]) * r / h for r in (r0, r0 + rows))
         crop = np.ascontiguousarray(picture[r0:r0 + rows, c0:c0 + cols].transpose(1, 0, 2))
-        cards.append({"e0": (round(ax), round(y0), round(az)), "e1": (round(ax), round(y1), round(az)),
-                      "half": min(CARD_HALF_MAX, cols / 2 * texel), "texture": ("image", (rows, cols, crop.tobytes()), True),
-                      "light": light})
-    near = []
-    for left_out in range(TREE_PLANES):
-        out = DietMesh(mesh)
-        out.near_cut = True
-        out.add_mesh(mesh, index, skip=set(range(len(mesh.faces))) - set(rest))
-        for k, p in enumerate(planes):
-            if k == left_out:
-                continue
-            for fi in p["canopy"]:
-                vine_strips(out, mesh, index, [fi], merge_tiles(mesh, [fi], atlas), width, fi)
-        # upright, drawn along their sides (Packer.diet_quad turns them): VDP1 draws a line for each pixel of AD and BC
-        out.faces = [dict(f, turn=True) if isinstance(f, dict) else f for f in out.faces]
-        out.cards = list(cards)
-        if len(out.faces) + len(out.cards) > VINE_NEAR_QUADS or any(not isinstance(f, dict) and len(f[1]) != 4
-                                                                    for f in out.faces):
-            raise ValueError(f"tree mesh {index}: the renderer's near cut takes {VINE_NEAR_QUADS} quads alone")
-        if len(out.vertices) + 4 * len(out.cards) > 255:
-            raise ValueError(f"tree mesh {index}: {len(out.vertices)} vertices and {len(out.cards)} cards, a mesh takes 255")
-        near.append(out)
-    near[0].plant = {"near": near, "trunk": (cut, lost), "far": [plant_far(dm, mesh, index, atlas) for dm in near], "px": far_px,
-                     "planes": [(round(16384 * p["n"][0]), round(16384 * p["n"][1])) for p in planes]}
-    return near[0]
+        out.cards.append({"e0": (round(ax), round(y0), round(az)), "e1": (round(ax), round(y1), round(az)),
+                          "half": min(CARD_HALF_MAX, cols / 2 * texel),
+                          "texture": ("image", (rows, cols, crop.tobytes()), True), "light": light})
+    if len(out.faces) + len(out.cards) > VINE_NEAR_QUADS or any(not isinstance(f, dict) and len(f[1]) != 4
+                                                                for f in out.faces):
+        raise ValueError(f"tree mesh {index}: the renderer's near cut takes {VINE_NEAR_QUADS} quads alone")
+    if len(out.vertices) + 4 * len(out.cards) > 255:
+        raise ValueError(f"tree mesh {index}: {len(out.vertices)} vertices and {len(out.cards)} cards, a mesh takes 255")
+    out.plant = {"far": plant_far(out, mesh, index, atlas), "px": far_px, "runs": runs, "trunk": (cut, lost),
+                 "planes": [(round(16384 * p["n"][0]), round(16384 * p["n"][1])) for p in planes]}
+    return out
 
 
 def plant_far(dm, mesh, index, atlas):

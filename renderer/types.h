@@ -180,7 +180,8 @@ struct DrawScene
     uint32_t flags;         // MeshFaces.flags
     int32_t base;           // its first vertex
     int32_t first, count;   // its faces in MPOL
-    int32_t bucket;         // DRAW_COPY's
+    int32_t bucket;         // DRAW_COPY's; a body piece's first vertex in its job; a tree's plane left out, its
+                            // run (MeshPlant.run: first corner << 24 | corners << 16 | first quad << 8 | quads)
 };
 
 // A draw's thing (render.cpp depthHintObject's: an item, or a room's static)
@@ -567,19 +568,19 @@ struct MeshStore
 };
 
 // A tree (tools/diet.py tree_diet: upright planes through its trunk, the trunk a card): its level mesh; the radius
-// of its sphere on the screen in pixels it's drawn small below; a record for each of its planes left out, each
-// placement drawing the one that leaves out the plane most nearly edge on to the camera (draws.s .Lplant); the same
-// drawn small (half their texels across, plant_far); its planes' normals in the mesh (x, z; 16384 = 1). The section:
-// their count and a pad, then these.
+// of its sphere on the screen in pixels it's drawn small below; its record, and the one drawn small (half its texels
+// across, plant_far; the same corners); its planes' normals in the mesh (x, z; 16384 = 1), and each plane's run of
+// corners and of quads (first, count). Each placement leaves out the run of the plane most nearly edge on to the
+// camera (draws.s .Lplant: DrawScene.bucket). The section: their count and a pad, then these.
 #define PLANT_PLANES 3
 
 struct MeshPlant
 {
     uint16_t mesh;
     uint16_t px;
-    uint16_t record[PLANT_PLANES];
-    uint16_t small[PLANT_PLANES];
+    uint16_t record, small;
     int16_t plane[PLANT_PLANES][2];
+    uint8_t run[PLANT_PLANES][4];
 };
 
 // A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/

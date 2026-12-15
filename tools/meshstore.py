@@ -93,9 +93,12 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     materials_at = sets_at + 4 * len(records)
     at = materials_at + len(material_bytes)
     offsets, set_offsets, body = [], [], bytearray()
+    heads = {}      # records with the same header and corners (a tree and its small one) keep them once
     for head, faces in records:
-        offsets.append(at + len(body))
-        body += head
+        if head not in heads:
+            heads[head] = at + len(body)
+            body += head
+        offsets.append(heads[head])
         set_offsets.append(at + len(body) - sets_at)
         body += faces
         body += bytes(-len(body) % 4)

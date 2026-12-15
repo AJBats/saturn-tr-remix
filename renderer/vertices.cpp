@@ -694,7 +694,7 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
         return;
     }
     const int32_t* m = job.xform->m;
-    MeshVertex p = jobVertex(job, index);
+    MeshVertex p = jobVertex(job, v - job.out);     // the vertex's own: a run of them projects from its first
     int32_t z = row(m + 8, m[11], p.x, p.y, p.z);
     uint32_t clip = 0;
     if (!(z > VIEW_MIN_F))
@@ -876,26 +876,37 @@ static const uint32_t* waterlineOf(uint32_t record)
     return nullptr;
 }
 
-// Job i's vertices projected in place and shaded (mp's divide table and
-// exact set).
-static __attribute__((noinline)) void meshProject(MeshProject &mp, int32_t i)
+// A job's vertices first .. first + count projected in place and shaded by their own (mp's divide table and exact
+// set).
+static void meshProjectRun(MeshProject &mp, const MeshJob &job, int32_t first, int32_t count)
 {
-    const MeshJob &job = gJobs[i];
-    mp.inside = job.inside;
-    mp.job = &job;
     if (job.far)
     {
-        for (int32_t k = 0; k < job.parts->count; k++) {
+        for (int32_t k = first; k < first + count; k++) {
             meshExact(&mp, k, job.out + k);
         }
     }
     else
     {
-        meshProjectAsm(job.out, job.parts->count, &mp);
+        meshProjectAsm(job.out + first, count, &mp);
     }
     if (job.shading == MESH_SHADES) {
-        meshShadesAsm(job.out, job.parts->count, job.parts->shades, job.xform->ambient);
-    } else if (job.shading == MESH_NORMALS) {
+        meshShadesAsm(job.out + first, count, job.parts->shades + first, job.xform->ambient);
+    }
+}
+
+// Job i's vertices projected in place and shaded, but a tree's plane left out (draw's DrawScene.bucket: its run's
+// first corner << 24 | its corners << 16; draws.s .Lplant), which no face of the draw names.
+static __attribute__((noinline)) void meshProject(MeshProject &mp, int32_t i, uint32_t draw)
+{
+    const MeshJob &job = gJobs[i];
+    mp.inside = job.inside;
+    mp.job = &job;
+    const uint32_t run = gDraws[draw].bucket;
+    const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
+    meshProjectRun(mp, job, 0, from);
+    meshProjectRun(mp, job, to, job.parts->count - to);
+    if (job.shading == MESH_NORMALS) {
         meshNormals(job);
     }
 }
@@ -1308,7 +1319,7 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
     const uint32_t* dry = flags & FACE_WATERLINE && d.type == DRAW_MESH ? waterlineOf(d.mesh) : nullptr;
     const bool projected = flags & FACE_WOBBLE && !dry && job.inside && !job.far;
     gPiecesProject.wobble = projected ? gWobble : nullptr;
-    meshProject(gPiecesProject, j);
+    meshProject(gPiecesProject, j, draw);
     if (flags & (FACE_WOBBLE | FACE_WATERLINE) && !projected)
     {
         if (dry)
@@ -1344,7 +1355,7 @@ void verticesHelp(uint32_t count, uint32_t &wait)
         jobWritten(j, wait);
         const MeshJob &job = gJobs[j];
         cacheDrop(job.out, jobBytes(job));     // as the DSP left them
-        meshProject(mp, j);
+        meshProject(mp, j, i);
         *uncached(gJobClaims + j) = JOB_PROJECTED;
     }
 }
