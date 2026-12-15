@@ -333,6 +333,12 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   28.1, the slave 18.2. `midas-garden` 29.8 fps, VDP1 30.6 (29.8 the night before: the gate fix draws more whole),
   the master 30.0 + 3.4 waiting on VDP1, the slave 18.0 with 10.2 idle. The user: the gorillas move or aren't
   there, so they're the scene's load, not something to tune for.
+- The slave helps with the objects (the user's ask): the master's draws ran 8.5 to 28.2 ms of the passage's frame,
+  the slave idle from 19.8. f66cdec: the slave projects the draws' meshes from the last back as the master's draws
+  take them from the first on (verticesHelp); faces stay the master's, the lists the same. Saturn: midas-passage
+  the master's draws 19.67 -> 16.65 ms, its spare 2.9 -> 5.9, the slave helping 4.2 (15.5 to 19.7) and idle 9.4 at
+  the end; midas-garden draws 19.56 -> 17.62. Next, not built: the slave makes its draws' faces too (an ordering
+  table of its own, +5.1 KB bss, and a third chain in the join).
 
 ## Lara: movement, collision, water, controls
 
