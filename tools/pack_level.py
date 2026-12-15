@@ -104,6 +104,7 @@ import meshstore  # noqa: E402
 import planepack  # noqa: E402
 import ps1art  # noqa: E402
 import trsat  # noqa: E402
+import waterline  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -2406,14 +2407,15 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records, crystal=None, far=()):
+def mesh_store(data, records, crystal=None, far=(), dry=None):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
     save crystal's section from those indices (Packer.crystal_section); far:
     the distant dead bodies' records (Packer.far_bodies), after the level's,
     and their table (renderer/bodies.h BodyFar: a count, then each one's rest
-    animation, record and distance)."""
+    animation, record and distance); dry: Lara's points above the water while
+    she treads (waterline.py), by level mesh index."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -2422,8 +2424,12 @@ def mesh_store(data, records, crystal=None, far=()):
     palette = struct.unpack_from(">256H", data, offsets[0])
     table = [(anim, place.setdefault(record, len(place)), at) for anim, record, at in far]
     bodies = struct.pack(f">H{3 * len(table)}H", len(table), *[x for row in table for x in row]) if table else b""
+    by_record = {}
+    for i, words in (dry or {}).items():
+        if by_record.setdefault(index[i], words) != words:
+            raise ValueError(f"mesh record {index[i]}: two waterlines")
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"", bodies)
+                           crystal(index, data) if crystal else b"", bodies, by_record)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -2563,7 +2569,11 @@ def main():
         f.write(packer.sfx)
     with open(os.path.splitext(out_path)[0] + ".ITX", "wb") as f:
         f.write(lvl.item_tex_data)
-    store = mesh_store(data, packer.records, packer.crystal_section, packer.far)
+    report = [] if os.environ.get("WATERLINE_REPORT") else None
+    dry = waterline.masks(lvl, packer.records, ITEM, report)
+    for row in report or ():
+        print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
+    store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

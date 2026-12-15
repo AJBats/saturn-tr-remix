@@ -341,12 +341,12 @@ files (and PC TR1, which TRX plays) still have.
 
 ## Scene look: lighting and effects
 
-### 436. Lara under water has no caustics; treading water, only her body below the surface should get them
-*Severity: visible · Confidence: ours confirmed (code); retail seen by the user in play, its code not read · Fix: medium (the mesh shading path; the water line per vertex is new)*
+### 436. Models across the water's surface from the camera don't wobble as retail's; treading, Lara should split at the waterline
+*Severity: visible · Confidence: confirmed (both read; the user watched retail's with the wobble switched off and on) · Fix: done on branch `lara-caustics`*
 
-- **Retail Saturn (the user, 2026-12-13):** with Lara under water and the
-  camera above it, the moving ripples of light (caustics) that play over the
-  underwater rooms play over Lara too.
+- **Retail Saturn as the user remembers it (2026-12-13):** with Lara under
+  water and the camera above it, the moving ripples of light (caustics) that
+  play over the underwater rooms play over Lara too.
 - **Ours:** only rooms get them. Each vertex of a water room has its shade
   raised by a wave table that moves each tick (`renderer/roomproject.s`,
   phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
@@ -356,23 +356,64 @@ files (and PC TR1, which TRX plays) still have.
 - **The user's step past retail:** treading water with her head above the
   surface, her head stays as it is and only the part of her body under the
   surface gets the caustics.
-- **To read in retail first:** `060417e2`, the underwater version of mesh
-  vertex lighting (`docs/retail-anchors.md`), beside the room vertices'
-  `06042D34` (caustic table `0608C2F4` >> 1, each vertex's offset into it
-  from `06063B24`). Whether it is every mesh in a water room or Lara alone,
-  and whether it also runs with the camera under water.
-- **To check in ours:** treading water, Lara's room is the water room (her
-  height is the surface's, and a height on a room's floor belongs to the room
-  below), so her head likely gets the teal fade today, not seen yet. If it
-  does, whether the water line splits the fade as well is the user's call.
-- **Shape of a fix:** after a mesh vertex's light (`renderer/meshproject.s`
-  and its shade pass), add the caustics wave by vertex index, as rooms do.
-  For the split, only vertices below the surface get it: the vertex's world
-  height against the water's (the water room's ceiling at Lara's sector).
-  Gouraud blends the step over the faces that cross the surface. Saturn price
-  not known: a test and an add per vertex, in water only.
-- **Spot:** `tools/hwtest.sh pool` (LEVEL2 room 30, the pool by the stone
-  houses): Lara can dive, swim under the camera, and tread at the surface.
+- **Read in retail, 2026-12-13 (0MAIN disassembled, `docs/retail-anchors.md`):
+  no mesh gets caustics, Lara included.** Two flags pick how the next rooms
+  and meshes are drawn: shade (`06063b20`) and wibble (`06063b1c`). Before
+  Lara (`DrawLara` `06013438`) and before each room, retail sets them from
+  that room's water flag and the camera's, as TR1 PC does: a water room gets
+  shade on and wibble when the camera is dry (`0603944c`); a dry room gets
+  both only when the camera is under water (`0603947c`).
+  - Shade on: rooms take the caustics' shade offsets (`06042440`, reading
+    the table `0608c2f4` and each vertex's offset `06063b24`); a mesh takes
+    the underwater lighting `060417e2`, which only fades red by 2 a 1024
+    units past 1024. The caustics tables are read nowhere else.
+  - Wibble on: the mesh draw (`0603e1a4`) projects through `06041678`,
+    which moves each projected vertex by the ripple table (`0608930c`,
+    phase `06063b18`): x by the entry at y + phase, y by the entry at
+    x + phase. Lara in water seen from above the surface wobbles with the
+    room around her.
+- **Ours against that:** the red fade matches (`waterColour`,
+  `renderer/faces.cpp`), on the same rule. The wobble is missing on meshes:
+  only rooms ripple (`kWibble`, `renderer/faces.cpp` and `facesroom.s`). So
+  what the user saw on Lara in retail is either that wobble or the room's
+  caustics around her; a look at retail settles which. Caustics on Lara
+  herself would go past retail.
+- **The user's call, 2026-12-14:** it was the wobble (retail's Gym pool,
+  the models' wobble switched off and on: no caustics on her, her light
+  steady). Add retail's wobble to every model; treading water, only what of
+  Lara is across the surface from the camera wobbles, by a divide worked out
+  offline, nothing reckoned at run time.
+- **Built (branch `lara-caustics`):** `setPaletteIndex` gives a model
+  `FACE_WOBBLE` when its room's water flag and the camera's differ (retail's
+  rule); `verticesDraw` moves each of its projected vertices on the frame by
+  retail's ripple table (`kWobble`, `renderer/vertices.cpp`), x by the entry
+  at y, then y by the entry at the new x, at the rooms' ripple phase.
+  Treading, Lara's call gets `FACE_WATERLINE`: each point above the water
+  (a bit a point in the mesh store's waterline section, MSH4) wobbles only
+  with the camera under water, each point under it only with the camera
+  above. `tools/waterline.py` works the bits out as the level is packed: her
+  surface animations' keyframes posed, a point above the water when it
+  stands higher than the surface (her origin - 1) in most of them. The water
+  reaches her neck: her body, arms and legs are under it, 32 of her head's
+  46 points above. Only meshes with a point above get bits: 3 or 4 a level.
+- **Saturn price, 2026-12-14** (self-tracing discs, `hwtable.py`, branch
+  `lara-caustics-measure`; the master's draws stage, mean of 45 frames, Lara
+  treading at 30@68623:1:30629 heading E3E9 (LEVEL2), camera above, 29.9 fps
+  in every run): the first C loop +0.44 ms (5.55 -> 5.99); a separate pass
+  in assembly +0.37; the wobble folded into `meshProjectAsm` for meshes
+  wholly inside the frame (`.LinsideW`, `WOBBLE_REG`), the pass kept for
+  meshes across the frame's edge and for her waterline split: +0.33 against
+  a disc without the code, +0.28 against the same code with the wobble
+  dropped by a data word (5.66 -> 5.94), so +0.28 is the wobble's work and
+  the rest code placement. About 330 of her points wobble a frame: about 24
+  cycles a point all in. The Cistern rim (`cistern-look`), two crocodiles in
+  the pool (7 frames): +0.1 to +0.2 ms, 29.9 fps both; its master's wait
+  for the slave takes it. Checked in Mednafen against the C it replaced
+  (`CHECK_WOBBLE`): 407,160 points, none different. Shipping build: code
+  +620 in C, the loops in assembly besides; the level's high RAM -1,104
+  bytes (.rodata starts on the next 1 KB); each level's store +44 to +56.
+- **Spot:** LEVEL2 room 30 at 68623:1:30629, heading E3E9, treading (the
+  user's); `tools/hwtest.sh pool` starts in the underwater tunnel beside it.
 
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
