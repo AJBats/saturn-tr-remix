@@ -437,13 +437,14 @@ def fix_walls(lvl):
             print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
 
 
-# The PlayStation's level where it differs from the Saturn's and the user chose it (OPEN_ISSUES.md 402-407; the
-# PC's level files have them too): saturn/ps1_gaps/<level>.txt, written by tools/ps1gaps.py, whose header says
-# what each line does. Numbers, not the PlayStation's files, so a build from the Saturn disc alone plays the same;
-# a file of its own, so a change repacks that level alone.
-def ps1_gaps(lvl):
+# The PlayStation's level where it differs from the Saturn's and the user chose it (OPEN_ISSUES.md 402-409, 378,
+# 422; the PC's level files have them too): saturn/ps1_gaps/<level>.txt, written by tools/ps1gaps.py, whose header
+# says what each line does. Numbers, not the PlayStation's files, so a build from the Saturn disc alone plays the
+# same; a file of its own, so a change repacks that level alone.
+def ps1_gaps(lvl, data_dir):
     made = collections.Counter()
     dropped = set()     # rooms faces left: their corners no face uses any more go too
+    unplaced = {"model": set(), "static": set()}
     for words in level_lines("ps1_gaps", lvl.name):
         kind = words[0]
         if kind in ("floor", "heights"):
@@ -519,9 +520,15 @@ def ps1_gaps(lvl):
                     room.quads.append((*at, texture, see))
                 else:
                     room.triangles.append((*at, texture))
+        elif kind == "sprites":
+            borrow_sprites(lvl, int(words[1]), trsat.load(data_dir, words[2]))
+        elif kind == "unplaced":
+            unplaced[words[1]].add(int(words[2]))
         else:
             raise ValueError(f"{lvl.name}: ps1_gaps line {' '.join(words)}")
         made[kind] += 1
+    if unplaced["model"] or unplaced["static"]:
+        drop_objects(lvl, unplaced["model"], unplaced["static"])
     if made:
         print(f"{lvl.name}: the PlayStation's level taken, " + ", ".join(f"{n} {k}" for k, n in sorted(made.items())))
     for room in dropped:
@@ -534,6 +541,127 @@ def ps1_gaps(lvl):
             room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
             room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
             room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+
+
+def borrow_sprites(lvl, seq, donor):
+    """Sprite sequence seq (an object's pictures) copied in from another of the Saturn's levels, its tiles and
+    colour tables after the level's own, each 8-byte aligned."""
+    if any(s[0] == seq for s in lvl.sprite_sequences):
+        raise ValueError(f"{lvl.name}: sprite sequence {seq} is there already")
+    _, count, start = next(s for s in donor.sprite_sequences if s[0] == seq)
+    data = bytearray(lvl.sprite_tex_data)
+    data += bytes(-len(data) % 8)
+    first = len(lvl.sprite_textures)
+    for t in donor.sprite_textures[start:start + count]:
+        tile = donor.sprite_tex_data[t["tile"] * 8:t["tile"] * 8 + t["w"] * t["h"] // 2]     # 4-bit texels
+        clut = donor.sprite_tex_data[t["clut"] * 8:t["clut"] * 8 + 32]
+        at = len(data) // 8
+        data += tile + bytes(-len(tile) % 8)
+        lvl.sprite_textures.append(dict(t, tile=at, clut=len(data) // 8))
+        data += clut
+    lvl.sprite_tex_data = bytes(data)
+    lvl.sprite_sequences.append((seq, count, first))
+
+
+def drop_objects(lvl, types, statics):
+    """Models (by object type) and statics (by id) that nothing in the level places taken out, with the meshes
+    and animations (their frames, state changes, ranges and commands) only they use; every number after them
+    moved down. A model's animations run from its first to the next model's first."""
+    if any(it["type"] in types for it in lvl.items):
+        raise ValueError(f"{lvl.name}: an item is one of the models {sorted(types)}")
+    if any(m["mesh_id"] in statics for room in lvl.rooms for m in room.static_meshes):
+        raise ValueError(f"{lvl.name}: a room places one of the statics {sorted(statics)}")
+    gone_models = [m for m in lvl.models if m["type"] in types]
+    gone_statics = [m for m in lvl.static_meshes if m["id"] in statics]
+    if len(gone_models) != len(types) or len(gone_statics) != len(statics):
+        raise ValueError(f"{lvl.name}: not every model {sorted(types)} and static {sorted(statics)} is there")
+    models = [m for m in lvl.models if m["type"] not in types]
+    statics_kept = [m for m in lvl.static_meshes if m["id"] not in statics]
+
+    def below(gone, i):
+        return bisect.bisect_left(gone, i)
+
+    # meshes
+    kept = {m["start"] + k for m in models for k in range(m["count"])} | {s["mesh"] for s in statics_kept}
+    gone = sorted({m["start"] + k for m in gone_models for k in range(m["count"])} |
+                  {s["mesh"] for s in gone_statics} - kept)
+    gone_set = set(gone)
+    lvl.mesh_offsets = [o for i, o in enumerate(lvl.mesh_offsets) if i not in gone_set]
+    for m in models:
+        m["start"] -= below(gone, m["start"])
+    for s in statics_kept:
+        s["mesh"] -= below(gone, s["mesh"])
+
+    # animations: whole runs, each a dropped model's own
+    starts = sorted({m["anim"] for m in lvl.models if m["anim"] != 0xFFFF}) + [len(lvl.anims)]
+    keep_starts = {m["anim"] for m in models}
+    runs = [(m["anim"], min(x for x in starts if x > m["anim"])) for m in gone_models
+            if m["anim"] != 0xFFFF and m["anim"] not in keep_starts]
+    anim_gone = sorted(i for a, b in runs for i in range(a, b))
+    anim_set = set(anim_gone)
+    keep = [i for i in range(len(lvl.anims)) if i not in anim_set]
+    offsets = [a["frame_offset"] for a in lvl.anims] + [len(lvl.frames) * 2]
+    if any(x > y for x, y in zip(offsets, offsets[1:])):
+        raise ValueError(f"{lvl.name}: animation frames out of order")
+    frame_gone = sorted((offsets[a], offsets[b]) for a, b in runs)     # byte spans
+    for i in keep:
+        a = lvl.anims[i]
+        if a["next_anim"] in anim_set or any(lo <= a["frame_offset"] < hi for lo, hi in frame_gone):
+            raise ValueError(f"{lvl.name}: animation {i} leads into a dropped model's")
+    for i in keep:
+        for k in range(lvl.anims[i]["states_count"]):
+            state = lvl.states[lvl.anims[i]["states_start"] + k]
+            if any(lvl.ranges[state[2] + r][2] in anim_set for r in range(state[1])):
+                raise ValueError(f"{lvl.name}: animation {i}'s state change leads into a dropped model's")
+
+    def frame_at(offset):
+        return offset - sum(hi - lo for lo, hi in frame_gone if hi <= offset)
+
+    frames = []
+    at = 0
+    for lo, hi in frame_gone + [(len(lvl.frames) * 2, len(lvl.frames) * 2)]:
+        frames += lvl.frames[at // 2:lo // 2]
+        at = hi
+    # state changes, their ranges and the commands laid out afresh from the animations kept (a block shared
+    # stays shared)
+    anims, states, ranges, commands = [], [], [], []
+    state_blocks, range_blocks = {}, {}
+    def new_anim(i):     # (one range in the Obelisk names an animation past the last: it keeps its place after it)
+        return i - below(anim_gone, i)
+
+    for i in keep:
+        a = dict(lvl.anims[i])
+        cmds = anim_commands(lvl.commands, a)
+        a["frame_offset"] = frame_at(a["frame_offset"])
+        a["next_anim"] = new_anim(a["next_anim"])
+        if a["states_count"]:
+            key = (a["states_start"], a["states_count"])
+            if key not in state_blocks:
+                state_blocks[key] = len(states)
+                for state, count, start in lvl.states[key[0]:key[0] + key[1]]:
+                    if (start, count) not in range_blocks:
+                        range_blocks[(start, count)] = len(ranges)
+                        ranges += [(lo, hi, new_anim(na), nf) for lo, hi, na, nf in lvl.ranges[start:start + count]]
+                    states.append((state, count, range_blocks[(start, count)]))
+            a["states_start"] = state_blocks[key]
+        else:
+            a["states_start"] = 0
+        a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            commands += c
+        anims.append(a)
+    for m in models:
+        if m["anim"] != 0xFFFF:
+            m["anim"] = new_anim(m["anim"])
+        m["frame"] = frame_at(m["frame"])
+    sizes = (len(lvl.mesh_offsets) + len(gone), len(lvl.anims), len(lvl.frames), len(lvl.states), len(lvl.ranges),
+             len(lvl.commands))
+    lvl.models, lvl.static_meshes = models, statics_kept
+    lvl.anims, lvl.frames, lvl.states, lvl.ranges, lvl.commands = anims, frames, states, ranges, commands
+    print(f"{lvl.name}: models {sorted(types)} and statics {sorted(statics)} that nothing places left out: "
+          f"meshes {sizes[0]} -> {len(lvl.mesh_offsets)}, animations {sizes[1]} -> {len(anims)}, frame words "
+          f"{sizes[2]} -> {len(frames)}, state changes {sizes[3]} -> {len(states)}, ranges {sizes[4]} -> "
+          f"{len(ranges)}, command words {sizes[5]} -> {len(commands)}")
 
 
 def close_gaps(lvl):
@@ -2418,7 +2546,7 @@ def main():
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
     fix_triggers(lvl)
-    ps1_gaps(lvl)
+    ps1_gaps(lvl, data_dir)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")

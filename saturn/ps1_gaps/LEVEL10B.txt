@@ -41,3 +41,4 @@ zone FLY_ZONE 1 288 30
 zone FLY_ZONE 1 657 31
 zone FLY_ZONE 1 658 32
 flags 37 0x0
+sprites 160 LEVEL10C

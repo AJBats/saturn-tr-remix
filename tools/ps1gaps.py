@@ -1,5 +1,5 @@
 """Writes saturn/ps1_gaps/<LEVEL>.txt: the places where the PlayStation's level differs from the Saturn's and
-the user chose the PlayStation's (OPEN_ISSUES.md 402-409; the PC's level files have them too). The packer
+the user chose the PlayStation's (OPEN_ISSUES.md 402-409, 378, 422; the PC's level files have them too). The packer
 (tools/pack_level.py ps1_gaps) reads those files, so a build from the Saturn disc alone plays the same.
 
     python -I tools/ps1gaps.py <Saturn DATA dir> <PSXDATA dir>
@@ -17,6 +17,10 @@ What each file holds, one change a line, the Saturn level's own numbers:
                                     list's end
     sectorbox ROOM X Z BOX          the sector's box
     zone TAG FLIPPED N ZONE         box N's zone in one of the six zone lists (TAG GND_ZONE, GND_ZON2 or FLY_ZONE)
+    sprites SEQ LEVEL               sprite sequence SEQ (an object's pictures) copied from the Saturn's LEVEL
+    unplaced model TYPE             a model the PlayStation's level lacks and nothing places (no item; the code
+                                    never makes one), left out with the meshes and animations only it uses
+    unplaced static ID              so a static
 """
 import difflib
 import os
@@ -62,6 +66,10 @@ TAKE = {
         rooms=[75, 76],
         items=[48],             # 402: a save crystal in room 41
         hide=[28],              # 402: the keyhole by Lara's start that nothing uses (a key put in it is lost)
+        # 422: City of Khamoon's and the Sanctuary's spikes, boulder, slamming doors, underwater switch, doors 3
+        # and 4, trapdoor 1 and three statics, which nothing in the Obelisk places, ~25 KB (the inventory's models
+        # the PlayStation's level also lacks stay: the ring draws them)
+        unplaced=dict(model=[37, 38, 42, 56, 59, 60, 65], static=[31, 38, 39]),
     ),
     "LEVEL8C": dict(    # Sanctuary of the Scion
         sectors=[
@@ -94,6 +102,9 @@ TAKE = {
         rooms=[43],
         boxes=True,
         flags=[37],         # 406: the Uzis lie in the start room from the first, not hidden till the lights
+        # 378: a dart's puff (object 160, 7 pictures), which the PlayStation's Atlantis has and the Saturn's lacks:
+        # the Great Pyramid's, the puff every other level with darts has
+        sprites=[(160, "LEVEL10C")],
     ),
 }
 
@@ -358,6 +369,20 @@ def level_lines(sat, psx, take):
         lines.append(f"flags {items[p]} {psx.items[p]['flags']:#x}")
     for s in take.get("hide", ()):
         lines.append(f"flags {s} {sat.items[s]['flags'] | 0x100:#x}")
+    for seq, donor in take.get("sprites", ()):
+        if any(q[0] == seq for q in sat.sprite_sequences):
+            raise ValueError(f"{sat.name}: sprite sequence {seq} is there already")
+        lines.append(f"sprites {seq} {donor}")
+    gone = take.get("unplaced", {})
+    for kind, have, theirs, used in (
+            ("model", {m["type"] for m in sat.models}, {m["type"] for m in psx.models}, {it["type"] for it in sat.items}),
+            ("static", {m["id"] for m in sat.static_meshes}, {m["id"] for m in psx.static_meshes},
+             {m["mesh_id"] for room in sat.rooms for m in room.static_meshes})):
+        for n in gone.get(kind, ()):
+            if n not in have or n in theirs or n in used:
+                raise ValueError(f"{sat.name}: {kind} {n} isn't one the Saturn's level has, the PlayStation's lacks "
+                                 f"and nothing places")
+            lines.append(f"unplaced {kind} {n}")
     return lines
 
 

@@ -118,11 +118,13 @@ NO_BUBBLES = (0x060154C8, bytes([0x00, 0x0B, 0x00, 0x09]), 'Lara makes no bubble
 # made Random_GetControl's
 QUAKE_LOGIC = (0x06026870, bytes([0x06, 0x01, 0x68, 0xF8]), "the earthquake's stomp on a control random number, as the host's")
 # Retail's object table keeps a level's sprite counts into the next. Atlantis
-# lays out no dart smoke, so its smoke (object 160) runs on Tihocan's 7 pictures
-# from Atlantis's own index 44, its lava blobs. Ours has none there and removes
-# it at its first step (issue 378, kept): retail's entry is cleared as Atlantis comes
-SMOKE_OBJECT = 0x06089BE0 + 160 * 0x34     # nmeshes (short), mesh index (short)
-NO_SMOKE_LEVELS = (14,)                     # retail's Atlantis
+# lays out no dart smoke, so its smoke (object 160) runs on the count the last
+# level with smoke left (Tihocan's 7 pictures, drawn from Atlantis's own index
+# 44, its lava blobs), or none if the game started in Atlantis. Ours has the
+# Great Pyramid's 7 there (issue 378): retail's count is made 7 as Atlantis comes
+SMOKE_OBJECT = 0x06089BE0 + 160 * 0x34     # nmeshes (short, minus the count), mesh index (short)
+SMOKE_LEVELS = (14,)                        # retail's Atlantis
+SMOKE_COUNT = struct.pack('>h', -7)
 TITLE_TO_NEW_GAME = ['2400', '+start', '2700', '+start', '3600', '+a', '4100', '+start', '4400', '+a', '4600', '+a',
                      '5000', '+start']
 ITEMS = 0x06072BDC     # the items' base (a pointer)
@@ -547,8 +549,8 @@ def main():
                     level_now = r['level']
                     print(f'  game tick {i} (host {kept[i] - 1}): retail level {level_now} '
                           f'(vblank {vblanks}, {time.time() - t0:.0f} s)', flush=True)
-                    if level_now in NO_SMOKE_LEVELS:
-                        poke(m, SMOKE_OBJECT, bytes(4))
+                    if level_now in SMOKE_LEVELS:
+                        poke(m, SMOKE_OBJECT, SMOKE_COUNT)
                 h = host[kept[i] - 1]
                 astray = astray + 1 if r['level'] != RETAIL_LEVEL.get(h['level']) and h['level'] not in FILMS else 0
                 if part is None and differs(recs, host, kept, i):

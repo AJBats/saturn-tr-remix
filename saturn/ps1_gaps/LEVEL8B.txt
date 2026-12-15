@@ -58,3 +58,13 @@ face 76 26 63488:-3072:61440 63488:-4096:61440 62464:-3072:61440
 face 76 26 63488:-3072:62464 62464:-3072:62464 63488:-4096:62464
 item 83 41 44544 -11264 53760 0 -1 0x0
 flags 28 0x100
+unplaced model 37
+unplaced model 38
+unplaced model 42
+unplaced model 56
+unplaced model 59
+unplaced model 60
+unplaced model 65
+unplaced static 31
+unplaced static 38
+unplaced static 39
