@@ -90,6 +90,8 @@ struct MeshProject
     const struct MeshJob* job;  // +12 for exact
     int32_t farScaled;          // +16 verticesFarScaled's
     const int16_t* divScaled;   // +20 0x1000000 / z by z >> 4 from z 1024
+    const int8_t* wobble;       // +24 a mesh inside the frame wobbled as it's projected by this
+                                // table (verticesWobblePhase's), or none
 };
 
 // A vertex past the far plane takes its depth there (and the plane's clip
@@ -207,6 +209,17 @@ void verticesMeshesFeed(int32_t from = 0, int32_t to = -1);
 bool verticesMeshesTryStart();
 void verticesMeshesStart(uint32_t &wait);
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait);
+
+// A draw's flags (DrawScene.flags, render.cpp's call's). FACE_WOBBLE: its
+// mesh lies across the water's surface from the camera, and wobbles as the
+// rooms' ripple, by the phase given for the frame. FACE_WATERLINE: Lara
+// treading water, her mesh split by its record's waterline (MeshWaterline):
+// the points under the surface wobble with FACE_WOBBLE (the camera above
+// it), those above it without (the camera under it); a mesh with none, whole
+// by FACE_WOBBLE.
+#define FACE_WATERLINE  (1u << 31)
+#define FACE_WOBBLE     (1u << 29)
+void verticesWobblePhase(uint32_t phase);
 void verticesEnd(const volatile uint32_t* nextRooms = nullptr);
 
 // The work the plan's counts predict, in cycles: the master's (the draws)

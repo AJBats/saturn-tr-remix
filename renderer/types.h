@@ -542,7 +542,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534833  // 'MSH3'
+#define MESH_STORE_MAGIC    0x4D534834  // 'MSH4'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -557,6 +557,17 @@ struct MeshStore
     uint32_t materials;
     uint32_t crystal;           // the CrystalArt's offset; 0: none
     uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
+    uint32_t waterline;         // the MeshWaterline's offset; 0: none
+};
+
+// Lara's points above the water while she treads (tools/waterline.py, worked
+// out from her surface animations as the level is packed): the records that
+// have them, each with its first word; then the words, bit k of word k >> 5
+// for the record's vertex k.
+struct MeshWaterline
+{
+    uint32_t count;
+    struct { uint16_t record, first; } entries[1];  // count of them, then the words
 };
 
 // The save crystal's shine (tools/crystalart.py): its record, faces and

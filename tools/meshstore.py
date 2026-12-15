@@ -20,14 +20,15 @@ keeps it, its groups for meshrot.dsp (4 vertices each: lit by normals, the 4
 normals' bytes + 128 then the 4 vertices' int16 x y z, 10 longwords; else
 the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 faces; then the crystal's section (renderer/types.h CrystalArt); then the
-distant dead bodies' table (renderer/bodies.h BodyFar).
+distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
+(renderer/types.h MeshWaterline: tools/waterline.py's masks by record).
 """
 import struct
 
 import facepack
 
-MAGIC = 0x4D534833          # 'MSH3'
-HEADER = struct.Struct('>10I')
+MAGIC = 0x4D534834          # 'MSH4'
+HEADER = struct.Struct('>11I')
 NO_MESH = 0xFFFF
 
 
@@ -64,7 +65,18 @@ def shades(mesh):
     return data + bytes(-len(data) % 4)
 
 
-def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b''):
+def waterline_section(dry):
+    """dry: {record: its words}: a count, each record and its first word,
+    then the words."""
+    entries, words = [], []
+    for record in sorted(dry):
+        entries.append((record, len(words)))
+        words += dry[record]
+    return struct.pack(f'>I{2 * len(entries)}H{len(words)}I', len(entries),
+                       *[x for e in entries for x in e], *words)
+
+
+def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -87,8 +99,11 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b''):
     crystal_at = (at + len(body)) if crystal else 0
     crystal = crystal + bytes(-len(crystal) % 4)
     bodies_at = (at + len(body) + len(crystal)) if bodies else 0
+    bodies = bodies + bytes(-len(bodies) % 4)
+    waterline = waterline_section(dry) if dry else b''
+    waterline_at = (at + len(body) + len(crystal) + len(bodies)) if waterline else 0
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
-                                index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at))
+                                index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
@@ -97,4 +112,5 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b''):
     out += body
     out += crystal
     out += bodies
+    out += waterline
     return bytes(out)

@@ -312,6 +312,36 @@ try:
         f.truncate(11 * 1024 * 1024)
     age_tree(wt3)
     check('drop refuses big untracked files', 'too big' in run('drop', 'hkwt_three').stderr and os.path.exists(os.path.join(wt3, 'big.dat')))
+
+    # The user asked (--asked): an unfinished tree written to today goes, big untracked files with it; its unmerged
+    # branch stays even with --branch, and a merged one goes with --branch.
+    wt7 = os.path.join(root, 'hkwt_asked')
+    git('worktree', 'add', '-q', '-b', 'asked', wt7)
+    write(os.path.join(wt7, 'switch.txt'), 'measuring\n', None)
+    git('add', '.', cwd=wt7)
+    git('commit', '-qm', 'measuring only', cwd=wt7)
+    with open(os.path.join(wt7, 'huge.dat'), 'wb') as f:
+        f.truncate(11 * 1024 * 1024)
+    write(os.path.join(wt7, 'note.txt'), 'note', None)
+    check('drop without --asked still refuses it', 'written to within a day' in run('drop', 'hkwt_asked').stderr and os.path.exists(wt7))
+    asked = run('drop', 'hkwt_asked', '--asked', '--branch')
+    if asked.returncode:
+        print(asked.stdout, asked.stderr)
+    check('drop --asked takes an unfinished tree written to today', not os.path.exists(wt7) and 'hkwt_asked' not in git('worktree', 'list').stdout)
+    check('drop --asked keeps small untracked files aside', os.path.exists(os.path.join(b, 'worktree_leftovers', 'hkwt_asked', 'note.txt')))
+    check("drop --asked doesn't keep big untracked files", not os.path.exists(os.path.join(b, 'worktree_leftovers', 'hkwt_asked', 'huge.dat')))
+    check('drop --asked logs the big files it took', 'huge.dat' in open(os.path.join(b, 'housekeep.log')).read())
+    check('drop --branch keeps an unmerged branch', 'asked' in git('branch', '--list', 'asked').stdout and 'branch kept' in asked.stdout)
+    wt8 = os.path.join(root, 'hkwt_merged')
+    git('worktree', 'add', '-q', '-b', 'merged', wt8)
+    write(os.path.join(wt8, 'fix.txt'), 'fix\n', None)
+    git('add', '.', cwd=wt8)
+    git('commit', '-qm', 'the fix', cwd=wt8)
+    git('merge', '-q', '--no-ff', '-m', 'merge fix', 'merged')
+    merged = run('drop', 'hkwt_merged', '--branch')
+    if merged.returncode:
+        print(merged.stdout, merged.stderr)
+    check('drop --branch takes a merged branch with its tree', not os.path.exists(wt8) and not git('branch', '--list', 'merged').stdout.strip())
 finally:
     if os.name == 'nt':
         for dp, dn, _ in os.walk(root):
