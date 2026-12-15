@@ -1685,7 +1685,8 @@ _facesRoomAsm:
 
     .equ    CLIP_HELD,      0x80    ! over 128 px off the frame
     .equ    NEAR_PLANE,     80
-    .equ    TURN_SAVES,     32      ! faces.cpp's: the fewest lines a near quad turned must save
+    .equ    DETAIL_TILES,   7       ! types.h DetailVariant's
+    .equ    DETAIL_QUADS_TURNED, 8
 
     .equ    RUN_QUADS,      276
     .equ    RUN_PIECE_W0,   292
@@ -1704,7 +1705,7 @@ _facesRoomAsm:
     .equ    F_C,        16
     .equ    F_D,        20
     .equ    F_CLIP,     24      ! not 0: pieces may lie off the frame
-    .equ    F_LEVEL,    28      ! 0 quadrants, 1 tiles
+    .equ    F_LEVEL,    28      ! 0 quadrants, 1 tiles; 2 quadrants along the quad's other side
     .equ    F_TILES,    32      ! the tiles' character / 8, 0 not looked up, -1 none
     .equ    F_QUARTER,  36      ! the pieces so far
     .equ    F_POINTS,   40      ! AB BC CD DA, centre (8 bytes each)
@@ -1872,37 +1873,6 @@ _facesRoomNear:
     mov.w   @(4, r7), r0
     cmp/gt  r0, r6
     bt      .LnearToC
-    ! an eighth fewer lines along its other side: to C, which splits it through the transposed texture's
-    ! quadrants (faces.cpp nearTurned)
-    mov.l   r9, @-r15
-    mov.l   r10, @-r15
-    mov.l   r11, @-r15
-    LINESPAN r1, r7, r9          ! AD
-    LINESPAN r2, r3, r11         ! BC
-    cmp/gt  r9, r11
-    bf      .LnearAlong
-    mov     r11, r9
-.LnearAlong:                    ! r9 along
-    LINESPAN r1, r2, r10         ! AB
-    LINESPAN r7, r3, r11         ! DC
-    cmp/gt  r10, r11
-    bf      .LnearAcross
-    mov     r11, r10
-.LnearAcross:                   ! r10 across
-    mov     r9, r0
-    shlr2   r0
-    shlr    r0
-    mov     #TURN_SAVES, r6
-    cmp/gt  r0, r6
-    bf      .LnearEighth
-    mov     r6, r0
-.LnearEighth:
-    sub     r0, r9
-    cmp/gt  r10, r9             ! across < along less an eighth, and less TURN_SAVES
-    mov.l   @r15+, r11
-    mov.l   @r15+, r10
-    mov.l   @r15+, r9
-    bt      .LnearToC
     MATERIAL
     .ifdef SPLIT_TOGGLE
     mov.l   .LnearToggle, r0
@@ -1984,17 +1954,19 @@ _facesRoomNear:
     mov.l   r0, @(RUN_PIECE_W1, gbr)
     mov     r14, r0
     mov.l   r0, @(RUN_PIECE_MATERIAL, gbr)
+    mov.l   r4, @-r15
+    mov.l   r5, @-r15
+    bsr     .LnearTurn          ! r5 the level: 0, or 2 along the other side with r8 that variant's word 2
+    nop
     mov.w   @(30, r14), r0
     extu.w  r0, r6
     shll16  r6                  ! a quadrant's characters / 8, << 16
-    mov.l   r4, @-r15
-    mov.l   r5, @-r15
     .ifdef FINE_LIGHT
     bsr     .LnearFine
     nop
     .else
     bsr     .LnearSplit
-    mov     #0, r5
+    nop
     .endif
     mov.l   @r15+, r5
     mov.l   @r15+, r4
@@ -2032,8 +2004,76 @@ _facesRoomNear:
 .LnearNoFast:   .long   0xEFFFFFFF  ! w1 without Fast (PMOD_HSS)
 .LnearQuads:    .short  RUN_QUADS
 .LnearTrust:    .short  1000
-.LnearFastFar:  .short  4096    ! faces.cpp NO_FAST_NEAR
-.LnearSplitFar: .short  3072    ! faces.cpp NEAR_SPLIT
+    .align 2
+
+    ! whether the quad's quadrants go along its other side (corners A D C B, through the transposed texture's
+    ! quadrants, laid out in the order the pieces go: DETAIL_QUADS_TURNED): when that makes an eighth fewer lines
+    ! (VDP1 steps a line for each pixel along a quad's AD and BC sides, each across the quad; along the shorter
+    ! ones they're fewer and longer, and close lines that draw over each other's pixels go), as DECIDE turns a
+    ! whole face; not a triangle, its texture square, the cache having that variant. r5 2 and r8 that variant's
+    ! word 2, else r5 0. r0, r6
+.LnearTurn:
+    cmp/eq  r3, r7
+    bt      .LturnNot           ! a triangle
+    mov.w   @(18, r14), r0
+    mov     r0, r6
+    mov.w   @(20, r14), r0
+    cmp/eq  r6, r0
+    bf      .LturnNot           ! its texture not square: turned, its size isn't its own
+    mov.l   r4, @-r15           ! the face (.LnearFine's TEXTURE_SHADES)
+    mov.l   r8, @-r15
+    LINESPAN r1, r7, r4         ! AD
+    LINESPAN r2, r3, r5         ! BC
+    cmp/gt  r4, r5
+    bf      1f
+    mov     r5, r4              ! along
+1:  LINESPAN r1, r2, r5         ! AB
+    LINESPAN r7, r3, r8         ! DC
+    cmp/gt  r5, r8
+    bf      2f
+    mov     r8, r5              ! across
+2:  mov     r4, r0
+    shlr2   r0
+    shlr    r0
+    sub     r0, r4
+    cmp/gt  r5, r4
+    bf      .LturnKept          ! across not under along less an eighth
+    sts.l   pr, @-r15           ! the variant's character: RoomRun.tiles(run, key, size, variant)
+    mov.l   r1, @-r15
+    mov.l   r2, @-r15
+    mov.l   r3, @-r15
+    mov.l   r7, @-r15
+    mov.w   @(8, r14), r0
+    extu.w  r0, r5
+    mov.w   @(22, r14), r0
+    extu.w  r0, r6              ! a quadrant's size: the texture's half size
+    mov     #DETAIL_QUADS_TURNED, r7
+    stc     gbr, r4
+    mov.l   @(RUN_TILES, gbr), r0
+    jsr     @r0
+    nop
+    mov.l   @r15+, r7
+    mov.l   @r15+, r3
+    mov.l   @r15+, r2
+    mov.l   @r15+, r1
+    lds.l   @r15+, pr
+    tst     r0, r0
+    bt      .LturnKept          ! the cache has no room for it
+    mov     r0, r8
+    shll16  r8
+    mov.w   @(22, r14), r0
+    extu.w  r0, r0
+    or      r0, r8
+    add     #4, r15
+    mov.l   @r15+, r4
+    rts
+    mov     #2, r5
+.LturnKept:
+    mov.l   @r15+, r8
+    mov.l   @r15+, r4
+.LturnNot:
+    rts
+    mov     #0, r5
 
     .ifdef FINE_LIGHT
     ! .LnearSplit's first level, the corners copied with the steps they take off for shades
@@ -2043,8 +2083,9 @@ _facesRoomNear:
     cmp/pz  r0
     bt      1f
     bra     .LnearSplit
-    mov     #0, r5
+    nop
 1:  sts.l   pr, @-r15
+    mov.l   r5, @-r15           ! the level, which STEPS takes for its own
     mov.l   r6, @-r15
     mov.l   r8, @-r15
     add     #-32, r15
@@ -2064,9 +2105,10 @@ _facesRoomNear:
     add     #24, r7
     mov.l   @(32, r15), r8
     mov.l   @(36, r15), r6
+    mov.l   @(40, r15), r5
     bsr     .LnearSplit
-    mov     #0, r5
-    add     #40, r15
+    nop
+    add     #44, r15
     lds.l   @r15+, pr
     rts
     nop
@@ -2074,7 +2116,7 @@ _facesRoomNear:
     .endif
 
     ! a level: corners r1 r2 r3 r7, the first piece's word 2 r8, the step r6,
-    ! off the frame r13, level r5: its pieces, T set when the list is full
+    ! off the frame r13, level r5 (F_LEVEL): its pieces, T set when the list is full
 .LnearSplit:
     sts.l   pr, @-r15
     mov.l   r4, @-r15
@@ -2127,7 +2169,7 @@ _facesRoomNear:
     bsr     .LnearClip
     nop
     mov.l   @(F_LEVEL, r4), r0
-    tst     r0, r0
+    tst     #1, r0
     bf      .LnearWib
 
     ! the quad's own corners, with what's held flagged
@@ -2395,7 +2437,7 @@ _facesRoomNear:
     bra     .LnearDraw
     nop
 2:  mov.l   @(F_LEVEL, r4), r0
-    tst     r0, r0
+    tst     #1, r0
     bf      .LnearHeld
 
     ! in tiles, if its texture can have them
@@ -2422,6 +2464,7 @@ _facesRoomNear:
     mov.l   r4, @-r15
     mov.w   @(8, r14), r0
     extu.w  r0, r5
+    mov     #DETAIL_TILES, r7
     stc     gbr, r4
     mov.l   @(RUN_TILES, gbr), r0
     jsr     @r0
@@ -2626,11 +2669,17 @@ _facesRoomNear:
 7:  bra     5b
     nop
 
-    ! a piece's command: corners r1 r2 r3 r7, word 2 r8, clip flags ored r13;
-    ! T set when the list is full
+    ! a piece's command: corners r1 r2 r3 r7 (A D C B on a level along the quad's
+    ! other side), word 2 r8, clip flags ored r13; T set when the list is full
 .LnearDraw:
     sts.l   pr, @-r15
-    mov.l   r8, @(8, r9)
+    mov.l   @(F_LEVEL, r4), r0
+    tst     #2, r0
+    bt      1f
+    mov     r2, r0
+    mov     r7, r2
+    mov     r0, r7
+1:  mov.l   r8, @(8, r9)
     mov.l   @(RUN_PIECE_W1, gbr), r0
     mov.l   r0, @(4, r9)
     mov.l   @(RUN_PIECE_W0, gbr), r0

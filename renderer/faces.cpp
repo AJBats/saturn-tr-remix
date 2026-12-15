@@ -1379,15 +1379,12 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
     return true;
 }
 
-// The fewest lines a near quad drawn along its other side must save: such a quad is split here, not in facesroom.s,
-// which costs the slave more than the lines a smaller saving takes off VDP1.
-#define TURN_SAVES  32
-
 // Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
-// quadrants, DETAIL_QUADS_TURNED): when that makes an eighth fewer lines, TURN_SAVES at least (VDP1 steps a line for each pixel along a
-// quad's AD and BC sides, each across the quad; along a short side they're fewer and longer, and close lines that
-// redraw each other's pixels go), its texture square, no quarter needing tiles or facing away (those stay as they
-// are), the cache having it. srca: that variant's slot's place.
+// quadrants, DETAIL_QUADS_TURNED, in the order the quarters go): when that makes an eighth fewer lines (VDP1 steps a
+// line for each pixel along a quad's AD and BC sides, each across the quad; along a short side they're fewer and
+// longer, and close lines that redraw each other's pixels go), its texture square, no quarter needing tiles or facing
+// away (those stay as they are), the cache having it: facesroom.s .LnearTurn's, for the quads it leaves to C (a
+// corner at the near plane, or beyond the frame's coordinates). srca: that variant's slot's place.
 NEAR_CODE static bool nearTurned(RoomTextures &t, const Texture &tex, bool triangle, const Vertex &a, const Vertex &b,
                                  const Vertex &c, const Vertex &d, const NearTest* tests, uint32_t &srca)
 {
@@ -1395,7 +1392,7 @@ NEAR_CODE static bool nearTurned(RoomTextures &t, const Texture &tex, bool trian
         return false;
     const int32_t along = max(span(&a, &d), span(&b, &c));
     const int32_t across = max(span(&a, &b), span(&d, &c));
-    if (across >= along - max(along >> 3, TURN_SAVES))
+    if (across >= along - (along >> 3))
         return false;
     for (int32_t i = 0; i < 4; i++)
     {
@@ -1453,12 +1450,11 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     if (nearTurned(t, tex, triangle, a.v, b.v, c.v, d.v, tests, srca))
     {
         // each quarter along its other side (A D C B) through the transposed texture's quadrant on it
-        static const uint8_t kTurned[4] = { 0, 3, 2, 1 };
-        for (int32_t i = 0; i < 4; i++)
+        for (int32_t i = 0; i < 4; i++, srca += bytes)
         {
             const NearPoint* const* p = quarter[i];
             if (tests[i] != NEAR_OFF) {
-                nearCommand(list, w, flags, srca + kTurned[i] * bytes, tex.size, *p[0], *p[3], *p[2], *p[1]);
+                nearCommand(list, w, flags, srca, tex.size, *p[0], *p[3], *p[2], *p[1]);
             }
         }
         return true;
@@ -2631,6 +2627,9 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(FaceRoom, points) == 8 && offsetof(FaceRoom, quadsCount) == 16 &&
               offsetof(FaceRoom, facing) == 20 && offsetof(FaceRoom, camera) == 32 &&
               offsetof(DetailSlot, frame) == 4 && sizeof(DetailSlot) == 8, "facesroom.s's layouts");
+#ifndef RENDER_LAB
+static_assert(DETAIL_TILES == 7 && DETAIL_QUADS_TURNED == 8, "facesroom.s's variants");
+#endif
 
 void facesRoomMaterials(const RoomTextures &t, RoomMaterial* materials, int32_t count)
 {
@@ -2680,13 +2679,13 @@ NEAR_CODE static void roomCarefulTri(RoomRun* run, const RoomQuad* q)
     roomQuadNear(*run->room, *run->textures, *run->split, *run->list, *q, true);
 }
 
-NEAR_CODE static int32_t roomTiles(RoomRun* run, uint32_t key, uint32_t size)
+NEAR_CODE static int32_t roomTiles(RoomRun* run, uint32_t key, uint32_t size, uint32_t variant)
 {
     RoomTextures &t = *run->textures;
-    int32_t slot = int32_t(t.keys[DETAIL_TILES][key]) - 1;
+    int32_t slot = int32_t(t.keys[variant][key]) - 1;
     if (slot < 0)
     {
-        slot = t.miss(key, size, DETAIL_TILES);
+        slot = t.miss(key, size, variant);
         if (slot < 0)
             return 0;
     }

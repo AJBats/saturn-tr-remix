@@ -514,8 +514,9 @@ struct RoomRun
     const int8_t* wibble;       // +304 the room's ripple offsets (32), or none
     int32_t phase;              // +308 ... their phase
     int32_t window[4];          // +312 the room's portal window: x0 y0 x1 y1
-    int32_t (*tiles)(RoomRun* run, uint32_t key, uint32_t size);    // +328 the texture's tiles'
-                                // character / 8, 0 when the cache can't have them
+    int32_t (*tiles)(RoomRun* run, uint32_t key, uint32_t size, uint32_t variant);  // +328 the texture's
+                                // tiles' (DETAIL_TILES) or turned quadrants' (DETAIL_QUADS_TURNED) character / 8,
+                                // 0 when the cache can't have them
     void (*near)();             // +332 facesRoomNear; the lab has none
     int32_t voidWay;            // +336 gFacesVoidWay, for the run
     int32_t boxNear;            // +340 a face with corner A nearer isn't behind any of the room's boxes

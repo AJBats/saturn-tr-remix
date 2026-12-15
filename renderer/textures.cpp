@@ -196,12 +196,14 @@ static void transpose(uint8_t* dst, const uint8_t* src, uint32_t w, uint32_t h)
 }
 
 #ifndef RENDER_LAB
-// One square texture's block, 2n x 2n, to dst as the transposed texture's four n x n quadrants, clockwise from top
-// left (quadrants' order): the transposed texture's quadrant at (x, y) is the transpose of the texture's at (y, x).
+// One square texture's block, 2n x 2n, to dst as the transposed texture's four n x n quadrants in the order a near
+// quad's pieces drawn along its other side take them (facesroom.s .LnearTurn: piece A AB centre DA, then the one at
+// B, C, D, each drawn A D C B): top left, bottom left, bottom right, top right. The transposed texture's quadrant at
+// (x, y) is the transpose of the texture's at (y, x).
 static void quadrantsTurned(uint8_t* dst, const uint8_t* src, uint32_t n)
 {
-    static const uint8_t ox[4] = { 0, 1, 1, 0 };
-    static const uint8_t oy[4] = { 0, 0, 1, 1 };
+    static const uint8_t ox[4] = { 0, 0, 1, 1 };
+    static const uint8_t oy[4] = { 0, 1, 1, 0 };
     const uint32_t quad = n * n / 2;
     if (quad * 4 > DETAIL_SLOT_SIZE || n % 8)
         return;
