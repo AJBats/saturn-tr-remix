@@ -1114,6 +1114,10 @@ static bool roomQuadFacing(const FaceRoom &room, const RoomQuad &q)
 // near the camera can take more than the rest of the frame. As facesroom.s's.
 #define SPARSE_LINES    64
 
+// A face seen edge on, over this many lines and under half a pixel of area for each, is left out: VDP1 walks a row
+// of pixels over and over for it, and what lies either side covers where it lies. As facesroom.s DECIDE's.
+#define EDGE_LINES      8
+
 #ifdef RENDER_LAB
 
 // The old path the lab's captures were taken with: a quad a plane cuts, or near
@@ -1521,6 +1525,10 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     }
     if (sparse && variant < 2 && min(along, across) >= SPARSE_LINES)
         return;
+    const int32_t lines = turned ? across : along;
+    const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
+    if (lines > EDGE_LINES && area2 < lines && -area2 < lines)
+        return;     // seen edge on: twice its area under its lines
     if (!coloured && cacheable(t, flags)) {
         const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }

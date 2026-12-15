@@ -85,6 +85,7 @@
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
     .equ    SPARSE_LINES,   64  ! faces.cpp's
+    .equ    EDGE_LINES,     8   ! faces.cpp's: a face over this many lines seen edge on is left out (DECIDE)
 
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
@@ -189,8 +190,8 @@
 ! way must save an eighth of the lines: a face about square on the frame
 ! would otherwise turn back and forth as the camera moves, and the texels
 ! Fast leaves out streak along its lines, so its grain would turn with them.
-! A sparse texture over too many lines at full res: to 'drop', nothing kept
-! for it.
+! A sparse texture over too many lines at full res, or a face seen edge on:
+! to 'drop', nothing kept for it.
     .macro  DECIDE drop
     mov     #0, r13
     SPAN    r1, r7, r13, r8     ! AD
@@ -258,7 +259,41 @@
     mov.b   r0, @r4             ! not kept: decided again next frame
     bra     \drop
     nop
-9:
+    ! seen edge on: over EDGE_LINES lines and under half a pixel of area for each (twice its area, its diagonals'
+    ! cross product, under the lines): to 'drop', nothing kept. VDP1 walks a row of pixels over and over for it,
+    ! and what lies either side covers where it lies (OPEN_ISSUES 437)
+9:  mov     #EDGE_LINES, r0
+    cmp/gt  r0, r8
+    bf      10f
+    mov.l   r8, @-r15
+    mov.l   @r7, r0
+    mov.l   @r2, r6
+    sub     r6, r0              ! dy - by, in its low word
+    mov.w   @r3, r8
+    mov.w   @r1, r6
+    sub     r6, r8              ! cx - ax
+    muls.w  r8, r0
+    mov.l   @r3, r0
+    mov.l   @r1, r6
+    sub     r6, r0              ! cy - ay
+    mov.w   @r7, r8
+    mov.w   @r2, r6
+    sub     r6, r8              ! dx - bx
+    sts     macl, r6
+    muls.w  r8, r0
+    mov.l   @r15+, r8
+    sts     macl, r0
+    sub     r0, r6              ! twice its area, either way round
+    cmp/pz  r6
+    bt      11f
+    neg     r6, r6
+11: cmp/hs  r8, r6
+    bt      10f
+    mov     #0, r0
+    mov.b   r0, @r4
+    bra     \drop
+    nop
+10:
     .endm
 
 ! r14 the material of the face at r4; r0
