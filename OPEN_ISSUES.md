@@ -396,16 +396,22 @@ files (and PC TR1, which TRX plays) still have.
   stands higher than the surface (her origin - 1) in most of them. The water
   reaches her neck: her body, arms and legs are under it, 32 of her head's
   46 points above. Only meshes with a point above get bits: 3 or 4 a level.
-- **Saturn price, 2026-12-14** (self-tracing discs, `hwtable.py`, one tree
-  with a measuring switch that turns the wobble off, branch
-  `lara-caustics-measure`): Lara treading at 30@68623:1:30629 heading E3E9
-  (LEVEL2), camera above: the master's draws 5.60 -> 6.00 ms (median of 45
-  frames), 29.9 fps both; the Cistern rim (`cistern-look`), two crocodiles
-  in the pool: draws 11.4-11.5 -> 11.6-11.9 ms, 7 frames, 29.9 fps both, the
-  master's wait for the slave 2.5 -> 2.0 ms. About 35 cycles a point.
-  Shipping build: code +504, rodata +32 (the ripple table), bss +8; the
-  level's high RAM -1,056 bytes, as .rodata starts on the next 1 KB; each
-  level's store +44 to +56 bytes.
+- **Saturn price, 2026-12-14** (self-tracing discs, `hwtable.py`, branch
+  `lara-caustics-measure`; the master's draws stage, mean of 45 frames, Lara
+  treading at 30@68623:1:30629 heading E3E9 (LEVEL2), camera above, 29.9 fps
+  in every run): the first C loop +0.44 ms (5.55 -> 5.99); a separate pass
+  in assembly +0.37; the wobble folded into `meshProjectAsm` for meshes
+  wholly inside the frame (`.LinsideW`, `WOBBLE_REG`), the pass kept for
+  meshes across the frame's edge and for her waterline split: +0.33 against
+  a disc without the code, +0.28 against the same code with the wobble
+  dropped by a data word (5.66 -> 5.94), so +0.28 is the wobble's work and
+  the rest code placement. About 330 of her points wobble a frame: about 24
+  cycles a point all in. The Cistern rim (`cistern-look`), two crocodiles in
+  the pool (7 frames): +0.1 to +0.2 ms, 29.9 fps both; its master's wait
+  for the slave takes it. Checked in Mednafen against the C it replaced
+  (`CHECK_WOBBLE`): 407,160 points, none different. Shipping build: code
+  +620 in C, the loops in assembly besides; the level's high RAM -1,104
+  bytes (.rodata starts on the next 1 KB); each level's store +44 to +56.
 - **Spot:** LEVEL2 room 30 at 68623:1:30629, heading E3E9, treading (the
   user's); `tools/hwtest.sh pool` starts in the underwater tunnel beside it.
 
