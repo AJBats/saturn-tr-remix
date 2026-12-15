@@ -155,12 +155,13 @@ VINE_NEAR_QUADS = 96    # renderer/faces.h FACE_NEAR_QUADS: the most quads a nea
 # Palace Midas's small trees (static 24): three upright planes through the trunk, 60 degrees apart, each a canopy half
 # and a trunk half either side of the trunk, each with a copy for its other side, and a flat disc in the canopy. The
 # user's rebuild (2026-12-15, tree_diet): the trunk one upright card that turns to face the camera, in bands each as
-# narrow as its filled texels (trunk_bands); each canopy plane's halves in strips round what's filled, as the vines'
-# sides; each placement draws only the two planes most face on to the camera, the third's corners and quads left out
-# as it's drawn (draws.s .Lplant). A quad with a corner near the camera is left out, as the vines' are (FACE_NEAR_CUT).
-# By level, static id: (the canopy's strips' width in texels, the trunk's bands, the radius on the screen in pixels
-# its sphere is drawn below at half its texels across (plant_far)).
-TREE_STATICS = {"LEVEL6": {24: (16, 3, 64)}}
+# narrow as its filled texels (trunk_bands); each canopy half trimmed to its filled rows (vine_strips a half wide);
+# each placement draws only the two planes most face on to the camera, the third's corners and quads left out as it's
+# drawn (draws.s .Lplant). A quad with a corner near the camera is left out, as the vines' are (FACE_NEAR_CUT). The
+# canopy in strips 16 across cost the Saturn's master 1.3 to 1.9 ms and saved VDP1 nothing (OPEN_ISSUES 437): a half
+# is one face, and the dome is 64% filled. By level, static id: (the canopy's pieces' width in texels, the trunk's
+# bands, the radius on the screen in pixels its sphere is drawn below at half its texels across (plant_far)).
+TREE_STATICS = {"LEVEL6": {24: (64, 3, 64)}}
 TREE_PLANES = 3         # renderer/types.h PLANT_PLANES
 TRUNK_LOST = 20         # a trunk card's filled texel left out for its width costs as much as this many more drawn
 STATIC_IDS = 50         # openlara/common.h MAX_STATIC_MESHES
@@ -1263,7 +1264,7 @@ def trunk_bands(alpha, count, texel, axis):
 
 
 def tree_diet(mesh, index, atlas, width, bands, far_px):
-    """A tree static (TREE_STATICS) as one record: the canopy's disc as it is; each plane's canopy halves as strips
+    """A tree static (TREE_STATICS) as one record: the canopy's disc as it is; each plane's canopy halves in pieces
     width texels across round what's filled (vine_strips), a plane's corners and quads each a run of their own; the
     trunk as cards (trunk_bands), last. Its plant: the same drawn small (plant_far: the same corners, so the store
     keeps them once), the radius it's drawn small below, the planes' normals (16384 = 1) and runs (first corner,
