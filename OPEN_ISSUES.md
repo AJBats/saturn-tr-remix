@@ -1373,6 +1373,8 @@ branch `psx-sounds`.
   Saturn's own mix. The user's ears decide.
 
 ### 412. Lara doesn't gasp as she surfaces
+*Closed 2026-12-14: not a gap. Both consoles' Lara animation 114 (under water to treading) plays sound 36 on its first frame, so retail Saturn gasps from the animation, and ours too (host `SOUNDS=1`: the Cistern's 12 surfacings each play it). The PS1's call in its code asks for the same sound in the same tick: tried in ours, the second of the two is dropped as a repeat, so nothing more is heard.*
+
 *PS1 gap · Severity: audible · Confidence: confirmed (both decompiles) · Fix: small*
 
 - PS1 LaraControl (`80033aac`), the underwater-to-surface branch, plays sound
@@ -1390,6 +1392,7 @@ branch `psx-sounds`.
   difference we already don't copy, recorded here.
 
 ### 414. The attract demo ends only on START
+*2026-12-14: the PS1 shows "DEMO MODE" top left and "Press any button to exit" flashing at the bottom (`800224e8`'s caller); the Saturn "DEMO PLAY" and "Press START button". Any button with the Saturn's words still reads true (START ends it too).*
 *PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
 
 - Saturn ControlPhase checks only `input & 0x100` and shows "Press START
@@ -1397,6 +1400,7 @@ branch `psx-sounds`.
   it on any input.
 
 ### 415. Natla's Mines: the stats screen comes after CUT3 on the Saturn, before it on the PS1
+*2026-12-14: TRX (and TR1X 2.0, the PC's order) follow the PS1: the Mines' stats, then CUT3, then Atlantis's opening video. Qualopec, Tihocan and Atlantis show their cutscene before the stats on every version; only the Mines is the other way round off the Saturn.*
 *PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
 
 - Saturn `060163d8` / PS1 `80028090`.
@@ -1414,6 +1418,7 @@ branch `psx-sounds`.
   Saturn's audio track; leave it.
 
 ### 417. A save crystal makes Restart Level load that save on the PS1
+*2026-12-14: both consoles' Load Game list every level reached and, after its level, "Current Position" (the crystal's save), chosen first (PS1 `800288ec`, Saturn's 06016a58). The PS1's rule makes Restart Level a second Current Position; the level's start stays in the Load Game list on both.*
 *PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (both decompiles) · Fix: small*
 
 - PS1 crystal collision (`80043b7c`) sets `DAT_8008766c = 0x15` after the
@@ -1438,6 +1443,7 @@ branch `psx-sounds`.
   and ours zero it.
 
 ### 420. Some rooms' object lights sit elsewhere on the PS1
+*2026-12-14: one light moved in each room. Lit by the packed rule (lightfix.object_bright) on every square Lara stands on: Gym 12 and Tihocan 59 change nothing (0% and under 1% of full light); Khamoon 8 is open floor onto room 9, so only Lara in the air above it; Khamoon 28 a 2 x 2 patch by the light, up to 7% of full light darker (a quarter of her light there); Sanctuary 1 up to 4% darker on its north ledge. Pictures: ../trs_shapes build/ps1compare/420_item_lights.png (discs from scratchpad build420.sh).*
 *PS1 gap · Severity: visible (items only) · Confidence: confirmed (both files) · Fix: small (packer)*
 
 - GYM room 12, the Cistern's twin LEVEL7B room 59, Khamoon (8A) rooms 8 and
@@ -1445,6 +1451,8 @@ branch `psx-sounds`.
   geometry's own light is the same data on both.
 
 ### 421. The Saturn splits big faces the PS1 keeps whole: 158 door, bridge and static meshes
+*Kept the Saturn's 2026-12-14 (the user's call): nothing to see, and doors may be cut finer still for depth sorting.*
+
 *PS1 gap · Severity: none (speed lever) · Confidence: confirmed (both files) · Fix: medium*
 
 - Same size and shape; the PS1's vertices are a subset of the Saturn's (a
@@ -1453,6 +1461,7 @@ branch `psx-sounds`.
   face, near faces) before taking it. `build/ps1audit/data/out/geometry.txt`.
 
 ### 422. Obelisk of Khamoon: 7 models and 3 statics nothing places
+*2026-12-14: the models are the spikes (37), the boulder (38), the slamming doors (42), the underwater switch (56), doors 3 and 4 (59, 60) and trapdoor 1 (65); the statics 31, 38 and 39. City of Khamoon places six of the models and static 31, the Sanctuary the slamming doors and statics 38 and 39: the Saturn's Obelisk file carries its neighbours' sets. About 25 KB of the file (meshes 4.7 KB, animations 17 KB, statics 3.6 KB), their textures besides.*
 *PS1 gap · Severity: none (memory) · Confidence: confirmed · Fix: small*
 
 - Saturn-only data in LEVEL8B that no item uses: RAM the packer could drop.
@@ -1786,6 +1795,7 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - With the fix its whole fight matches retail's, 14,000 ticks. The chains before the Pyramid are unchanged.
 
 ### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*2026-12-14: Caves, Vilcabamba, Qualopec, Tihocan and the Great Pyramid carry the puff's 7 pictures (sequence 160); Atlantis, with 3 dart traps, is the only dart level without. A test pack copied the Great Pyramid's in (scratchpad pack378.py): pictures in ../trs_shapes build/ps1compare/378_dart_puff.png.*
 *PS1 gap (2026-12-05): the PS1's Atlantis has the dart puff's sprite (type 160, 7 frames); the Saturn's file lacks it. The packer could take it.*
 *Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
 
