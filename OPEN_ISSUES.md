@@ -341,8 +341,8 @@ files (and PC TR1, which TRX plays) still have.
 
 ## Scene look: lighting and effects
 
-### 436. Lara under water has no caustics; treading water, only her body below the surface should get them
-*Severity: visible · Confidence: confirmed (both read): retail gives meshes no caustics but wobbles them, ours doesn't wobble them · Fix: medium (the mesh shading path; the water line per vertex is new)*
+### 436. Models across the water's surface from the camera don't wobble as retail's; treading, Lara should split at the waterline
+*Severity: visible · Confidence: confirmed (both read; the user watched retail's with the wobble switched off and on) · Fix: done on branch `lara-caustics`*
 
 - **Retail Saturn as the user remembers it (2026-12-13):** with Lara under
   water and the camera above it, the moving ripples of light (caustics) that
@@ -378,18 +378,36 @@ files (and PC TR1, which TRX plays) still have.
   what the user saw on Lara in retail is either that wobble or the room's
   caustics around her; a look at retail settles which. Caustics on Lara
   herself would go past retail.
-- **To check in ours:** treading water, Lara's room is the water room (her
-  height is the surface's, and a height on a room's floor belongs to the room
-  below), so her head likely gets the teal fade today, not seen yet. If it
-  does, whether the water line splits the fade as well is the user's call.
-- **Shape of a fix:** after a mesh vertex's light (`renderer/meshproject.s`
-  and its shade pass), add the caustics wave by vertex index, as rooms do.
-  For the split, only vertices below the surface get it: the vertex's world
-  height against the water's (the water room's ceiling at Lara's sector).
-  Gouraud blends the step over the faces that cross the surface. Saturn price
-  not known: a test and an add per vertex, in water only.
-- **Spot:** `tools/hwtest.sh pool` (LEVEL2 room 30, the pool by the stone
-  houses): Lara can dive, swim under the camera, and tread at the surface.
+- **The user's call, 2026-12-14:** it was the wobble (retail's Gym pool,
+  the models' wobble switched off and on: no caustics on her, her light
+  steady). Add retail's wobble to every model; treading water, only what of
+  Lara is across the surface from the camera wobbles, by a divide worked out
+  offline, nothing reckoned at run time.
+- **Built (branch `lara-caustics`):** `setPaletteIndex` gives a model
+  `FACE_WOBBLE` when its room's water flag and the camera's differ (retail's
+  rule); `verticesDraw` moves each of its projected vertices on the frame by
+  retail's ripple table (`kWobble`, `renderer/vertices.cpp`), x by the entry
+  at y, then y by the entry at the new x, at the rooms' ripple phase.
+  Treading, Lara's call gets `FACE_WATERLINE`: each point above the water
+  (a bit a point in the mesh store's waterline section, MSH4) wobbles only
+  with the camera under water, each point under it only with the camera
+  above. `tools/waterline.py` works the bits out as the level is packed: her
+  surface animations' keyframes posed, a point above the water when it
+  stands higher than the surface (her origin - 1) in most of them. The water
+  reaches her neck: her body, arms and legs are under it, 32 of her head's
+  46 points above. Only meshes with a point above get bits: 3 or 4 a level.
+- **Saturn price, 2026-12-14** (self-tracing discs, `hwtable.py`, one tree
+  with a measuring switch that turns the wobble off, branch
+  `lara-caustics-measure`): Lara treading at 30@68623:1:30629 heading E3E9
+  (LEVEL2), camera above: the master's draws 5.60 -> 6.00 ms (median of 45
+  frames), 29.9 fps both; the Cistern rim (`cistern-look`), two crocodiles
+  in the pool: draws 11.4-11.5 -> 11.6-11.9 ms, 7 frames, 29.9 fps both, the
+  master's wait for the slave 2.5 -> 2.0 ms. About 35 cycles a point.
+  Shipping build: code +504, rodata +32 (the ripple table), bss +8; the
+  level's high RAM -1,056 bytes, as .rodata starts on the next 1 KB; each
+  level's store +44 to +56 bytes.
+- **Spot:** LEVEL2 room 30 at 68623:1:30629, heading E3E9, treading (the
+  user's); `tools/hwtest.sh pool` starts in the underwater tunnel beside it.
 
 ### 389. Many more depth errors than retail: faces drawn over what stands in front of them
 *Severity: visible everywhere · Confidence: confirmed in CUT1 (side by side), suspected in play · Fix: unknown*
