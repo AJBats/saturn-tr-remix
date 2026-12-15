@@ -420,6 +420,7 @@ struct SlaveStages
     volatile uint32_t early, listFree;
     volatile uint32_t drawListDone, hintsFree;
     volatile uint32_t slaveJoins, joined;
+    volatile uint32_t fed;      // the draws' meshes fed and the DSP started on them: the slave may help (verticesHelp)
 } __attribute__((aligned(16)));
 static SlaveStages gSlaveStages;
 
@@ -539,6 +540,29 @@ static void listShare()
     gMeshFirst = 1 + rooms;
 }
 
+// The slave's: the draws' meshes projected from the last back, the master's draws taking them from the first on
+// (verticesHelp), once fed and unless the master's draws are done; waiting to be fed (waitFed) or not. Whether it
+// has (the cycles waiting added to wait).
+static __attribute__((noinline)) bool slaveHelp(bool waitFed, uint32_t &wait)
+{
+    SlaveStages* shared = uncached(&gSlaveStages);
+    if (waitFed)
+    {
+        uint32_t w0 = ticks();
+        while (!shared->fed && !shared->drawsDone) {
+            busPause();
+        }
+        wait += ticksCycles(w0, ticks());
+    }
+    if (!shared->fed || shared->drawsDone)
+        return false;
+    stageBegin(STAGE_SLAVE_HELP);
+    cachePurge();   // the draws and their jobs as the master fed them
+    verticesHelp(drawsList().drawCount, wait);
+    stageEnd(STAGE_SLAVE_HELP);
+    return true;
+}
+
 static void slaveRooms(void*)
 {
     uint32_t t0 = ticks(), wait = 0;
@@ -598,6 +622,12 @@ static void slaveRooms(void*)
         shared->posed = 1;
         stageEnd(STAGE_SLAVE_POSE);
     }
+    bool helped = false;
+    const auto help = [&](bool waitFed) {
+        if (!helped) {
+            helped = slaveHelp(waitFed, wait);
+        }
+    };
     stageBegin(STAGE_ROOMS);
     void (*work)() = *uncached(&gNextWork);
     // the next frame's work while the master projects a room's chunks
@@ -725,6 +755,9 @@ static void slaveRooms(void*)
                                                     fades, gRoomList, gRoomRun.frame);
     stageEnd(STAGE_SLAVE_SHIMMERS);
 #endif
+    if (!dspBusy()) {
+        help(false);    // the DSP done with the meshes (else the next frame's work first, while it ends them)
+    }
     if (*uncached(&gNextWork))
     {
         // the frame's numbers before the next frame's work (the master reads
@@ -744,6 +777,7 @@ static void slaveRooms(void*)
             after = ticksCycles(a, ticks());
         }
         *uncached(&gNextAfter) = after;
+        help(true);
         // the near half the slave's: at once if the master's waiting on it, else after the next rooms'
         // start, which needn't wait for the master's draws
         const auto join = [&]() {
@@ -783,6 +817,7 @@ static void slaveRooms(void*)
         return;
     }
     *uncached(&gSlaveStages.roomsDone) = 1;
+    help(true);
     stageBegin(STAGE_DRAWS_WAIT);
     uint32_t w0 = ticks();
     while (!*uncached(&gSlaveStages.drawsDone)) {
@@ -830,7 +865,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         facesShimmersReset();
 #endif
         shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
-        shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
+        shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = shared->fed = 0;
         shared->roomsReady = !posed;
         shared->walks = !posed ? WALK_NONE : calls->walked ? WALK_MASTER : WALK_SLAVE;
         shared->poses = 0;
@@ -921,6 +956,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         verticesMeshesStart(s.masterWait);
     }
     stageEnd(STAGE_CHUNKS);
+    if (posed && !calls->inventory) {
+        shared->fed = 1;    // the slave may project the draws' meshes from the last back
+    }
     stageBegin(STAGE_DRAWS);
     const uint8_t* sets = gLevel.faceSets;
     uint32_t slaveEnd = 0;
@@ -1132,7 +1170,7 @@ void frameRoomsStart(bool listFree)
 {
     SlaveStages* shared = uncached(&gSlaveStages);
     shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
-    shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
+    shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = shared->fed = 0;
     shared->roomsReady = 1;
     shared->walks = WALK_MASTER;
     shared->poses = 0;

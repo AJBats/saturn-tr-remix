@@ -48,7 +48,8 @@ for item in spots:
     m = re.search(r'in (\d+) frames \(([\d.]+) fps\)', text)
     stages = dict((a.strip(), float(b)) for a, b in re.findall(r'^\s+([A-Za-z() 0-9]+?)\s+([\d.]+)\s*$', text, re.M))
     work_master = sum(v for k, v in stages.items() if k in ('draws', 'chunks', 'draw list', 'pose', 'flush', 'objects', 'feed', 'upload', 'view', 'join', 'render', 'plan', 'update', 'overlay', 'debug', 'lara', 'item', 'shimmers'))
-    work_slave = sum(v for k, v in stages.items() if k in ('rooms', 'slave walk', 'slave shimmers', 'slave update', 'jobs', 'slave join', 'ahead'))
+    work_slave = sum(v for k, v in stages.items() if k in ('rooms', 'slave walk', 'slave shimmers', 'slave update', 'jobs', 'slave join', 'ahead',
+                                                            'slave help'))
     line = (f'{label:30} fps {m.group(2) if m else "?":6} frames {m.group(1) if m else "?":3} master work {work_master:5.1f} WAIT slave {stages.get("WAIT slave", 0):4.1f} '
             f'vdp1wait {stages.get("WAIT vdp1", 0):4.1f} slave work {work_slave:5.1f} (rooms {stages.get("rooms", 0):4.1f} walk {stages.get("slave walk", 0):3.1f} upd {stages.get("slave update", 0):3.1f} '
             f'shim {stages.get("slave shimmers", 0):3.1f}+{stages.get("shimmers", 0):3.1f} ahead {stages.get("ahead", 0):4.1f}) idle {stages.get("(slave idle)", 0):3.1f} draws {stages.get("draws", 0):4.1f} chunks {stages.get("chunks", 0):4.1f}')

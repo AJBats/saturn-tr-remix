@@ -136,6 +136,7 @@ enum FrameStage
     STAGE_SLAVE_JOIN,   // the near half of the buckets joined
     STAGE_SLAVE_SHIMMERS,   // its share of the water's shimmers
     STAGE_AHEAD,        // the next frame's rooms projected while the master ends this one
+    STAGE_SLAVE_HELP,   // its share of the draws' projection (vertices.h verticesHelp)
     STAGE_COUNT
 };
 
