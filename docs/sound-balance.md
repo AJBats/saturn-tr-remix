@@ -83,6 +83,33 @@ What the user hears as "louder" is the sounds: +6.4 dB. The music is quieter.
   gVolumeTL (a straight line in amplitude, issue 423), the CD's send level 5 (sound.cpp's slots 16
   and 17), the master volume at its top.
 
+## The PlayStation's mix, taken to try (2026-12-14)
+
+The user's call after the study. `openlara/item.h` soundMix works out a sound's two sides as the
+PlayStation's driver does at its start-up setting: 0.625 of the level each side for a sound in front,
+1.0 near and 0.25 far for one to the side, in its 7-bit steps; the near side becomes the driver's level,
+the far side's cut the nearest SCSP pan step (2.5, 6, 8.5 or 12 dB). A sound with no place that isn't a
+loop is squared, as the PlayStation's sound library starts it and nothing sets it again (this replaces
+retail Saturn's halving of eight sounds, issue 177). The SCSP can't send the CD in at 0.39: it goes in
+at 0.5 (send level 6) under a master volume of 0.75, 0.375 of full, and the sounds are the
+PlayStation's times 1.28 to keep its balance; both come out 0.4 dB under the PlayStation's own.
+
+Measured as before, our demo against the PlayStation's: the sounds 0.0 dB apart (median of 88
+peaks; the middle half -4.2 to +0.9), the title music 0.7 dB over it, about Mednafen's own 1 dB for
+the Saturn. Clip: `build/ps1compare/411_demo_ps1mix.wav`.
+
+**Stereo.** The PlayStation's stereo is wider: to one side the far speaker drops 12 dB and the near
+one rises 4 dB over the centre; ours (TRX's curve, issue 179) dropped the far side 8.5 dB at the most
+and never raised the near one. The mix above takes the PlayStation's law. What it doesn't take is
+where the pan is measured from. The PlayStation (as retail Saturn and the PC) measures it from Lara's
+facing: the turn from her to the sound, less her heading and her torso's and head's turns
+(`8003a198`). A sound at her own place (her footsteps, her guns, her landing) has no turn, so its pan
+is her heading alone: facing north it plays in the middle, facing east hard right, facing west hard
+left, whatever the camera shows. TRX measures from the camera, so her own sounds stay in the middle,
+and issue 179 took that. In the demo recordings 61% of the PlayStation's louder moments are over 3 dB
+apart left to right, up to 12 dB; ours 2% (and none before the mix), as nearly every sound in the demo
+is Lara's own.
+
 ## Not settled
 
 - The original PC (DOS) program's own defaults and music gain; only TR1X 2.0's and TRX's are known.
