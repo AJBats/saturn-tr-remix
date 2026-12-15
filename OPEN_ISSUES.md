@@ -316,6 +316,17 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 - The turned near quads moved into facesroom.s (.LnearTurn): no trip to C for them. C keeps its own for the quads
   it gets anyway (a corner at the near plane). Mednafen at the gate: the slave's rooms 8.00 -> 7.14 ms (7.03 before
   any turning), VDP1 33.41 -> 33.04. Saturn not yet measured.
+- The user on the Saturn, 2026-12-15: the open gate went in part, seen from the garden (spot `midas-gate-leaf`):
+  its leaves (item 124, room 68's) swing into room 69, past room 68's window, and objects were cut to it. Fixed
+  1041077: models are never cut to their room's window; statics only when their box doesn't reach through a portal
+  of their room (the mesh store's reach table). Kept: the trees' near cut (the user, "looks good").
+- The user's run through the gate (video, 2026-12-15, overlay read every half second): standing in the passage
+  (`midas-passage`, 68@56323:256:53598, looking through the gate) the master is at 97-102% and fps 28-30, VDP1
+  89-92%; running through the gate (x 57,900-59,700) VDP1 100-103%, fps 20-22; in the garden cpu 50, VDP1 70.
+  Not work done only in motion: no uploads in a Mednafen profile of the run. The master there (Mednafen, a list):
+  mesh faces 4.2 ms, mesh projection 4.2, feed 1.4, shades about 3, for 94-96 meshes, a fifth of whose commands
+  draw nothing seen (two gorillas, small plants behind the hedges, static 30). Near cut's copy for far trees:
+  0.49 -> 0.14 (a0d9429).
 
 ## Lara: movement, collision, water, controls
 
