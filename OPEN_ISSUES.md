@@ -377,6 +377,24 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   about 16 instructions a face, for its own faces only (a flag from tools/diet.py, as the near cut's). Cards
   (faces too thin to have a side, drawn as a line edge on by design) would keep their line. Stills can't show a
   panel going as it turns past T while the camera moves: that needs the game.
+- **The trees rebuilt, the user's plan (2026-12-15, 9c4fe78; tools/diet.py tree_diet).** Static 24 was three upright
+  planes 60 degrees apart through the trunk, each a canopy half and a trunk half either side, each drawn both ways,
+  and a flat leaf disc. Now: the trunk is one card that turns to face the camera (the animals' limb cards), in three
+  bands of one plane's trunk picture, 8, 16 and 32 rows, 65, 33 and 17 texels across (1,592 texels a tree, 11,328
+  before; 21 filled texels of the top band's far tips past a card's widest, 255 units either side, left out); each
+  canopy plane's halves are strips 16 texels across round what's filled, as the Caves vines' sides (86% of the
+  plane's texels: its dome is 64% filled); each placement draws the two planes most face on to the camera, leaving
+  out the one most nearly edge on (draws.s .Lplant, a record for each plane left out and the same drawn small;
+  types.h MeshPlant holds the planes' normals; no hysteresis yet: the planes swap where two are both 30 degrees off
+  edge on, mirror images of each other). The near cut places the cards first and lets them go near the camera as
+  the strips do. Mednafen VDP1's list: in the garden 40.85 -> 36.08 ms, the user's gate square 41.37 -> 38.70, the
+  path 46.21 -> 42.61 (that before predates the gate fix), camera in a tree 35.31 -> 33.59, gate leaf 32.29 -> 29.52,
+  passage gate 34.37 -> 32.99. Saturn (HW_LOG Remix traces, standing, build/night/g4_*): `midas-garden-path` 19.7
+  -> 23.7 fps, VDP1 34.8 -> 33.1 (on the line: the gate leaf by the camera), the master 28.1 -> 27.1;
+  `midas-garden-in` 29.9 fps, VDP1 30.9 -> 29.2, the master 25.8 + 7.4 waiting; `midas-passage` 29.9 fps, VDP1
+  29.8 -> 28.8, the master 27.4 -> 28.7 (its draws 16.65 -> 17.95: a dozen trees, more corners and commands each),
+  4.5 ms of the frame spare, the slave 9.2 idle. RAM: Midas's high work RAM 4.5 KB more (six tree records for two),
+  50.4 KB left; Tihocan 26.6 KB.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
