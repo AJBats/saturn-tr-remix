@@ -1618,8 +1618,7 @@ struct Inventory
                 break;
             case SLOT_MEDIKIT_BIG:
             case SLOT_MEDIKIT_SMALL:
-                soundPlay(SND_HEALTH, NULL);    // chosen, at full health too (Option_DoInventory 06026880)
-                nextState = INV_STATE_CLOSE;
+                nextState = INV_STATE_CLOSE;    // its sound with the heal (Lara::useItem)
                 useSlot = slot;
                 break;
             case SLOT_COMPASS:
