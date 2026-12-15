@@ -112,6 +112,7 @@ FACE_TYPE_SHIFT = 14
 TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
+TEX_ATTR_NO_FAST = facepack.TEX_ATTR_NO_FAST
 SPARSE_EMPTY = 0.8
 MASK_RING = 1           # sectors round a dip whose plane tiles are masks too
 FACE_TEXTURE_MAX = 0x3FFF
@@ -388,6 +389,13 @@ def level_lines(folder, name):
 
 def wall_cuts(name):
     return [(int(room), int(quad)) for room, quad in level_lines("wall_cuts", name)]
+
+
+# Object textures drawn without the fast shrink: saturn/no_fast/<level>.txt, object texture numbers as the level
+# stores them. With it, a face drawn smaller than its texture reads only every other texel along each line, so
+# a texture of lines one texel wide and one texel apart (the Gym harp's strings) shows all lines or none.
+def no_fast(name):
+    return {int(word) for words in level_lines("no_fast", name) for word in words}
 
 
 def cut_walls(lvl):
@@ -1337,6 +1345,7 @@ class Packer:
             diet.vine_merge_plan(lvl, self.meshes)
         self.palette = []           # RGB555 colours of coloured faces
         self.textures = TextureTable(lvl)
+        self.no_fast = no_fast(lvl.name)
         self.item_tex_index = {t["index"]: i for i, t in enumerate(lvl.item_textures)}
         self.inventory_meshes = set()
         self.diet_textures = {}
@@ -1514,6 +1523,8 @@ class Packer:
         else:
             if tex >= len(lvl.object_textures):
                 raise ValueError(f"mesh {mesh_index}: texture {tex} out of range")
+            if tex in self.no_fast:
+                attr |= TEX_ATTR_NO_FAST
             index = self.textures.object(tex, variant, attr)
         if index > FACE_TEXTURE_MAX:
             raise ValueError("texture index does not fit the face flags")
@@ -1528,7 +1539,8 @@ class Packer:
                 tex not in self.textures.turned):
             return self.mesh_face_flags(index, ftype, flags), idx
         transp = ftype == trsat.MESH_R_TRANSP
-        entry = self.textures.turned_entry(tex, TEX_ATTR_AKILL if transp else 0)
+        entry = self.textures.turned_entry(tex, (TEX_ATTR_AKILL if transp else 0) |
+                                           (TEX_ATTR_NO_FAST if tex in self.no_fast else 0))
         if entry > FACE_TEXTURE_MAX:
             raise ValueError("texture index does not fit the face flags")
         return ((FACE_TYPE_FTA if transp else FACE_TYPE_FT) << FACE_TYPE_SHIFT) | entry, (idx[3], idx[0], idx[1], idx[2])
