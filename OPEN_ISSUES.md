@@ -337,8 +337,35 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   the slave idle from 19.8. f66cdec: the slave projects the draws' meshes from the last back as the master's draws
   take them from the first on (verticesHelp); faces stay the master's, the lists the same. Saturn: midas-passage
   the master's draws 19.67 -> 16.65 ms, its spare 2.9 -> 5.9, the slave helping 4.2 (15.5 to 19.7) and idle 9.4 at
-  the end; midas-garden draws 19.56 -> 17.62. Next, not built: the slave makes its draws' faces too (an ordering
-  table of its own, +5.1 KB bss, and a third chain in the join).
+  the end; midas-garden draws 19.56 -> 17.62. Release code +904 bytes, bss +256 (the claim table). The next step,
+  the slave making its draws' faces too, is parked for its RAM: issue 438.
+
+### 438. The slave could build the faces of the objects it projects
+*Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
+Fix: medium, parked*
+
+- Parked 2026-12-15, the user's call: RAM is tight. Kept as a speedup for later.
+- Where things stand (branch `midas-garden`, f66cdec, issue 437): the slave projects the objects' vertices from
+  the draw list's last draw back while the master works from the first on; whichever CPU gets to a draw first
+  claims it (TAS on `gJobClaims`). The master still builds every face, so VDP1's list is the same command for
+  command. Saturn at `midas-passage`: the master's draws 16.65 ms, 5.9 ms of the frame spare; the slave idle the
+  last 9.4 ms of the frame.
+- The step: the slave builds the faces of the draws it claims too. Faces are the larger part of a draw's cost on
+  the master, so most of the slave's idle time could go to them: estimated 3-4 ms more off the master at the
+  passage, not measured.
+- What it needs:
+  - An ordering table of the slave's own for its objects: heads and tails, `OT_SIZE + 1` = 1,282 two-byte
+    entries each, 5,128 bytes of bss. The way around the RAM, the slave's faces linked into the master's table
+    afterwards, costs the master time; not costed.
+  - A range of command slots of its own in `gFrameCmds`, split from the master's, so neither writes over the
+    other.
+  - `facesJoinPairs` joining a third chain in each bucket, its place sort (`CommandList.byDepth`) taking both
+    objects' chains together.
+- What it changes: inside one depth bucket (or one place in it, where a level sorts by place) two objects' faces
+  could draw in the other order, since the order made changes. The lists stop matching command for command, so
+  the check is by eye and with the depth tools (`tools/depthsoak.py`), not a byte compare.
+- RAM: Tihocan (LEVEL7B, the tightest level) has 26.7 KB of high work RAM left on the branch at 3957c4b
+  (`tools/ramaudit.py --ps1 LEVEL7B`); the table alone would leave 21.7 KB, less the step's own code.
 
 ## Lara: movement, collision, water, controls
 
