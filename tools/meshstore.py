@@ -29,7 +29,7 @@ import struct
 
 import facepack
 
-MAGIC = 0x4D534838          # 'MSH8'
+MAGIC = 0x4D534839          # 'MSH9'
 HEADER = struct.Struct('>14I')
 NO_MESH = 0xFFFF
 

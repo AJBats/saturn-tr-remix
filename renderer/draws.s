@@ -1824,8 +1824,9 @@
     extu.w  r0, r5
 
 ! A static reaching through a portal of its room (types.h MeshStore.reach): the
-! table at r0, the call at r14 (its room, its index there): when listed, its
-! draw isn't cut to its room's window (D_WINDOWED 0); r0 r1 r4 r6
+! table at r0, the call at r14 (its room, its index there): when listed with a
+! room beyond in the frame's walk (REACH_SEEN, draws.cpp), its draw isn't cut
+! to its room's window (D_WINDOWED 0); r0 r1 r4 r6
 .Lreach:
     mov     r0, r4
     mov.w   @(C_INDEX,r14), r0
@@ -1836,15 +1837,19 @@
     mov.w   @r4, r1
     extu.w  r1, r1
     add     #4, r4
-1:  mov.w   @r4+, r0
+1:  mov.w   @r4, r0
     extu.w  r0, r0
     cmp/eq  r6, r0
-    bt      2f
-    dt      r1
-    bf      1b
+    bf      2f
+    mov.w   @(2,r4), r0
+    cmp/pz  r0
+    bf      3f                      ! a room beyond in view
+2:  dt      r1
+    bf/s    1b
+    add     #4, r4
     rts
     nop
-2:  mov     #0, r0
+3:  mov     #0, r0
     rts
     mov.l   r0, @(D_WINDOWED,gbr)
 

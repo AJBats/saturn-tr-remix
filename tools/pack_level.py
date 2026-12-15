@@ -240,22 +240,23 @@ def quadrant(angle):
 
 
 def static_reaches_out(room, m, vbox):
-    """Whether static placement m's visible box, turned as draws.s .Lstatic turns it, reaches through one of its
-    room's portals into the room beyond: then what of it lies past its room's window on the frame may be seen
-    there, so its draw isn't cut to that window (frame.cpp frameWindow)."""
+    """The rooms static placement m's visible box, turned as draws.s .Lstatic turns it, reaches into through its
+    room's portals: what of it lies past its room's window on the frame may be seen through theirs, so while one of
+    them is in view its draw isn't cut to that window (draws.cpp draws, frame.cpp frameWindow)."""
     x0, x1, y0, y1, z0, z1 = vbox
     bx, bz = {2: ((x0, x1), (z0, z1)), 3: ((z0, z1), (-x1, -x0)), 1: ((-z1, -z0), (x0, x1)),
               0: ((-x1, -x0), (-z1, -z0))}[quadrant(m["rotation"])]
     lo = (m["x"] - room.x + bx[0], m["y"] + y0, m["z"] - room.z + bz[0])
     hi = (m["x"] - room.x + bx[1], m["y"] + y1, m["z"] - room.z + bz[1])
-    for _, normal, verts in room.portals:
+    rooms = []
+    for adjoining, normal, verts in room.portals:
         axis = [abs(c) for c in normal].index(1)
         plane = verts[0][axis]
         past = lo[axis] < plane if normal[axis] > 0 else hi[axis] > plane
         if past and all(min(v[a] for v in verts) < hi[a] and max(v[a] for v in verts) > lo[a]
                         for a in range(3) if a != axis):
-            return True
-    return False
+            rooms.append(adjoining)
+    return rooms
 
 
 def room_quad_facing(packed, quad):
@@ -1610,7 +1611,7 @@ class Packer:
     def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
         self.plants = []            # mesh_records': the plants drawn small
-        self.reach = []             # write_rooms': room << 8 | index of each static reaching through a portal
+        self.reach = []             # write_rooms': (room << 8 | index, the room beyond) of each static reaching through a portal
         self.sounds = sounds
         self.object_art = object_art
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
@@ -1759,8 +1760,8 @@ class Packer:
             for i, m in enumerate(room.static_meshes):
                 if m["mesh_id"] > 63:
                     raise ValueError(f"room {room.index}: static mesh id {m['mesh_id']} > 63")
-                if static_reaches_out(room, m, vboxes[m["mesh_id"]]):
-                    self.reach.append((room.index << 8) | i)
+                for beyond in static_reaches_out(room, m, vboxes[m["mesh_id"]]):
+                    self.reach.append(((room.index << 8) | i, beyond))
                 flags = (quadrant(m["rotation"]) << 6) | m["mesh_id"]
                 xy = (((m["x"] - room.x) & 0xFFFF) << 16) | (m["y"] & 0xFFFF)
                 zf = (((m["z"] - room.z) & 0xFFFF) << 16) | (min(255, m["intensity"] >> 5) << 8) | flags
@@ -2816,7 +2817,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     their table (renderer/types.h MeshMip: a count and a pad, then each
     one's); plants: the trees (Packer.plants), their records after the level's, and their table (renderer/types.h
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
-    (Packer.reach: room << 8 | index, a count first)."""
+    (Packer.reach: room << 8 | index and the room beyond, a count first)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -2839,7 +2840,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
                                  *[c for n in planes for c in n], *[c for r in runs for c in r])
                      for mesh, far, px, planes, runs in plants)
     small = struct.pack(">2H", len(plants), 0) + small if plants else b""
-    out = struct.pack(f">2H{len(reach)}H", len(reach), 0, *sorted(reach)) if reach else b""
+    out = struct.pack(">2H", len(reach), 0) + b"".join(struct.pack(">2H", *r) for r in sorted(reach)) if reach else b""
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
                            crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out)
 

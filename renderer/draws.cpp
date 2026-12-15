@@ -35,6 +35,11 @@ static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseL
 #define X_MAX(a, b)         ((a) > (b) ? (a) : (b))
 
 static DrawsContext gCtx;
+
+// The store's statics reaching through a portal of their room (types.h MeshStore.reach), or none: a room beyond
+// in the frame's walk is flagged, its static drawn whole (draws.s .Lreach); else it's cut to its room's window.
+#define REACH_SEEN  0x8000
+static uint16_t* gReach;
 static int32_t gView[12];
 static DrawList gList;
 static_assert(MAX_DRAWS == 256 && MAX_DRAW_ITEMS == 64 && MAX_DRAW_STATICS == 128 && MAX_DRAW_SHADOWS == 32 &&
@@ -97,6 +102,7 @@ void drawsInit(const DrawsLevel &level)
     gCtx.actors = level.actors;
     gCtx.plants = level.plants && level.plants[0] ? level.plants : nullptr;
     gCtx.reach = level.reach && level.reach[0] ? level.reach : nullptr;
+    gReach = const_cast<uint16_t*>(gCtx.reach);
     gCtx.flashMax = MAX_DRAW_FLASHES;
     gCtx.givenMax = MAX_DRAW_MESHES;
     gCtx.view = gView;
@@ -168,6 +174,24 @@ void draws(const CallRecord* calls, uint32_t count, ItemRecord* items, int32_t f
     gCtx.callCount = count;
     gCtx.items = items;
     gCtx.fades = roomsFades();
+    if (gReach)
+    {
+        // each room a static reaches into flagged while the frame's walk lists it: only then is its draw whole
+        uint32_t listed;
+        const FaceRoom* jobs = roomsJobs(listed);
+        for (uint16_t *r = gReach + 3, *end = r + 2 * gReach[0]; r < end; r += 2)
+        {
+            *r &= ~REACH_SEEN;
+            for (uint32_t k = 0; k < listed; k++)
+            {
+                if (jobs[k].room == *r)
+                {
+                    *r |= REACH_SEEN;
+                    break;
+                }
+            }
+        }
+    }
     drawsRun(gCtx, gList, fills);
 }
 

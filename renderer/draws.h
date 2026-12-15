@@ -83,8 +83,8 @@ struct DrawsContext
     const uint8_t* fades;       // +264 the frame's fades by room (rooms.h roomsFades), or none
     uint32_t windowed;          // +268 draws.s's own: the last sphere tested reaches past the viewport
     const uint16_t* plants;     // +272 the trees (types.h MeshPlant: a count and a pad, then each), or none
-    const uint16_t* reach;      // +276 the statics reaching through a portal of their room (types.h MeshStore.reach),
-                                // or none
+    const uint16_t* reach;      // +276 the statics reaching through a portal of their room (types.h MeshStore.reach;
+                                // REACH_SEEN on each room beyond in the frame's walk), or none
 };
 
 extern "C" void drawsAsm(DrawsContext* ctx);
