@@ -21,6 +21,11 @@ What each file holds, one change a line, the Saturn level's own numbers:
     unplaced model TYPE             a model the PlayStation's level lacks and nothing places (no item; the code
                                     never makes one), left out with the meshes and animations only it uses
     unplaced static ID              so a static
+
+And saturn/ps1_gaps/LARA.txt, for every level whose Lara has the animation as the Saturn's levels hold it:
+    anim TYPE N BEGIN END_SATURN END        the model's animation N (its own count) ends at END, not END_SATURN
+    commands TYPE N [OP:ARG:...]            its commands
+    keyframe TYPE N K WORD...               its keyframe K, in the Saturn's word order
 """
 import difflib
 import os
@@ -386,21 +391,96 @@ def level_lines(sat, psx, take):
     return lines
 
 
+# Lara's animations taken from the PlayStation's, by her model's own numbers: 159, the handstand's climb out
+# (issues 40, 410), the same in every level of each console; the Saturn's (never played by retail Saturn) runs 15
+# frames longer from keyframe 21 on and moves her 111 to the side as it ends. The PC's is the PlayStation's.
+LARA_ANIMS = [(0, 159)]
+LARA_LEVELS = ["GYM", "LEVEL1", "LEVEL2", "LEVEL3A", "LEVEL3B", "LEVEL4", "LEVEL5", "LEVEL6", "LEVEL7A", "LEVEL7B",
+               "LEVEL8A", "LEVEL8B", "LEVEL8C", "LEVEL10A", "LEVEL10B", "LEVEL10C"]
+ARGS = {1: 3, 2: 2, 5: 2, 6: 2}     # an animation command's arguments by its op
+
+
+def anim_of(lvl, t, n):
+    # the model's animation n, and its first animation's number
+    m = next(m for m in lvl.models if m["type"] == t)
+    return lvl.anims[m["anim"] + n], m["anim"]
+
+
+def anim_cmds(lvl, a):
+    out, k = [], a["commands_start"]
+    for _ in range(a["commands_count"]):
+        op = lvl.commands[k]
+        out.append((op,) + tuple(lvl.commands[k + 1:k + 1 + ARGS.get(op, 0)]))
+        k += 1 + ARGS.get(op, 0)
+    return out
+
+
+def keyframes(lvl, a, saturn):
+    """The animation's keyframes, each its words in the Saturn's order (each joint's two rotation words the
+    other way round from the PlayStation's and the PC's)."""
+    out = []
+    at = a["frame_offset"] // 2
+    for _ in range((a["frame_end"] - a["frame_begin"]) // a["frame_rate"] + 1):
+        n = lvl.frames[at + 9]
+        words = list(lvl.frames[at:at + 10 + 2 * n])
+        if not saturn:
+            for j in range(n):
+                words[10 + 2 * j], words[11 + 2 * j] = words[11 + 2 * j], words[10 + 2 * j]
+        out.append(words)
+        at += 10 + 2 * n
+    return out
+
+
+def lara_lines(data_dir, psx_dir):
+    lines = []
+    for t, n in LARA_ANIMS:
+        seen_sat, seen_psx = set(), set()
+        for name in LARA_LEVELS:
+            sat, psx = trsat.load(data_dir, name), trpsx.load(psx_dir, name)
+            (a, sa), (b, pa) = anim_of(sat, t, n), anim_of(psx, t, n)
+            seen_sat.add(repr((a["frame_begin"], a["frame_end"], anim_cmds(sat, a), keyframes(sat, a, True))))
+            seen_psx.add(repr((b["frame_begin"], b["frame_end"], anim_cmds(psx, b), keyframes(psx, b, False))))
+        if len(seen_sat) != 1 or len(seen_psx) != 1:
+            raise ValueError(f"object {t} animation {n} differs between the levels of a console")
+        keep = ("frame_begin", "frame_rate", "next_frame", "states_count", "speed", "accel")
+        if any(a[k] != b[k] for k in keep) or a["next_anim"] - sa != b["next_anim"] - pa:
+            raise ValueError(f"object {t} animation {n}: more than its end, commands and keyframes differ")
+        ours, theirs = keyframes(sat, a, True), keyframes(psx, b, False)
+        if len(theirs) > len(ours):
+            raise ValueError(f"object {t} animation {n}: the PlayStation's has more keyframes than room")
+        lines.append(f"anim {t} {n} {a['frame_begin']} {a['frame_end']} {b['frame_end']}")
+        lines.append(f"commands {t} {n} " + " ".join(":".join(str(v) for v in c) for c in anim_cmds(psx, b)))
+        for k, (x, y) in enumerate(zip(ours, theirs)):
+            if x != y:
+                lines.append(f"keyframe {t} {n} {k} " + " ".join(f"{w:04x}" for w in y))
+    return lines
+
+
+def write(path, text):
+    # left alone when it says the same, so make repacks only the levels whose file changed
+    same = os.path.exists(path) and open(path, encoding="utf-8", newline="").read() == text
+    if not same:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    return same
+
+
 def main():
     data_dir, psx_dir = sys.argv[1:3]
     out_dir = os.path.join(ROOT, "saturn", "ps1_gaps")
     os.makedirs(out_dir, exist_ok=True)
+    lines = lara_lines(data_dir, psx_dir)
+    path = os.path.join(out_dir, "LARA.txt")
+    same = write(path, "# Lara's animations: the PlayStation's where they differ and the user chose them (written by "
+                       "tools/ps1gaps.py, whose LARA_ANIMS says what each is)\n" + "".join(x + "\n" for x in lines))
+    print(f"LARA: {len(lines)} lines -> {os.path.relpath(path, ROOT)}{' (unchanged)' if same else ''}")
     for name, take in TAKE.items():
         sat, psx = trsat.load(data_dir, name), trpsx.load(psx_dir, name)
         lines = level_lines(sat, psx, take)
         path = os.path.join(out_dir, name + ".txt")
         text = (f"# {name}: the PlayStation's level where it differs and the user chose it (written by "
                 f"tools/ps1gaps.py, whose TAKE says what each line is for)\n" + "".join(line + "\n" for line in lines))
-        # left alone when it says the same, so make repacks only the levels whose file changed
-        same = os.path.exists(path) and open(path, encoding="utf-8", newline="").read() == text
-        if not same:
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
+        same = write(path, text)
         print(f"{name}: {len(lines)} changes -> {os.path.relpath(path, ROOT)}{' (unchanged)' if same else ''}")
 
 

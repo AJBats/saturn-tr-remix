@@ -627,6 +627,50 @@ def ps1_gaps(lvl, data_dir):
             room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
 
 
+def ps1_lara(lvl):
+    """Lara's animations the PlayStation's where the user chose them (saturn/ps1_gaps/LARA.txt, written by
+    tools/ps1gaps.py; issue 410): in a level whose model holds the animation as the Saturn's levels do, its last
+    frame, its commands and the keyframes that differ, written over the Saturn's in place (the PlayStation's are
+    no more of them). A level with another (a cutscene's Lara) keeps its own."""
+    wanted = collections.defaultdict(list)
+    for words in level_lines("ps1_gaps", "LARA"):
+        wanted[(int(words[1]), int(words[2]))].append(words)
+    frames = list(lvl.frames)
+    commands = {}
+    took = []
+    for (t, n), lines in wanted.items():
+        m = next((m for m in lvl.models if m["type"] == t and m["anim"] != 0xFFFF), None)
+        if m is None or m["anim"] + n >= len(lvl.anims):
+            continue
+        a = lvl.anims[m["anim"] + n]
+        _, _, _, begin, end_saturn, end = next(w for w in lines if w[0] == "anim")
+        if (a["frame_begin"], a["frame_end"]) != (int(begin), int(end_saturn)):
+            continue
+        at = a["frame_offset"] // 2
+        size = 10 + 2 * frames[at + 9]
+        for words in lines:
+            if words[0] == "keyframe":
+                k, values = int(words[3]), [int(w, 16) for w in words[4:]]
+                if len(values) != size or k > (a["frame_end"] - a["frame_begin"]) // a["frame_rate"]:
+                    raise ValueError(f"{lvl.name}: object {t} animation {n} keyframe {k} doesn't fit")
+                frames[at + k * size:at + (k + 1) * size] = values
+            elif words[0] == "commands":
+                commands[m["anim"] + n] = [tuple(int(v) for v in c.split(":")) for c in words[3:]]
+        a["frame_end"] = int(end)
+        took.append(f"object {t} animation {n}")
+    if not took:
+        return
+    lvl.frames = frames
+    out = []
+    for i, a in enumerate(lvl.anims):
+        cmds = commands.get(i, anim_commands(lvl.commands, a))
+        a["commands_start"], a["commands_count"] = (len(out), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            out += c
+    lvl.commands = out
+    print(f"{lvl.name}: the PlayStation's " + ", ".join(took))
+
+
 def borrow_sprites(lvl, seq, donor):
     """Sprite sequence seq (an object's pictures) copied in from another of the Saturn's levels, its tiles and
     colour tables after the level's own, each 8-byte aligned."""
@@ -2832,6 +2876,7 @@ def main():
                 room.fine = lights
     fix_triggers(lvl)
     ps1_gaps(lvl, data_dir)
+    ps1_lara(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")

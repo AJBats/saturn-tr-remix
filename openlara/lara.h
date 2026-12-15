@@ -2394,7 +2394,9 @@ struct Lara : ItemObj
             if (c_checkSpace() || cinfo.staticHit)
                 return;
 
-            goalState = STATE_HANG_UP;  // never the handstand: retail's LaraColHang (0601ca00)
+            // with Walk held the handstand, as the PlayStation's LaraColHang (800301f8),
+            // the PC's and TRX's; retail Saturn's (0601ca00) never chooses it (issue 40)
+            goalState = (input & IN_WALK) ? STATE_HANDSTAND : STATE_HANG_UP;
         }
     }
 
