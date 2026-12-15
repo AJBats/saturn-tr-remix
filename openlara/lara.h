@@ -3927,10 +3927,15 @@ struct Lara : ItemObj
         }
     }
 
-    // only the request: the gun out only if it differs from the one she
-    // has (retail's UseItem 06020820, LaraGun 0601f3f4)
+    // the request, and the gun out when it differs from the one she has
+    // (LaraGun 0601f3f4); the one she has, holstered, chosen again is drawn,
+    // as the PlayStation's UseItem (800343a4) and TRX's forget it first
+    // (retail Saturn's, 06020820, leaves it holstered; issue 60)
     void changeWeapon(Weapon weapon)
     {
+        if (extraL->weaponState == WEAPON_STATE_FREE && extraL->weapon == weapon) {
+            extraL->weapon = WEAPON_NONE;
+        }
         extraL->goalWeapon = weapon;
     }
 
@@ -3960,6 +3965,9 @@ struct Lara : ItemObj
                     }
                     inventory.remove(slot, 1);
                     extraL->healthTimer = 40;
+                    // its sound with the heal, as the PlayStation's UseItem
+                    // (800343a4) and TRX's, not as it's chosen (issue 171)
+                    soundPlay(SND_HEALTH, NULL);
                 }
                 break;
             default: return false;

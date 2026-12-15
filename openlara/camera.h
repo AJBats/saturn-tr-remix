@@ -33,6 +33,38 @@ void Camera::initCinematic()
     }
 }
 
+// A room's bounds hold the place
+static bool roomHolds(const Room* room, int32 x, int32 y, int32 z)
+{
+    const RoomInfo* info = room->info;
+    int32 rx = info->x << 8;
+    int32 rz = info->z << 8;
+    return x >= rx && x < rx + (info->xSectors << 10) && z >= rz && z < rz + (info->zSectors << 10) &&
+           y >= info->yTop && y <= info->yBottom;
+}
+
+// The cutscene camera's room: the one followed into, if it holds the camera,
+// else the room (not a flip map's other side) that does. A cut can put the
+// camera where no door from the room before leads: CUT4's two-shot of Lara
+// and Natla (frames 782-1253) is in room 16 and was walked from room 15, so
+// neither was drawn. Retail never asks, as it draws every room in a cutscene
+// (InitCinematicRooms).
+static Room* cinematicRoom(Room* room, int32 x, int32 y, int32 z)
+{
+    if (roomHolds(room, x, y, z))
+        return room;
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        bool other = false;
+        for (int32 j = 0; j < level.roomsCount && !other; j++) {
+            other = (rooms[j].alternateRoom == i);
+        }
+        if (!other && roomHolds(rooms + i, x, y, z))
+            return rooms + i;
+    }
+    return room;
+}
+
 void Camera::updateCinematic()
 {
     const CameraFrame &frame = level.cameraFrames[timer++];
@@ -62,6 +94,7 @@ void Camera::updateCinematic()
     if (nextRoom) {
         view.room = nextRoom;
     }
+    view.room = cinematicRoom(view.room, px, py, pz);
 
     // its end, or START (retail's DoCinematic, 0600d744): the pad's START is IK_SELECT (saturn/main.cpp)
     static uint32 lastKeys = IK_SELECT;

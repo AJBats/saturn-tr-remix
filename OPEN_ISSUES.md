@@ -1347,6 +1347,7 @@ branch `psx-sounds`.
 - Only reachable if 40's handstand comes back (retail Saturn never does it).
 
 ### 411. Sound settings the PS1 has otherwise
+*2026-12-15, the Uzis' fire restarts with each shot, the PS1's and the PC's setting (the user's call, from the comparison clips: the Saturn's, waiting for the last shot's sound to play out, "doesn't sound right"): tools/pack_level.py RESTART_SOUNDS, every level. Lara's landing kept at the Saturn's full volume (the user's call: it sounds fine). The mummy's growl, the lava fountain and fire kept at the Saturn's (the user's call: no difference heard, the Saturn's better in places), from recordings of the PS1 game itself at the same spots (build/ps1compare/411_ps1real_mummy.mp4, _lava.mp4, _fire.mp4): fire the same loudness on both; the PS1's fountain starts at 30% and fades out within about 2.4 squares, about 35 dB under ours 2 squares away; the mummy kills Lara about 11 s in on both. Thunder not compared: in Mednafen the Folly's lightning struck once at the spot, where the host build strikes every 4-5 s; to look at.*
 *2026-12-14, the PS1's mix taken to try (the user's call): openlara/item.h soundMix, the PS1's levels at its start-up setting and its stereo law (a sound in front 0.625 each side, to one side 1.0 near and 0.25 far), a sound with no place squared; the music in at 0.5 under a master volume of 0.75 (saturn/sound.cpp), the levels the PS1's times 1.28 to match. Measured on the attract demo in Mednafen: the sounds as the PS1's (median of 88 matched peaks 0.0 dB), the title music 0.7 dB over (Mednafen's own scaling, +1 dB for the Saturn). The pan still comes from the camera (179); the PS1's comes from Lara's facing. The six settings in the table stay the Saturn's.*
 *2026-12-14, the study (nothing changed; docs/sound-balance.md): the data is the same on both consoles (CD tracks 2-56 the same audio at the same level, ours plays the PS1's samples, the PC's six settings above are the PS1's: the Saturn's data is the odd one). The mix is not: a sound in front of Lara plays at 0.49 of full on the PS1 (its centre pan 0.625 on each side, its effects setting 200 of 255), 0.99 on ours and retail Saturn, 0.68 on the PC (TR1X 2.0); the music at 0.39, 0.25 and 0.80. Sounds over music: PS1 +1.9 dB, PC -1.4 dB, ours and retail Saturn +12 dB. Measured in Mednafen on the attract demo (the same input file on both): ours' sounds 6.4 dB louder than the PS1's, its music 2.9 dB quieter. Clips: build/ps1compare/411_*.wav. The user's call: keep the Saturn's mix or move toward the PS1's or the PC's.*
 *PS1 gap · Severity: audible · Confidence: confirmed (sound infos both files) · Fix: small (packer)*
@@ -1399,6 +1400,8 @@ branch `psx-sounds`.
 - Saturn `060163d8` / PS1 `80028090`.
 
 ### 416. CUT4: actor 4 and its length
+*2026-12-15, the rest fixed on ps1-round3 (5f12877; the user's call): ours drew a cutscene's items only in rooms the walk reached, under their windows, and the renderer hid a model whose room it saw no portal to it through. A cutscene's actors keep the rooms they start in, so Natla, of room 16, stood in room 15 unseen (15.8-26.1 s), and Lara in the pit (48-57 s, not noticed before). Now every room's items are drawn on the whole screen, untested by portals, as retail's DrawPhaseCinematic draws every room's objects. Mednafen against retail Saturn picture by picture: both show at those times; CUT1-3 the same as main every fourth frame. The "second ahead" below was a misreading: lined up by the track's first sound, ours keeps time with retail's within a frame or two; ours fades in from black over about 0.4 s where retail takes 0.1, so lining the clips up by their first bright picture put ours 0.25 s early. Video: ../trs_shapes build/ps1compare/416_cut4_fixed.mp4.*
+*2026-12-14, looked at (four ways side by side, ../trs_shapes build/ps1compare/416_cut4.mp4): actor 4 is a one-mesh object both rules put at the same place with the Saturn's data, so nothing shows. What does show: ours lost Natla and Lara for much of 15.8-41.8 s, where retail Saturn and the PS1 show them. Retail draws every room in a cutscene; ours walks the rooms from the camera's, and CUT4's camera sits in the doorway strip between rooms 15 and 16. 26.1-41.8 s (both gone, the camera in room 16 with its follow left in room 15): fixed on ps1-round3 (8f87e5c, camera.h cinematicRoom). 15.8-26.1 s (Natla gone, the camera in room 15 with the doorway to 16 behind it): open. Ours also runs about a second ahead of both consoles around 22-26 s, in step again by 47 s: not looked into.*
 *PS1 gap · Severity: visible · Confidence: likely (code read, not watched) · Fix: none in code (ours is the PS1's); data left*
 
 - The Saturn gives actor 4 (object 80) the control of actors 1-3
@@ -2563,6 +2566,7 @@ Audit: SND-8*
   - Spheres and joints turn with a creature's head and neck (GetSpheres, GetJointAbsPosition), and an item's floor is set as it's created (item->floor) - 19c82ab.
 
 ### 139. The Gym ending waits 90 trigger hits; retail waits 150
+*2026-12-14: kept as it is (the user's call, again).*
 *PS1 gap (2026-12-05): the PS1 (`800217dc`) and TRX end the Gym after 120 hits and reset the count.*
 *Closed 2026-11-18: the Saturn's 150 trigger hits (5 s), counted from 0 each visit as TRX's (retail never resets its count, so a second visit would end at once); the user's call.*
 
@@ -2913,6 +2917,7 @@ INV-36*
 - **Ours:** there's no Gamma item; see issue 145.
 
 ### 171. The medipack sound plays at the wrong moment and place
+*Reopened and done the PS1's way 2026-12-14 (the user's call): the sound with a heal only (lara.h useItem), as the PS1 and TRX.*
 *PS1 gap (2026-12-05): the PS1 and TRX play the medipack sound only after a real heal (UseItem), not on choosing it at full health.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
@@ -3127,6 +3132,7 @@ checked) · Fix: small · Audit: GUN-16*
 - **Ours:** `openlara/enemy.h:449` uses speed 0 and angle 0.
 
 ### 60. Selecting the current, holstered weapon in the ring draws it
+*Reopened and done the PS1's way 2026-12-14 (the user's call): the gun she has, holstered, chosen again is drawn (lara.h changeWeapon). The 502,111-tick bot chain replays as before; a route that picks its holstered gun would now draw it, and a retail run would need retail patched to follow.*
 *PS1 gap (2026-12-05): the PS1 (`800343a4`) and TRX draw the gun: `if (gun_status == 0 && gun_type == req) gun_type = 0`.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
@@ -6203,6 +6209,7 @@ decision) · Audit: CAM-1, MATH-1, GFX near plane*
   original so far measured our narrower view.
 
 ### 9. The chase camera catches up 1/8 per tick; retail's catches up 1/12
+*Closed 2026-12-14: kept ours (the user's call): it catches up 1/12 (camera.h CHASE_SPEED), as retail Saturn, TR1X 2.0 (the PC's) and TRX's TR1 camera; the PS1's 10 is TRX's TR2 camera's.*
 *PS1 gap (2026-12-05): the PS1 passes 10 to MoveCamera here (`8001a894`), the Saturn and TRX 12: a PS1 retune, not a Saturn bug.*
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: CAM-2*
 
