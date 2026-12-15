@@ -65,3 +65,10 @@ LVL_TR1_5     *              item 28        under
 LVL_TR1_5     *              item 29        under
 LVL_TR1_5     *              item 30        under
 LVL_TR1_5     *              item 31        under
+
+# Palace Midas: the two small trees (static 24) either side of the garden's doorway, room 69's 19 and 20, stand
+# beyond the passage's side walls at its last step (room 68's retail q30 and q38, as drawn q38 and q34), their
+# leaves reaching about 90 units past those walls' planes. Seen from the passage looking down, the sort drew the
+# leaves over the walls (the user's, 2026-12-15, spot midas-look-down); the walls hide them.
+LVL_TR1_6     *              static 69:19   behind room 68 q38
+LVL_TR1_6     *              static 69:20   behind room 68 q34

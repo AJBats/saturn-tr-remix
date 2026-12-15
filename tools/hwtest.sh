@@ -85,6 +85,10 @@
 #               the master at 97-102% standing (the user's video, 2026-12-15)
 #   midas-gate-bars LEVEL6, room 68, at the open gate looking through it into the garden, the camera back
 #               in the passage: VDP1 103%, 20 fps (the user's, 2026-12-15, after the trees' rebuild)
+#   midas-look-down LEVEL6, room 68, in the passage before the open gate; held look down (Z + UP), the
+#               garden's trees showed over the passage's walls (the user's, 2026-12-15)
+#   midas-gate-near LEVEL6, room 68, a step before the open gate looking into the garden: VDP1 98%, 24 fps
+#               with the HW_LOG overlay, 28 without (the user's, 2026-12-15)
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -180,6 +184,8 @@ case "${1:-ledge}" in
     midas-gate-leaf) level=LEVEL6 id=LVL_TR1_6 start=69@59330:512:53694 yaw=0x0ae4 trigger=124 ;;
     midas-passage) level=LEVEL6 id=LVL_TR1_6 start=68@56323:256:53598 yaw=0x3efa trigger=124 ;;
     midas-gate-bars) level=LEVEL6 id=LVL_TR1_6 start=68@58200:512:53687 yaw=0x3e4a trigger=124 ;;
+    midas-look-down) level=LEVEL6 id=LVL_TR1_6 start=68@56388:256:53541 yaw=0x3c1b trigger=124 ;;
+    midas-gate-near) level=LEVEL6 id=LVL_TR1_6 start=68@58052:512:53730 yaw=0x4242 trigger=124 ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;

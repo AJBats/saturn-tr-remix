@@ -295,7 +295,8 @@ static bool frameNear(const Vertex* v, int32_t count)
 // A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner. Drawn as
 // it is when no vertex of draw i is that near (the garden's trees, a dozen at once and mostly far). Its cards (a
 // tree's trunk) are placed first, and go as its other quads do. run: a tree's plane left out (DrawScene.bucket, its
-// corners unprojected), or 0.
+// corners unprojected), or 0. A draw the frame's hints move (saturn/depth_hints.txt) goes through them with the
+// quads kept.
 static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet* set, const Vertex* vertices,
                                                        uint32_t mode, uint32_t run)
 {
@@ -303,7 +304,7 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
         facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i));
     }
     const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
-    if (!frameNear(vertices, from) && !frameNear(vertices + to, verticesCountOf(i) - to))
+    if (i != gNextHinted && !frameNear(vertices, from) && !frameNear(vertices + to, verticesCountOf(i) - to))
     {
         // FaceSet.back's FACE_NEAR_CUT it doesn't read; the run's quads in mode's high half
         facesMeshAsm(set, vertices, mode | (run & 0xFFFF) << 16, &gMeshList);
@@ -333,7 +334,9 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
     kept.set.triangles = 0;
     kept.set.cards = uint16_t(cards);
     kept.set.back = 0;
-    facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
+    if (!frameMeshHinted(i, &kept.set, vertices, mode)) {
+        facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
+    }
 }
 
 // A draw seen through its room's window, smaller than the frame (draws.s .Ldraw: DrawScene.first x0 << 16 | x1, count
