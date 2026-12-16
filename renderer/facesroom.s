@@ -2714,7 +2714,48 @@ _facesRoomNear:
     mov     r2, r0
     mov     r7, r2
     mov     r0, r7
-1:  mov.l   r8, @(8, r9)
+    ! seen edge on, as DECIDE tests a whole face: over EDGE_LINES lines and twice its area under them, left out
+    ! (T clear: the list isn't full). Its corners are held near the frame, so the products fit
+1:  mov.l   r13, @-r15
+    mov.l   r5, @-r15
+    LINESPAN r1, r7, r13        ! AD
+    LINESPAN r2, r3, r5         ! BC
+    cmp/gt  r13, r5
+    bf      2f
+    mov     r5, r13             ! its lines
+2:  mov     #EDGE_LINES, r0
+    cmp/gt  r0, r13
+    bf      3f
+    mov.l   @r7, r0
+    mov.l   @r2, r6
+    sub     r6, r0              ! dy - by, in its low word
+    mov.w   @r3, r5
+    mov.w   @r1, r6
+    sub     r6, r5              ! cx - ax
+    muls.w  r5, r0
+    mov.l   @r3, r0
+    mov.l   @r1, r6
+    sub     r6, r0              ! cy - ay
+    mov.w   @r7, r5
+    mov.w   @r2, r6
+    sub     r6, r5              ! dx - bx
+    sts     macl, r6
+    muls.w  r5, r0
+    sts     macl, r0
+    sub     r0, r6              ! twice its area, either way round
+    cmp/pz  r6
+    bt      4f
+    neg     r6, r6
+4:  cmp/hs  r13, r6
+    bt      3f
+    mov.l   @r15+, r5
+    mov.l   @r15+, r13
+    lds.l   @r15+, pr
+    rts
+    clrt
+3:  mov.l   @r15+, r5
+    mov.l   @r15+, r13
+    mov.l   r8, @(8, r9)
     mov.l   @(RUN_PIECE_W1, gbr), r0
     mov.l   r0, @(4, r9)
     mov.l   @(RUN_PIECE_W0, gbr), r0

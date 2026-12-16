@@ -1077,23 +1077,6 @@ def take_floor_rooms(lvl, heights):
                 print(f"{lvl.name}: room {room.index}: a doorway from room {to} at the floor's height, under it beyond")
 
 
-def union_clip_free(lvl, plan):
-    """planes.txt's clips union: the plane leaves VDP1's user clip to the union clip (renderer/frame.cpp
-    frameUnionClip), so nothing of it may need one: no openings into rooms under the floor, no doorways into
-    rooms that go on under it, no dips (each kept to its mouth by a user clip, faces.cpp underRoom, masksDraw)."""
-    height = plan.heights.get("floor")
-    found = []
-    if height is not None and planepack.openings(lvl, height):
-        found.append(f"openings into rooms under the floor at sectors {sorted(planepack.openings(lvl, height))}")
-    found += [f"room {room.index}: a doorway at the floor's height" for room in lvl.rooms
-              if getattr(room, "doorway", False)]
-    found += [f"room {dip[0]}: a dip" for dip in getattr(lvl, "plane_dips", [])]
-    if plan.rims:
-        found.append(f"rims {plan.rims}")
-    if found:
-        sys.exit(f"{lvl.name}: clips union, but the plane needs user clips of its own: " + "; ".join(found))
-
-
 def empty_share(pixels):
     """The share of 4-bit pixels that are colour 0."""
     return sum((byte >> 4 == 0) + (byte & 15 == 0) for byte in pixels) / (2 * len(pixels))
@@ -2968,8 +2951,6 @@ def main():
     if plan and os.environ.get("PLANES") != "0":
         take_floor_rooms(lvl, plan.heights)
         take_masks(lvl, plan.heights, plan.rims)
-        if plan.clips == "union":
-            union_clip_free(lvl, plan)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
         ps1_sounds(lvl, ps1)

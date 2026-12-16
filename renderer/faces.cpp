@@ -1339,12 +1339,20 @@ NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Verte
     return clipOr & (CLIP_NEAR | CLIP_HELD) ? NEAR_SPLIT_AGAIN : NEAR_CLEAN;
 }
 
-// A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size.
+// A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on, as a whole
+// face (roomQuadNear), it's left out.
 NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
                         const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d)
 {
     if (list.cmd == list.end)
         return;
+    const int32_t lines = max(span(&a.v, &d.v), span(&b.v, &c.v));
+    if (lines > EDGE_LINES)
+    {
+        const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
+        if (area2 < lines && -area2 < lines)
+            return;
+    }
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
@@ -1567,6 +1575,40 @@ static int32_t gMaskCount;
 static int32_t gDipBox[4];      // x0 y0 x1 y1, round what's drawn under the floor this frame: dips, rooms under it
 static int16_t gColumnTop[COLUMNS], gColumnBottom[COLUMNS]; // the rows the openings cover, column by column
 static int16_t gColumnLeft[COLUMNS], gColumnRight[COLUMNS]; // and the first and last of its x they cover
+static const int32_t* gUnionBox;    // the list's own user clip (frame.cpp frameUnionClip), x0 y0 x1 y1; null: none
+
+// A face moved to the list's end, kept to a clip of its own: the slot it left (w) sets the clip and jumps to it; it
+// goes on where the slot went, through a command that sets the list's own clip again when it has one. False, the
+// list too full for them.
+static bool clipMoved(CommandList &list, uint32_t* w, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    if (list.end - list.cmd < (gUnionBox ? 16 : 8))
+        return false;
+    uint32_t* face = list.cmd;
+    const uint32_t next = w[0] & 0xFFFF;
+    face[0] = (face[0] & 0xFFFF0000) | next;
+    w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
+    w[3] = pair(x0, y0);
+    w[5] = pair(x1, y1);
+    list.cmd += 8;
+    list.grd += 2;
+    list.link += sizeof(Command) >> 3;
+    list.grdLink += 1 << 16;
+    if (gUnionBox)
+    {
+        uint32_t* back = list.cmd;
+        face[0] = (face[0] & 0xFFFF0000) | list.link;
+        back[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | next;
+        back[1] = back[2] = back[4] = back[6] = back[7] = 0;
+        back[3] = pair(gUnionBox[0], gUnionBox[1]);
+        back[5] = pair(gUnionBox[2], gUnionBox[3]);
+        list.cmd += 8;
+        list.grd += 2;
+        list.link += sizeof(Command) >> 3;
+        list.grdLink += 1 << 16;
+    }
+    return true;
+}
 
 void facesFloorSet(int32_t y)
 {
@@ -1645,13 +1687,13 @@ static void masksDraw(CommandList &list, Command* cmds)
             const bool out = x0 > bx1 || x1 < bx0 || y0 > by1 || y1 < by0 || bx0 > bx1 || by0 > by1;
             if (!out && x0 >= bx0 && x1 <= bx1 && y0 >= by0 && y1 <= by1)
                 continue;       // within the box: drawn where it lies
-            if (out || list.cmd == list.end)
+            if (out || list.end - list.cmd < (gUnionBox ? 16 : 8))
             {
                 w[0] = (w[0] & 0xFFFF) | (CMD_SKIP_JUMP << 16);
                 continue;
             }
             uint32_t* face = list.cmd;
-            face[0] = (w[0] & 0xFFFF) | ((CMD_POLYGON | CMD_JUMP) << 16);
+            face[0] = (CMD_POLYGON | CMD_JUMP) << 16;
             face[1] = pair(PMOD_NO_ECD_SPD | PMOD_USER_CLIP, 0);
             for (int32_t k = 3; k < 8; k++) {
                 face[k] = w[k];
@@ -1659,13 +1701,7 @@ static void masksDraw(CommandList &list, Command* cmds)
 #ifdef DEPTH_STUDY
             depthStudyMove(list, w, face);
 #endif
-            w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
-            w[3] = pair(bx0, by0);
-            w[5] = pair(bx1, by1);
-            list.cmd += 8;
-            list.grd += 2;
-            list.link += sizeof(Command) >> 3;
-            list.grdLink += 1 << 16;
+            clipMoved(list, w, bx0, by0, bx1, by1);
         }
     }
 }
@@ -2103,7 +2139,7 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
             w[0] = (w[0] & 0xFFFF) | (CMD_SKIP_JUMP << 16);     // none of it can
             continue;
         }
-        if (list.cmd == list.end)
+        if (list.end - list.cmd < (gUnionBox ? 16 : 8))
             continue;
         uint32_t* face = list.cmd;
         for (int32_t i = 0; i < 8; i++) {
@@ -2113,19 +2149,15 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
         depthStudyMove(list, w, face);
 #endif
         face[1] |= PMOD_USER_CLIP << 16;
-        w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
-        w[3] = pair(left, max(top, 0));
-        w[5] = pair(right, min(bottom, FRAME_HEIGHT - 1));
-        list.cmd += 8;
-        list.grd += 2;
-        list.link += sizeof(Command) >> 3;
-        list.grdLink += 1 << 16;
+        clipMoved(list, w, left, max(top, 0), right, min(bottom, FRAME_HEIGHT - 1));
     }
 }
 
 // Each set of commands kept to what it shows through, those that show through the same together.
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds)
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds,
+                     const int32_t* unionClip)
 {
+    gUnionBox = unionClip;
     masksDraw(list, cmds);
     uint32_t done = 0;
     for (int32_t i = 0; i < gUnderCount; i++)

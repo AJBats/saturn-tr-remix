@@ -79,13 +79,13 @@ DIPS = 8                    # ... PLANE_DIPS: each a room's dip, its mouth (pack
 LINE_FOG_MOST = 14          # the deepest line-colour fog planes.txt's default takes: past 17 of 31 cut
 INFO_BYTES = 16 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
 FLOODS = 1          # saturn/plane.cpp PLANE_FLOODS: the flip map puts the floor under water
-UNION_CLIP = 2      # ... PLANE_UNION_CLIP: VDP1's user clip is the union clip's (planes.txt clips union)
+UNION_CLIP = 2      # ... PLANE_UNION_CLIP: the level keeps the union clip (planes.txt clips union)
 
 
 class Plan:
     def __init__(self, level, heights, region, look='', rims=0, fog=None, clips='plane'):
         self.level = level
-        self.clips = clips          # planes.txt's clips: who has VDP1's user clip, 'plane' or 'union'
+        self.clips = clips          # planes.txt's clips: 'union', the level keeps the union clip; 'plane', not
         self.fog = fog              # planes.txt's fog: 'lines', a line-colour depth, or None for the default
         self.rims = rims            # planes.txt's rims: sectors round an opening into a room under the floor masked
         self.heights = heights      # set -> y

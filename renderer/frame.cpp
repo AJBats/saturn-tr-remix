@@ -132,9 +132,9 @@ void frameFillColour(uint16_t colour)
 // What lies past the camera's room is drawn clipped to the windows it's seen through (frameUnionClip): VDP1's user
 // clip, the list's second command, set to the box round every window smaller than the frame, and the commands of
 // those rooms and of the draws that reach past their room's window drawn inside it. VDP1 leaves a line once it
-// passes out of the clip, so a face's tail behind the walls round an opening costs nothing. Off where VDP2's floor
-// sets user clips of its own mid list (its masks, what's under it); on where it has none to set (planes.txt clips
-// union), and then the floor's are never made.
+// passes out of the clip, so a face's tail behind the walls round an opening costs nothing. Where VDP2's floor sets
+// user clips of its own mid list (its masks, what's under it), each is followed by one setting this again
+// (faces.cpp clipMoved); planes.txt says which plane levels have it (clips union).
 static volatile bool gUnionClip;    // the master's to set; the slave reads it uncached
 static int32_t gListClip[4];   // the list's user clip: x0 y0 x1 y1, inclusive
 #define UNION_PMOD  (0x0400u << 16)     // hw.h PMOD_USER_CLIP, in a command's second longword
@@ -1120,21 +1120,6 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         *farLast = shared->nearHead;
         *nearLast = facesLink(gFrameEnd);
     }
-#ifndef RENDER_LAB
-    if (!gUnionClip) {
-        facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds);
-    }
-#endif
-#ifdef HW_LOG
-    paintRoom();
-#endif
-    verticesEnd(uncached(&gNextRooms));
-    gListRooms = facesSlot(gRoomList.link);
-    if (early) {
-        gRoomsUsed = gListRooms - 1;
-    }
-    gListMeshFirst = gMeshFirst;
-    gListEnd = gFrameEnd;
     gListClip[0] = gListClip[1] = 0;
     gListClip[2] = 352 - 1;
     gListClip[3] = 224 - 1;
@@ -1159,6 +1144,19 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             gListClip[3] = box[3];
         }
     }
+#ifndef RENDER_LAB
+    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds, gUnionClip ? gListClip : nullptr);
+#endif
+#ifdef HW_LOG
+    paintRoom();
+#endif
+    verticesEnd(uncached(&gNextRooms));
+    gListRooms = facesSlot(gRoomList.link);
+    if (early) {
+        gRoomsUsed = gListRooms - 1;
+    }
+    gListMeshFirst = gMeshFirst;
+    gListEnd = gFrameEnd;
     // the slave's next-frame work after its rooms (the last time it ran) ends
     // the slave's part of the frame: the master's draws may end that much
     // later than the slave's rooms, less what the master does after them

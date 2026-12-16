@@ -50,7 +50,7 @@ FrameVoids frameVoids();
 void frameFillColour(uint16_t colour);
 
 // Whether what lies past the camera's room is drawn clipped to the windows it's seen through (VDP1's user clip):
-// not with a floor on VDP2 whose masks set clips of their own (saturn/plane.h planeUnionClip).
+// a level with a floor on VDP2 only where planes.txt says (saturn/plane.h planeUnionClip).
 void frameUnionClip(bool on);
 
 // The frame's rooms (the walk's jobs), the room texture cache as their faces

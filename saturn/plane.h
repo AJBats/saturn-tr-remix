@@ -19,8 +19,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes);
 // Whether this level has a plane.
 bool planeLevel();
 
-// Whether its plane leaves VDP1's user clip to the union clip (renderer/frame.h frameUnionClip): planes.txt's
-// clips union, for a plane with nothing under it kept to an opening, a doorway or a dip.
+// Whether the level keeps the union clip (renderer/frame.h frameUnionClip): planes.txt's clips union.
 bool planeUnionClip();
 
 // The steps of 8 (of 255) colour offset A holds off the plane, its line colour screen giving them back as the fog

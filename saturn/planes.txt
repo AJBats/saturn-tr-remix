@@ -15,10 +15,10 @@
 # 31 less the offset's steps is cut to that; `fog N` sets the offset (steps of 8 of 255), else it's the plane's
 # deepest fog, 14 at most. PLANE_FOG in the environment overrides it, to try one (lines or N).
 #
-# clips union: the plane has nothing under it kept to an opening, a doorway or a dip, so it sets no VDP1 user clip
-# of its own, and the union clip (renderer/frame.cpp frameUnionClip: everything past the camera's room kept to
-# the box round the windows it's seen through) stays on; the packer refuses it otherwise. Without it, a plane
-# level goes without the union clip.
+# clips union: the level keeps the union clip (renderer/frame.cpp frameUnionClip: everything past the camera's room
+# kept to the box round the windows it's seen through); the plane's own clips (what's under it kept to an opening,
+# a doorway or a dip's mouth) each set it again after them (faces.cpp clipMoved). Without it, a plane level goes
+# without the union clip.
 #
 # light: how the plane's light is drawn (planepack.py write_art), comma-separated: dither, paint (steep
 # sectors' own pictures), soft, skirt. PLANE_LIGHT in the environment overrides it, to try a look.
@@ -36,6 +36,6 @@ LEVEL3A floor 3584 x 35 66 z 4 41 fog lines
 LEVEL5 floor -768 x 37 51 z 34 59 rims 2 light skirt fog lines
 #
 # Palace Midas: the garden's lowest step at its gate (y 512: the passage's last sector and the garden's first two
-# columns), the user's idea for the open gate's views; everything there draws over it. Nothing lies under it, so
-# the union clip keeps the user clip (about 1.1 ms of VDP1 at the garden).
+# columns), the user's idea for the open gate's views; everything there draws over it. It keeps the union clip
+# (about 1.1 ms of VDP1 at the garden).
 LEVEL6 floor 512 x 56 58 z 50 54 light skirt clips union

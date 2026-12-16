@@ -462,7 +462,9 @@ bool facesFloorDipDrawn();
 // box this frame (none outside it, never split); then their commands, first to end, noted for masksDraw.
 void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list);
 void facesFloorMasks(int32_t first, int32_t end);
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds);
+// unionClip: the list's own user clip (frame.cpp frameUnionClip), x0 y0 x1 y1, set again after each of these; null, none.
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds,
+                     const int32_t* unionClip);
 
 // A face's shading in facesroom.s.
 enum RoomShading { SHADING_WATER = -1, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };

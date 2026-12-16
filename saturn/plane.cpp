@@ -146,8 +146,8 @@ struct Fog
     uint8_t farLevel, farWater;
 };
 
-// Info.flags (tools/planepack.py FLOODS, UNION_CLIP): the flip map puts the floor under water; the plane sets no
-// VDP1 user clip of its own (planes.txt clips union).
+// Info.flags (tools/planepack.py FLOODS, UNION_CLIP): the flip map puts the floor under water; the level keeps the
+// union clip (planes.txt clips union).
 #define PLANE_FLOODS        1
 #define PLANE_UNION_CLIP    2
 
