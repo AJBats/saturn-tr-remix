@@ -1741,6 +1741,7 @@ void renderLevelInit()
     f.vertices = gVertices;
     extern bool isCutsceneLevel();      // level.h
     f.meshesByDepth = isCutsceneLevel();
+    f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));

@@ -2783,6 +2783,21 @@ def switch_sounds(lvl):
     print(f"{lvl.name}: the switch's own sounds {gone} dropped, Lara's play them")
 
 
+# Sounds that restart as they play again, the PlayStation's and the PC's setting where the Saturn's waits
+# for the last to play out (issue 411, the user's call): the Uzis' fire, whose shots come faster than its
+# sound ends, so that on the Saturn's a burst was heard as a shot now and then.
+RESTART_SOUNDS = (43,)
+
+
+def restart_sounds(lvl):
+    """The sounds of RESTART_SOUNDS the level has: their mode (an info's flags' low two bits) restart."""
+    for sid in RESTART_SOUNDS:
+        m = lvl.sound_map[sid] if sid < len(lvl.sound_map) else -1
+        if m >= 0:
+            first, volume, chance, flags = lvl.sound_infos[m]
+            lvl.sound_infos[m] = (first, volume, chance, (flags & ~3) | 1)
+
+
 def load_ps1(psx_dir, name):
     """The PlayStation level, if there is one with sound samples."""
     if psx_dir is None or not os.path.exists(os.path.join(psx_dir, name + ".PSX")):
@@ -2955,6 +2970,7 @@ def main():
     if ps1:
         ps1_sounds(lvl, ps1)
     switch_sounds(lvl)
+    restart_sounds(lvl)
     sounds = sfx.Sfx(lvl, ps1)
     ps1_art = None
     if os.environ.get("PS1_PALETTE") == "1":
