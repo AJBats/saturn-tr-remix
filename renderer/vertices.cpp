@@ -878,7 +878,7 @@ static const uint32_t* waterlineOf(uint32_t record)
 
 // A job's vertices first .. first + count projected in place and shaded by their own (mp's divide table and exact
 // set).
-static void meshProjectRun(MeshProject &mp, const MeshJob &job, int32_t first, int32_t count)
+static inline __attribute__((always_inline)) void meshProjectRun(MeshProject &mp, const MeshJob &job, int32_t first, int32_t count)
 {
     if (job.far)
     {
@@ -895,17 +895,37 @@ static void meshProjectRun(MeshProject &mp, const MeshJob &job, int32_t first, i
     }
 }
 
-// Job i's vertices projected in place and shaded, but a tree's plane left out (draw's DrawScene.bucket: its run's
-// first corner << 24 | its corners << 16; draws.s .Lplant), which no face of the draw names.
-static __attribute__((noinline)) void meshProject(MeshProject &mp, int32_t i, uint32_t draw)
+// ... as a call: a tree's runs, and the slave's projection.
+static __attribute__((noinline)) void meshProjectSpan(MeshProject &mp, const MeshJob &job, int32_t first, int32_t count)
+{
+    meshProjectRun(mp, job, first, count);
+}
+
+// A tree's vertices projected and shaded but its plane's run (DrawScene.bucket's: its first corner << 24 | its corners
+// << 16; draws.s .Lplant), which no face of the draw names.
+static __attribute__((noinline)) void meshProjectPlant(MeshProject &mp, const MeshJob &job, uint32_t run)
+{
+    const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
+    meshProjectSpan(mp, job, 0, from);
+    meshProjectSpan(mp, job, to, job.parts->count - to);
+}
+
+// Job i's vertices projected in place and shaded, a tree's plane left out (draw's DrawScene.bucket, 0 but for a
+// tree). The master's projection inlined (inlined): every draw's mesh comes through it, and as calls it cost about
+// 120 instructions a mesh more. The slave's (verticesHelp) calls for it.
+static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, int32_t i, uint32_t draw, bool inlined)
 {
     const MeshJob &job = gJobs[i];
     mp.inside = job.inside;
     mp.job = &job;
     const uint32_t run = gDraws[draw].bucket;
-    const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
-    meshProjectRun(mp, job, 0, from);
-    meshProjectRun(mp, job, to, job.parts->count - to);
+    if (run) {
+        meshProjectPlant(mp, job, run);
+    } else if (inlined) {
+        meshProjectRun(mp, job, 0, job.parts->count);
+    } else {
+        meshProjectSpan(mp, job, 0, job.parts->count);
+    }
     if (job.shading == MESH_NORMALS) {
         meshNormals(job);
     }
@@ -1319,7 +1339,7 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
     const uint32_t* dry = flags & FACE_WATERLINE && d.type == DRAW_MESH ? waterlineOf(d.mesh) : nullptr;
     const bool projected = flags & FACE_WOBBLE && !dry && job.inside && !job.far;
     gPiecesProject.wobble = projected ? gWobble : nullptr;
-    meshProject(gPiecesProject, j, draw);
+    meshProject(gPiecesProject, j, draw, true);
     if (flags & (FACE_WOBBLE | FACE_WATERLINE) && !projected)
     {
         if (dry)
@@ -1355,7 +1375,7 @@ void verticesHelp(uint32_t count, uint32_t &wait)
         jobWritten(j, wait);
         const MeshJob &job = gJobs[j];
         cacheDrop(job.out, jobBytes(job));     // as the DSP left them
-        meshProject(mp, j, i);
+        meshProject(mp, j, i, false);
         *uncached(gJobClaims + j) = JOB_PROJECTED;
     }
 }
