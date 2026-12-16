@@ -438,6 +438,34 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   under its lines) is left out, in facesroom.s DECIDE and faces.cpp's near path; every level. Static 30 (room 73)
   reaches up into room 74 through its ceiling: the reach table now names the room beyond (MSH9) and draws.cpp flags
   those the frame's walk lists, so a reaching static goes uncut only while a room it reaches into is in view.
+- **The gate's lowest step on VDP2 (1b0aee5), the user's idea:** y 512 over x 56-58 z 50-54, everything draws over
+  it. Saturn, union clip off then: the gate 32.1 -> 28.4 ms, a step before it 32.6 -> 29.1, the path 31.7 -> 29.7. The
+  union clip now shares VDP1's user clip with a plane's own clips (96f5fa1: each clipped face goes on through a
+  command setting the union clip again, faces.cpp clipMoved); planes.txt `clips union` keeps it on a plane level.
+- **The garden's far end (the user's, 2026-12-15, spot `midas-arcade`, 69@67813:0:50277 heading c038): 20 fps, VDP1
+  102%.** The camera there sits 3 units over the north walkway's top (y -768); a test build holds it at the overlay's
+  cam row (`CAMERA_AT`, d41b1f9). Mednafen at that view, 39.6 ms of VDP1: the garden floor (y 0) 7.5, walls 3.6, the
+  walkway's top seen edge on 3.0 for about 1,000 pixels, Lara 3.3, the urn 2.9, pillars 2.7, trees behind the urn and
+  hedge 2.2 (15% seen), the hedge 2.0, room 70's high ceiling 1.8. Every option built and traced on the Saturn
+  (HW_LOG Remix, standing, build/night/vs_*), VDP1 ms a list (two figures: lists alternating swept and unswept):
+
+  | Option | far end | gate | a step before | in the garden |
+  |---|---|---|---|---|
+  | as the user had it (d41b1f9) | 34.0, 20 fps | 28.4 | 29.0 | 26.0 |
+  | edge-on rule on split pieces (96f5fa1) | 33.2 / 36.0 | 28.4 | 29.0 | 26.0 |
+  | + the high ceiling (y -2304) on VDP2 | 31.7 / 34.6 | 26.7 | 27.4 | 24.8 |
+  | floor at y 0 instead + the ceiling | 27.6 | 30.0 | 30.6 | 25.0 |
+  | **ceiling + thin strips left out (346f132, 19dd6c1)** | **30.3** | **26.5** | **27.2** | **23.5** |
+
+  All but the far end held 29.9 fps throughout. The floor at y 0 loses the gate's step and its masks don't fit
+  (the steps down to the gate are over the 16 sectors a dip may be), so the steps under it would show through.
+  Thin strips: a face under 2 pixels thick that VDP1 walks over 24 times over; at the far end they were the
+  walkway's top, among them a dark line drawn across the whole frame over Lara; priced on 35 stepwise captures
+  across the game, no pixel left unwritten. Now the far end is 0.6 ms inside the erase's line (about 30.9), and the
+  master works 29.3 ms a step before the gate.
+- Not done: at the held camera Mednafen leaves the walkway under the camera undrawn (a black wedge bottom left,
+  about 6,000 pixels; the user's photo shows floor there); room 73, seen through the cavity's top, isn't kept to
+  the cavity's mouth (no rooms past a ceiling are), so from far below some of it could show over the ceiling.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
