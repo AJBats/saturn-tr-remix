@@ -133,7 +133,8 @@ void frameFillColour(uint16_t colour)
 // clip, the list's second command, set to the box round every window smaller than the frame, and the commands of
 // those rooms and of the draws that reach past their room's window drawn inside it. VDP1 leaves a line once it
 // passes out of the clip, so a face's tail behind the walls round an opening costs nothing. Off where VDP2's floor
-// sets user clips of its own mid list (its masks, what's under it).
+// sets user clips of its own mid list (its masks, what's under it); on where it has none to set (planes.txt clips
+// union), and then the floor's are never made.
 static volatile bool gUnionClip;    // the master's to set; the slave reads it uncached
 static int32_t gListClip[4];   // the list's user clip: x0 y0 x1 y1, inclusive
 #define UNION_PMOD  (0x0400u << 16)     // hw.h PMOD_USER_CLIP, in a command's second longword
@@ -1120,7 +1121,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         *nearLast = facesLink(gFrameEnd);
     }
 #ifndef RENDER_LAB
-    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds);
+    if (!gUnionClip) {
+        facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds);
+    }
 #endif
 #ifdef HW_LOG
     paintRoom();
