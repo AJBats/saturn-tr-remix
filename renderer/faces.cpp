@@ -1335,12 +1335,22 @@ NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Verte
     return clipOr & (CLIP_NEAR | CLIP_HELD) ? NEAR_SPLIT_AGAIN : NEAR_CLEAN;
 }
 
-// A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size.
-NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
+// A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on or a thin
+// strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out.
+NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
                         const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d)
 {
     if (list.cmd == list.end)
         return;
+    const int32_t lines = max(span(&a.v, &d.v), span(&b.v, &c.v));
+    if (lines > edge)
+    {
+        const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
+        const int32_t twice = area2 < 0 ? -area2 : area2;
+        const int32_t length = max(span(&a.v, &b.v), span(&d.v, &c.v));
+        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+            return;
+    }
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
@@ -1373,9 +1383,36 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_FLIPPED) {
             faceVoid(list, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v);     // no old pixels where it was
         } else if (test != NEAR_OFF) {
-            nearCommand(list, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
+            nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
+    return true;
+}
+
+// Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
+// quadrants, DETAIL_QUADS_TURNED, in the order the quarters go): when that makes an eighth fewer lines (VDP1 steps a
+// line for each pixel along a quad's AD and BC sides, each across the quad; along a short side they're fewer and
+// longer, and close lines that redraw each other's pixels go), its texture square, no quarter needing tiles or facing
+// away (those stay as they are), the cache having it: facesroom.s .LnearTurn's, for the quads it leaves to C (a
+// corner at the near plane, or beyond the frame's coordinates). srca: that variant's slot's place.
+NEAR_CODE static bool nearTurned(RoomTextures &t, const Texture &tex, bool triangle, const Vertex &a, const Vertex &b,
+                                 const Vertex &c, const Vertex &d, const NearTest* tests, uint32_t &srca)
+{
+    if (triangle || (tex.size >> 8) * 8 != (tex.size & 0xFF))
+        return false;
+    const int32_t along = max(span(&a, &d), span(&b, &c));
+    const int32_t across = max(span(&a, &b), span(&d, &c));
+    if (across >= along - (along >> 3))
+        return false;
+    for (int32_t i = 0; i < 4; i++)
+    {
+        if (tests[i] == NEAR_SPLIT_AGAIN || tests[i] == NEAR_FLIPPED)
+            return false;
+    }
+    const int32_t slot = cachedSlot(t, tex, DETAIL_QUADS_TURNED);
+    if (slot < 0)
+        return false;
+    srca = t.pools[0] + slot * DETAIL_SLOT_SIZE;
     return true;
 }
 
@@ -1416,14 +1453,30 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE;
     const NearPoint* quarter[4][4] = { { &a, &m[0], &m[4], &m[3] }, { &m[0], &b, &m[1], &m[4] },
                                        { &m[4], &m[1], &c, &m[2] }, { &m[3], &m[4], &m[2], &d } };
+    NearTest tests[4];
+    for (int32_t i = 0; i < 4; i++) {
+        tests[i] = nearTest(quarter[i][0]->v, quarter[i][1]->v, quarter[i][2]->v, quarter[i][3]->v);
+    }
+    if (nearTurned(t, tex, triangle, a.v, b.v, c.v, d.v, tests, srca))
+    {
+        // each quarter along its other side (A D C B) through the transposed texture's quadrant on it
+        for (int32_t i = 0; i < 4; i++, srca += bytes)
+        {
+            const NearPoint* const* p = quarter[i];
+            if (tests[i] != NEAR_OFF) {
+                nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[3], *p[2], *p[1]);
+            }
+        }
+        return true;
+    }
     for (int32_t i = 0; i < 4; i++, srca += bytes)
     {
         const NearPoint* const* p = quarter[i];
-        NearTest test = nearTest(p[0]->v, p[1]->v, p[2]->v, p[3]->v);
+        NearTest test = tests[i];
         if (test == NEAR_OFF)
             continue;
         if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
-            nearCommand(list, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
+            nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
     return true;
@@ -1478,6 +1531,16 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     }
     if (sparse && variant < 2 && min(along, across) >= SPARSE_LINES)
         return;
+    const int32_t lines = turned ? across : along;
+    if (lines > t.edgeLines)
+    {
+        // seen edge on: twice its area under its lines; or a thin strip VDP1 walks dear, as facesroom.s DECIDE's
+        const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
+        const int32_t twice = area2 < 0 ? -area2 : area2;
+        const int32_t length = turned ? along : across;
+        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+            return;
+    }
     if (!coloured && cacheable(t, flags)) {
         const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }
@@ -1516,6 +1579,40 @@ static int32_t gMaskCount;
 static int32_t gDipBox[4];      // x0 y0 x1 y1, round what's drawn under the floor this frame: dips, rooms under it
 static int16_t gColumnTop[COLUMNS], gColumnBottom[COLUMNS]; // the rows the openings cover, column by column
 static int16_t gColumnLeft[COLUMNS], gColumnRight[COLUMNS]; // and the first and last of its x they cover
+static const int32_t* gUnionBox;    // the list's own user clip (frame.cpp frameUnionClip), x0 y0 x1 y1; null: none
+
+// A face moved to the list's end, kept to a clip of its own: the slot it left (w) sets the clip and jumps to it; it
+// goes on where the slot went, through a command that sets the list's own clip again when it has one. False, the
+// list too full for them.
+static bool clipMoved(CommandList &list, uint32_t* w, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    if (list.end - list.cmd < (gUnionBox ? 16 : 8))
+        return false;
+    uint32_t* face = list.cmd;
+    const uint32_t next = w[0] & 0xFFFF;
+    face[0] = (face[0] & 0xFFFF0000) | next;
+    w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
+    w[3] = pair(x0, y0);
+    w[5] = pair(x1, y1);
+    list.cmd += 8;
+    list.grd += 2;
+    list.link += sizeof(Command) >> 3;
+    list.grdLink += 1 << 16;
+    if (gUnionBox)
+    {
+        uint32_t* back = list.cmd;
+        face[0] = (face[0] & 0xFFFF0000) | list.link;
+        back[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | next;
+        back[1] = back[2] = back[4] = back[6] = back[7] = 0;
+        back[3] = pair(gUnionBox[0], gUnionBox[1]);
+        back[5] = pair(gUnionBox[2], gUnionBox[3]);
+        list.cmd += 8;
+        list.grd += 2;
+        list.link += sizeof(Command) >> 3;
+        list.grdLink += 1 << 16;
+    }
+    return true;
+}
 
 void facesFloorSet(int32_t y)
 {
@@ -1594,13 +1691,13 @@ static void masksDraw(CommandList &list, Command* cmds)
             const bool out = x0 > bx1 || x1 < bx0 || y0 > by1 || y1 < by0 || bx0 > bx1 || by0 > by1;
             if (!out && x0 >= bx0 && x1 <= bx1 && y0 >= by0 && y1 <= by1)
                 continue;       // within the box: drawn where it lies
-            if (out || list.cmd == list.end)
+            if (out || list.end - list.cmd < (gUnionBox ? 16 : 8))
             {
                 w[0] = (w[0] & 0xFFFF) | (CMD_SKIP_JUMP << 16);
                 continue;
             }
             uint32_t* face = list.cmd;
-            face[0] = (w[0] & 0xFFFF) | ((CMD_POLYGON | CMD_JUMP) << 16);
+            face[0] = (CMD_POLYGON | CMD_JUMP) << 16;
             face[1] = pair(PMOD_NO_ECD_SPD | PMOD_USER_CLIP, 0);
             for (int32_t k = 3; k < 8; k++) {
                 face[k] = w[k];
@@ -1608,13 +1705,7 @@ static void masksDraw(CommandList &list, Command* cmds)
 #ifdef DEPTH_STUDY
             depthStudyMove(list, w, face);
 #endif
-            w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
-            w[3] = pair(bx0, by0);
-            w[5] = pair(bx1, by1);
-            list.cmd += 8;
-            list.grd += 2;
-            list.link += sizeof(Command) >> 3;
-            list.grdLink += 1 << 16;
+            clipMoved(list, w, bx0, by0, bx1, by1);
         }
     }
 }
@@ -2052,7 +2143,7 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
             w[0] = (w[0] & 0xFFFF) | (CMD_SKIP_JUMP << 16);     // none of it can
             continue;
         }
-        if (list.cmd == list.end)
+        if (list.end - list.cmd < (gUnionBox ? 16 : 8))
             continue;
         uint32_t* face = list.cmd;
         for (int32_t i = 0; i < 8; i++) {
@@ -2062,19 +2153,15 @@ static void underRoom(CommandList &list, Command* cmds, int32_t first, int32_t e
         depthStudyMove(list, w, face);
 #endif
         face[1] |= PMOD_USER_CLIP << 16;
-        w[0] = ((CMD_USER_CLIP | CMD_JUMP) << 16) | list.link;
-        w[3] = pair(left, max(top, 0));
-        w[5] = pair(right, min(bottom, FRAME_HEIGHT - 1));
-        list.cmd += 8;
-        list.grd += 2;
-        list.link += sizeof(Command) >> 3;
-        list.grdLink += 1 << 16;
+        clipMoved(list, w, left, max(top, 0), right, min(bottom, FRAME_HEIGHT - 1));
     }
 }
 
 // Each set of commands kept to what it shows through, those that show through the same together.
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds)
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds,
+                     const int32_t* unionClip)
 {
+    gUnionBox = unionClip;
     masksDraw(list, cmds);
     uint32_t done = 0;
     for (int32_t i = 0; i < gUnderCount; i++)
@@ -2577,6 +2664,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
+              offsetof(RoomRun, edgeLines) == 364 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2584,6 +2672,9 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(FaceRoom, points) == 8 && offsetof(FaceRoom, quadsCount) == 16 &&
               offsetof(FaceRoom, facing) == 20 && offsetof(FaceRoom, camera) == 32 &&
               offsetof(DetailSlot, frame) == 4 && sizeof(DetailSlot) == 8, "facesroom.s's layouts");
+#ifndef RENDER_LAB
+static_assert(DETAIL_TILES == 7 && DETAIL_QUADS_TURNED == 8, "facesroom.s's variants");
+#endif
 
 void facesRoomMaterials(const RoomTextures &t, RoomMaterial* materials, int32_t count)
 {
@@ -2633,13 +2724,13 @@ NEAR_CODE static void roomCarefulTri(RoomRun* run, const RoomQuad* q)
     roomQuadNear(*run->room, *run->textures, *run->split, *run->list, *q, true);
 }
 
-NEAR_CODE static int32_t roomTiles(RoomRun* run, uint32_t key, uint32_t size)
+NEAR_CODE static int32_t roomTiles(RoomRun* run, uint32_t key, uint32_t size, uint32_t variant)
 {
     RoomTextures &t = *run->textures;
-    int32_t slot = int32_t(t.keys[DETAIL_TILES][key]) - 1;
+    int32_t slot = int32_t(t.keys[variant][key]) - 1;
     if (slot < 0)
     {
-        slot = t.miss(key, size, DETAIL_TILES);
+        slot = t.miss(key, size, variant);
         if (slot < 0)
             return 0;
     }
@@ -2655,6 +2746,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.materials = t.materials;
     run.frame = t.frame;
     run.lod = t.lod;
+    run.edgeLines = t.edgeLines;
     run.fullOut = ~t.frame;
     run.end = list.end;
     run.heads = list.heads;

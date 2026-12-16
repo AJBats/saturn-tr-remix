@@ -121,6 +121,7 @@ enum DetailVariant { DETAIL_WHOLE, DETAIL_QUADS, DETAIL_TURNED, DETAIL_MIP1, DET
                      DETAIL_MIP2_TURNED,
 #ifndef RENDER_LAB
                      DETAIL_TILES,  // the lab's captures hold the others'
+                     DETAIL_QUADS_TURNED,   // the transposed texture's quadrants: a near quad split along its other side
 #endif
                      DETAIL_VARIANTS };
 
@@ -179,7 +180,8 @@ struct DrawScene
     uint32_t flags;         // MeshFaces.flags
     int32_t base;           // its first vertex
     int32_t first, count;   // its faces in MPOL
-    int32_t bucket;         // DRAW_COPY's
+    int32_t bucket;         // DRAW_COPY's; a body piece's first vertex in its job; a tree's plane left out, its
+                            // run (MeshPlant.run: first corner << 24 | corners << 16 | first quad << 8 | quads)
 };
 
 // A draw's thing (render.cpp depthHintObject's: an item, or a room's static)
@@ -542,7 +544,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534835  // 'MSH5'
+#define MESH_STORE_MAGIC    0x4D534839  // 'MSH9'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -559,6 +561,27 @@ struct MeshStore
     uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
     uint32_t waterline;         // the MeshWaterline's offset; 0: none
     uint32_t mips;              // the MeshMips' offset; 0: none
+    uint32_t plants;            // the trees' MeshPlants' offset; 0: none
+    uint32_t reach;             // the statics reaching through a portal of their room (tools/pack_level.py
+                                // static_reaches_out): a count and a pad, then for each room beyond, the static's
+                                // room << 8 | its index there and that room (REACH_SEEN while in view, draws.cpp),
+                                // uint16 pairs in order; 0: none
+};
+
+// A tree (tools/diet.py tree_diet: upright planes through its trunk, the trunk a card): its level mesh; the radius
+// of its sphere on the screen in pixels it's drawn small below; its record, and the one drawn small (half its texels
+// across, plant_far; the same corners); its planes' normals in the mesh (x, z; 16384 = 1), and each plane's run of
+// corners and of quads (first, count). Each placement leaves out the run of the plane most nearly edge on to the
+// camera (draws.s .Lplant: DrawScene.bucket). The section: their count and a pad, then these.
+#define PLANT_PLANES 3
+
+struct MeshPlant
+{
+    uint16_t mesh;
+    uint16_t px;
+    uint16_t record, small;
+    int16_t plane[PLANT_PLANES][2];
+    uint8_t run[PLANT_PLANES][4];
 };
 
 // A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/

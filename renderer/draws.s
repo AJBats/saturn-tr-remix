@@ -82,6 +82,9 @@
     .equ    D_BARE,         256     ! the model out of sight, posed for its shadow alone
     .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
     .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
+    .equ    D_WINDOWED,     268     ! a static's sphere reaches past the viewport (.Lsphere, .Lstatic, .Ldraw)
+    .equ    D_PLANTS,       272     ! the trees (types.h MeshPlant), or none (.Lplant)
+    .equ    D_REACH,        276     ! the statics reaching through a portal of their room, or none (.Lreach)
 
     .equ    CALL_BYTES,     32      ! CallRecord
     .equ    C_ROOM,         1       ! a room's sprite
@@ -237,7 +240,10 @@
     .endm
 
 ! a draw at r12: type r4, mesh r5, faces' flags r6, its vertices r7 (the
-! next draw's first after); r0
+! next draw's first after), the window it's seen through (the viewport: its
+! room's) as first x0 << 16 | x1, count y0 << 16 | y1, which a mesh's draw
+! has no other use for (frame.cpp frameWindow), when the last sphere tested
+! reaches past it (D_WINDOWED), else none (0); r0
 .Ldraw:
     mov     r4, r0
     mov.b   r0, @r12
@@ -247,9 +253,28 @@
     mov.w   r0, @(2,r12)
     mov.l   r6, @(4,r12)
     mov.l   r11, @(8,r12)
-    mov     #0, r0
+    mov.l   @(D_WINDOWED,gbr), r0
+    tst     r0, r0
+    bt      1f                      ! wholly inside it: none
+    mov.l   r1, @-r15
+    mov.l   @(D_VIEWPORT+8,gbr), r0
+    extu.w  r0, r1
+    mov.l   @(D_VIEWPORT,gbr), r0
+    shll16  r0
+    or      r1, r0
     mov.l   r0, @(12,r12)
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    extu.w  r0, r1
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    shll16  r0
+    or      r1, r0
     mov.l   r0, @(16,r12)
+    bra     2f
+    mov.l   @r15+, r1
+1:  mov.l   r0, @(12,r12)
+    mov.l   r0, @(16,r12)
+2:
+    mov     #0, r0
     mov.l   r0, @(20,r12)
     add     r7, r11
     add     #DRAW_BYTES, r12
@@ -335,8 +360,8 @@
     neg     r0, r0
 1:  cmp/gt  r0, r7
     bf      2f
-    rts
-    sett
+    bra     .LsphereWide
+    nop
 2:  mov.l   @(D_VIEW,gbr), r0
     mov     r0, r3
     ROW     32, r2, r1              ! z
@@ -409,6 +434,32 @@
     mov.l   @(D_VIEWPORT+4,gbr), r0
     cmp/gt  r2, r0
     bt      5f
+    ! seen: whether the box reaches past the viewport, for its draws (.Ldraw)
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    cmp/gt  r0, r2
+    bt      .LsphereWide            ! past its bottom
+    mov     r4, r2
+    sub     r7, r2                  ! rMinY
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    cmp/gt  r2, r0
+    bt      .LsphereWide
+    mov     r1, r2
+    add     r7, r2                  ! rMaxX
+    mov.l   @(D_VIEWPORT+8,gbr), r0
+    cmp/gt  r0, r2
+    bt      .LsphereWide
+    mov     r1, r2
+    sub     r7, r2                  ! rMinX
+    mov.l   @(D_VIEWPORT,gbr), r0
+    cmp/gt  r2, r0
+    bt      .LsphereWide
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)
+    rts
+    sett
+.LsphereWide:
+    mov     #1, r0
+    mov.l   r0, @(D_WINDOWED,gbr)
     rts
     sett
 5:  rts
@@ -737,6 +788,8 @@
     mov.l   r0, @(D_BARE,gbr)
 
 .Lshown:
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)   ! drawn whole: a model can reach out of its room (a door swung open)
     mov.l   @(D_ITEM_COUNT,gbr), r0
     mov     #MAX_DRAW_ITEMS, r1
     cmp/hs  r1, r0
@@ -1268,15 +1321,35 @@
     mov.l   @(D_STATICS,gbr), r0
     sts     macl, r2
     add     r0, r2
-    mov.w   @(2,r2), r0             ! its mesh in level.meshes
+    mov.l   @(D_WINDOWED,gbr), r0
+    tst     r0, r0
+    bt      6f
+    mov.l   @(D_REACH,gbr), r0
+    tst     r0, r0
+    bt      6f
+    bsr     .Lreach                 ! one reaching through a portal of its room: drawn whole
+    nop
+6:  mov.w   @(2,r2), r0             ! its mesh in level.meshes
     extu.w  r0, r0
+    mov     r0, r3
     add     r0, r0
     mov     r0, r5
     mov.l   @(D_MESH_INDEX,gbr), r0
     mov.w   @(r0,r5), r5
     extu.w  r5, r5
-    bsr     .Lmesh
+    mov     #0, r9                  ! no run left out
+    mov.l   @(D_PLANTS,gbr), r0
+    tst     r0, r0
+    bt      1f
+    bsr     .Lplant                 ! a tree: its small record far off, its plane most nearly edge on left out
+    nop
+1:  bsr     .Lmesh
     mov.l   @(C_FLAGS,r14), r6
+    mov     r12, r0
+    add     #-4, r0
+    mov.l   r9, @r0                 ! the draw's bucket (DrawScene.bucket, the last field)
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)   ! for the static alone
     lds.l   @r15+, pr
     rts
     nop
@@ -1671,6 +1744,114 @@
 
     .align  2
 .Lglyph_type: .long  6 << 14
+
+! A tree (types.h MeshPlant): the table at r0, the static's level mesh r3, its
+! sphere's radius on the frame r7 (.Lsphere's), its place in the world r8 (x)
+! and r10 (z), the call at r14 (its quarter turns): when listed, r5 its
+! record, the small one while the radius is under its px, and r9 the run of the
+! plane most nearly edge on to the camera (the least |normal . the way to the
+! camera|), left out of its draw (DrawScene.bucket); r0 r1 r2 r3 r4 r6
+    .equ    PLANT_PLANES,   3       ! types.h's
+    .equ    PLANT_BYTES,    32
+    .equ    PLANT_RECORD,   4
+    .equ    PLANT_SMALL,    6
+    .equ    PLANT_NORMALS,  8
+    .equ    PLANT_RUNS,     20
+.Lplant:
+    mov     r0, r4
+    mov.w   @r4, r1
+    extu.w  r1, r1
+    add     #4, r4
+1:  mov.w   @r4, r0
+    extu.w  r0, r0
+    cmp/eq  r3, r0
+    bt      2f
+    dt      r1
+    bf/s    1b
+    add     #PLANT_BYTES, r4
+    rts
+    nop
+2:  mov.l   @(D_CAMERA,gbr), r0
+    sub     r8, r0
+    shar    r0
+    shar    r0
+    mov     r0, r1                  ! x to the camera / 4: within 16 bits
+    mov.l   @(D_CAMERA+8,gbr), r0
+    sub     r10, r0
+    shar    r0
+    shar    r0
+    mov     r0, r2                  ! z to the camera / 4
+    mov.l   @(C_ARGS+4,r14), r0     ! zf
+    tst     #0x40, r0
+    bt      3f                      ! an even number of quarter turns: a plane's normal lies as in the mesh, or reversed
+    mov     r1, r0
+    neg     r2, r1
+    mov     r0, r2                  ! an odd number: the way to the camera turned a quarter back
+3:  mov     #-1, r6
+    shlr    r6                      ! the least so far: none
+    mov     #0, r3                  ! plane k's normal, 4k bytes on
+4:  mov     r4, r5
+    add     r3, r5
+    add     #PLANT_NORMALS, r5
+    mov.w   @r5+, r0
+    muls.w  r0, r1
+    mov.w   @r5, r0
+    sts     macl, r5
+    muls.w  r0, r2
+    sts     macl, r0
+    add     r5, r0
+    cmp/pz  r0
+    bt      5f
+    neg     r0, r0
+5:  cmp/hs  r6, r0
+    bt      6f
+    mov     r0, r6
+    mov     r3, r9                  ! the plane left out so far
+6:  add     #4, r3
+    mov     r3, r0
+    cmp/eq  #4 * PLANT_PLANES, r0
+    bf      4b
+    mov     r4, r0
+    add     #PLANT_RUNS, r0
+    mov.l   @(r0,r9), r9            ! its run
+    mov.w   @(2,r4), r0
+    extu.w  r0, r0
+    cmp/ge  r0, r7
+    bt/s    7f                      ! not small: its own
+    mov.w   @(PLANT_RECORD,r4), r0
+    mov.w   @(PLANT_SMALL,r4), r0
+7:  rts
+    extu.w  r0, r5
+
+! A static reaching through a portal of its room (types.h MeshStore.reach): the
+! table at r0, the call at r14 (its room, its index there): when listed with a
+! room beyond in the frame's walk (REACH_SEEN, draws.cpp), its draw isn't cut
+! to its room's window (D_WINDOWED 0); r0 r1 r4 r6
+.Lreach:
+    mov     r0, r4
+    mov.w   @(C_INDEX,r14), r0
+    shll8   r0
+    mov     r0, r6
+    mov.l   @(C_ARGS+20,r14), r0
+    or      r0, r6                  ! room << 8 | index
+    mov.w   @r4, r1
+    extu.w  r1, r1
+    add     #4, r4
+1:  mov.w   @r4, r0
+    extu.w  r0, r0
+    cmp/eq  r6, r0
+    bf      2f
+    mov.w   @(2,r4), r0
+    cmp/pz  r0
+    bf      3f                      ! a room beyond in view
+2:  dt      r1
+    bf/s    1b
+    add     #4, r4
+    rts
+    nop
+3:  mov     #0, r0
+    rts
+    mov.l   r0, @(D_WINDOWED,gbr)
 
 ! setViewport: the call at r14
 .Lviewport:

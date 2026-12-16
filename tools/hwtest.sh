@@ -71,6 +71,28 @@
 #               grandstand in fog to the cut (issue 398); best with look held (HW_LOOK=0)
 #   midas-hub   LEVEL6, room 29 (the hub, tall pillars, three gorillas), facing the dark
 #               doorway: the ceiling's last textured row steps into black (issue 435)
+#   midas-garden LEVEL6, room 68, in the passage to the garden of small trees (room 69), its gate
+#               (item 124) open, looking east into the garden: the view the room 78 switch's
+#               cutscene first shows
+#   midas-garden-in LEVEL6, room 69, two steps into the garden between its small trees, looking on east
+#   midas-garden-path LEVEL6, room 69, just through the gate on the path, the camera still in the
+#               passage, the near trees either side (the user's, 2026-12-15: 20 fps, VDP1 102%)
+#   midas-garden-tree LEVEL6, room 69, among the small trees, the camera inside a tree's
+#               leaves behind her (the user's, 2026-12-15: 20 fps, VDP1 136%)
+#   midas-gate-leaf LEVEL6, room 69, just inside the garden, the open gate's leaf (item 124, room 68's)
+#               on the left: it went when objects were cut to their room's window (the user's, 2026-12-15)
+#   midas-passage LEVEL6, room 68, back in the passage looking through the open gate into the garden:
+#               the master at 97-102% standing (the user's video, 2026-12-15)
+#   midas-gate-bars LEVEL6, room 68, at the open gate looking through it into the garden, the camera back
+#               in the passage: VDP1 103%, 20 fps (the user's, 2026-12-15, after the trees' rebuild)
+#   midas-look-down LEVEL6, room 68, in the passage before the open gate; held look down (Z + UP), the
+#               garden's trees showed over the passage's walls (the user's, 2026-12-15)
+#   midas-gate-near LEVEL6, room 68, a step before the open gate looking into the garden: VDP1 98%, 24 fps
+#               with the HW_LOG overlay, 28 without (the user's, 2026-12-15)
+#   midas-arcade LEVEL6, room 69, the garden's far end among its pillars, looking across the floor: VDP1
+#               102%, 20 fps (the user's, 2026-12-15, the union clip and the step's plane built)
+#   midas-gate-through LEVEL6, room 69, a step through the open gate, the camera back in the passage: black
+#               flickering at the far end's ceiling with the ceiling on VDP2 (the user's, 2026-12-15)
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -159,6 +181,17 @@ case "${1:-ledge}" in
     vilcabamba-end) level=LEVEL2 id=LVL_TR1_2 start=15@66372:0:26074 yaw=0x1ADC trigger=end ;;
     arena-fog)  level=LEVEL5 id=LVL_TR1_5 start=63@42496:-768:38400 yaw=0x0000 ;;
     midas-hub)  level=LEVEL6 id=LVL_TR1_6 start=29@26554:-4352:36646 yaw=0x09FB ;;
+    midas-garden) level=LEVEL6 id=LVL_TR1_6 start=68@56832:256:53760 yaw=0x4000 trigger=124 ;;
+    midas-garden-in) level=LEVEL6 id=LVL_TR1_6 start=69@59904:512:53760 yaw=0x4000 trigger=124 ;;
+    midas-garden-path) level=LEVEL6 id=LVL_TR1_6 start=69@59737:512:53783 yaw=0x4358 trigger=124 ;;
+    midas-garden-tree) level=LEVEL6 id=LVL_TR1_6 start=69@60653:512:53302 yaw=0x28e4 trigger=124 ;;
+    midas-gate-leaf) level=LEVEL6 id=LVL_TR1_6 start=69@59330:512:53694 yaw=0x0ae4 trigger=124 ;;
+    midas-passage) level=LEVEL6 id=LVL_TR1_6 start=68@56323:256:53598 yaw=0x3efa trigger=124 ;;
+    midas-gate-bars) level=LEVEL6 id=LVL_TR1_6 start=68@58200:512:53687 yaw=0x3e4a trigger=124 ;;
+    midas-look-down) level=LEVEL6 id=LVL_TR1_6 start=68@56388:256:53541 yaw=0x3c1b trigger=124 ;;
+    midas-gate-near) level=LEVEL6 id=LVL_TR1_6 start=68@58052:512:53730 yaw=0x4242 trigger=124 ;;
+    midas-arcade) level=LEVEL6 id=LVL_TR1_6 start=69@67813:0:50277 yaw=0xc038 trigger=124 ;;
+    midas-gate-through) level=LEVEL6 id=LVL_TR1_6 start=69@58477:512:53669 yaw=0x5144 trigger=124 ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;

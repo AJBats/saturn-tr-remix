@@ -149,12 +149,11 @@ static void tiles(uint8_t* dst, const uint8_t* src, uint32_t w, uint32_t h)
 #endif
 
 // The w x h 4-bit texture transposed, by 8 x 8 blocks (detail.cpp
-// detailTranspose).
-static void transpose(uint8_t* dst, const uint8_t* src, uint32_t w, uint32_t h)
+// detailTranspose); its rows srcRow longwords apart (a block of a wider one).
+static void transposeRows(uint8_t* dst, const uint8_t* src, uint32_t srcRow, uint32_t w, uint32_t h)
 {
     const uint32_t* s = (const uint32_t*)src;
     uint32_t* d = (uint32_t*)dst;
-    uint32_t srcRow = w / 8;
     uint32_t dstRow = h / 8;
     for (uint32_t by = 0; by < h / 8; by++)
     {
@@ -191,6 +190,29 @@ static void transpose(uint8_t* dst, const uint8_t* src, uint32_t w, uint32_t h)
     }
 }
 
+static void transpose(uint8_t* dst, const uint8_t* src, uint32_t w, uint32_t h)
+{
+    transposeRows(dst, src, w / 8, w, h);
+}
+
+#ifndef RENDER_LAB
+// One square texture's block, 2n x 2n, to dst as the transposed texture's four n x n quadrants in the order a near
+// quad's pieces drawn along its other side take them (facesroom.s .LnearTurn: piece A AB centre DA, then the one at
+// B, C, D, each drawn A D C B): top left, bottom left, bottom right, top right. The transposed texture's quadrant at
+// (x, y) is the transpose of the texture's at (y, x).
+static void quadrantsTurned(uint8_t* dst, const uint8_t* src, uint32_t n)
+{
+    static const uint8_t ox[4] = { 0, 0, 1, 1 };
+    static const uint8_t oy[4] = { 0, 1, 1, 0 };
+    const uint32_t quad = n * n / 2;
+    if (quad * 4 > DETAIL_SLOT_SIZE || n % 8)
+        return;
+    for (int32_t q = 0; q < 4; q++) {
+        transposeRows(dst + q * quad, src + (ox[q] * n * 2 * n + oy[q] * n) / 2, n / 4, n, n);
+    }
+}
+#endif
+
 uint32_t texturesStaged(uint8_t* dst, const TextureUpload &upload)
 {
     const uint8_t* src = gSet.data + upload.src;
@@ -202,6 +224,8 @@ uint32_t texturesStaged(uint8_t* dst, const TextureUpload &upload)
 #ifndef RENDER_LAB
     } else if (variant == DETAIL_TILES) {
         tiles(dst, src, w / 4, h / 4);
+    } else if (variant == DETAIL_QUADS_TURNED) {
+        quadrantsTurned(dst, src, w / 2);
 #endif
     } else if (variant == DETAIL_TURNED || variant == DETAIL_MIP1_TURNED || variant == DETAIL_MIP2_TURNED) {
         transpose(dst, src, w, h);

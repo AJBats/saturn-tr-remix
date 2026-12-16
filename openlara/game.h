@@ -59,6 +59,10 @@ void gameStartDemo()
     gDemoTicks = 0;
     sndStopTrack();
     gNextLevel = gDemoLevel;
+    // the seeds as at power-on before the level is set up, not only after (demoBegin, as retail's StartDemo): its
+    // creatures take a random heading as they're made (Enemy, retail's InitialiseCreature), and with the seeds
+    // the last demo left each play turned them differently
+    gRandSeedLogic = gRandSeedDraw = int32(0xD371F947);
 }
 
 void gameDemoEnd()
@@ -476,6 +480,10 @@ void gameLoadLevel(const void* data)
 
     memset(&gSaveGame, 0, sizeof(gSaveGame));
     memset(enemiesExtra, 0, ENEMIES_EXTRA_BYTES);
+    // every item slot as at power-on: a field an item's constructor doesn't set (Lara's turn speed, a creature's
+    // mood, ...) would keep what the last level's item in that slot left, and the attract demos played out
+    // differently each time round
+    memset((void*)items, 0, sizeof(items));
 
     ItemObj::sFirstActive = NULL;
     ItemObj::sFirstFree = NULL;

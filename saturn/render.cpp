@@ -702,6 +702,7 @@ Room** renderWalk(Room* cameraRoom)
     gAheadWalked = false;
     gWalked = true;
     renderPoll();   // the last list up if VDP1 is done: the slave's faces may follow at once
+    render::frameUnionClip(!planeLevel() || planeUnionClip());  // planes.txt says which plane levels keep it
     render::frameRoomsStart(!gListPending);  // the slave on them at once
 
     const render::RoomsContext &walk = render::roomsContext();
@@ -1642,6 +1643,8 @@ void renderLevelInit()
     d.flashMesh = flash.count > 0 ? d.meshIndex[flash.start] : NO_MESH;
     extern bool isCutsceneLevel();      // level.h
     d.actors = isCutsceneLevel();
+    d.plants = store->plants ? (const uint16_t*)(storeBytes + store->plants) : nullptr;
+    d.reach = store->reach ? (const uint16_t*)(storeBytes + store->reach) : nullptr;
     render::drawsInit(d);
 
     render::PoseLevel p;
@@ -1729,6 +1732,9 @@ void renderLevelInit()
     f.shade[1] = vram ? &gShadeCaches[1] : nullptr;
     f.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_HSS;
     f.lod = ROOM_TEXELS;
+    // room faces seen edge on, and thin strips VDP1 walks dear, left out (faces.h EDGE_LINES) where VDP1 needs it:
+    // Palace Midas's garden (OPEN_ISSUES 437). Every other level draws every face, and the test costs it nothing
+    f.edges = gLevelID == LVL_TR1_6;
     for (int32 l = 0; l < 3; l++) {
         f.pools[l] = gDetailPoolVram[l];
     }
@@ -2098,7 +2104,7 @@ void renderUploadReady()
 static const uint8 kStageIds[render::STAGE_COUNT] = {
     TR_DRAW_LIST, TR_WALK_WAIT, TR_PLAN, TR_POSE, TR_FEED, TR_POSE_WAIT, TR_CHUNKS, TR_DRAWS, TR_SLAVE_WAIT,
     TR_JOIN, TR_SHIMMERS, TR_JOBS, TR_PLAN_WAIT, TR_SLAVE_POSE, TR_ROOMS, TR_DRAWS_WAIT, TR_SLAVE_JOIN,
-    TR_SLAVE_SHIMMERS, TR_AHEAD
+    TR_SLAVE_SHIMMERS, TR_AHEAD, TR_SLAVE_HELP
 };
 
 void stageBegin(uint32_t stage)

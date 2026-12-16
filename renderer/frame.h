@@ -49,6 +49,10 @@ FrameVoids frameVoids();
 // The colour rooms' fills are drawn in, to see them: 0, transparent, as played.
 void frameFillColour(uint16_t colour);
 
+// Whether what lies past the camera's room is drawn clipped to the windows it's seen through (VDP1's user clip):
+// a level with a floor on VDP2 only where planes.txt says (saturn/plane.h planeUnionClip).
+void frameUnionClip(bool on);
+
 // The frame's rooms (the walk's jobs), the room texture cache as their faces
 // take it, the room textures' materials, the uploads the faces queued, where
 // quads split near the camera put their corners, the room faces' run.
@@ -85,6 +89,7 @@ struct FrameLevel
     ShadeCache* shade[2];
     uint32_t pmod;              // textured faces' draw mode
     int32_t lod;                // RoomTextures.lod
+    uint32_t edges;             // whether its room faces seen edge on are left out (faces.h EDGE_LINES)
     uint32_t pools[3];
     uint32_t frame;             // the cache's frame now
     uint32_t roomTextures;
@@ -135,6 +140,7 @@ enum FrameStage
     STAGE_SLAVE_JOIN,   // the near half of the buckets joined
     STAGE_SLAVE_SHIMMERS,   // its share of the water's shimmers
     STAGE_AHEAD,        // the next frame's rooms projected while the master ends this one
+    STAGE_SLAVE_HELP,   // its share of the draws' projection (vertices.h verticesHelp)
     STAGE_COUNT
 };
 
@@ -224,12 +230,12 @@ int32_t frameTextureMiss(uint32_t key, uint32_t texSize, uint32_t variant);
 // The draw order hints of a frame: the faces held out of their buckets
 // (facesMeshHinted) until the rooms' are projected (wait: waited for, the
 // cycles added to waited; else as they stand); the draws whose faces hints
-// move, from; mesh draw i's faces, hinted or not.
+// move, from; mesh draw i's faces, hinted or not (run: a tree's plane left out, DrawScene.bucket, or 0).
 #define MAX_HELD    32
 void frameHintsBegin();
 void frameHintsPlace(bool wait, uint32_t &waited);
 void frameHinted(const HintedDraw* hinted, int32_t count);
-void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode);
+void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run);
 
 // Mesh draw i's faces if hints move them (else false: the caller adds them).
 bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode);

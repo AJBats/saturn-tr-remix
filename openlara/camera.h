@@ -845,6 +845,14 @@ void Camera::updateRetail()
 
     vec3i dir = target.pos - pos;
     anglesFromVector(dir.x, dir.y, dir.z, angle.x, angle.y);
+#ifdef CAMERA_AT
+    // testing: a view the user reported, held (Makefile CAMERA_AT)
+    static const int32 at[6] = { CAMERA_AT };
+    view.room = rooms + at[0];
+    view.pos = pos = vec3i::create(at[1], at[2], at[3]);
+    angle.x = int16(at[4]);
+    angle.y = int16(at[5]);
+#endif
 
     cameraView(pos, angle.x, angle.y);
 }

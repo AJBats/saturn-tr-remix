@@ -142,6 +142,8 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
 bool verticesMeshLit(uint32_t mesh);
 void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius);
 int32_t verticesInsideOf(uint32_t draw);
+// A draw's vertices (its mesh's, or its shadow's): 0 for a draw left out.
+int32_t verticesCountOf(uint32_t draw);
 
 // What a draw's cards' shades take for the side of their segments the camera
 // sees: a box's visible side's normals lean to the camera by 0.36 of a whole
@@ -208,7 +210,14 @@ void verticesAhead(const volatile uint32_t* stop, uint32_t &rooms, int32_t &from
 void verticesMeshesFeed(int32_t from = 0, int32_t to = -1);
 bool verticesMeshesTryStart();
 void verticesMeshesStart(uint32_t &wait);
+// Draw draw's vertices projected, once the DSP has its job's: by this CPU (the master), or by the slave if it claimed
+// the job first (verticesHelp), waited for then (the cycles waiting added to wait).
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait);
+// The slave's share of the draws' projection, once they're fed and the DSP started on them: the first count draws'
+// jobs from the last back, each it claims before the master's verticesDraw comes to it, waited for on the DSP and
+// projected as the master would; it stops at the first the master has. A draw that wobbles or has a waterline
+// (FACE_WOBBLE, FACE_WATERLINE) is the master's.
+void verticesHelp(uint32_t count, uint32_t &wait);
 
 // A draw's flags (DrawScene.flags, render.cpp's call's). FACE_WOBBLE: its
 // mesh lies across the water's surface from the camera, and wobbles as the

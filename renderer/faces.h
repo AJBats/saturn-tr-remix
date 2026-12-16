@@ -251,7 +251,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // MESH_ON_TOP_BUCKETS nearer than they lie (frame.cpp frameMesh), the compass's needle
 // over its dial; MESH_GRID: a push block's, the sides in
 // MESH_HIDDEN (a bit each, QUAD_SIDE's - 1; MESH_HIDDEN_TOP: its quads that don't stand upright; from
-// MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn.
+// MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn. mode's high half: a run of its quads left out,
+// its first << 8 | its count (a tree's plane most nearly edge on, frame.cpp frameMeshNearCut), 0 for none.
 #define MESH_INSIDE     1
 #define MESH_WATER      2
 #define MESH_ON_TOP     4
@@ -324,6 +325,13 @@ struct RoomMaterial
 
 // The room texture cache as the frame finds it, and what room faces take
 // from the level besides their own data.
+// A room face seen edge on, over EDGE_LINES lines and under half a pixel of area for each, is left out in the levels
+// that ask (frame.h FrameLevel.edges): VDP1 walks a row of pixels over and over for it, and what lies either side
+// covers where it lies. So is a thin strip VDP1 walks dear: under 2 pixels thick, its lines times their length over
+// 24 times its area. EDGE_NONE elsewhere: no face has so many lines, every face is drawn.
+#define EDGE_LINES      8
+#define EDGE_NONE       0x7FFFFFFF
+
 struct RoomTextures
 {
     const Texture* textures;
@@ -334,6 +342,7 @@ struct RoomTextures
     uint32_t frame;             // the frame's: a slot drawn is marked with it
     int32_t lod;                // 4 x the texels a pixel along a face's lines past which it
                                 // takes the next mip level; 0, full res only
+    int32_t edgeLines;          // EDGE_LINES in a level whose faces seen edge on are left out, else EDGE_NONE
     uint32_t pmod;              // textured faces' draw mode
     uint32_t pools[3];          // each level's pool in VDP1 VRAM: full res, half, quarter
     int32_t (*miss)(uint32_t key, uint32_t size, uint32_t variant);  // a texture the cache
@@ -461,7 +470,9 @@ bool facesFloorDipDrawn();
 // box this frame (none outside it, never split); then their commands, first to end, noted for masksDraw.
 void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list);
 void facesFloorMasks(int32_t first, int32_t end);
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds);
+// unionClip: the list's own user clip (frame.cpp frameUnionClip), x0 y0 x1 y1, set again after each of these; null, none.
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds,
+                     const int32_t* unionClip);
 
 // A face's shading in facesroom.s.
 enum RoomShading { SHADING_WATER = -1, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };
@@ -514,8 +525,9 @@ struct RoomRun
     const int8_t* wibble;       // +304 the room's ripple offsets (32), or none
     int32_t phase;              // +308 ... their phase
     int32_t window[4];          // +312 the room's portal window: x0 y0 x1 y1
-    int32_t (*tiles)(RoomRun* run, uint32_t key, uint32_t size);    // +328 the texture's tiles'
-                                // character / 8, 0 when the cache can't have them
+    int32_t (*tiles)(RoomRun* run, uint32_t key, uint32_t size, uint32_t variant);  // +328 the texture's
+                                // tiles' (DETAIL_TILES) or turned quadrants' (DETAIL_QUADS_TURNED) character / 8,
+                                // 0 when the cache can't have them
     void (*near)();             // +332 facesRoomNear; the lab has none
     int32_t voidWay;            // +336 gFacesVoidWay, for the run
     int32_t boxNear;            // +340 a face with corner A nearer isn't behind any of the room's boxes
@@ -524,12 +536,13 @@ struct RoomRun
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
     const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
+    int32_t edgeLines;          // +364 RoomTextures'
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +364 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +368 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +368 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +372 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +364 the list's (+372 with FINE_COMPACT)
+    uintptr_t study;            // +368 the list's (+376 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;

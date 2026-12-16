@@ -78,11 +78,14 @@ FOG_LEVELS = 32             # saturn/plane.cpp: the room shades' levels of fog
 DIPS = 8                    # ... PLANE_DIPS: each a room's dip, its mouth (pack_level.py take_masks)
 LINE_FOG_MOST = 14          # the deepest line-colour fog planes.txt's default takes: past 17 of 31 cut
 INFO_BYTES = 16 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
+FLOODS = 1          # saturn/plane.cpp PLANE_FLOODS: the flip map puts the floor under water
+UNION_CLIP = 2      # ... PLANE_UNION_CLIP: the level keeps the union clip (planes.txt clips union)
 
 
 class Plan:
-    def __init__(self, level, heights, region, look='', rims=0, fog=None):
+    def __init__(self, level, heights, region, look='', rims=0, fog=None, clips='plane'):
         self.level = level
+        self.clips = clips          # planes.txt's clips: 'union', the level keeps the union clip; 'plane', not
         self.fog = fog              # planes.txt's fog: 'lines', a line-colour depth, or None for the default
         self.rims = rims            # planes.txt's rims: sectors round an opening into a room under the floor masked
         self.heights = heights      # set -> y
@@ -118,7 +121,7 @@ def levels_planned():
             words = line.split('#')[0].split()
             if not words:
                 continue
-            heights, region, look, rims, fog, i = {}, {}, '', 0, None, 1
+            heights, region, look, rims, fog, clips, i = {}, {}, '', 0, None, 'plane', 1
             while i < len(words):
                 if words[i] in ('x', 'z'):
                     region[words[i]] = (int(words[i + 1]), int(words[i + 2]))
@@ -132,10 +135,15 @@ def levels_planned():
                 elif words[i] == 'fog':
                     fog = words[i + 1] if words[i + 1] == 'lines' else int(words[i + 1])
                     i += 2
+                elif words[i] == 'clips':
+                    clips = words[i + 1]
+                    if clips not in ('plane', 'union'):
+                        raise ValueError(f'{words[0]}: clips {clips}: plane or union')
+                    i += 2
                 else:
                     heights[words[i]] = int(words[i + 1])
                     i += 2
-            plans[words[0]] = Plan(words[0], heights, region, look, rims, fog)
+            plans[words[0]] = Plan(words[0], heights, region, look, rims, fog, clips)
     return plans
 
 
@@ -287,7 +295,8 @@ def take_faces(lvl, plan):
     rooms = lvl.rooms
     primary = {r.alternate: r.index for r in rooms if 0 <= r.alternate < len(rooms)}
     gone = {}           # room index -> quad indices
-    tiled = {'heights': plan.heights, 'floods': False, 'origin': {}, 'look': plan.look, 'fog': plan.fog}
+    tiled = {'heights': plan.heights, 'floods': False, 'origin': {}, 'look': plan.look, 'fog': plan.fog,
+             'clips': plan.clips}
     for kind in SETS:
         height = plan.heights.get(kind)
         if height is None:
@@ -975,8 +984,8 @@ def write_art(base, lvl, textures, tiled):
         raise ValueError(f'{len(cells)} bytes of cells, room for {room}')
 
     line_steps = line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
-    info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), int(tiled['floods']),
-                       line_steps)
+    flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0)
+    info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), flags, line_steps)
     origins = [v for kind in SETS for v in tiled['origin'].get(kind, (NO_ORIGIN, NO_ORIGIN))]
     with open(base + '.PLC', 'wb') as f:
         f.write(bytes(cells))

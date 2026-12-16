@@ -19,6 +19,9 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes);
 // Whether this level has a plane.
 bool planeLevel();
 
+// Whether the level keeps the union clip (renderer/frame.h frameUnionClip): planes.txt's clips union.
+bool planeUnionClip();
+
 // The steps of 8 (of 255) colour offset A holds off the plane, its line colour screen giving them back as the fog
 // leaves them; 0, the fog by line (atLines) or no plane.
 int32_t planeLineSteps();

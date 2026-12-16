@@ -432,6 +432,15 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
+int32_t verticesCountOf(uint32_t draw)
+{
+    const int32_t j = gJobOfDraw[draw];
+    if (j < 0)
+        return 0;
+    // a body's pieces share its job: each its own mesh's
+    return j >= BODY_PIECE || jobBody(gJobs[j]) ? gParts[gDraws[draw].mesh].count : gJobs[j].parts->count;
+}
+
 int32_t verticesCardShade(uint32_t draw)
 {
     const DrawXform &x = *gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].xform;
@@ -685,7 +694,7 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
         return;
     }
     const int32_t* m = job.xform->m;
-    MeshVertex p = jobVertex(job, index);
+    MeshVertex p = jobVertex(job, v - job.out);     // the vertex's own: a run of them projects from its first
     int32_t z = row(m + 8, m[11], p.x, p.y, p.z);
     uint32_t clip = 0;
     if (!(z > VIEW_MIN_F))
@@ -867,26 +876,57 @@ static const uint32_t* waterlineOf(uint32_t record)
     return nullptr;
 }
 
-// Job i's vertices projected in place and shaded (mp's divide table and
-// exact set).
-static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, int32_t i)
+// A job's vertices first .. first + count projected in place and shaded by their own (mp's divide table and exact
+// set).
+static inline __attribute__((always_inline)) void meshProjectRun(MeshProject &mp, const MeshJob &job, int32_t first, int32_t count)
 {
-    const MeshJob &job = gJobs[i];
-    mp.inside = job.inside;
-    mp.job = &job;
     if (job.far)
     {
-        for (int32_t k = 0; k < job.parts->count; k++) {
+        for (int32_t k = first; k < first + count; k++) {
             meshExact(&mp, k, job.out + k);
         }
     }
     else
     {
-        meshProjectAsm(job.out, job.parts->count, &mp);
+        meshProjectAsm(job.out + first, count, &mp);
     }
     if (job.shading == MESH_SHADES) {
-        meshShadesAsm(job.out, job.parts->count, job.parts->shades, job.xform->ambient);
-    } else if (job.shading == MESH_NORMALS) {
+        meshShadesAsm(job.out + first, count, job.parts->shades + first, job.xform->ambient);
+    }
+}
+
+// ... as a call: a tree's runs, and the slave's projection.
+static __attribute__((noinline)) void meshProjectSpan(MeshProject &mp, const MeshJob &job, int32_t first, int32_t count)
+{
+    meshProjectRun(mp, job, first, count);
+}
+
+// A tree's vertices projected and shaded but its plane's run (DrawScene.bucket's: its first corner << 24 | its corners
+// << 16; draws.s .Lplant), which no face of the draw names.
+static __attribute__((noinline)) void meshProjectPlant(MeshProject &mp, const MeshJob &job, uint32_t run)
+{
+    const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
+    meshProjectSpan(mp, job, 0, from);
+    meshProjectSpan(mp, job, to, job.parts->count - to);
+}
+
+// Job i's vertices projected in place and shaded, a tree's plane left out (draw's DrawScene.bucket, 0 but for a
+// tree). The master's projection inlined (inlined): every draw's mesh comes through it, and as calls it cost about
+// 120 instructions a mesh more. The slave's (verticesHelp) calls for it.
+static inline __attribute__((always_inline)) void meshProject(MeshProject &mp, int32_t i, uint32_t draw, bool inlined)
+{
+    const MeshJob &job = gJobs[i];
+    mp.inside = job.inside;
+    mp.job = &job;
+    const uint32_t run = gDraws[draw].bucket;
+    if (run) {
+        meshProjectPlant(mp, job, run);
+    } else if (inlined) {
+        meshProjectRun(mp, job, 0, job.parts->count);
+    } else {
+        meshProjectSpan(mp, job, 0, job.parts->count);
+    }
+    if (job.shading == MESH_NORMALS) {
         meshNormals(job);
     }
 }
@@ -905,6 +945,31 @@ static volatile uint32_t* jobLast(const MeshJob &job)
 }
 
 static MeshProject gPiecesProject;
+
+// Each job's claim (tasClaim's bit 7) by the CPU that projects it, the slave's marked projected once it has
+// (verticesHelp): cleared as the job is fed.
+static uint8_t gJobClaims[MAX_DRAWS] __attribute__((aligned(16)));
+#define JOB_PROJECTED   0x81
+#define JOB_MASTERS     (FACE_WOBBLE | FACE_WATERLINE)  // a draw's flags that keep its job on the master
+
+static inline uint32_t jobBytes(const MeshJob &job)
+{
+    return ((job.parts->count + 3) & ~3) * sizeof(Vertex);
+}
+
+// Job j's output all there from the DSP (the cycles waiting added to wait).
+static __attribute__((noinline)) void jobWritten(int32_t j, uint32_t &wait)
+{
+    volatile uint32_t* last = jobLast(gJobs[j]);
+    if ((*last & 0xFF) == DSP_UNWRITTEN)
+    {
+        uint32_t w0 = ticks();
+        while ((*last & 0xFF) == DSP_UNWRITTEN) {
+            busPause();
+        }
+        wait += ticksCycles(w0, ticks());
+    }
+}
 
 // The rooms' projection in chunks of CHUNK vertices, each room's after the
 // one before: each chunk's room, which CPU has it (tasClaim), whether it's
@@ -1215,8 +1280,10 @@ void verticesMeshesFeed(int32_t from, int32_t to)
             bodyFeed(gBodyJobs[b]);
         }
     }
-    for (int32_t i = from; i < to; i++) {
+    for (int32_t i = from; i < to; i++)
+    {
         *jobLast(gJobs[i]) = DSP_UNWRITTEN;
+        *uncached(gJobClaims + i) = 0;
     }
     gPiecesProject.nearTable = gDivNear;
     gPiecesProject.exact = meshExact;
@@ -1248,15 +1315,22 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
     if (j >= BODY_PIECE) {
         return gJobs[j - BODY_PIECE].out + gDraws[draw].bucket;     // the body's, projected at its first piece
     }
-    volatile uint32_t* last = jobLast(gJobs[j]);
-    if ((*last & 0xFF) == DSP_UNWRITTEN)
+    if (!(gDraws[draw].flags & JOB_MASTERS) && !tasClaim(uncached(gJobClaims + j)))
     {
-        uint32_t w0 = ticks();
-        while ((*last & 0xFF) == DSP_UNWRITTEN) {
-            busPause();
+        // the slave's: projected there
+        volatile uint8_t* claim = uncached(gJobClaims + j);
+        if (*claim != JOB_PROJECTED)
+        {
+            uint32_t w0 = ticks();
+            while (*claim != JOB_PROJECTED) {
+                busPause();
+            }
+            wait += ticksCycles(w0, ticks());
         }
-        wait += ticksCycles(w0, ticks());
+        cacheDrop(gJobs[j].out, jobBytes(gJobs[j]));
+        return gJobs[j].out;
     }
+    jobWritten(j, wait);
     // a mesh wholly inside the frame wobbles as it's projected; any other, and
     // Lara's split by her waterline, after (a shadow's draw names no record)
     const DrawScene &d = gDraws[draw];
@@ -1265,7 +1339,7 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
     const uint32_t* dry = flags & FACE_WATERLINE && d.type == DRAW_MESH ? waterlineOf(d.mesh) : nullptr;
     const bool projected = flags & FACE_WOBBLE && !dry && job.inside && !job.far;
     gPiecesProject.wobble = projected ? gWobble : nullptr;
-    meshProject(gPiecesProject, j);
+    meshProject(gPiecesProject, j, draw, true);
     if (flags & (FACE_WOBBLE | FACE_WATERLINE) && !projected)
     {
         if (dry)
@@ -1285,6 +1359,25 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
         }
     }
     return gJobs[j].out;
+}
+
+void verticesHelp(uint32_t count, uint32_t &wait)
+{
+    MeshProject mp = gPiecesProject;
+    mp.wobble = nullptr;
+    for (int32_t i = int32_t(count) - 1; i >= 0; i--)
+    {
+        const int32_t j = gJobOfDraw[i];
+        if (j < 0 || j >= BODY_PIECE || gDraws[i].flags & JOB_MASTERS)
+            continue;
+        if (!tasClaim(uncached(gJobClaims + j)))
+            return;     // the master's, and those before it
+        jobWritten(j, wait);
+        const MeshJob &job = gJobs[j];
+        cacheDrop(job.out, jobBytes(job));     // as the DSP left them
+        meshProject(mp, j, i, false);
+        *uncached(gJobClaims + j) = JOB_PROJECTED;
+    }
 }
 
 void verticesEnd(const volatile uint32_t* nextRooms)

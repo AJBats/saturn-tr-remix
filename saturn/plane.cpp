@@ -146,11 +146,16 @@ struct Fog
     uint8_t farLevel, farWater;
 };
 
+// Info.flags (tools/planepack.py FLOODS, UNION_CLIP): the flip map puts the floor under water; the level keeps the
+// union clip (planes.txt clips union).
+#define PLANE_FLOODS        1
+#define PLANE_UNION_CLIP    2
+
 // tools/planepack.py's, at the end of the .PLC.
 struct Info
 {
     int32_t floorY, ceilingY;
-    int32_t floorFloods;    // the flip map puts the floor under water
+    int32_t flags;          // PLANE_FLOODS, PLANE_UNION_CLIP
     int32_t lineSteps;      // the fog by the line colour screen: the steps of 8 offset A holds off; 0, by line
     uint8_t maps[2][16];    // each set's planes' pages
     int16_t origin[2][2];   // each set's map's first sector, x and z; NO_ORIGIN: it repeats across the level
@@ -269,6 +274,11 @@ void* planeNamesAt()
 bool planeLevel()
 {
     return gLevel;
+}
+
+bool planeUnionClip()
+{
+    return gLevel && (gInfo.flags & PLANE_UNION_CLIP);
 }
 
 int32_t planeLineSteps()
@@ -711,7 +721,7 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     f.ceilingBelow = int16_t(below);
 
     // the fog: the line colour screen's sets dry or wet, or down the lines, the ceiling's, then the floor's
-    const bool floorWet = gWater || (flipped && gInfo.floorFloods);
+    const bool floorWet = gWater || (flipped && (gInfo.flags & PLANE_FLOODS));
     f.wet = uint8_t((floorWet ? 1 : 0) | (gWater ? 2 : 0));
     f.fogCount = 0;
     if (gInfo.lineSteps)

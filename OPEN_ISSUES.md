@@ -256,6 +256,273 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   5,356 for 1,884.
 - For the asset study: crop see-through borders from plant textures and their quads, fewer overlapping leaves.
 
+### 437. Palace Midas: looking into the garden of small trees, 20 fps (VDP1)
+*Kind: speed (VDP1) · Size: Mednafen 45.6 ms a list at the gate, about 35.6 on the Saturn by its 0.78 (line ~33) · Fix: to be costed*
+
+- Reported in play 2026-12-14, the user on the Saturn: the garden behind the gate that the switch in room 78
+  opens (item 132 opens door 124; camera 6 shows it). The garden is room 69 (42 statics), seen from the passage,
+  room 68. Spot `midas-garden` (`tools/hwtest.sh`: Lara 68@56832:256:53760 heading 4000, the gate open by
+  `trigger=124`); the bot's run stood there too and read the same list (45.7 ms).
+- **Mednafen, branch `midas-garden` (main ebb9ab0), HW_LOG, Remix, frame 2400** (`trace.py capture`, 93 frames):
+  20.0 fps, every frame 50.1 ms. VDP1's list 45.6 ms every frame. The master 22.5 ms of work (mesh draws 14.1, draw
+  list 2.2, pose 1.7, feed 1.5) and 27.3 waiting on VDP1; the slave 13.7 ms of work. Only VDP1 is over.
+  Trace, picture and ELF in the main checkout's `build/issue437/`.
+- **Who VDP1 draws for** (`tools/stepwise.py`, a STEPWISE build of the spot, `build/stepwise/garden.html` in the
+  main checkout): 976 commands, 2.24 screens written, 60% of the time on pixels covered later.
+  Room 68 (the passage, near) 16.9 ms, 68% of its pixels seen; static 24 (the small trees by the gate, 8 of
+  them) 9.2 ms for 16,429 pixels written of 46,853 walked, 17% seen (issue 270's kind: the lower half of each
+  tree, 64x56, writes about a tenth of what it walks); room 69 8.8 ms, 24% seen; room 70 2.7; the other statics
+  2.9; Lara 1.7; the gate 1.1; a gorilla out of sight 0.7 (9 pixels seen).
+- Statics wholly outside room 69's window (the gate's opening, x 71-282): 83 commands, 2.3 ms, nothing seen;
+  30 more cross the opening's edge, 2.8 ms. Commands that end wholly covered: 467, 12.6 ms.
+- Deeper in, among the trees by the gate, the bot's run reads worse (Mednafen soak `poses`, Lara in room 69 at
+  about 59000-60700, 51900-56200): lists 49-57 ms on average over a second, up to 75-90 ms.
+- **Saturn, 2026-12-14 (main ebb9ab0, HW_LOG Remix trace):** midas-garden 19.7 fps, VDP1 38.5 ms a list, the
+  master's work 28.7 ms; `midas-garden-in` (two steps into the garden between the trees, Lara 69@59904:512:53760)
+  19.7 fps, VDP1 37.3.
+- **Worked on overnight, branch `midas-garden` (../trs_garden), Saturn traces at the gate as each went in:**
+  1. Objects cut to their room's window: a draw whose sphere reaches past its room's window has its vertices
+     flagged past the window's edges (renderer/frame.cpp frameWindow), so faces wholly past one are left out.
+  2. The trees' trunk halves as strips round what's filled, 64 wide, trimmed (tools/diet.py PLANT_STATICS);
+     1 and 2: VDP1 38.5 -> 35.7 ms, the master +0.7.
+  3. One VDP1 user clip a list, round every window smaller than the frame, on levels without a VDP2 floor: the
+     commands of those rooms and of the draws reaching past their window are drawn inside it, and VDP1 leaves a
+     line as it passes out of the clip: 35.7 -> 34.6 (Mednafen said -3.0; the Saturn -1.1).
+  4. The trees drawn at half their texels across while their sphere is under 64 pixels on the frame (a second
+     record, renderer/types.h MeshPlant, draws.s .Lplant): 34.6 -> 33.4.
+  5. Near quads split in quadrants drawn along their shorter side, through the transposed texture's quadrants
+     (DETAIL_QUADS_TURNED, faces.cpp nearTurned): VDP1 steps a line for each pixel of a quad's AD and BC sides,
+     and a near floor seen low had its lines far closer than a pixel. 33.4 -> 30.3: 19.7 -> 29.8 fps. The slave's
+     rooms 10.0 -> 13.7 ms (such quads go to C's near path), 11.9 ms of it idle.
+  6. The trees' upright panels drawn along their sides (transposed textures, Packer.diet_quad): 30.3 -> 29.8.
+  Now: midas-garden 29.9 fps, VDP1 29.8 ms, the master's work 30.1 with 3.3 of tick wait; midas-garden-in 29.9
+  fps, VDP1 30.9, the master 26.3. The Cistern spot on the Saturn: 29.9 fps both, the slave's rooms +0.3 ms,
+  VDP1 -0.6. Mednafen elsewhere: Vilcabamba's houses VDP1 26.2 -> 25.1, Khamoon's panther pit 20.6 -> 18.4;
+  pictures differ only by texels landing a pixel apart on turned quads and strips. Release build: code +2.4 KB,
+  bss +1.1 KB (Tihocan 31.0 -> 27.9 KB free), Midas's mesh store +1.2 KB.
+- Not done, for the user: the trees' top (the canopy disc, static 24's horizontal face) seen edge on walks about
+  8 times its pixels (in-garden 1.5 ms Mednafen for 400 seen): leaving it out seen edge on is a look change;
+  turned quads' C path is slow on the Saturn (3.6 ms of slave at the gate for about a dozen quads): an asm path
+  would take it back; the two gorillas behind the hedges and four kinds of small plant there draw nothing seen
+  at the gate (master's mesh work), with no test for objects hidden.
+- **2026-12-15, the user on the Saturn with the branch:** two more views under 30. `midas-garden-path` (Lara
+  69@59737:512:53783 heading 4358, just through the gate, the camera still in the passage; Saturn VDP1 102%):
+  Mednafen 46.2 ms, the open gate leaf (DOOR_7) beside the camera 8.2 of it for 9,600 pixels written: two of its
+  faces reach far off the frame's left, 600 and 623 lines, most of them never on the frame. Not done: meshes have
+  no near split, as rooms do. `midas-garden-tree` (69@60653:512:53302 heading 28e4, the camera in a tree's leaves;
+  Saturn VDP1 136%): Mednafen 64.3 ms, the trees 37.5 of it, the top of one seen edge on 11.4 ms for 876 pixels
+  seen. The trees now leave out a quad with a corner within 700 of the camera, as the Caves vines do
+  (FACE_NEAR_CUT, tools/diet.py PLANT_STATICS): 35.2 ms, the Saturn showing 30; on trial, the user judging the look.
+- The turned near quads moved into facesroom.s (.LnearTurn): no trip to C for them. C keeps its own for the quads
+  it gets anyway (a corner at the near plane). Mednafen at the gate: the slave's rooms 8.00 -> 7.14 ms (7.03 before
+  any turning), VDP1 33.41 -> 33.04. Saturn not yet measured.
+- The user on the Saturn, 2026-12-15: the open gate went in part, seen from the garden (spot `midas-gate-leaf`):
+  its leaves (item 124, room 68's) swing into room 69, past room 68's window, and objects were cut to it. Fixed
+  1041077: models are never cut to their room's window; statics only when their box doesn't reach through a portal
+  of their room (the mesh store's reach table). Kept: the trees' near cut (the user, "looks good").
+- The user's run through the gate (video, 2026-12-15, overlay read every half second): standing in the passage
+  (`midas-passage`, 68@56323:256:53598, looking through the gate) the master is at 97-102% and fps 28-30, VDP1
+  89-92%; running through the gate (x 57,900-59,700) VDP1 100-103%, fps 20-22; in the garden cpu 50, VDP1 70.
+  Not work done only in motion: no uploads in a Mednafen profile of the run. The master there (Mednafen, a list):
+  mesh faces 4.2 ms, mesh projection 4.2, feed 1.4, shades about 3, for 94-96 meshes, a fifth of whose commands
+  draw nothing seen (two gorillas, small plants behind the hedges, static 30). Near cut's copy for far trees:
+  0.49 -> 0.14 (a0d9429).
+- **Saturn, 2026-12-15, branch at a0d9429 (HW_LOG Remix traces, standing, build/night/g2_*):**
+  `midas-passage` 29.9 fps, VDP1 29.8 ms, the master 30.4 ms of work (its mesh draws 19.7) + 2.9 waiting for the
+  tick, the slave 19.2 of work and 14.2 idle, DSP 6.8. `midas-garden-path` 19.7 fps, VDP1 34.8 (over), the master
+  28.1, the slave 18.2. `midas-garden` 29.8 fps, VDP1 30.6 (29.8 the night before: the gate fix draws more whole),
+  the master 30.0 + 3.4 waiting on VDP1, the slave 18.0 with 10.2 idle. The user: the gorillas move or aren't
+  there, so they're the scene's load, not something to tune for.
+- The slave helps with the objects (the user's ask): the master's draws ran 8.5 to 28.2 ms of the passage's frame,
+  the slave idle from 19.8. f66cdec: the slave projects the draws' meshes from the last back as the master's draws
+  take them from the first on (verticesHelp); faces stay the master's, the lists the same. Saturn: midas-passage
+  the master's draws 19.67 -> 16.65 ms, its spare 2.9 -> 5.9, the slave helping 4.2 (15.5 to 19.7) and idle 9.4 at
+  the end; midas-garden draws 19.56 -> 17.62. Release code +904 bytes, bss +256 (the claim table). The next step,
+  the slave making its draws' faces too, is parked for its RAM: issue 438.
+- **The user on the Saturn, 2026-12-15 (3957c4b):** Lara 69@58530:512:53643 heading 4163, a step through the gate,
+  the camera back in the passage (68@57006:-55:53684) between the gate's leaves and the passage's railings:
+  20 fps, VDP1 102-103%, CPU 85, slave 27. VDP1 alone. No spot for it: started on the gate's square, Lara is
+  pushed off it to 59413 by the shut gate before the start's trigger opens it. Reached in Mednafen by walking:
+  `midas-passage`, UP held 87 vblanks from frame 2400, 150 more (Lara 58532:512:53634, camera 56986:-74:53586).
+  Stepwise (`g4_bars_walk`), Mednafen 41.37 ms: room 69 14.43 (40% of its pixels seen), trees 6.35 (36%),
+  room 70 4.10, room 68 4.09 (six railing faces beside the camera 2.4 of it: their gaps' texels read too),
+  the gate 2.41, sprites 1.83, Lara 1.74. 57% of VDP1's time goes on pixels painted over; 422 commands leave
+  nothing, 7.14 ms: room 69 2.49 (50 faces), hidden small objects 2.56 (statics 12, 21, 25-30: static 30 0.69, the
+  gate fix's leftover), the gorilla 0.76. What-ifs (the list replotted, scratchpad edgeon_whatif.py): faces seen
+  edge on left out, those under half a pixel of area for each line VDP1 walks, -1.11 ms for 13 pixels changed;
+  under one pixel, -1.97 ms for 235 pixels; no pixel left unwritten. Most are room 69's hedge tops and ledges at
+  the camera's height. The same at the gate spot's start (59413): -0.85 / -1.71. Not built; not yet checked
+  elsewhere for holes (a far floor at the horizon is thin too).
+- **Edge-on faces, the user's ask (2026-12-15), what-ifs only, nothing built.** Every face under half a pixel of
+  area for each line VDP1 walks left out, over 33 stepwise captures from other levels (Cistern, Lost Valley,
+  Colosseum, Caves ledge, wolves, zoo, Khamoon, Natla's mines; scratchpad edgeon_sweep.py): -7.0 ms of 900.5, 403
+  pixels changed in all, no hole anywhere; the Cistern views -0.76 to -0.90 ms each, most others -0.03 to -0.3.
+  Under one pixel: -16.2 ms, 1,874 pixels, and holes (Lost Valley's sky view 71 px, its cave 13): half a pixel is
+  the safe line. Most of what goes is room faces; Lara gives up 2-9 pixels a view.
+  The garden's tree (static 24, a star of crossed panels, each cut into strips) on its own rule, the user's idea:
+  a tree face out when it's seen at a slant, its width on the frame over its height under T times its texture's
+  (face on reads 0.8-1.0; scratchpad tree_whatif.py), with the half-pixel rule for everything:
+
+  | View | as now | edge-on only | + trees T 0.3 | + trees T 0.5 |
+  |---|---|---|---|---|
+  | gate square (`g4_bars_walk`) | 41.37 | -1.11 (13 px) | -1.86 (254 px) | -2.34 (973 px) |
+  | in the garden (`midas-garden-in`) | 40.85 | -1.51 (10 px) | -2.95 (553 px) | -4.06 (1,182 px) |
+  | path (`midas-garden-path`, before the gate fix) | 46.21 | -1.07 (11 px) | -2.26 (438 px) | -3.43 (1,017 px) |
+  | camera in a tree (`midas-garden-tree`) | 35.31 | -0.53 (10 px) | -0.87 (182 px) | -3.00 (2,578 px) |
+  | gate leaf (`midas-gate-leaf`) | 32.29 | -0.54 (9 px) | -0.70 (158 px) | -1.38 (953 px) |
+
+  Mednafen ms of VDP1's list; no holes in any. Pictures (as now, each cut, where it changed): scratchpad
+  treecut2/sheet_*.png. In the game: room quads already count their lines (facesroom.s DECIDE) and already drop
+  one kind of face there (sparse textures), so the half-pixel test is a few instructions there; the tree's test
+  about 16 instructions a face, for its own faces only (a flag from tools/diet.py, as the near cut's). Cards
+  (faces too thin to have a side, drawn as a line edge on by design) would keep their line. Stills can't show a
+  panel going as it turns past T while the camera moves: that needs the game.
+- **The trees rebuilt, the user's plan (2026-12-15, 9c4fe78; tools/diet.py tree_diet).** Static 24 was three upright
+  planes 60 degrees apart through the trunk, each a canopy half and a trunk half either side, each drawn both ways,
+  and a flat leaf disc. Now: the trunk is one card that turns to face the camera (the animals' limb cards), in three
+  bands of one plane's trunk picture, 8, 16 and 32 rows, 65, 33 and 17 texels across (1,592 texels a tree, 11,328
+  before; 21 filled texels of the top band's far tips past a card's widest, 255 units either side, left out); each
+  canopy plane's halves are strips 16 texels across round what's filled, as the Caves vines' sides (86% of the
+  plane's texels: its dome is 64% filled); each placement draws the two planes most face on to the camera, leaving
+  out the one most nearly edge on (draws.s .Lplant, a record for each plane left out and the same drawn small;
+  types.h MeshPlant holds the planes' normals; no hysteresis yet: the planes swap where two are both 30 degrees off
+  edge on, mirror images of each other). The near cut places the cards first and lets them go near the camera as
+  the strips do. Mednafen VDP1's list: in the garden 40.85 -> 36.08 ms, the user's gate square 41.37 -> 38.70, the
+  path 46.21 -> 42.61 (that before predates the gate fix), camera in a tree 35.31 -> 33.59, gate leaf 32.29 -> 29.52,
+  passage gate 34.37 -> 32.99. Saturn (HW_LOG Remix traces, standing, build/night/g4_*): `midas-garden-path` 19.7
+  -> 23.7 fps, VDP1 34.8 -> 33.1 (on the line: the gate leaf by the camera), the master 28.1 -> 27.1;
+  `midas-garden-in` 29.9 fps, VDP1 30.9 -> 29.2, the master 25.8 + 7.4 waiting; `midas-passage` 29.9 fps, VDP1
+  29.8 -> 28.8, the master 27.4 -> 28.7 (its draws 16.65 -> 17.95: a dozen trees, more corners and commands each),
+  4.5 ms of the frame spare, the slave 9.2 idle. RAM: Midas's high work RAM 4.5 KB more (six tree records for two),
+  50.4 KB left; Tihocan 26.6 KB.
+- **The tree as one record (c970084), the user: the 4.5 KB was an implementation mistake.** It was six records (a
+  plane left out each, and each drawn small), each its own corners and faces: 5,632 bytes for 1,496 before. Now one
+  record and its small one, sharing their corners (the store keeps a record's header and corners once when another
+  has the same: across the game too). Each plane's corners and quads are a run of their own; draws.s .Lplant puts
+  the run of the plane most nearly edge on into the draw (DrawScene.bucket), its corners aren't projected and its
+  quads skipped in facesmesh.s (mode's high half). Same lists (Mednafen, gate spot). High work RAM: Midas 56.7 KB
+  left (54.9 before the trees' rebuild, 50.4 with six records), Tihocan 29.8 (26.6). The price: the DSP turns the
+  plane left out too (Saturn 7.0 -> 7.4 ms) and the master waits on it, 1.0 ms more than with six records at
+  `midas-gate-bars` (31.2) and `midas-passage` (29.7, 3.5 spare). Every level loads (levelsmoke).
+- **The user at the open gate (2026-12-15, after the rebuild): `midas-gate-bars`, 68@58200:512:53687 heading 3e4a,
+  the camera back in the passage (56677:-55:53635).** Saturn: 19.8 fps, VDP1 33.8 ms (0.5 over), the master 31.2.
+  Mednafen VDP1 39.05: the garden (room 69) 13.6 (37% of its pixels seen; 2.7 ms of its faces wholly hidden), the
+  passage by the camera (room 68, its railings) 5.9 (87% seen), the trees 5.5, room 70 past the arcade 4.1, the gate
+  itself (DOOR_7) 2.0, Lara 1.7; small objects behind the hedges (statics 12, 21, 27-30) and the gorilla 3.1 ms of
+  commands that leave nothing, static 30 0.74 of it (the gate fix's). 57% of VDP1's time goes on pixels painted over.
+  The gate's bars hide little: what's behind them is drawn as it would be without them. Edge-on faces (half a pixel
+  a line) -1.14 ms for 9 px here.
+- **The tree's variants on the Saturn (2026-12-15, the user: Mednafen is no measuring stick for differences this
+  thin; HW_LOG Remix traces, standing, build/night/sv_*).** VDP1 ms / the master's work ms / DSP ms:
+
+  | Spot | strips 16, 2 planes (c970084) | strips, all 3 | whole halves, all 3 | whole halves, 2 planes |
+  |---|---|---|---|---|
+  | `midas-gate-bars` | 33.8 / 31.1 / 7.4 | 34.4 / 32.2 / 7.4 | 33.8 / 29.4 / 6.5 | 33.5 / 29.2 / 6.5 |
+  | `midas-passage` | 28.8 / 29.8 / 7.5 | 29.4 / 30.5 / 7.5 | 28.8 / 28.1 / 6.6 | 28.5 / 27.9 / 6.6 |
+  | `midas-garden-in` | 29.2 / 26.7 / 6.7 | | | 29.2 / 25.4 / 6.1 |
+  | `midas-garden-tree` | 27.2 / 24.7 / 6.1 | | | 27.1 / 23.4 / 5.4 |
+
+  The canopy's strips save VDP1 nothing on the Saturn (0 to 0.3 ms worse) and cost the master 1.3 to 1.9 ms and the
+  DSP 0.6 to 0.9: each half was one face, so its strips are four times the faces and three times the corners (the
+  vines' strips went the other way: a tube's 96 tiles became 32). Leaving the plane most nearly edge on out pays:
+  VDP1 -0.3 to -0.6, the master -0.2 to -1.1. Mednafen had the strips 0.1 to 0.3 ms ahead on VDP1.
+- **Whole halves (d21324d), then the edge-on rule (40cd59f), then static 30 (72c9747), the user's go-ahead; Saturn,
+  standing (build/night/sv_v3_*, sv2_*):** VDP1 / the master's work, ms:
+
+  | Spot | whole halves | + edge-on room faces | + static 30 cut to its room's window |
+  |---|---|---|---|
+  | `midas-gate-bars` | 33.5 / 29.2, 19.7 fps | 32.9 / 28.6, 25.6 fps | **32.1 / 28.0, 29.8 fps** |
+  | `midas-passage` | 28.5 / 27.9 | 28.5 / 27.7 | **27.8 / 27.0** |
+
+  The edge-on rule: a room face over 8 lines with under half a pixel of area for each (its diagonals' cross product
+  under its lines) is left out, in facesroom.s DECIDE and faces.cpp's near path; every level. Static 30 (room 73)
+  reaches up into room 74 through its ceiling: the reach table now names the room beyond (MSH9) and draws.cpp flags
+  those the frame's walk lists, so a reaching static goes uncut only while a room it reaches into is in view.
+- **The gate's lowest step on VDP2 (1b0aee5), the user's idea:** y 512 over x 56-58 z 50-54, everything draws over
+  it. Saturn, union clip off then: the gate 32.1 -> 28.4 ms, a step before it 32.6 -> 29.1, the path 31.7 -> 29.7. The
+  union clip now shares VDP1's user clip with a plane's own clips (96f5fa1: each clipped face goes on through a
+  command setting the union clip again, faces.cpp clipMoved); planes.txt `clips union` keeps it on a plane level.
+- **The garden's far end (the user's, 2026-12-15, spot `midas-arcade`, 69@67813:0:50277 heading c038): 20 fps, VDP1
+  102%.** The camera there sits 3 units over the north walkway's top (y -768); a test build holds it at the overlay's
+  cam row (`CAMERA_AT`, d41b1f9). Mednafen at that view, 39.6 ms of VDP1: the garden floor (y 0) 7.5, walls 3.6, the
+  walkway's top seen edge on 3.0 for about 1,000 pixels, Lara 3.3, the urn 2.9, pillars 2.7, trees behind the urn and
+  hedge 2.2 (15% seen), the hedge 2.0, room 70's high ceiling 1.8. Every option built and traced on the Saturn
+  (HW_LOG Remix, standing, build/night/vs_*), VDP1 ms a list (two figures: lists alternating swept and unswept):
+
+  | Option | far end | gate | a step before | in the garden |
+  |---|---|---|---|---|
+  | as the user had it (d41b1f9) | 34.0, 20 fps | 28.4 | 29.0 | 26.0 |
+  | edge-on rule on split pieces (96f5fa1) | 33.2 / 36.0 | 28.4 | 29.0 | 26.0 |
+  | + the high ceiling (y -2304) on VDP2 | 31.7 / 34.6 | 26.7 | 27.4 | 24.8 |
+  | floor at y 0 instead + the ceiling | 27.6 | 30.0 | 30.6 | 25.0 |
+  | **ceiling + thin strips left out (346f132, 19dd6c1)** | **30.3** | **26.5** | **27.2** | **23.5** |
+
+  All but the far end held 29.9 fps throughout. The floor at y 0 loses the gate's step and its masks don't fit
+  (the steps down to the gate are over the 16 sectors a dip may be), so the steps under it would show through.
+  Thin strips: a face under 2 pixels thick that VDP1 walks over 24 times over; at the far end they were the
+  walkway's top, among them a dark line drawn across the whole frame over Lara; priced on 35 stepwise captures
+  across the game, no pixel left unwritten. Now the far end is 0.6 ms inside the erase's line (about 30.9), and the
+  master works 29.3 ms a step before the gate.
+- The user on the Saturn (2026-12-15, spot `midas-gate-through`, Lara 69@58477:512:53669 heading 5144, the camera
+  back in the passage): black flickering under the far end of the ceiling. Room 73 (the hall past the garden's east
+  wall, seen through room 70's high window) and the giant statue in it (static 30) are drawn past that window; the
+  polygon ceiling painted over them, VDP2's can't. The ceiling now stops at x 63, the strip by the window polygons
+  (40 tiles of 53): no black at that view (Mednafen); Saturn: the far end 30.5 ms (30.3 with the whole ceiling),
+  steady 30 fps; the user's gate view 22.9 ms.
+- Not done: at the held camera Mednafen leaves the walkway under the camera undrawn (a black wedge bottom left,
+  about 6,000 pixels; the user's photo shows floor there).
+- The Cistern, before merging (2026-12-16): the user felt it slower than main in a playthrough. Both spots are CPU
+  bound on the Saturn. Two of the branch's costs fixed: every mesh's projection on the master had become calls and
+  two runs (the slave's help f66cdec, the tree's record c970084), about 120 instructions a mesh, now inline again
+  (ba4e407); the edge-on and thin-strip test ran on every room face of every level, now Palace Midas alone (3e1963c,
+  the user's call), which also takes the Cistern's 1-pixel crack (bot chain tick 12000, room 3) away. Saturn,
+  standing, two traces each (build/night/sl_*, sv_*):
+
+  | | main | branch before | branch now |
+  |---|---|---|---|
+  | hall (`cistern`): spare a frame | 4.1 | 3.1 | 3.7 |
+  | hall: the master's draws | 7.5 | 8.5 | 7.9 |
+  | look-down (`cistern-flood-down`): frame | 35.2 | 38.0 | 36.4 |
+  | look-down: the master's draws | 9.7 | 11.5 | 10.6 |
+
+  With jobWritten inline too the look-down's draws were 10.4, but the code then crossed .rodata's 1 KB step and
+  every level lost 1 KB of arena: it stays a call.
+
+  What's left is small pieces the Saturn shows and Mednafen doesn't: the slave's rooms +0.15 (hall) / +0.6
+  (look-down), the master's draws +0.4 / +0.75 (the window cut about 0.3-0.45 of it), and their knock-on: the slave
+  gets less of the next frame's rooms done ahead, so the master projects more of them (+0.5) and the slave's update
+  runs beside the master's chunks on the bus (+0.25). Tried off on the Saturn at the look-down, none of which
+  shortened its frame: the slave's help, the turned near quads, the window cut (each saving shifts the shared water
+  shimmers between the CPUs). Mednafen soak of the Cistern (the bot's route, 101,549 frames), the CPUs' margin at
+  the 1st percentile: main 5.5 ms, branch before 3.5, now 4.0.
+
+### 438. The slave could build the faces of the objects it projects
+*Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
+Fix: medium, parked*
+
+- Parked 2026-12-15, the user's call: RAM is tight. Kept as a speedup for later.
+- Where things stand (branch `midas-garden`, f66cdec, issue 437): the slave projects the objects' vertices from
+  the draw list's last draw back while the master works from the first on; whichever CPU gets to a draw first
+  claims it (TAS on `gJobClaims`). The master still builds every face, so VDP1's list is the same command for
+  command. Saturn at `midas-passage`: the master's draws 16.65 ms, 5.9 ms of the frame spare; the slave idle the
+  last 9.4 ms of the frame.
+- The step: the slave builds the faces of the draws it claims too. Faces are the larger part of a draw's cost on
+  the master, so most of the slave's idle time could go to them: estimated 3-4 ms more off the master at the
+  passage, not measured.
+- What it needs:
+  - An ordering table of the slave's own for its objects: heads and tails, `OT_SIZE + 1` = 1,282 two-byte
+    entries each, 5,128 bytes of bss. The way around the RAM, the slave's faces linked into the master's table
+    afterwards, costs the master time; not costed.
+  - A range of command slots of its own in `gFrameCmds`, split from the master's, so neither writes over the
+    other.
+  - `facesJoinPairs` joining a third chain in each bucket, its place sort (`CommandList.byDepth`) taking both
+    objects' chains together.
+- What it changes: inside one depth bucket (or one place in it, where a level sorts by place) two objects' faces
+  could draw in the other order, since the order made changes. The lists stop matching command for command, so
+  the check is by eye and with the depth tools (`tools/depthsoak.py`), not a byte compare.
+- RAM: Tihocan (LEVEL7B, the tightest level) has 26.7 KB of high work RAM left on the branch at 3957c4b
+  (`tools/ramaudit.py --ps1 LEVEL7B`); the table alone would leave 21.7 KB, less the step's own code.
+
 ## Lara: movement, collision, water, controls
 
 ## Weapons and combat

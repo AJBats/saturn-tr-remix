@@ -156,7 +156,7 @@ def pair_at(window, tick):
 
 
 def worker(a):
-    cap, syms, cursor, ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
+    cap, syms, cursor, replay_ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
     soak = symbol(a.disc, '_gPerfSoak')
     ring, ring_at = symbol(a.disc, '_gPerfRing'), symbol(a.disc, '_gPerfRingAt')
     kept, taken, lost = [], 0, 0      # each frame's record (saturn/main.cpp PerfFrame), as the ring had it
@@ -197,9 +197,38 @@ def worker(a):
         pairs = len(window.pairs)
         frame, frames, idle, last, prev = 0, 0, 0, None, None
         timeline = []
+        pictures = os.path.join(out, 'replaycheck_pictures')
+        if a.pictures:
+            os.makedirs(pictures, exist_ok=True)
+        next_picture = ((carry[0] if carry else 0) // a.pictures + 1) * a.pictures if a.pictures else None
+
+        def newest_tick():
+            import replaycheck
+            data = m.read(replay_ring, replaycheck.REC.size * replaycheck.RING)
+            return max(replaycheck.REC.unpack_from(data, i * replaycheck.REC.size)[0] for i in range(replaycheck.RING))
+
         while idle < IDLE:
-            m.send(f'frame_advance {STEP}', 'done frame_advance', 3600)
-            frame += STEP
+            step = STEP
+            if next_picture is not None:
+                # near a picture's tick: up to it a vertical blank at a time, then PICTURE_RUN pictures from the
+                # one it shows up in (tools/replaycheck.py --pictures: tools/replaypics.py sets two soaks' side
+                # by side)
+                newest = newest_tick()
+                if newest >= next_picture - STEP // 2:
+                    while newest < next_picture:
+                        m.send('frame_advance 1', 'done frame_advance', 600)
+                        frame += 1
+                        newest = newest_tick()
+                    import replaycheck
+                    for k in range(replaycheck.PICTURE_RUN):
+                        shot = os.path.join(pictures, f'tick_{next_picture:07}_{k}.png').replace(os.sep, '/')
+                        m.send(f'screenshot {shot}', 'screenshot', 30)
+                        m.send('frame_advance 1', 'done frame_advance', 600)
+                        frame += 1
+                    next_picture += a.pictures
+                    step = STEP // 4
+            m.send(f'frame_advance {step}', 'done frame_advance', 3600)
+            frame += step
             at = m.word(cursor)
             if at >= pairs or m.word(syms['gLevelID']) != mine:
                 break
@@ -272,7 +301,7 @@ def run(a):
         while len(running) >= a.workers:
             time.sleep(10)
             running = [p for p in running if p.poll() is None]
-        running.append(subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k],
+        running.append(subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures)],
                                         stdout=open(f'{logs}/{k}.txt', 'w'), stderr=subprocess.STDOUT))
         print(f'worker for {k} ({lengths[k]} ticks)', flush=True)
     for p in running:
@@ -368,11 +397,14 @@ def main():
     p.add_argument('name')
     p.add_argument('--workers', type=int, default=8)
     p.add_argument('--levels', help='only these levels (names as the chain\'s carries have them, LEVEL1 the first)')
+    p.add_argument('--pictures', type=int, default=0, help='pictures at every Nth tick of the chain, to '
+                   'build/perfsoak/NAME/replaycheck_pictures (tools/replaypics.py sets two soaks\' side by side)')
     p = sub.add_parser('worker')
     p.add_argument('disc')
     p.add_argument('replay')
     p.add_argument('name')
     p.add_argument('level')
+    p.add_argument('--pictures', type=int, default=0)
     p = sub.add_parser('report')
     p.add_argument('names', nargs='+')
     p = sub.add_parser('where')
