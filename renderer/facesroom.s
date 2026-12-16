@@ -224,7 +224,64 @@
     mov     r13, r6             ! turned: the lines as long as AD, BC
     mov     #1, r0
 1:  mov     r0, r13
-    mov.l   @(RUN_LOD, gbr), r0
+    ! seen edge on: over EDGE_LINES lines and under half a pixel of area for each (twice its area, its diagonals'
+    ! cross product, under the lines); or a thin strip VDP1 walks dear: under 2 pixels thick (twice its area under
+    ! 4 times its longest side's span) and its lines times their length over 24 times its area: to 'drop',
+    ! nothing kept. VDP1 walks a row of pixels over and over for it, and what lies either side covers where it
+    ! lies (OPEN_ISSUES 437)
+    mov     #EDGE_LINES, r0
+    cmp/gt  r0, r8
+    bf      19f
+    mov.l   r6, @-r15           ! the lines' length
+    mov.l   r8, @-r15           ! the lines
+    mov.l   @r7, r0
+    mov.l   @r2, r6
+    sub     r6, r0              ! dy - by, in its low word
+    mov.w   @r3, r8
+    mov.w   @r1, r6
+    sub     r6, r8              ! cx - ax
+    muls.w  r8, r0
+    mov.l   @r3, r0
+    mov.l   @r1, r6
+    sub     r6, r0              ! cy - ay
+    mov.w   @r7, r8
+    mov.w   @r2, r6
+    sub     r6, r8              ! dx - bx
+    sts     macl, r6
+    muls.w  r8, r0
+    sts     macl, r0
+    sub     r0, r6              ! twice its area, either way round
+    mov.l   @r15, r8
+    cmp/pz  r6
+    bt      11f
+    neg     r6, r6
+11: cmp/hs  r8, r6
+    bf      18f                 ! seen edge on
+    mov.l   @(4, r15), r0
+    cmp/gt  r8, r0
+    bt      12f
+    mov     r8, r0              ! the longest side's span: the lines' or their length
+12: shll2   r0
+    cmp/hs  r0, r6
+    bt      17f                 ! 2 pixels thick or more
+    mov.l   @(4, r15), r0
+    mulu.w  r0, r8              ! the lines times their length
+    mov     r6, r0
+    shll    r0
+    add     r6, r0
+    shll2   r0                  ! 12 x twice its area
+    sts     macl, r8
+    cmp/hi  r0, r8
+    bt      18f                 ! VDP1 walks it over 24 times
+17: mov.l   @r15+, r8
+    bra     19f
+    mov.l   @r15+, r6
+18: add     #8, r15
+    mov     #0, r0
+    mov.b   r0, @r4             ! not kept: decided again next frame
+    bra     \drop
+    nop
+19: mov.l   @(RUN_LOD, gbr), r0
     tst     r0, r0
     bt      9f                  ! full res only
     mulu.w  r0, r6              ! lod x the lines' length
@@ -259,41 +316,7 @@
     mov.b   r0, @r4             ! not kept: decided again next frame
     bra     \drop
     nop
-    ! seen edge on: over EDGE_LINES lines and under half a pixel of area for each (twice its area, its diagonals'
-    ! cross product, under the lines): to 'drop', nothing kept. VDP1 walks a row of pixels over and over for it,
-    ! and what lies either side covers where it lies (OPEN_ISSUES 437)
-9:  mov     #EDGE_LINES, r0
-    cmp/gt  r0, r8
-    bf      10f
-    mov.l   r8, @-r15
-    mov.l   @r7, r0
-    mov.l   @r2, r6
-    sub     r6, r0              ! dy - by, in its low word
-    mov.w   @r3, r8
-    mov.w   @r1, r6
-    sub     r6, r8              ! cx - ax
-    muls.w  r8, r0
-    mov.l   @r3, r0
-    mov.l   @r1, r6
-    sub     r6, r0              ! cy - ay
-    mov.w   @r7, r8
-    mov.w   @r2, r6
-    sub     r6, r8              ! dx - bx
-    sts     macl, r6
-    muls.w  r8, r0
-    mov.l   @r15+, r8
-    sts     macl, r0
-    sub     r0, r6              ! twice its area, either way round
-    cmp/pz  r6
-    bt      11f
-    neg     r6, r6
-11: cmp/hs  r8, r6
-    bt      10f
-    mov     #0, r0
-    mov.b   r0, @r4
-    bra     \drop
-    nop
-10:
+9:
     .endm
 
 ! r14 the material of the face at r4; r0
@@ -2614,7 +2637,7 @@ _facesRoomNear:
     shll16  r8                  ! w0: (CMD_POLYGON | CMD_JUMP) << 16
     tst     #CLIP_FRAME, r0
     bt      5f
-    mov.l   .LnearMirror, r0
+    mov.l   .LblackMirror, r0
     jsr     @r0
     nop
 5:  BUCKET
@@ -2637,6 +2660,9 @@ _facesRoomNear:
     mov     #0, r0
 9:  rts
     mov     #-1, r0
+
+    .align 2
+.LblackMirror:  .long   .Lmirror
 
     ! the face with corners r1 r2 r3 r7 wholly behind a solid box (faces.h RoomBox): every
     ! corner in the box's rectangle and past its sides that face the camera: T set.
@@ -2714,10 +2740,11 @@ _facesRoomNear:
     mov     r2, r0
     mov     r7, r2
     mov     r0, r7
-    ! seen edge on, as DECIDE tests a whole face: over EDGE_LINES lines and twice its area under them, left out
-    ! (T clear: the list isn't full). Its corners are held near the frame, so the products fit
+    ! seen edge on or a thin strip VDP1 walks dear, as DECIDE tests a whole face, left out (T clear: the list isn't
+    ! full). Its corners are held near the frame, so the products fit
 1:  mov.l   r13, @-r15
     mov.l   r5, @-r15
+    mov.l   r14, @-r15
     LINESPAN r1, r7, r13        ! AD
     LINESPAN r2, r3, r5         ! BC
     cmp/gt  r13, r5
@@ -2726,7 +2753,12 @@ _facesRoomNear:
 2:  mov     #EDGE_LINES, r0
     cmp/gt  r0, r13
     bf      3f
-    mov.l   @r7, r0
+    LINESPAN r1, r2, r14        ! AB
+    LINESPAN r7, r3, r5         ! DC
+    cmp/gt  r14, r5
+    bf      5f
+    mov     r5, r14             ! the lines' length
+5:  mov.l   @r7, r0
     mov.l   @r2, r6
     sub     r6, r0              ! dy - by, in its low word
     mov.w   @r3, r5
@@ -2747,13 +2779,30 @@ _facesRoomNear:
     bt      4f
     neg     r6, r6
 4:  cmp/hs  r13, r6
-    bt      3f
+    bf      6f                  ! seen edge on
+    mov     r14, r0
+    cmp/gt  r13, r0
+    bt      7f
+    mov     r13, r0             ! the longest side's span
+7:  shll2   r0
+    cmp/hs  r0, r6
+    bt      3f                  ! 2 pixels thick or more
+    mulu.w  r13, r14            ! the lines times their length
+    mov     r6, r0
+    shll    r0
+    add     r6, r0
+    shll2   r0                  ! 12 x twice its area
+    sts     macl, r5
+    cmp/hi  r0, r5
+    bf      3f
+6:  mov.l   @r15+, r14
     mov.l   @r15+, r5
     mov.l   @r15+, r13
     lds.l   @r15+, pr
     rts
     clrt
-3:  mov.l   @r15+, r5
+3:  mov.l   @r15+, r14
+    mov.l   @r15+, r5
     mov.l   @r15+, r13
     mov.l   r8, @(8, r9)
     mov.l   @(RUN_PIECE_W1, gbr), r0

@@ -1115,7 +1115,8 @@ static bool roomQuadFacing(const FaceRoom &room, const RoomQuad &q)
 #define SPARSE_LINES    64
 
 // A face seen edge on, over this many lines and under half a pixel of area for each, is left out: VDP1 walks a row
-// of pixels over and over for it, and what lies either side covers where it lies. As facesroom.s DECIDE's.
+// of pixels over and over for it, and what lies either side covers where it lies. So is a thin strip VDP1 walks
+// dear: under 2 pixels thick, its lines times their length over 24 times its area. As facesroom.s DECIDE's.
 #define EDGE_LINES      8
 
 #ifdef RENDER_LAB
@@ -1339,8 +1340,8 @@ NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Verte
     return clipOr & (CLIP_NEAR | CLIP_HELD) ? NEAR_SPLIT_AGAIN : NEAR_CLEAN;
 }
 
-// A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on, as a whole
-// face (roomQuadNear), it's left out.
+// A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on or a thin
+// strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out.
 NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
                         const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d)
 {
@@ -1350,7 +1351,9 @@ NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t
     if (lines > EDGE_LINES)
     {
         const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
-        if (area2 < lines && -area2 < lines)
+        const int32_t twice = area2 < 0 ? -area2 : area2;
+        const int32_t length = max(span(&a.v, &b.v), span(&d.v, &c.v));
+        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     list.cmd[0] = w[0];
@@ -1534,9 +1537,15 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     if (sparse && variant < 2 && min(along, across) >= SPARSE_LINES)
         return;
     const int32_t lines = turned ? across : along;
-    const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
-    if (lines > EDGE_LINES && area2 < lines && -area2 < lines)
-        return;     // seen edge on: twice its area under its lines
+    if (lines > EDGE_LINES)
+    {
+        // seen edge on: twice its area under its lines; or a thin strip VDP1 walks dear, as facesroom.s DECIDE's
+        const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
+        const int32_t twice = area2 < 0 ? -area2 : area2;
+        const int32_t length = turned ? along : across;
+        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+            return;
+    }
     if (!coloured && cacheable(t, flags)) {
         const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }
