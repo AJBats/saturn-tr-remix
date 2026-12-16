@@ -482,8 +482,11 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   |---|---|---|---|
   | hall (`cistern`): spare a frame | 4.1 | 3.1 | 3.7 |
   | hall: the master's draws | 7.5 | 8.5 | 7.9 |
-  | look-down (`cistern-flood-down`): frame | 35.2 | 38.0 | 36.3 |
-  | look-down: the master's draws | 9.7 | 11.5 | 10.4 |
+  | look-down (`cistern-flood-down`): frame | 35.2 | 38.0 | 36.4 |
+  | look-down: the master's draws | 9.7 | 11.5 | 10.6 |
+
+  With jobWritten inline too the look-down's draws were 10.4, but the code then crossed .rodata's 1 KB step and
+  every level lost 1 KB of arena: it stays a call.
 
   What's left is small pieces the Saturn shows and Mednafen doesn't: the slave's rooms +0.15 (hall) / +0.6
   (look-down), the master's draws +0.4 / +0.75 (the window cut about 0.3-0.45 of it), and their knock-on: the slave
