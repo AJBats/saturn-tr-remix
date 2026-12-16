@@ -13,6 +13,19 @@
 // is more than room faces want it than they do.
 #define enemiesExtra    ((ExtraInfoEnemy*)(LOW_RAM_TOP - ENEMIES_EXTRA_BYTES))
 
+// A creature taken out of the game is no longer Lara's target: her guns look
+// for another, or aim ahead (retail's KillItem, 0601a764)
+static void untarget(const ItemObj* item)
+{
+    ExtraInfoLara &lara = playersExtra[0];
+    if (lara.armR.target == item) {
+        lara.armR.target = NULL;
+    }
+    if (lara.armL.target == item) {
+        lara.armL.target = NULL;
+    }
+}
+
 enum AggressionLevel
 {
     AGGRESSION_LVL_1   = 0x400,
@@ -25,10 +38,12 @@ struct Enemy : ItemObj
 {
     Enemy(Room* room, int32 _health, int32 _radius, int32 _headOffset, int32 _aggression) : ItemObj(room)
     {
-        flags |= ITEM_FLAG_SHADOW;
-
     #ifndef STATIC_ITEMS
-        angle.y += (rand_logic() - 0x4000) >> 1;
+        // retail's InitialiseCreature; the mummy and Lara's double have their
+        // own, without (06031b68, 06020e54)
+        if (type != ITEM_MUMMY && type != ITEM_DOPPELGANGER) {
+            angle.y += (rand_logic() - 0x4000) >> 1;
+        }
     #endif
 
         ASSERT(_radius < 512);
@@ -38,7 +53,7 @@ struct Enemy : ItemObj
     #else
         health = _health;
     #endif
-        radius = _radius >> 1;
+        radius = _radius;  // retail's object radius (OBJECT_INFO +0x2a), whole
         headOffset = _headOffset;
         aggression = _aggression;
     }
@@ -57,7 +72,8 @@ struct Enemy : ItemObj
 
         extra->enemy = this;
         extra->rotHead = extra->rotNeck = 0;
-        extra->maxTurn = 0;
+        extra->maxTurn = ANGLE_1;   // as retail's InitialiseSlot sets it
+        mood = MOOD_SLEEP;          // and the mood bored (the field holds whatever it held)
         extra->nav.stepHeight = 256;
         extra->nav.dropHeight = -256;
         extra->nav.vSpeed = 0;
@@ -68,6 +84,12 @@ struct Enemy : ItemObj
         const Sector* sector = room->getSector(pos.x, pos.z);
         ASSERT(sector->boxIndex != NO_BOX);
         extraE->nav.init(sector->boxIndex);
+
+        // the T-rex, the winged mutant and the centaur never path into a
+        // box a block could stand in (retail's InitialiseSlot, 06023278)
+        if (type == ITEM_REX || type == ITEM_MUTANT_1 || type == ITEM_CENTAUR) {
+            extraE->nav.mask = BOX_BLOCKABLE;
+        }
     }
 
     bool enable(bool forced)
@@ -132,6 +154,15 @@ struct Enemy : ItemObj
 
     void updateTargetInfo()
     {
+        // Pierre till his trigger has spent itself: held at 40 health, his
+        // nerve a tick further gone each tick he's there (retail's
+        // PierreControl, 06028ef0, before its death check)
+        if (type == ITEM_PIERRE && !(flags & ITEM_FLAG_ONCE) && health <= 40)
+        {
+            health = 40;
+            turnSpeed++;
+        }
+
         tinfo.target = getLara(pos);
 
         tinfo.tilt = 0;
@@ -153,14 +184,17 @@ struct Enemy : ItemObj
         tinfo.zoneIndex = zones[tinfo.boxIndex];
         tinfo.zoneIndexTarget = zones[tinfo.boxIndexTarget];
 
-        //@TODO blocking
+        // Lara out of reach (never this zone) when her box is blocked to me,
+        // or my box was reached only through blocked boxes (retail's
+        // CreatureAIInfo, 06009950)
+        if ((tinfo.boxIndexTarget != NO_BOX && (level.boxes[tinfo.boxIndexTarget].overlap & extraE->nav.mask)) || searchBlocked()) {
+            tinfo.zoneIndexTarget |= BOX_BLOCKED;
+        }
 
         if (health <= 0)
-            return;
-
-        if (tinfo.target->health <= 0)
         {
-            hitMask = 0;
+            tinfo.waypoint = pos;
+            tinfo.waypoint.y = extraE->waypointY;
             return;
         }
 
@@ -175,32 +209,59 @@ struct Enemy : ItemObj
             dz -= c * headOffset >> FIXED_SHIFT;
         }
 
-        int16 rot = phd_atan(dz, dx);
+                int16 rot = phd_atan(dz, dx);
 
-        tinfo.dist = fastLength(dx, dz);
+        // retail's CreatureAIInfo (06009950): the squared distance in 32 bits,
+        // wrapping past 46340 apart (a far creature reads as near: retail's
+        // signed compares, so the root of a wrapped one is 0); "Lara faces me"
+        // the turn between them wrapped
+        tinfo.dist2 = int32(uint32(dx) * uint32(dx) + uint32(dz) * uint32(dz));
+        tinfo.dist = (tinfo.dist2 < 0) ? 0 : phd_sqrt(tinfo.dist2);
         tinfo.angle = rot - angle.y;
         tinfo.front = abs(tinfo.angle) < ANGLE_90;
-        tinfo.behind = abs(rot - tinfo.target->angle.y - ANGLE_180) < ANGLE_90;
+        tinfo.behind = abs(int16(rot - tinfo.target->angle.y + ANGLE_180)) < ANGLE_90;
         tinfo.canAttack = tinfo.front && (abs(tinfo.target->pos.y - pos.y) < 256);
-        tinfo.rotHead = (tinfo.front && mood != MOOD_SLEEP) ? tinfo.angle : 0;
+        tinfo.rotHead = tinfo.front ? tinfo.angle : 0;
+
+        // Pierre running off: Lara never in his zone and him hit, for his mood
+        // (retail's PierreControl, 06028ef0, before its CreatureMood)
+        if (type == ITEM_PIERRE && turnSpeed)
+        {
+            tinfo.zoneIndexTarget = 0xFFFF;
+            flags |= ITEM_FLAG_INJURED;
+        }
+    }
+
+    // my box was reached only through blocked boxes in the latest search
+    X_INLINE bool searchBlocked() const
+    {
+        return extraE->nav.cells[tinfo.boxIndex].weight == uint16(extraE->nav.weight | NAV_BLOCKED);
     }
 
     void updateMood()
     {
-        //if (extraE->nav.cells[extraE->boxIndex].weight == ) //@TODO blocking
+        updateMood(isViolent());
+    }
+
+    void updateMood(bool violent)
+    {
+        // retail's CreatureMood (0600a0fc): no way there drops the box asked
+        // for; a target box gone bad drops it too, and with Lara in reach
+        // turns the creature bored, to pick again
+        if (searchBlocked()) {
+            extraE->nav.nextBox = NO_BOX;
+        }
 
         if (mood != MOOD_ATTACK && extraE->nav.nextBox != NO_BOX && !checkZone(extraE->nav.endBox))
         {
-            bool inZone = checkZone();
-            if (!inZone) {
+            if (checkZone()) {
                 mood = MOOD_SLEEP;
             }
             extraE->nav.nextBox = NO_BOX;
         }
 
-        uint32 nextMood = tinfo.target->health <= 0 ? MOOD_SLEEP : ((flags & ITEM_FLAG_ANIMATED) ? getMoodWild() : getMoodNormal());
+        uint32 nextMood = tinfo.target->health <= 0 ? MOOD_SLEEP : (violent ? getMoodWild() : getMoodNormal());
 
-        flags &= ~ITEM_FLAG_INJURED;
 
         if (mood != nextMood)
         {
@@ -278,8 +339,10 @@ struct Enemy : ItemObj
         extraE->nav.pos = tinfo.target->pos;
         extraE->nav.nextBox = tinfo.boxIndexTarget;
 
-        if (extraE->nav.zoneType == ZONE_FLY) {
-            extraE->nav.pos.y += tinfo.target->getFrame()->box.minY; // attack Laras head
+        // a flyer goes for her head, but in water for her middle (retail's
+        // CreatureMood: the frame's top only while lara.water_status is 0)
+        if (extraE->nav.zoneType == ZONE_FLY && tinfo.target->waterState == WATER_STATE_ABOVE) {
+            extraE->nav.pos.y += tinfo.target->getFrame()->box.minY;
         }
     }
 
@@ -303,26 +366,51 @@ struct Enemy : ItemObj
         setNextBox(boxIndex);
     }
 
-    void updateNavigation()
+    // the way's next spot (retail's CalculateTarget, in its CreatureMood)
+    void findWaypoint()
     {
         tinfo.waypoint = extraE->nav.getWaypoint(tinfo.boxIndex, pos);
+        extraE->waypointX = tinfo.waypoint.x;
+        extraE->waypointY = tinfo.waypoint.y;
+        extraE->waypointZ = tinfo.waypoint.z;
+    }
 
-        int16 maxTurn = extraE->maxTurn;
+    // and the turn toward it (retail's CreatureTurn); found: already found
+    void updateNavigation(bool found = false)
+    {
+        if (!found) {
+            findWaypoint();
+        }
 
-        if (health <= 0 || !hSpeed || !maxTurn)
+        if (health > 0) {
+            turnTo(tinfo.waypoint.x, tinfo.waypoint.z, extraE->maxTurn);
+        }
+    }
+
+    // retail's CreatureTurn (0600be48): toward the spot, by at most maxTurn
+    // (moving, alive or dead)
+    void turnTo(int32 x, int32 z, int16 maxTurn)
+    {
+        if (!hSpeed || !maxTurn)
             return;
 
-        int32 dx = tinfo.waypoint.x - pos.x;
-        int32 dz = tinfo.waypoint.z - pos.z;
+        int32 dx = x - pos.x;
+        int32 dz = z - pos.z;
         int16 turn = phd_atan(dz, dx) - angle.y;
         int32 r = (hSpeed << FIXED_SHIFT) / maxTurn; //@DIV
-        int32 d = fastLength(dx, dz);
-        bool aim = (turn > -ANGLE_90) && (turn < ANGLE_90);
+        bool aim = (turn >= -ANGLE_90) && (turn <= ANGLE_90);     // a quarter turn either way still ahead (retail)
 
-        if (!aim && (d < r))
+        // within its turning circle the turn is halved; squares as retail
+        // compares them (a creature going backwards has a negative r), in 32
+        // bits as the SH-2 multiplies
+        int32 d2 = int32(uint32(dx) * uint32(dx) + uint32(dz) * uint32(dz));
+        int32 r2 = int32(uint32(r) * uint32(r));
+        if (!aim && d2 < r2)
             maxTurn >>= 1;
 
+        // turned now, so it moves along the new heading
         tinfo.turn = X_CLAMP(turn, -maxTurn, maxTurn);
+        angle.y += tinfo.turn;
     }
 
     void setNextBox(int16 boxIndex)
@@ -330,17 +418,44 @@ struct Enemy : ItemObj
         boxIndex &= 0x7FFF;
         const Box* box = level.boxes + boxIndex;
 
-        int32 bMinX = (box->minX << 10) + 512;
-        int32 bMaxX = (box->maxX << 10) - 512;
-        int32 bMinZ = (box->minZ << 10) + 512;
-        int32 bMaxZ = (box->maxZ << 10) - 512;
-    
+        // retail's TargetBox (06009e3c): z picked before x, 512 in from the
+        // box's sides (its far sides at the last unit inside, as retail's
+        // boxes store them), a flyer's height 384 above the floor, a
+        // walker's on it
+        int32 left = box->minZ << 10, right = (box->maxZ << 10) - 1;
+        int32 top = box->minX << 10, bottom = (box->maxX << 10) - 1;
         extraE->nav.nextBox = boxIndex;
-        extraE->nav.pos.x = bMinX + RAND_LOGIC(bMaxX - bMinX);
-        extraE->nav.pos.z = bMinZ + RAND_LOGIC(bMaxZ - bMinZ);
+        extraE->nav.pos.z = left + 512 + RAND_LOGIC(right - left - 1024);
+        extraE->nav.pos.x = top + 512 + RAND_LOGIC(bottom - top - 1024);
         extraE->nav.pos.y = box->floor;
-        if (extraE->nav.zoneType != ZONE_FLY)
+        if (extraE->nav.zoneType == ZONE_FLY)
             extraE->nav.pos.y -= 384;
+    }
+
+    // Retail's CreatureMood violent argument (its call sites in issue 75):
+    // these attack whenever Lara is in their zone and flee only when hit while
+    // she's out of it. Mutants are timid on the ground (they're violent only
+    // flying, issue 86); Natla is from her second stage.
+    bool isViolent() const
+    {
+        switch (type)
+        {
+            case ITEM_BEAR:
+            case ITEM_CROCODILE_LAND:
+            case ITEM_CROCODILE_WATER:
+            case ITEM_LION_MALE:
+            case ITEM_LION_FEMALE:
+            case ITEM_PUMA:
+            case ITEM_RAPTOR:
+            case ITEM_REX:
+            case ITEM_RAT_WATER:
+            case ITEM_MR_T:
+            case ITEM_CENTAUR:
+            case ITEM_ADAM:
+                return true;
+            default:
+                return false;
+        }
     }
 
     uint32 getMoodWild()
@@ -370,7 +485,7 @@ struct Enemy : ItemObj
         }
          
         if (mood == MOOD_ATTACK)
-            return ((flags & ITEM_FLAG_INJURED) && rand_logic() < 0x800) ? MOOD_ESCAPE : (!inZone ? MOOD_SLEEP : mood);
+            return ((flags & ITEM_FLAG_INJURED) && (rand_logic() < 0x800 || !inZone)) ? MOOD_ESCAPE : (!inZone ? MOOD_SLEEP : mood);
 
         return (inZone && rand_logic() < 0x100) ? MOOD_STALK : mood;
     }
@@ -380,30 +495,48 @@ struct Enemy : ItemObj
         return tinfo.zoneIndex == tinfo.zoneIndexTarget;
     }
 
-    X_INLINE int32 getRandomBox()
+    // retail's random box (CreatureMood, 0600a0fc): the zone's count times a
+    // random number, divided by 0x7FFF where the PC shifts down 15, so the
+    // top random number reads one past the zone's list; retail takes the
+    // box left there from an earlier list, here none (no box passes)
+    int32 getRandomBox()
     {
-        return extraE->nav.cells[RAND_LOGIC(extraE->nav.cellsCount)].boxIndex;
+        int32 i = rand_logic() * int32(extraE->nav.cellsCount) / 0x7FFF;
+        return (i < int32(extraE->nav.cellsCount)) ? extraE->nav.cells[i].boxIndex : NO_BOX;
     }
 
     bool checkZone(int16 boxIndex)
     {
-        if (getZones()[boxIndex] != tinfo.zoneIndex)
+        if (uint16(boxIndex) >= level.boxesCount || getZones()[boxIndex] != tinfo.zoneIndex)
             return false;
 
         const Box &b = level.boxes[boxIndex];
 
-        //@TODO blocking
+        if (b.overlap & extraE->nav.mask)   // blocked to me (retail's ValidBox, 0600a04c)
+            return false;
 
         return (pos.x <= (b.minX << 10)) || (pos.x >= ((b.maxX << 10) - 1)) || 
                (pos.z <= (b.minZ << 10)) || (pos.z >= ((b.maxZ << 10) - 1));
+    }
+
+    // a box's middle as retail's StalkBox (06009ee4) and EscapeBox find it,
+    // from its far sides at the last unit inside: a unit short of halfway
+    static int32 boxMidX(const Box &b)
+    {
+        return ((b.minX << 10) + (b.maxX << 10) - 1) >> 1;
+    }
+
+    static int32 boxMidZ(const Box &b)
+    {
+        return ((b.minZ << 10) + (b.maxZ << 10) - 1) >> 1;
     }
 
     bool checkStalk(int16 boxIndex)
     {
         const Box &b = level.boxes[boxIndex];
 
-        int32 dx = (((b.minX + b.maxX) << 10) >> 1) - tinfo.target->pos.x;
-        int32 dz = (((b.minZ + b.maxZ) << 10) >> 1) - tinfo.target->pos.z;
+        int32 dx = boxMidX(b) - tinfo.target->pos.x;
+        int32 dz = boxMidZ(b) - tinfo.target->pos.z;
 
         if (X_MAX(abs(dx), abs(dz)) > 3072)
             return false;
@@ -429,16 +562,17 @@ struct Enemy : ItemObj
     {
         const Box &b = level.boxes[boxIndex];
 
-        int32 dx = (((b.minX + b.maxX) << 10) >> 1) - tinfo.target->pos.x;
-        int32 dz = (((b.minZ + b.maxZ) << 10) >> 1) - tinfo.target->pos.z;
+        int32 dx = boxMidX(b) - tinfo.target->pos.x;
+        int32 dz = boxMidZ(b) - tinfo.target->pos.z;
 
         if (X_MAX(abs(dx), abs(dz)) < 5120)
             return false;
 
-        int32 px = pos.x - tinfo.target->pos.x;
-        int32 pz = pos.z - tinfo.target->pos.z;
-
-        return !(((dx ^ px) & 0x80000000) && ((dz ^ pz) & 0x80000000));
+        // not across Lara from me on both axes, a side being "past her" or
+        // not (retail's EscapeBox, in CreatureMood 0600a0fc)
+        bool crossX = (dx > 0) != (pos.x > tinfo.target->pos.x);
+        bool crossZ = (dz > 0) != (pos.z > tinfo.target->pos.z);
+        return !(crossX && crossZ);
     }
 
     const uint16* getZones()
@@ -452,17 +586,24 @@ struct Enemy : ItemObj
             return;
         
         vec3i fxPos = pos + getJoint(joint, offset);
-        fxBlood(fxPos, 0, 0);
+        fxBlood(fxPos, angle.y, hSpeed);    // moving with it (retail's CreatureEffect, 0600bf8c)
         
         tinfo.target->hit(damage, offset, 0);
+    }
+
+    // retail's CreatureTilt: the bank eases toward four times the turn, 3
+    // degrees a tick
+    void tilt(int32 value)
+    {
+        angle.z += X_CLAMP((value << 2) - angle.z, -ANGLE(3), ANGLE(3));
     }
 
     // TR1's box test (TRX Box_BadFloor): a floor the creature can't step to
     // from the height of its box, a blocked or missing box, or a step down
     // into a box higher than the one its path goes through next.
-    bool badFloor(int32 x, int32 y, int32 z, int32 boxHeight, int32 nextHeight)
+    bool badFloor(Room* from, int32 x, int32 y, int32 z, int32 boxHeight, int32 nextHeight)
     {
-        const Sector* sector = room->getRoom(x, y, z)->getSector(x, z);
+        const Sector* sector = from->getRoom(x, y, z)->getSector(x, z);
         if (sector->boxIndex == NO_BOX)
             return true;
 
@@ -474,17 +615,19 @@ struct Enemy : ItemObj
         if (d > extraE->nav.stepHeight || d < extraE->nav.dropHeight)
             return true;
 
-        return d < -extraE->nav.stepHeight && b.floor > nextHeight;
+        if (d < -extraE->nav.stepHeight && b.floor > nextHeight)
+            return true;
+
+        return extraE->nav.zoneType == ZONE_FLY && y > b.floor + extraE->nav.vSpeed;
     }
 
     // A moving creature ahead of this one in its room's list and nearer than
     // this one's radius, as TR1 tests: each pair once, so the later one gives
     // way and the two part.
+    // retail's CreatureCreature (0600ae8c): any creature, moving or not, dead
+    // or alive (a dead bat falling through a live one is held where it was)
     bool overlapsCreature()
     {
-        if (!hSpeed || health <= 0)
-            return false;
-
         int32 r2 = X_SQR(int32(radius));
         for (ItemObj* item = room->firstItem; item && item != this; item = item->nextItem)
         {
@@ -525,15 +668,23 @@ struct Enemy : ItemObj
         const vec3i old = tinfo.pos;
         const uint16* zones = getZones();
 
-        int32 y = pos.y + getFrame()->box.minY;
+        // its top, from its bounds between keyframes (retail's GetBoundsAccurate)
+        int32 top = getBoundingBox(true).minY;
+        int32 y = pos.y + top;
         int32 boxHeight = (tinfo.boxIndex == NO_BOX) ? roomFloor : level.boxes[tinfo.boxIndex].floor;
 
-        const Sector* sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
+        // the room its new spot is in, its floor read from there on (retail's
+        // room_num, GetFloor's own: not the room it was in, which at a portal
+        // reads the wall beside it)
+        Room* at = room->getRoom(pos.x, y, pos.z);
+        const Sector* sector = at->getSector(pos.x, pos.z);
         int32 height, nextHeight;
         boxHeights(sector, boxHeight, height, nextHeight);
 
+        // a box in another zone is bad for a flyer too, by the fly zones
+        // (retail's CreatureAnimation, 0600b000)
         if (sector->boxIndex == NO_BOX ||
-            (extraE->nav.zoneType != ZONE_FLY && tinfo.boxIndex != NO_BOX && zones[tinfo.boxIndex] != zones[sector->boxIndex]) ||
+            (tinfo.boxIndex != NO_BOX && zones[tinfo.boxIndex] != zones[sector->boxIndex]) ||
             (boxHeight - height > extraE->nav.stepHeight) ||
             (boxHeight - height < extraE->nav.dropHeight))
         {
@@ -554,7 +705,8 @@ struct Enemy : ItemObj
                 pos.z = old.z | 1023;
             }
 
-            sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
+            at = at->getRoom(pos.x, y, pos.z);
+            sector = at->getSector(pos.x, pos.z);
             boxHeights(sector, boxHeight, height, nextHeight);
         }
 
@@ -569,15 +721,15 @@ struct Enemy : ItemObj
 
         if (pz < r)
         {
-            if (badFloor(x, y, z - r, height, nextHeight)) {
+            if (badFloor(at, x, y, z - r, height, nextHeight)) {
                 shiftZ = r - pz;
             }
 
             if (px < r)
             {
-                if (badFloor(x - r, y, z, height, nextHeight)) {
+                if (badFloor(at, x - r, y, z, height, nextHeight)) {
                     shiftX = r - px;
-                } else if (!shiftZ && badFloor(x - r, y, z - r, height, nextHeight)) {
+                } else if (!shiftZ && badFloor(at, x - r, y, z - r, height, nextHeight)) {
                     if (angle.y > -ANGLE_135 && angle.y < ANGLE_45) {
                         shiftZ = r - pz;
                     } else {
@@ -587,9 +739,9 @@ struct Enemy : ItemObj
             }
             else if (px > 1024 - r)
             {
-                if (badFloor(x + r, y, z, height, nextHeight)) {
+                if (badFloor(at, x + r, y, z, height, nextHeight)) {
                     shiftX = 1024 - r - px;
-                } else if (!shiftZ && badFloor(x + r, y, z - r, height, nextHeight)) {
+                } else if (!shiftZ && badFloor(at, x + r, y, z - r, height, nextHeight)) {
                     if (angle.y > -ANGLE_45 && angle.y < ANGLE_135) {
                         shiftZ = r - pz;
                     } else {
@@ -600,15 +752,15 @@ struct Enemy : ItemObj
         }
         else if (pz > 1024 - r)
         {
-            if (badFloor(x, y, z + r, height, nextHeight)) {
+            if (badFloor(at, x, y, z + r, height, nextHeight)) {
                 shiftZ = 1024 - r - pz;
             }
 
             if (px < r)
             {
-                if (badFloor(x - r, y, z, height, nextHeight)) {
+                if (badFloor(at, x - r, y, z, height, nextHeight)) {
                     shiftX = r - px;
-                } else if (!shiftZ && badFloor(x - r, y, z + r, height, nextHeight)) {
+                } else if (!shiftZ && badFloor(at, x - r, y, z + r, height, nextHeight)) {
                     if (angle.y > -ANGLE_45 && angle.y < ANGLE_135) {
                         shiftX = r - px;
                     } else {
@@ -618,9 +770,9 @@ struct Enemy : ItemObj
             }
             else if (px > 1024 - r)
             {
-                if (badFloor(x + r, y, z, height, nextHeight)) {
+                if (badFloor(at, x + r, y, z, height, nextHeight)) {
                     shiftX = 1024 - r - px;
-                } else if (!shiftZ && badFloor(x + r, y, z + r, height, nextHeight)) {
+                } else if (!shiftZ && badFloor(at, x + r, y, z + r, height, nextHeight)) {
                     if (angle.y > -ANGLE_135 && angle.y < ANGLE_45) {
                         shiftX = 1024 - r - px;
                     } else {
@@ -631,13 +783,13 @@ struct Enemy : ItemObj
         }
         else if (px < r)
         {
-            if (badFloor(x - r, y, z, height, nextHeight)) {
+            if (badFloor(at, x - r, y, z, height, nextHeight)) {
                 shiftX = r - px;
             }
         }
         else if (px > 1024 - r)
         {
-            if (badFloor(x + r, y, z, height, nextHeight)) {
+            if (badFloor(at, x + r, y, z, height, nextHeight)) {
                 shiftX = 1024 - r - px;
             }
         }
@@ -646,8 +798,14 @@ struct Enemy : ItemObj
         {
             pos.x += shiftX;
             pos.z += shiftZ;
-            angle.y += tinfo.turn; // turns twice as fast against a wall
-            tinfo.tilt <<= 1;
+            angle.y += tinfo.turn;  // turns twice as fast against a wall
+            // and leans by twice the lean retail's control passes its
+            // CreatureAnimation (0600b000): the wolf's, the lions' and the
+            // raptor's; the people lean on their own and pass none, so a
+            // wall straightens them
+            bool passed = (type == ITEM_WOLF || type == ITEM_LION_MALE || type == ITEM_LION_FEMALE ||
+                           type == ITEM_PUMA || type == ITEM_RAPTOR);
+            tilt(passed ? (tinfo.tilt << 1) : 0);
         }
 
         if (overlapsCreature())
@@ -656,64 +814,90 @@ struct Enemy : ItemObj
             return;
         }
 
-        updateRoom();
-
         if (extraE->nav.zoneType == ZONE_FLY)
         {
-            int32 dy = X_CLAMP(tinfo.waypoint.y - pos.y, -extraE->nav.vSpeed, extraE->nav.vSpeed);
-            int32 fy = pos.y + dy;
+            // retail's CreatureAnimation: up or down toward the waypoint at its
+            // climb speed, back off a floor it's under or a ceiling its top is
+            // over, and its pitch eases to its climb a degree a tick
+            int32 vs = extraE->nav.vSpeed;
+            int32 dy = X_CLAMP(tinfo.waypoint.y - pos.y, -vs, vs);
 
-            const Sector* s = room->getSector(pos.x, pos.z);
+            const Sector* s = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
+            int32 floor = s->getFloor(pos.x, y, pos.z);
 
-            int32 floor = s->getFloor(pos.x, fy, pos.z);
-            if (fy > floor)
+            if (pos.y + dy > floor)
             {
                 if (pos.y > floor)
                 {
                     pos.x = old.x;
                     pos.z = old.z;
-                    dy = -extraE->nav.vSpeed; // go up
+                    dy = -vs;
                 } else {
                     pos.y = floor;
                     dy = 0;
                 }
             }
-
-            int32 ceiling = s->getCeiling(pos.x, fy, pos.z);
-            if (fy < ceiling)
+            else
             {
-                if (pos.y < ceiling)
+                int32 ceiling = s->getCeiling(pos.x, y, pos.z);
+                // retail zeroes the water crocodile's top through the pointer
+                // GetBoundsAccurate gave it: on a keyframe that is the level's
+                // own frame, which stays so (Lara aims at it, collides with it)
+                if (type == ITEM_CROCODILE_WATER)
                 {
-                    pos.x = old.x;
-                    pos.z = old.z;
-                    dy = extraE->nav.vSpeed; // go down
-                } else {
-                    pos.y = ceiling;
-                    dy = 0;
+                    top = 0;
+                    const AnimFrame *frameA, *frameB;
+                    int32 frameRate;
+                    if (!getFrames(frameA, frameB, frameRate)) {
+                        ((AnimFrame*)frameA)->box.minY = 0;
+                    }
+                }
+                if (pos.y + top + dy < ceiling)
+                {
+                    if (pos.y + top < ceiling)
+                    {
+                        pos.x = old.x;
+                        pos.z = old.z;
+                        dy = vs;
+                    } else {
+                        dy = 0;
+                    }
                 }
             }
 
             pos.y += dy;
 
-            int32 pitch = 0;
-            if (hSpeed) {
-                pitch = phd_atan(hSpeed, -dy);
-            }
+            int32 pitch = hSpeed ? phd_atan(hSpeed, -dy) : 0;
             angle.x = angleLerp(angle.x, pitch, ANGLE_1);
 
-            updateRoom();
+            // its room and floor where its top was before the climb, the one
+            // change of room in the tick (retail reads them at that height
+            // and moves it to that room once, at the end): its place in the
+            // room's list, which creatures check each other in, as retail's
+            Room* next = room->getRoom(pos.x, y, pos.z);
+            if (next != room)
+            {
+                room->remove(this);
+                next->add(this);
+            }
+            roomFloor = next->getSector(pos.x, pos.z)->getFloor(pos.x, y, pos.z);
         }
         else
         {
-            // follows the floor, rising at most a quarter step a frame
-            if (pos.y > roomFloor) {
-                pos.y = roomFloor;
-            } else if (roomFloor - pos.y > 64) {
+            // follows the floor, rising at once and falling at most a quarter
+            // step a tick, to the height that was under it last tick: retail's
+            // CreatureAnimation takes the item's floor as the tick before left
+            // it, then finds the one under it now, for the next tick
+            int32 floor = roomFloor;
+            if (pos.y > floor) {
+                pos.y = floor;
+            } else if (floor - pos.y > 64) {
                 pos.y += 64;
             } else {
-                pos.y = roomFloor;
+                pos.y = floor;
             }
             angle.x = 0;
+            updateRoom();
         }
     }
 
@@ -730,9 +914,20 @@ struct Enemy : ItemObj
         }
     }
 
+    virtual void trigger()
+    {
+        activate();
+
+        if (!(flags & ITEM_FLAG_STATUS) && (flags & ITEM_FLAG_ACTIVE)) {
+            flags |= ITEM_FLAG_STATUS_ACTIVE;
+        }
+    }
+
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
-        ASSERT(health > 0);
+        // a kill for the hit that takes it from alive to 0 (Pierre, held at
+        // 40 by his own control, can be below it inside a tick)
+        const bool alive = health > 0;
 
         health -= damage;
 
@@ -741,35 +936,32 @@ struct Enemy : ItemObj
             if (soundId) {
                 soundPlay(soundId, &pos);
             }
-        } else {
+        } else if (alive) {
             gSaveGame.kills++;
         #ifdef HIDE_CORPSES
             corpseTimer = HIDE_CORPSES;
         #endif
         }
 
-        if (type != ITEM_MUMMY) {
-            fxBlood(point, 0, 0);
-        }
+        // blood that goes on with it, the mummy's too (retail's HitTarget,
+        // 0601fff4)
+        fxBlood(point, angle.y, hSpeed);
 
         flags |= ITEM_FLAG_INJURED;
     }
 
+    // retail's CreatureCollision (0600ebbc): pushed to the edge of the box
+    // (no growth by her radius), staggered unless it's dying, whether its AI
+    // runs or not
     virtual void collide(Lara* lara, CollisionInfo* cinfo)
     {
-        if (!extraE) // disabled
-            return;
-
         if (!updateHitMask(lara, cinfo))
             return;
 
         if (!cinfo->enemyPush)
             return;
-        
-        int32 r = cinfo->radius;
-        cinfo->radius = 0;
-        collidePush(lara, cinfo, true);
-        cinfo->radius = r;
+
+        collidePush(lara, cinfo, health > 0, false);
     }
 
     virtual void update()
@@ -804,17 +996,31 @@ struct Enemy : ItemObj
 
         goalState = updateState();
 
-        animProcess();
+    #ifdef TRS_HOST
+        hostTargetInfo(this);
+    #endif
 
-        updateLocation();
+        // what touched or hit it is used up (retail's AnimateItem clears
+        // touch_bits and hit_status as it starts)
+        hitMask = 0;
+        flags &= ~ITEM_FLAG_INJURED;
 
+        tilt(tinfo.tilt);
         extraE->rotHead = angleLerp(extraE->rotHead, tinfo.rotHead, ANGLE(5));
-        angle.z += X_CLAMP((tinfo.tilt << 2) - angle.z, -ANGLE(3), ANGLE(3));
-        angle.y += tinfo.turn;
+
+        const vec3i before = pos;
+        const int32 stateBefore = state;
+
+        animate();
+
+        moved(before, stateBefore);
 
         if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INACTIVE)
         {
-            flags &= ~ITEM_FLAG_COLLISION;
+            deathEnd();
+            if (type != ITEM_REX) {     // the dead T-rex stays solid (retail's DinoControl)
+                flags &= ~ITEM_FLAG_COLLISION;
+            }
             health = NOT_ENEMY;
             disable();
         #ifndef HIDE_CORPSES
@@ -827,6 +1033,19 @@ struct Enemy : ItemObj
     {
         return goalState;
     }
+
+    // its animation and where that leaves it (retail's CreatureAnimation)
+    virtual void animate()
+    {
+        animProcess();
+        updateLocation();
+    }
+
+    // its death played out (its animation's KILL), before it's let go
+    virtual void deathEnd() {}
+
+    // after its animation has moved it from where it was, in the state it was
+    virtual void moved(const vec3i &before, int32 stateBefore) {}
 
     virtual void initExtra()
     {
@@ -873,20 +1092,22 @@ struct Enemy : ItemObj
 };
 
 
-// Lara's double in Atlantis mirrors her about the centre of the room she
-// starts in, and dies when her mirrored ground gives way under her (TR1's
-// BaconLaraControl). Shooting her hurts Lara. turnSpeed counts the frames her
-// fall has been pending (two, as she runs a frame behind); aggression is set
-// once she falls.
+// Lara's double in Atlantis mirrors her about the middle of the arena, room
+// 10, and falls when her mirrored ground is a pit Lara's isn't; her fall and
+// her landing test the heavy triggers under her, which open the way on, and
+// she lies dead (retail's ControlEvilLara, 06020e84). Shooting her hurts Lara.
+// aggression is set once she falls.
 struct Doppelganger : Enemy
 {
+    enum {
+        MIRROR_X = 0x12000,     // twice the arena's middle: (36864, 61440)
+        MIRROR_Z = 0x1E000
+    };
+
     Doppelganger(Room* room) : Enemy(room, LARA_MAX_HEALTH, 10, 0, 0)
     {
         headOffset = 0;
-        turnSpeed = 0;
         aggression = 0;
-        flags &= ~ITEM_FLAG_SHADOW;
-        roomFloor = room - rooms; // the room she mirrors about, until she runs
     }
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
@@ -898,29 +1119,33 @@ struct Doppelganger : Enemy
 
     virtual void update()
     {
-        Lara* lara = getLara(pos);
+        if (!aggression) {
+            mirror();
+        }
 
         if (aggression)
         {
             animProcess();
-            updateRoom();
+            updateRoom(); // roomFloor and gLastFloorData under her
+            checkTrigger(gLastFloorData, NULL);
+
             if (pos.y >= roomFloor)
             {
                 pos.y = roomFloor;
-                flags &= ~(ITEM_FLAG_GRAVITY | ITEM_FLAG_STATUS);
-                flags |= ITEM_FLAG_STATUS_INACTIVE;
+                room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                checkTrigger(gLastFloorData, NULL);
+                flags &= ~ITEM_FLAG_GRAVITY;
                 vSpeed = 0;
-                health = 0;
-                deactivate();
+                goalState = nextState = Lara::STATE_DEATH;
             }
-            return;
         }
+    }
 
-        const RoomInfo* home = rooms[roomFloor].info;
-        int32 cx = (home->x << 8) + (home->xSectors << 9);
-        int32 cz = (home->z << 8) + (home->zSectors << 9);
+    void mirror()
+    {
+        Lara* lara = getLara(pos);
 
-        vec3i p = _vec3i(2 * cx - lara->pos.x, lara->pos.y, 2 * cz - lara->pos.z);
+        vec3i p = _vec3i(MIRROR_X - lara->pos.x, lara->pos.y, MIRROR_Z - lara->pos.z);
 
         Room* nextRoom = lara->room->getRoom(p.x, p.y, p.z);
         int32 floor = nextRoom->getSector(p.x, p.z)->getFloor(p.x, p.y, p.z);
@@ -940,12 +1165,6 @@ struct Doppelganger : Enemy
         }
 
         if (floor < laraFloor + 1024 || (lara->flags & ITEM_FLAG_GRAVITY))
-        {
-            turnSpeed = 0;
-            return;
-        }
-
-        if (++turnSpeed < 2)
             return;
 
         // the pit takes her
@@ -956,7 +1175,40 @@ struct Doppelganger : Enemy
         flags |= ITEM_FLAG_GRAVITY;
         pos.y += 50;
         aggression = 1;
-        roomFloor = floor;
+    }
+
+    // Retail's DrawEvilLara (060210b8): drawn as Lara is (DrawLara), with
+    // Lara's arms, gun pose, flashes, head and torso turn and flinch, but her
+    // own meshes, and Lara's shadow. The renderer reads Lara's extra as far
+    // as her meshes (renderer/types.h GameLara): a copy of that, hers put in.
+    virtual void draw()
+    {
+        static uint32 shown[(__builtin_offsetof(ExtraInfoLara, meshes) + sizeof(uint16) * JOINT_MAX + 3) / 4];
+        const Lara* lara = getLara(pos);
+        memcpy(shown, lara->extraL, __builtin_offsetof(ExtraInfoLara, meshes));
+        ExtraInfoLara* e = (ExtraInfoLara*)shown;
+        for (int32 i = 0; i < JOINT_MAX; i++) {
+            e->meshes[i] = uint16(level.models[type].start + i);
+        }
+
+        const uint8 oldType = type;
+        uint8* const oldExtra = extra;
+        const uint16 oldAnim = animIndex;
+        const uint16 oldFrame = frameIndex;
+        const int8 quadrant = lara->extraL->hitQuadrant;
+        if (quadrant != -1)
+        {
+            static const uint8 kHit[4] = { Lara::ANIM_HIT_FRONT, Lara::ANIM_HIT_LEFT, Lara::ANIM_HIT_BACK, Lara::ANIM_HIT_RIGHT };
+            animIndex = kHit[quadrant];
+            frameIndex = level.anims[animIndex].frameBegin + lara->extraL->hitFrame;
+        }
+        type = ITEM_LARA;
+        extra = (uint8*)e;
+        drawModel(this);
+        type = oldType;
+        extra = oldExtra;
+        animIndex = oldAnim;
+        frameIndex = oldFrame;
     }
 };
 
@@ -966,7 +1218,7 @@ struct Wolf : Enemy
     enum {
         HIT_MASK = 0x774F,  // body, head, front legs
 
-        DIST_STALK = 1023 * 3,
+                DIST_STALK = 1024 * 3,
         DIST_BITE = 345,
         DIST_ATTACK = 1024 + 512,
 
@@ -996,25 +1248,45 @@ struct Wolf : Enemy
 
     Wolf(Room* room) : Enemy(room, 6, 341, 375, AGGRESSION_LVL_2)
     {
-        frameIndex = level.anims[animIndex].frameEnd - 1;
+        frameIndex = 96;    // asleep (retail's InitialiseWolf, 06032634)
     }
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
         Enemy::hit(damage, point, SND_HIT_WOLF);
-
-        if (health <= 0) {
-            animSet(level.models[type].animIndex + ANIM_DEATH + RAND_LOGIC(3), true);
-        }
     }
 
+    // retail's WolfControl (06032664); GROWL is its crouch. Its fall, picked
+    // here as retail's control does, not as it's hit: a random number
+    // drawn in its turn of the tick
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (state != STATE_DEATH) {
+                animSet(level.models[type].animIndex + ANIM_DEATH + rand_logic() / 11000, true);
+            }
             return goalState;
+        }
 
         switch (state)
         {
+            case STATE_SLEEP:
+            {
+                tinfo.rotHead = 0;
+                if (mood == MOOD_ESCAPE || checkZone())
+                {
+                    nextState = STATE_GROWL;
+                    return STATE_STOP;
+                }
+                if (rand_logic() < 0x20)
+                {
+                    nextState = STATE_WALK;
+                    return STATE_STOP;
+                }
+                break;
+            }
+
             case STATE_STOP:
             {
                 if (nextState)
@@ -1025,57 +1297,46 @@ struct Wolf : Enemy
             case STATE_WALK:
             {
                 extraE->maxTurn = ENEMY_TURN_2;
-                tinfo.tilt = tinfo.turn >> 1;
-
-                if (mood != MOOD_SLEEP) {
+                if (mood != MOOD_SLEEP)
+                {
                     nextState = STATE_NONE;
                     return STATE_STALK;
                 }
-                if (rand_logic() < 0x20) {
+                if (rand_logic() < 0x20)
+                {
                     nextState = STATE_SLEEP;
                     return STATE_STOP;
                 }
                 break;
             }
 
-            case STATE_RUN:
+            case STATE_GROWL:
             {
-                extraE->maxTurn = ENEMY_TURN_5;
-                tinfo.tilt = tinfo.turn;
-
-                if (tinfo.front && tinfo.dist < DIST_ATTACK)
-                {
-                    if (tinfo.dist <= (DIST_ATTACK >> 1) && !tinfo.behind)
-                    {
-                        nextState = STATE_NONE;
-                        return STATE_ATTACK;
-                    }
-                    nextState = STATE_STALK;
-                    return STATE_GROWL;
-                }
-                if (mood == MOOD_STALK && tinfo.dist < DIST_STALK)
-                {
-                    nextState = STATE_STALK;
-                    return STATE_GROWL;
-                }
+                if (nextState)
+                    return nextState;
+                if (mood == MOOD_ESCAPE)
+                    return STATE_RUN;
+                if (tinfo.dist < DIST_BITE && tinfo.canAttack)
+                    return STATE_BITE;
+                if (mood == MOOD_STALK)
+                    return STATE_STALK;
                 if (mood == MOOD_SLEEP)
-                    return STATE_GROWL;
-                break;
+                    return STATE_STOP;
+                return STATE_RUN;
             }
 
             case STATE_STALK:
             {
                 extraE->maxTurn = ENEMY_TURN_2;
-
                 if (mood == MOOD_ESCAPE)
                     return STATE_RUN;
-                if ((tinfo.dist < DIST_BITE) && tinfo.canAttack && (tinfo.target->health > 0))
+                if (tinfo.dist < DIST_BITE && tinfo.canAttack)
                     return STATE_BITE;
-                if (tinfo.dist > DIST_STALK)
+                if (tinfo.dist2 > DIST_STALK * DIST_STALK)
                     return STATE_RUN;
                 if (mood == MOOD_ATTACK)
                 {
-                    if (!tinfo.front || (tinfo.dist > DIST_ATTACK) || tinfo.behind)
+                    if (!tinfo.front || tinfo.dist2 > DIST_ATTACK * DIST_ATTACK || tinfo.behind)
                         return STATE_RUN;
                     break;
                 }
@@ -1089,37 +1350,38 @@ struct Wolf : Enemy
                 break;
             }
 
-            case STATE_SLEEP:
+            case STATE_RUN:
             {
-                if ((mood == MOOD_ESCAPE) || checkZone())
-                    nextState = STATE_GROWL;
-                else if (rand_logic() < 0x20)
-                    nextState = STATE_WALK;
-                else
-                    break;
-                return STATE_STOP;
-            }
+                extraE->maxTurn = ENEMY_TURN_5;
+                tinfo.tilt = tinfo.turn;
 
-            case STATE_GROWL:
-            {
-                if (nextState)
-                    return nextState;
-                if (mood == MOOD_ESCAPE)
-                    return STATE_RUN;
-                if (tinfo.dist < DIST_BITE && tinfo.canAttack && (tinfo.target->health > 0))
-                    return STATE_BITE;
-                if (mood == MOOD_STALK)
-                    return STATE_STALK;
+                // within the attack range it pounces if within half its
+                // square or if Lara faces it, else it crouches to stalk
+                if (tinfo.front && tinfo.dist < DIST_ATTACK)
+                {
+                    if (tinfo.dist2 > DIST_ATTACK * DIST_ATTACK / 2 && !tinfo.behind)
+                    {
+                        nextState = STATE_STALK;
+                        return STATE_GROWL;
+                    }
+                    nextState = STATE_NONE;
+                    return STATE_ATTACK;
+                }
+                if (mood == MOOD_STALK && tinfo.dist < DIST_STALK)
+                {
+                    nextState = STATE_STALK;
+                    return STATE_GROWL;
+                }
                 if (mood == MOOD_SLEEP)
-                    return STATE_STOP;
-                return STATE_RUN;
+                    return STATE_GROWL;
+                break;
             }
 
             case STATE_ATTACK:
             {
                 tinfo.tilt = tinfo.turn;
-
-                if (!nextState && (hitMask & HIT_MASK)) {
+                if (!nextState && (hitMask & HIT_MASK))
+                {
                     bite(DAMAGE_ATTACK, _vec3i(0, -14, 174), 6);
                     nextState = STATE_RUN;
                 }
@@ -1128,11 +1390,12 @@ struct Wolf : Enemy
 
             case STATE_BITE:
             {
-                if (!nextState && (hitMask & HIT_MASK)) {
+                if (!nextState && (hitMask & HIT_MASK) && tinfo.front)
+                {
                     bite(DAMAGE_BITE, _vec3i(0, -14, 174), 6);
                     nextState = STATE_GROWL;
                 }
-                return STATE_RUN;
+                break;
             }
         }
 
@@ -1173,7 +1436,6 @@ struct Bear : Enemy
 
     Bear(Room* room) : Enemy(room, 20, 341, 500, AGGRESSION_LVL_3)
     {
-        flags |= ITEM_FLAG_ANIMATED; // TODO WILD flag
     }
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
@@ -1181,10 +1443,18 @@ struct Bear : Enemy
         Enemy::hit(damage, point, SND_HIT_BEAR);
     }
 
+    // retail's BearControl (0600947c). Our states: WALK its stroll on all
+    // fours, HIND its upright walk, HOWL its rearing, GROWL its roar, BITE
+    // and ATTACK its two attacks. turnSpeed is its flag: hurt, alive (it
+    // drops to all fours and strolls); falling dead from rearing, crushing
+    // Lara under it. A next state of 0 (the stroll) means none.
     virtual int32 updateState()
     {
         if (health <= 0)
         {
+            // still turning to where it last made for, a degree a tick
+            turnTo(extraE->waypointX, extraE->waypointZ, ENEMY_TURN_1);
+
             switch (state)
             {
                 case STATE_HIND:
@@ -1192,50 +1462,55 @@ struct Bear : Enemy
                 case STATE_WALK:
                 case STATE_RUN:
                     return STATE_STOP;
-                case STATE_STOP:
-                    flags &= ~ITEM_FLAG_REVERSE; // TODO special flag
-                    return STATE_DEATH;
                 case STATE_HOWL:
-                    flags |= ITEM_FLAG_REVERSE;
+                    turnSpeed = 1;
+                    return STATE_DEATH;
+                case STATE_STOP:
+                    turnSpeed = 0;
                     return STATE_DEATH;
                 case STATE_DEATH:
-                    if ((flags & ITEM_FLAG_REVERSE) && (hitMask & HIT_MASK) && tinfo.target) // fall on Lara 
+                    if (turnSpeed && (hitMask & HIT_MASK))
                     {
                         tinfo.target->hit(DAMAGE_FALL, _vec3i(0, 0, 0), 0);
-                        flags &= ~ITEM_FLAG_REVERSE;
+                        turnSpeed = 0;
                     }
-                    return STATE_DEATH;
-                default:
-                    return goalState;
+                    break;
             }
+            return goalState;
         }
 
-        // hold the injured flag until death
+        bool laraDead = tinfo.target->health <= 0;
+
         if (flags & ITEM_FLAG_INJURED) {
-            flags |= ITEM_FLAG_REVERSE;
-        } else {
-            if (flags & ITEM_FLAG_REVERSE) {
-                flags |= ITEM_FLAG_INJURED;
-            }
+            turnSpeed = 1;
         }
 
         switch (state)
         {
+            case STATE_STOP:
+            {
+                if (laraDead)
+                    return (tinfo.canAttack && tinfo.dist < 768) ? STATE_EAT : STATE_WALK;
+                if (nextState)
+                    return nextState;
+                return (mood == MOOD_SLEEP) ? STATE_WALK : STATE_RUN;
+            }
+
             case STATE_WALK:
             {
                 extraE->maxTurn = ENEMY_TURN_2;
 
-                if (tinfo.target->health <= 0 && tinfo.front && (hitMask & HIT_MASK))
-                    return nextState = STATE_STOP; // eat lara! >:E
+                if (laraDead && (hitMask & HIT_MASK) && tinfo.front)
+                    return STATE_STOP;      // to eat her
 
                 if (mood != MOOD_SLEEP)
                 {
                     if (mood == MOOD_ESCAPE) {
-                        nextState = STATE_NONE;
+                        nextState = STATE_WALK;
                     }
                     return STATE_STOP;
                 }
-                
+
                 if (rand_logic() < 0x50)
                 {
                     nextState = STATE_GROWL;
@@ -1244,73 +1519,35 @@ struct Bear : Enemy
                 break;
             }
 
-            case STATE_STOP:
-            {
-                if (tinfo.target->health <= 0)
-                    return (tinfo.canAttack && tinfo.dist < 768) ? STATE_EAT : STATE_WALK;
-                if (nextState)
-                    return nextState;
-                return (mood == MOOD_SLEEP) ? STATE_WALK : STATE_RUN;
-            }
-
-            case STATE_HIND:
-            {
-                if (flags & ITEM_FLAG_INJURED) {
-                    nextState = STATE_NONE;
-                    return STATE_HOWL;
-                }
-                if (tinfo.front && (hitMask & HIT_MASK))
-                    return STATE_HOWL;
-                if (mood == MOOD_ESCAPE) {
-                    nextState = STATE_NONE;
-                    return STATE_HOWL;
-                }
-                if (mood == MOOD_SLEEP || rand_logic() < 0x50) {
-                    nextState = STATE_GROWL;
-                    return STATE_HOWL;
-                }
-                if (tinfo.dist > 2048 || rand_logic() < 0x600) {
-                    nextState = STATE_STOP;
-                    return STATE_HOWL;
-                }
-                return STATE_HOWL;
-            }
-
             case STATE_RUN:
             {
                 extraE->maxTurn = ENEMY_TURN_5;
 
                 if (hitMask & HIT_MASK) {
                     tinfo.target->hit(3, pos, 0);
-                    if (health >= 0) {
-                        nextState = STATE_NONE;
-                    }
                 }
 
-                if (tinfo.target->health <= 0 || mood == MOOD_SLEEP)
+                if (mood == MOOD_SLEEP || laraDead)
                     return STATE_STOP;
 
-                if (!nextState && tinfo.front)
+                if (tinfo.front && !nextState)
                 {
-                    if (tinfo.dist < 2048)
+                    if (!turnSpeed && tinfo.dist < 2048 && rand_logic() < 0x300)
                     {
-                        if (!(flags & ITEM_FLAG_INJURED) && (rand_logic() < 0x300))
-                        {
-                            nextState = STATE_HOWL;
-                            return STATE_STOP;
-                        }
-                        if (tinfo.dist < 1024)
-                            return STATE_BITE;
+                        nextState = STATE_HOWL;
+                        return STATE_STOP;
                     }
+                    if (tinfo.dist < 1024)
+                        return STATE_BITE;
                 }
                 break;
             }
 
             case STATE_HOWL:
             {
-                if (flags & ITEM_FLAG_INJURED)
+                if (turnSpeed)
                 {
-                    nextState = STATE_NONE;
+                    nextState = STATE_WALK;
                     return STATE_STOP;
                 }
 
@@ -1326,9 +1563,41 @@ struct Bear : Enemy
                 return STATE_HIND;
             }
 
+            case STATE_HIND:
+            {
+                if (turnSpeed)
+                {
+                    nextState = STATE_WALK;
+                    return STATE_HOWL;
+                }
+
+                if (tinfo.front && (hitMask & HIT_MASK))
+                    return STATE_HOWL;
+
+                if (mood == MOOD_ESCAPE)
+                {
+                    nextState = STATE_WALK;
+                    return STATE_HOWL;
+                }
+
+                if (mood == MOOD_SLEEP || rand_logic() < 0x50)
+                {
+                    nextState = STATE_GROWL;
+                    return STATE_HOWL;
+                }
+
+                if (tinfo.dist2 > 2048 * 2048 || rand_logic() < 0x600)
+                {
+                    nextState = STATE_STOP;
+                    return STATE_HOWL;
+                }
+                break;
+            }
+
             case STATE_BITE:
             {
-                if (!nextState && (hitMask & HIT_MASK)) {
+                if (!nextState && (hitMask & HIT_MASK))
+                {
                     bite(DAMAGE_BITE, _vec3i(0, 96, 335), 14);
                     nextState = STATE_STOP;
                 }
@@ -1337,7 +1606,8 @@ struct Bear : Enemy
 
             case STATE_ATTACK:
             {
-                if (!nextState && (hitMask & HIT_MASK) && tinfo.target) {
+                if (!nextState && (hitMask & HIT_MASK))
+                {
                     tinfo.target->hit(DAMAGE_ATTACK, _vec3i(0, 0, 0), 0);
                     nextState = STATE_HOWL;
                 }
@@ -1423,8 +1693,11 @@ struct Bat : Enemy
 };
 
 
-// The crocodile on land, the alligator in water (TR1's CrocodileControl and
-// AlligatorControl).
+// The crocodile on land and the alligator in water, as retail's CrocControl
+// and AlligatorControl (06011698): one turns into the other as it enters an
+// underwater room or leaves the water; the alligator swims up and down at
+// 16 a tick, kept a step below the surface, and dead it floats up 32 a tick
+// to the surface, where its AI is let go.
 struct Crocodile : Enemy
 {
     enum {
@@ -1453,125 +1726,204 @@ struct Crocodile : Enemy
         STATE_SWIM_DEATH
     };
 
-    Crocodile(Room* room) : Enemy(room, 20, 341, 600, AGGRESSION_LVL_2) {}
-
-    virtual void hit(int32 damage, const vec3i &point, int32 soundId)
+    Crocodile(Room* room) : Enemy(room, 20, 341, 600, AGGRESSION_LVL_2)
     {
-        Enemy::hit(damage, point, soundId);
-
-        if (health <= 0) {
-            bool water = (type == ITEM_CROCODILE_WATER);
-            animSet(level.models[type].animIndex + (water ? ANIM_DEATH_WATER : ANIM_DEATH_LAND), true);
+        if (type == ITEM_CROCODILE_WATER) {
+            aggression = 0x400;     // the alligator's smartness (retail's object table)
         }
+    }
+
+    // the land crocodile walking its ground path, or the alligator swimming
+    // its at 16 a tick, with each one's smartness
+    void setForm(ItemType form)
+    {
+        type = form;
+        bool water = (form == ITEM_CROCODILE_WATER);
+        aggression = water ? 0x400 : AGGRESSION_LVL_2;
+        if (extraE)
+        {
+            extraE->nav.stepHeight = water ? 20 * 1024 : 256;
+            extraE->nav.dropHeight = water ? -20 * 1024 : -256;
+            extraE->nav.vSpeed = water ? 16 : 0;
+            extraE->nav.zoneType = water ? ZONE_FLY : ZONE_GROUND_1;
+        }
+    }
+
+    // the other form, on its first animation; the state number carries over
+    // from the animation it was on (retail reads it before the change)
+    int32 changeForm(ItemType form)
+    {
+        int32 s = level.anims[animIndex].state;
+        setForm(form);
+        animIndex = level.models[type].animIndex;
+        frameIndex = level.anims[animIndex].frameBegin;
+        state = goalState = s;
+        return s;
+    }
+
+    virtual void update()
+    {
+        if (type == ITEM_CROCODILE_WATER && health <= 0)
+        {
+            if (state != STATE_SWIM_DEATH)
+            {
+                animSet(level.models[type].animIndex + ANIM_DEATH_WATER, true);
+                health = NOT_ENEMY;
+            }
+
+            int32 wh = getWaterLevel();
+            if (wh == WALL)
+            {
+                setForm(ITEM_CROCODILE_LAND);
+                animSet(level.models[type].animIndex + ANIM_DEATH_LAND, true);
+                pos.y = room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                angle.x = 0;
+            }
+            else if (pos.y > wh + 32)
+            {
+                pos.y -= 32;
+            }
+            else if (pos.y < wh)
+            {
+                pos.y = wh;
+                if (extraE) {
+                    disable();
+                }
+            }
+
+            animProcess();
+            updateRoom();
+            return;
+        }
+
+        Enemy::update();
     }
 
     virtual int32 updateState()
     {
-        if (health <= 0)
-            return goalState;
-
         if (type == ITEM_CROCODILE_WATER)
         {
-            extraE->maxTurn = ENEMY_TURN_2 + ANGLE(1);
+            // dead it's update()'s; its turn made, a wall's push turns it no
+            // more (retail's AlligatorControl gives CreatureAnimation no turn)
+            extraE->maxTurn = ANGLE(3);
+            tinfo.turn = 0;
 
+            int32 goal = goalState;
             if (state == STATE_SWIM)
             {
                 if (tinfo.canAttack && hitMask)
-                    return STATE_SWIM_ATTACK;
+                    goal = STATE_SWIM_ATTACK;
             }
             else if (state == STATE_SWIM_ATTACK)
             {
                 if (frameIndex == level.anims[animIndex].frameBegin) {
                     nextState = STATE_NONE;
                 }
-                if (!tinfo.canAttack || !hitMask)
-                    return STATE_SWIM;
-                if (!nextState)
-                {
+                if (!tinfo.canAttack || !hitMask) {
+                    goal = STATE_SWIM;
+                } else if (!nextState) {
                     bite(DAMAGE_BITE, _vec3i(5, -21, 467), 9);
                     nextState = STATE_SWIM;
                 }
             }
-            return goalState;
+
+            int32 wh = getWaterLevel();
+            if (wh == WALL)
+            {
+                pos.y = roomFloor;
+                angle.x = 0;
+                return changeForm(ITEM_CROCODILE_LAND);
+            }
+            if (pos.y < wh + 256) {
+                pos.y = wh + 256;
+            }
+            return goal;
         }
 
-        bool fastTurn = (mood == MOOD_ATTACK) && (tinfo.dist > DIST_FAST_TURN) &&
-                        (abs(tinfo.angle) > ANGLE_90);
+        int32 goal = goalState;
 
-        if (state == STATE_FAST_TURN) {
-            angle.y += ANGLE(6);
-            extraE->maxTurn = 0;
-        } else {
-            extraE->maxTurn = ENEMY_TURN_2 + ANGLE(1);
-        }
-
-        switch (state)
+        if (health <= 0)
         {
-            case STATE_STOP:
+            // its fall, from its control as retail's CrocControl
+            if (state != STATE_DEATH) {
+                animSet(level.models[type].animIndex + ANIM_DEATH_LAND, true);
+                goal = goalState;
+            }
+        }
+        else
+        {
+            extraE->maxTurn = ANGLE(3);
+
+            // the fast turn's 6 degrees a tick in place of the path's turn
+            if (state == STATE_FAST_TURN)
             {
-                if (tinfo.canAttack && tinfo.dist < DIST_BITE)
-                    return STATE_ATTACK;
-                if (mood == MOOD_ESCAPE)
-                    return STATE_RUN;
-                if (mood == MOOD_ATTACK)
-                    return fastTurn ? STATE_FAST_TURN : STATE_RUN;
-                if (mood == MOOD_STALK)
-                    return STATE_WALK;
-                break;
+                angle.y += ANGLE(6) - tinfo.turn;
+                tinfo.turn = 0;
             }
 
-            case STATE_WALK:
-            {
-                if (tinfo.front && (hitMask & HIT_MASK))
-                    return STATE_STOP;
-                if (mood == MOOD_ATTACK || mood == MOOD_ESCAPE)
-                    return STATE_RUN;
-                if (mood == MOOD_SLEEP)
-                    return STATE_STOP;
-                break;
-            }
+            bool fastTurn = (mood == MOOD_ATTACK) && (tinfo.dist2 > DIST_FAST_TURN * DIST_FAST_TURN) &&
+                            (abs(tinfo.angle) > ANGLE_90);
 
-            case STATE_FAST_TURN:
+            switch (state)
             {
-                if (abs(tinfo.angle) < ANGLE_90)
-                    return STATE_WALK;
-                break;
-            }
+                case STATE_STOP:
+                    if (tinfo.canAttack && tinfo.dist < DIST_BITE) {
+                        goal = STATE_ATTACK;
+                    } else if (mood == MOOD_ESCAPE) {
+                        goal = STATE_RUN;
+                    } else if (mood == MOOD_ATTACK) {
+                        goal = fastTurn ? STATE_FAST_TURN : STATE_RUN;
+                    } else if (mood == MOOD_STALK) {
+                        goal = STATE_WALK;
+                    }
+                    break;
 
-            case STATE_RUN:
-            {
-                if (tinfo.front && (hitMask & HIT_MASK))
-                    return STATE_STOP;
-                if (mood == MOOD_STALK)
-                    return STATE_WALK;
-                if (mood == MOOD_SLEEP || fastTurn)
-                    return STATE_STOP;
-                break;
-            }
+                case STATE_WALK:
+                    if (tinfo.front && (hitMask & HIT_MASK)) {
+                        goal = STATE_STOP;
+                    } else if (mood == MOOD_ATTACK || mood == MOOD_ESCAPE) {
+                        goal = STATE_RUN;
+                    } else if (mood == MOOD_SLEEP) {
+                        goal = STATE_STOP;
+                    }
+                    break;
 
-            case STATE_ATTACK:
-            {
-                if (!nextState)
-                {
-                    bite(DAMAGE_BITE, _vec3i(5, -21, 467), 9);
-                    nextState = STATE_STOP;
-                }
-                break;
+                case STATE_FAST_TURN:
+                    if (abs(tinfo.angle) < ANGLE_90) {
+                        goal = STATE_WALK;
+                    }
+                    break;
+
+                case STATE_RUN:
+                    if (tinfo.front && (hitMask & HIT_MASK)) {
+                        goal = STATE_STOP;
+                    } else if (mood == MOOD_STALK) {
+                        goal = STATE_WALK;
+                    } else if (mood == MOOD_SLEEP || fastTurn) {
+                        goal = STATE_STOP;
+                    }
+                    break;
+
+                case STATE_ATTACK:
+                    if (!nextState)
+                    {
+                        bite(DAMAGE_BITE, _vec3i(5, -21, 467), 9);
+                        nextState = STATE_STOP;
+                    }
+                    break;
             }
         }
 
-        return goalState;
+        // alive or dead, in an underwater room it's the alligator
+        if (ROOM_FLAG_WATER(room->info->flags))
+            return changeForm(ITEM_CROCODILE_WATER);
+
+        return goal;
     }
 
     virtual void initExtra()
     {
-        if (type == ITEM_CROCODILE_LAND) {
-            extraE->nav.stepHeight = 256;
-            extraE->nav.dropHeight = -256;
-        } else {
-            extraE->nav.stepHeight = 20 * 1024;
-            extraE->nav.dropHeight = -20 * 1024;
-        }
+        setForm(ItemType(type));
     }
 };
 
@@ -1584,7 +1936,7 @@ struct Lion : Enemy
         {
             case ITEM_LION_MALE   : health = 30; aggression = AGGRESSION_LVL_MAX; break;
             case ITEM_LION_FEMALE : health = 25; break;
-            case ITEM_PUMA        : health = 40; break;
+            case ITEM_PUMA        : health = 45; break;   // retail's object table, entry 14
         }
     }
 
@@ -1611,18 +1963,19 @@ struct Lion : Enemy
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
         Enemy::hit(damage, point, (type == ITEM_PUMA) ? 0 : SND_HIT_LION);
-
-        if (health <= 0) {
-            int32 anim = (type == ITEM_PUMA) ? ANIM_DEATH_PUMA : ANIM_DEATH_LION;
-            animSet(level.models[type].animIndex + anim + RAND_LOGIC(2), true);
-        }
     }
 
-    // TR1's LionControl
+    // TR1's LionControl, its fall picked here as retail's
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (state != STATE_DEATH) {
+                int32 anim = (type == ITEM_PUMA) ? ANIM_DEATH_PUMA : ANIM_DEATH_LION;
+                animSet(level.models[type].animIndex + anim + RAND_LOGIC(2), true);
+            }
             return goalState;
+        }
 
         switch (state)
         {
@@ -1731,7 +2084,13 @@ struct Gorilla : Enemy
         STATE_WARNING_2,
         STATE_RUN_LEFT,
         STATE_RUN_RIGHT,
-        STATE_JUMP
+        STATE_JUMP,
+        STATE_VAULT
+    };
+
+    enum {
+        ANIM_VAULT = 19,
+        VAULT_SHIFT = 75
     };
 
     Gorilla(Room* room) : Enemy(room, 22, 341, 250, AGGRESSION_LVL_MAX)
@@ -1743,16 +2102,80 @@ struct Gorilla : Enemy
     {
         Enemy::hit(damage, point, soundId);
         turnSpeed |= FLAG_ATTACK;
+    }
 
-        if (health <= 0) {
-            animSet(level.models[type].animIndex + ANIM_DEATH + RAND_LOGIC(2), true);
+    // a sidestep's quarter turn is undone in the same tick it's made
+    void undoSidestepTurn()
+    {
+        if (turnSpeed & FLAG_TURN_L)
+        {
+            angle.y -= ANGLE_90;
+            turnSpeed &= ~FLAG_TURN_L;
+        }
+        else if (turnSpeed & FLAG_TURN_R)
+        {
+            angle.y += ANGLE_90;
+            turnSpeed &= ~FLAG_TURN_R;
         }
     }
 
+    // Retail's ApeControl (06029748) and ApeVault (06029570), with TRX's fix
+    // to the turn back after a left sidestep: retail tests the item's flags
+    // there instead of the gorilla's, so its turn stays (issue 99)
     virtual int32 updateState()
     {
+        int32 goal = think();
+        if (state != STATE_VAULT)
+            undoSidestepTurn();
+        return goal;
+    }
+
+    // up onto a block: a rise of 384 or more in a tick, not vaulting
+    // already, takes the climb, set 75 in from the edge it crossed, facing
+    // over it
+    virtual void moved(const vec3i &before, int32 stateBefore)
+    {
+        if (stateBefore == STATE_VAULT || pos.y > before.y - 384)
+            return;
+
+        const int32 x0 = before.x >> 10, z0 = before.z >> 10;
+        const int32 x1 = pos.x >> 10, z1 = pos.z >> 10;
+        if (z0 == z1)
+        {
+            if (x0 == x1)
+                return;
+            if (x0 < x1) {
+                pos.x = (x1 << 10) - VAULT_SHIFT;
+                angle.y = ANGLE_90;
+            } else {
+                pos.x = (x0 << 10) + VAULT_SHIFT;
+                angle.y = -ANGLE_90;
+            }
+        }
+        else if (x0 == x1)
+        {
+            if (z0 < z1) {
+                pos.z = (z1 << 10) - VAULT_SHIFT;
+                angle.y = 0;
+            } else {
+                pos.z = (z0 << 10) + VAULT_SHIFT;
+                angle.y = ANGLE_180;
+            }
+        }
+
+        pos.y = before.y;
+        animSet(level.models[type].animIndex + ANIM_VAULT, true);
+    }
+
+    int32 think()
+    {
         if (health <= 0)
+        {
+            if (state != STATE_DEATH) {     // its fall, picked here as retail's
+                animSet(level.models[type].animIndex + ANIM_DEATH + RAND_LOGIC(2), true);
+            }
             return goalState;
+        }
 
         if (tinfo.dist < DIST_PANIC) {
             turnSpeed |= FLAG_ATTACK;
@@ -1762,16 +2185,7 @@ struct Gorilla : Enemy
         {
             case STATE_STOP:
             {
-                if (turnSpeed & FLAG_TURN_L)
-                {
-                    angle.y -= ANGLE_90;
-                    turnSpeed &= ~FLAG_TURN_L;
-                }
-                else if (turnSpeed & FLAG_TURN_R)
-                {
-                    angle.y += ANGLE_90;
-                    turnSpeed &= ~FLAG_TURN_R;
-                }
+                undoSidestepTurn();
 
                 if (nextState)
                     return nextState;
@@ -1793,7 +2207,7 @@ struct Gorilla : Enemy
             {
                 extraE->maxTurn = ENEMY_TURN_5;
 
-                if (!turnSpeed && abs(tinfo.angle) < ANGLE_45)
+                if (!turnSpeed && abs(tinfo.angle) < ANGLE(45))
                     return STATE_STOP;
                 if (tinfo.front && (hitMask & HIT_MASK))
                 {
@@ -1852,6 +2266,10 @@ struct Gorilla : Enemy
 };
 
 
+// The rat, and the water rat (vole) it is in water, as retail's RatControl
+// and VoleControl (0602ba74): a rat in water becomes a water rat at the
+// surface, a water rat out of it a rat; the water rat walks its ground path
+// and rises or sinks 32 a tick to the surface.
 struct Rat : Enemy
 {
     Rat(Room* room) : Enemy(room, 5, 204, 200, AGGRESSION_LVL_2) {}
@@ -1877,35 +2295,92 @@ struct Rat : Enemy
 
     enum {
         STATE_SWIM = 1,
-        STATE_SWIM_BITE
+        STATE_SWIM_BITE,
+        STATE_SWIM_DEATH
     };
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
-        Enemy::hit(damage, point, SND_HIT_RAT);
+        Enemy::hit(damage, point, type == ITEM_RAT_LAND ? SND_HIT_RAT : 0);   // the land rat's alone (HitTarget)
+    }
 
-        if (health <= 0) {
-            bool water = (type == ITEM_RAT_WATER);
-            animSet(level.models[type].animIndex + (water ? ANIM_DEATH_WATER : ANIM_DEATH_LAND), true);
+    // the water rat's height before the move, and the water's (retail's
+    // VoleControl keeps them across CreatureAnimation)
+    static int32 sHeight;
+    static int32 sWater;
+    static bool sRise;
+
+    virtual void update()
+    {
+        if (type == ITEM_RAT_WATER && health <= 0)
+        {
+            if (state != STATE_SWIM_DEATH) {
+                animSet(level.models[type].animIndex + ANIM_DEATH_WATER, true);
+            }
+            if (extraE) {
+                extraE->rotHead = angleLerp(extraE->rotHead, 0, ANGLE(5));
+            }
+            animProcess();
+            // its death played out: not solid, not a target, its AI slot
+            // freed (retail's VoleControl, 0602bd64); in the Cistern it stays
+            // active, to float with the water as it changes
+            if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INACTIVE)
+            {
+                flags &= ~ITEM_FLAG_COLLISION;
+                health = NOT_ENEMY;
+                if (gLevelID == LVL_TR1_7A) {
+                    flags = (flags & ~ITEM_FLAG_STATUS) | ITEM_FLAG_STATUS_ACTIVE;
+                } else {
+                    disable();
+                    deactivate();
+                }
+            }
+            if (getWaterLevel() == WALL)
+            {
+                type = ITEM_RAT_LAND;
+                animSet(level.models[type].animIndex + ANIM_DEATH_LAND, true);
+                pos.y = roomFloor;
+            }
+            return;
+        }
+
+        sRise = false;
+        Enemy::update();
+
+        if (sRise)
+        {
+            if (sWater - sHeight < -32) {
+                pos.y = sHeight - 32;
+            } else if (sWater - sHeight > 32) {
+                pos.y = sHeight + 32;
+            } else {
+                pos.y = sWater;
+            }
+            updateRoom();
         }
     }
 
-    // TR1's RatControl and VoleControl
+    // the other form, on its first animation
+    int32 changeForm(ItemType form)
+    {
+        type = form;
+        animIndex = level.models[type].animIndex;
+        frameIndex = level.anims[animIndex].frameBegin;
+        state = goalState = level.anims[animIndex].state;
+        return state;
+    }
+
     virtual int32 updateState()
     {
-        if (health <= 0)
-            return goalState;
-
-        extraE->maxTurn = ANGLE(6);
-
         if (type == ITEM_RAT_WATER)
         {
             extraE->maxTurn = ANGLE(3);
 
+            int32 goal = goalState;
             if (state == STATE_SWIM)
             {
                 if (tinfo.front && (hitMask & HIT_MASK))
-                    return STATE_SWIM_BITE;
+                    goal = STATE_SWIM_BITE;
             }
             else if (state == STATE_SWIM_BITE)
             {
@@ -1914,59 +2389,113 @@ struct Rat : Enemy
                     bite(DAMAGE, _vec3i(0, -11, 108), 3);
                     nextState = STATE_SWIM;
                 }
-                return STATE_NONE;
+                goal = STATE_NONE;
             }
-            return goalState;
+
+            sWater = getWaterLevel();
+            if (sWater == WALL) {
+                goal = changeForm(ITEM_RAT_LAND);
+            }
+
+            // it moves on the floor, its height set after
+            sHeight = pos.y;
+            sRise = true;
+            pos.y = roomFloor;
+            return goal;
         }
 
-        switch (state)
+        int32 goal = goalState;
+
+        if (health <= 0)
         {
-            case STATE_STOP:
-            {
-                if (nextState)
-                    return nextState;
-                if (tinfo.canAttack && tinfo.dist < DIST_BITE)
-                    return STATE_BITE;
-                return STATE_RUN;
+            // its fall, from its control as retail's RatControl
+            if (state != STATE_DEATH) {
+                animSet(level.models[type].animIndex + ANIM_DEATH_LAND, true);
+                goal = goalState;
             }
+        }
+        else
+        {
+            extraE->maxTurn = ANGLE(6);
 
-            case STATE_RUN:
+            switch (state)
             {
-                if (tinfo.front && (hitMask & HIT_MASK))
-                    return STATE_STOP;
-                if (tinfo.canAttack && tinfo.dist < DIST_CHARGE)
-                    return STATE_CHARGE;
-                if (tinfo.front && rand_logic() < 256)
-                {
-                    nextState = STATE_POSE;
-                    return STATE_STOP;
-                }
-                break;
-            }
+                case STATE_STOP:
+                    if (nextState) {
+                        goal = nextState;
+                    } else if (tinfo.canAttack && tinfo.dist < DIST_BITE) {
+                        goal = STATE_BITE;
+                    } else {
+                        goal = STATE_RUN;
+                    }
+                    break;
 
-            case STATE_BITE:
-            case STATE_CHARGE:
-            {
-                if (!nextState && tinfo.front && (hitMask & HIT_MASK))
-                {
-                    bite(DAMAGE, _vec3i(0, -11, 108), 3);
-                    nextState = (state == STATE_BITE) ? STATE_STOP : STATE_RUN;
-                }
-                break;
-            }
+                case STATE_RUN:
+                    if (tinfo.front && (hitMask & HIT_MASK)) {
+                        goal = STATE_STOP;
+                    } else if (tinfo.canAttack && tinfo.dist < DIST_CHARGE) {
+                        goal = STATE_CHARGE;
+                    } else if (tinfo.front && rand_logic() < 256) {
+                        nextState = STATE_POSE;
+                        goal = STATE_STOP;
+                    }
+                    break;
 
-            case STATE_POSE:
-            {
-                if (mood != MOOD_SLEEP || rand_logic() < 256)
-                    return STATE_STOP;
-                break;
+                case STATE_BITE:
+                case STATE_CHARGE:
+                    if (!nextState && tinfo.front && (hitMask & HIT_MASK))
+                    {
+                        bite(DAMAGE, _vec3i(0, -11, 108), 3);
+                        nextState = (state == STATE_BITE) ? STATE_STOP : STATE_RUN;
+                    }
+                    break;
+
+                case STATE_POSE:
+                    if (mood != MOOD_SLEEP || rand_logic() < 256) {
+                        goal = STATE_STOP;
+                    }
+                    break;
             }
         }
 
-        return goalState;
+        // alive or dead, in water it's the water rat, at the surface
+        int32 wh = getWaterLevel();
+        if (wh != WALL)
+        {
+            pos.y = wh;
+            return changeForm(ITEM_RAT_WATER);
+        }
+
+        return goal;
     }
 };
 
+int32 Rat::sHeight;
+int32 Rat::sWater;
+bool Rat::sRise;
+
+
+// A creature's kill: Lara at the creature and turned as it is, out of the
+// fall, in the special state on her extra model's animation, dead, no air,
+// hands busy and unarmed (retail's LaraDinoDeath 060125f4, and the torso's
+// attack 3 in AbortionControl 06024b34). Her special state sets the camera.
+void laraKilledBy(Lara* lara, ItemObj* by, int32 anim)
+{
+    if (lara->room != by->room)
+    {
+        lara->room->remove(lara);
+        by->room->add(lara);
+    }
+    lara->pos = by->pos;
+    lara->angle = _vec3s(0, by->angle.y, 0);
+    lara->flags &= ~ITEM_FLAG_GRAVITY;
+    lara->animSet(level.models[ITEM_LARA_SPEC].animIndex + anim, false);
+    lara->state = lara->goalState = Lara::STATE_SPECIAL;
+    lara->health = -1;
+    lara->oxygen = -1;
+    lara->extraL->weaponState = WEAPON_STATE_BUSY;
+    lara->extraL->weapon = WEAPON_NONE;
+}
 
 struct Rex : Enemy
 {
@@ -1996,18 +2525,24 @@ struct Rex : Enemy
 
     virtual int32 updateState()
     {
+        // the head turns half the way to Lara, 5 degrees a tick, and the
+        // neck as far again (retail's CreatureHead(head >> 1), neck = head)
+        tinfo.rotHead >>= 1;
+        extraE->rotHead = angleLerp(extraE->rotHead, tinfo.rotHead, ANGLE(5));
+        extraE->rotNeck = extraE->rotHead;
+        tinfo.rotHead = extraE->rotHead;
+
         if (health <= 0) {
             return (state == STATE_STOP) ? STATE_DEATH : STATE_STOP;
         }
 
-        extraE->rotNeck = (extraE->rotHead >>= 1);
 
         if (hitMask)
         {
             tinfo.target->hit((state == STATE_RUN) ? DAMAGE_RUN : DAMAGE_WALK, _vec3i(0, 0, 0), 0);
         }
 
-        bool walk = (tinfo.canAttack && (tinfo.dist > DIST_BITE) && (tinfo.dist < DIST_WALK)) ||
+        bool walk = (tinfo.canAttack && (tinfo.dist2 > DIST_BITE * DIST_BITE) && (tinfo.dist < DIST_WALK)) ||
                     (tinfo.behind && !tinfo.front && (mood != MOOD_ESCAPE));
 
         switch (state)
@@ -2026,7 +2561,7 @@ struct Rex : Enemy
             case STATE_WALK:
             {
                 extraE->maxTurn = ENEMY_TURN_2;
-                if ((mood != MOOD_SLEEP) && !walk)
+                if ((mood != MOOD_SLEEP) || !walk)   // stop-and-go (retail's DinoControl, 060122fc)
                     return STATE_STOP;
                 if (tinfo.front && (rand_logic() < 0x200))
                 {
@@ -2056,22 +2591,9 @@ struct Rex : Enemy
                 nextState = STATE_WALK;
                 if (hitMask & HIT_MASK)
                 {
-                    angle.x = 0;
-                    angle.z = 0;
-
-                    tinfo.target->pos = pos;
-                    tinfo.target->angle = angle;
-                    tinfo.target->flags &= ~ITEM_FLAG_GRAVITY;
-                    tinfo.target->hit(DAMAGE_FATAL, _vec3i(0, 0, 0), 0);
-                    tinfo.target->meshSwap(ITEM_LARA_SPEC, 0xFFFFFFFF);
-                    tinfo.target->animSet(level.models[ITEM_LARA_SPEC].animIndex + 1, true);
-
-                    if (tinfo.target->room != room)
-                    {
-                        tinfo.target->room->remove(tinfo.target);
-                        room->add(tinfo.target);
-                    }
-
+                    Lara* lara = (Lara*)tinfo.target;
+                    laraKilledBy(lara, this, 1);
+                    lara->meshSwap(ITEM_LARA_SPEC, 0xFFFFFFFF);
                     return STATE_FATAL;
                 }
                 break;
@@ -2115,20 +2637,24 @@ struct Raptor : Enemy
     virtual void hit(int32 damage, const vec3i& point, int32 soundId)
     {
         Enemy::hit(damage, point, 0);
-
-        if (health <= 0) {
-            animSet(level.models[type].animIndex + ANIM_DEATH_1 + RAND_LOGIC(2), true);
-        }
     }
 
+    // retail's RaptorControl (06011f94); BITE is its third attack. Its fall
+    // is picked here as retail's, a third one rarely.
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (state != STATE_DEATH) {
+                animSet(level.models[type].animIndex + ANIM_DEATH_1 + rand_logic() / 16200, true);
+            }
             return goalState;
+        }
 
         switch (state)
         {
-            case STATE_STOP: {
+            case STATE_STOP:
+            {
                 if (nextState)
                     return nextState;
                 if ((hitMask & HIT_MASK) || (tinfo.canAttack && tinfo.dist < DIST_BITE))
@@ -2140,21 +2666,21 @@ struct Raptor : Enemy
                 return STATE_RUN;
             }
 
-            case STATE_WALK: {
+            case STATE_WALK:
+            {
                 extraE->maxTurn = ENEMY_TURN_1;
-                tinfo.tilt = tinfo.turn >> 1;
-
                 if (mood != MOOD_SLEEP)
                     return STATE_STOP;
-
-                if (rand_logic() < 0x100) {
+                if (tinfo.front && rand_logic() < 0x100)
+                {
                     nextState = STATE_ROAR;
                     return STATE_STOP;
                 }
                 break;
             }
 
-            case STATE_RUN: {
+            case STATE_RUN:
+            {
                 extraE->maxTurn = ENEMY_TURN_4;
                 tinfo.tilt = tinfo.turn;
 
@@ -2168,7 +2694,7 @@ struct Raptor : Enemy
                     return (rand_logic() < 0x2000) ? STATE_STOP : STATE_ATTACK_2;
                 }
 
-                if (tinfo.front && (mood != MOOD_ESCAPE) && (rand_logic() < 0x100))
+                if (tinfo.front && mood != MOOD_ESCAPE && rand_logic() < 0x100)
                 {
                     nextState = STATE_ROAR;
                     return STATE_STOP;
@@ -2184,7 +2710,9 @@ struct Raptor : Enemy
             case STATE_BITE:
             {
                 tinfo.tilt = tinfo.turn;
-                if (!nextState && tinfo.front && (hitMask & HIT_MASK)) {
+                // the lunges need Lara ahead, the bite doesn't
+                if (!nextState && (hitMask & HIT_MASK) && (tinfo.front || state == STATE_BITE))
+                {
                     bite(DAMAGE_ATTACK, _vec3i(0, 66, 318), 22);
                     nextState = (state == STATE_ATTACK_2) ? STATE_RUN : STATE_STOP;
                 }
@@ -2199,6 +2727,11 @@ struct Raptor : Enemy
 
 // The mummy in Khamoon stands until shot or touched, then topples (TR1's
 // MummyControl).
+// Qualopec's mummies (retail's InitialiseMummy 06031b68, MummyControl
+// 06031ba8): no AI, so none of the eight slots, and no random turn.
+// Standing, its head follows Lara within 90 degrees, 5 a tick; shot dead or
+// touched, it falls. Solid without a stagger (ObjectCollision). turnSpeed is
+// its head's turn, and extra points at it, the one angle the renderer takes.
 struct Mummy : Enemy
 {
     enum {
@@ -2210,16 +2743,43 @@ struct Mummy : Enemy
     Mummy(Room* room) : Enemy(room, 18, 10, 0, AGGRESSION_LVL_MAX)
     {
         visibleMask = 0xFFFF87FF;
+        turnSpeed = 0;
+        extra = (uint8*)&turnSpeed;
     }
 
-    virtual int32 updateState()
+    virtual void activate()
     {
-        extraE->maxTurn = 0;
+        ItemObj::activate();
+    }
 
-        if (state == STATE_STOP && (health <= 0 || hitMask))
-            return STATE_DEATH;
+    virtual void collide(Lara* lara, CollisionInfo* cinfo)
+    {
+        if (updateHitMask(lara, cinfo) && cinfo->enemyPush) {
+            collidePush(lara, cinfo, false);
+        }
+    }
 
-        return goalState;
+    virtual void update()
+    {
+        int16 head = 0;
+        if (state == STATE_STOP)
+        {
+            const Lara* lara = getLara(pos);
+            head = X_CLAMP(int16(phd_atan(lara->pos.z - pos.z, lara->pos.x - pos.x) - angle.y), -ANGLE_90, ANGLE_90);
+            if (health <= 0 || hitMask) {
+                goalState = STATE_DEATH;
+            }
+        }
+        turnSpeed = angleLerp(turnSpeed, head, ANGLE(5));
+        hitMask = 0;
+
+        animProcess();
+
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INACTIVE)
+        {
+            deactivate();
+            health = NOT_ENEMY;
+        }
     }
 };
 
@@ -2248,35 +2808,80 @@ struct Gunman : Enemy
         from.pos = _vec3i(pos.x, pos.y - 768, pos.z);
         to.room = tinfo.target->room;
         to.pos = _vec3i(tinfo.target->pos.x, tinfo.target->pos.y - 768, tinfo.target->pos.z);
-        return trace(from, to, false);
+        return trace(from, to);
     }
 
-    // TR1's ShotLara: the nearer, the likelier a hit; a miss ricochets by her
-    bool shoot(int32 damage, const vec3i &muzzle, int32 joint, int32 dist)
+    // TR1's ShotLara (060289b8): the nearer, the likelier a hit, by the
+    // squared distance, none past the range. A hit (GunHit 06028778) bleeds
+    // her at a random joint, going on with her, with the bullet-hit sound; a
+    // miss (GunMiss 06028890) ricochets off her floor within 256 of her.
+    // Either way the gun flashes (GunShot 060286e4), turned with the head.
+    bool shoot(int32 damage, const vec3i &muzzle, int32 joint, int32 dist2)
     {
-        if (!tinfo.target || dist >= DIST_SHOOT)
+        ItemObj* target = tinfo.target;
+        if (!target)
             return false;
 
-        const int32 range = X_SQR(DIST_SHOOT >> 4);
-        bool hit = rand_logic() < (range - X_SQR(dist >> 4)) / (range / 0x7FFF) - 0x2000;
+        const int32 range = DIST_SHOOT * DIST_SHOOT;
+        bool hit = dist2 <= range && rand_logic() < (range - dist2) / (range / 0x7FFF) - 0x2000;
 
-        if (hit) {
-            bite(damage, muzzle, joint);
-        } else {
-            vec3i p = tinfo.target->pos;
-            p.x += (rand_logic() - 0x4000) >> 6;
-            p.y -= 512 + (rand_logic() >> 5);
-            p.z += (rand_logic() - 0x4000) >> 6;
-            fxRicochet(tinfo.target->room, p, true);
+        if (hit)
+        {
+            // retail picks of 25 joints; Lara has 15 (one random number: X_MIN
+            // would draw it twice)
+            int32 j = (rand_logic() * 25) / 0x7FFF;
+            j = X_MIN(j, level.models[target->type].count - 1);
+            target->fxBlood(target->pos + target->getJoint(j, _vec3i(0, 0, 0)), target->angle.y, target->hSpeed);
+            soundPlay(SND_BULLET_HIT, &target->pos);
+            target->hit(damage, target->pos, 0);
+        }
+        else
+        {
+            vec3i p;
+            p.x = target->pos.x + (rand_draw() - 0x4000) * 512 / 0x7FFF;
+            p.y = target->roomFloor;
+            p.z = target->pos.z + (rand_draw() - 0x4000) * 512 / 0x7FFF;
+            fxRicochet(target->room, p, true);
+        }
+
+        if (level.models[ITEM_MUZZLE_FLASH].count > 0) {
+            ItemObj::add(ITEM_MUZZLE_FLASH, room, pos + getJoint(joint, muzzle), angle.y + tinfo.rotHead);
         }
         return hit;
     }
 
-    void deathAnim(int32 anim)
+    // A shot that flies (retail's ShardGun and RocketGun through
+    // CreatureEffect): from the joint's offset, aimed at Lara's chest, a
+    // little off (ShootAtLara). NULL if the level hasn't the model.
+    ItemObj* fire(ItemType fxType, const vec3i &offset, int32 joint)
     {
-        if (health <= 0) {
-            animSet(level.models[type].animIndex + anim, true);
-        }
+        Lara* lara = getLara(pos);
+        if (!level.models[fxType].count || !lara)
+            return NULL;
+
+        ItemObj* fx = ItemObj::add(fxType, room, pos + getJoint(joint, offset), angle.y);
+        if (!fx)
+            return NULL;
+
+        const AABBs &box = lara->getBoundingBox(true);
+        vec3i d = lara->pos - fx->pos;
+        d.y += box.maxY + (box.minY - box.maxY) * 3 / 4;
+        int32 dist = phd_sqrt(d.x * d.x + d.z * d.z);
+        fx->angle.x = int16(-phd_atan(dist, d.y) + (rand_logic() - 0x4000) / 0x40);
+        fx->angle.y = int16(phd_atan(d.z, d.x) + (rand_logic() - 0x4000) / 0x40);
+        fx->hSpeed = (fxType == ITEM_MUTANT_BULLET) ? 250 : 220;
+        return fx;
+    }
+
+    // dead, its fall as the control first finds it so, not as it's hit
+    // (retail's controls); true then, for what it carried
+    bool fall(int32 anim)
+    {
+        int32 index = level.models[type].animIndex + anim;
+        if (state == level.anims[index].state)
+            return false;
+        animSet(index, true);
+        return true;
     }
 
     // some leave what they carried where they fall (TR1's SpawnItem)
@@ -2315,11 +2920,6 @@ struct Larson : Gunman
 
     Larson(Room* room) : Gunman(room, 50, 102) {}
 
-    virtual void hit(int32 damage, const vec3i &point, int32 soundId)
-    {
-        Enemy::hit(damage, point, soundId);
-        deathAnim(ANIM_DEATH);
-    }
 
     // TR1's LarsonControl; Pierre's is the same with two guns and a nerve
     // that breaks (see Pierre)
@@ -2360,7 +2960,7 @@ struct Larson : Gunman
                     nextState = STATE_RUN;
                 else if (canShoot())
                     nextState = STATE_AIM;
-                else if (!tinfo.front || tinfo.dist > DIST_WALK)
+                else if (!tinfo.front || tinfo.dist2 > DIST_WALK * DIST_WALK)
                     nextState = STATE_RUN;
                 else
                     break;
@@ -2370,7 +2970,7 @@ struct Larson : Gunman
             case STATE_RUN:
             {
                 extraE->maxTurn = ANGLE(6);
-                tinfo.tilt = tinfo.turn >> 1;
+                tinfo.tilt = tinfo.turn / 2;    // rounded toward zero, as retail
 
                 if (mood == MOOD_SLEEP && rand_logic() < POSE_CHANCE)
                     nextState = STATE_POSE;
@@ -2395,10 +2995,10 @@ struct Larson : Gunman
                 if (!nextState)
                 {
                     if (twoGuns) {
-                        shoot(damage >> 1, _vec3i(60, 200, 0), 11, tinfo.dist);
-                        shoot(damage >> 1, _vec3i(-57, 200, 0), 14, tinfo.dist);
+                        shoot(damage >> 1, _vec3i(60, 200, 0), 11, tinfo.dist2);
+                        shoot(damage >> 1, _vec3i(-57, 200, 0), 14, tinfo.dist2);
                     } else {
-                        shoot(damage, _vec3i(-60, 170, 0), 14, tinfo.dist);
+                        shoot(damage, _vec3i(-60, 170, 0), 14, tinfo.dist2);
                     }
                     nextState = STATE_AIM;
                 }
@@ -2415,7 +3015,10 @@ struct Larson : Gunman
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            fall(ANIM_DEATH);
             return goalState;
+        }
         return updatePerson(DAMAGE, false);
     }
 };
@@ -2434,7 +3037,6 @@ struct Pierre : Larson
     enum {
         DAMAGE = 50,
         ANIM_DEATH = 12,
-        HEALTH_RUN = 40,
         DISAPPEAR = 10
     };
 
@@ -2446,6 +3048,7 @@ struct Pierre : Larson
 
     void remove()
     {
+        untarget(this);
         health = NOT_ENEMY;
         flags &= ~ITEM_FLAG_STATUS;
         flags |= ITEM_FLAG_STATUS_INVISIBLE;
@@ -2491,11 +3094,11 @@ struct Pierre : Larson
             to.room = room;
             to.pos = _vec3i(pos.x, pos.y - 1024, pos.z);
 
-            if (trace(from, to, false))
+            if (trace(from, to))
             {
                 turnSpeed = 1;
             }
-            else if (++turnSpeed > DISAPPEAR)
+            else if (turnSpeed > DISAPPEAR)
             {
                 remove();
                 return;
@@ -2507,27 +3110,16 @@ struct Pierre : Larson
         }
     }
 
-    virtual void hit(int32 damage, const vec3i &point, int32 soundId)
-    {
-        Enemy::hit(damage, point, soundId);
-
-        if (!(flags & ITEM_FLAG_ONCE) && health <= HEALTH_RUN) {
-            health = HEALTH_RUN;
-            turnSpeed++;
-        }
-        deathAnim(ANIM_DEATH);
-        if (health <= 0) {
-            drop(ITEM_SCION_PICKUP_DROP);
-        }
-    }
-
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (fall(ANIM_DEATH)) {     // retail's PierreControl: his magnums, the scion piece, a key
+                drop(ITEM_MAGNUMS);
+                drop(ITEM_SCION_PICKUP_DROP);
+                drop(ITEM_KEY_ITEM_1);
+            }
             return goalState;
-
-        if (turnSpeed) {
-            mood = MOOD_ESCAPE;
         }
 
         return updatePerson(DAMAGE, true);
@@ -2565,16 +3157,22 @@ struct Skater : Gunman
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
         Enemy::hit(damage, point, SND_HIT_SKATER);
-        deathAnim(ANIM_DEATH);
-        if (health <= 0) {
-            drop(ITEM_UZIS);
-        }
     }
 
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (fall(ANIM_DEATH)) {
+                drop(ITEM_UZIS);
+            }
             return goalState;
+        }
+
+        // his music once he's hurt (retail's 06029ac0)
+        if (health < 120 && gLevelTrack != 56) {
+            musicPlay(56);
+        }
 
         extraE->maxTurn = ANGLE(4);
 
@@ -2595,7 +3193,7 @@ struct Skater : Gunman
                     return STATE_PUSH;
                 if (canShoot())
                 {
-                    if (tinfo.dist > DIST_DONT_STOP && tinfo.dist < DIST_STOP && mood != MOOD_ESCAPE)
+                    if (tinfo.dist2 > DIST_DONT_STOP * DIST_DONT_STOP && tinfo.dist < DIST_STOP && mood != MOOD_ESCAPE)
                         return STATE_STOP;
                     return STATE_SHOOT_2;
                 }
@@ -2615,8 +3213,8 @@ struct Skater : Gunman
                 if (!turnSpeed && canShoot())
                 {
                     int32 damage = (state == STATE_SHOOT_1) ? DAMAGE_STOP : DAMAGE_SKATE;
-                    shoot(damage, _vec3i(0, 150, 34), 7, tinfo.dist);
-                    shoot(damage, _vec3i(0, 150, 37), 4, tinfo.dist);
+                    shoot(damage, _vec3i(0, 150, 34), 7, tinfo.dist2);
+                    shoot(damage, _vec3i(0, 150, 37), 4, tinfo.dist2);
                     turnSpeed = 1;
                 }
                 if (mood == MOOD_ESCAPE || tinfo.dist < DIST_TOO_CLOSE) {
@@ -2678,16 +3276,17 @@ struct Cowboy : Gunman
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
         Enemy::hit(damage, point, soundId);
-        deathAnim(ANIM_DEATH);
-        if (health <= 0) {
-            drop(ITEM_MAGNUMS);
-        }
     }
 
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (fall(ANIM_DEATH)) {
+                drop(ITEM_MAGNUMS);
+            }
             return goalState;
+        }
 
         switch (state)
         {
@@ -2708,7 +3307,7 @@ struct Cowboy : Gunman
                     nextState = STATE_RUN;
                 else if (canShoot())
                     nextState = STATE_AIM;
-                else if (tinfo.dist > DIST_WALK)
+                else if (tinfo.dist2 > DIST_WALK * DIST_WALK)
                     nextState = STATE_RUN;
                 else
                     break;
@@ -2718,7 +3317,7 @@ struct Cowboy : Gunman
             case STATE_RUN:
             {
                 extraE->maxTurn = ANGLE(6);
-                tinfo.tilt = tinfo.turn >> 1;
+                tinfo.tilt = tinfo.turn / 2;    // rounded toward zero, as retail
 
                 if (mood != MOOD_ESCAPE || tinfo.front)
                 {
@@ -2744,9 +3343,9 @@ struct Cowboy : Gunman
             case STATE_SHOOT:
             {
                 if (turnSpeed == 0) {
-                    shoot(DAMAGE, _vec3i(1, 200, 41), 5, tinfo.dist);
+                    shoot(DAMAGE, _vec3i(1, 200, 41), 5, tinfo.dist2);
                 } else if (turnSpeed == 6 && canShoot()) {
-                    shoot(DAMAGE, _vec3i(-2, 200, 40), 8, tinfo.dist);
+                    shoot(DAMAGE, _vec3i(-2, 200, 40), 8, tinfo.dist2);
                 }
                 turnSpeed++;
                 if (mood == MOOD_ESCAPE) {
@@ -2788,16 +3387,17 @@ struct MrT : Gunman
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
         Enemy::hit(damage, point, soundId);
-        deathAnim(ANIM_DEATH);
-        if (health <= 0) {
-            drop(ITEM_SHOTGUN);
-        }
     }
 
     virtual int32 updateState()
     {
         if (health <= 0)
+        {
+            if (fall(ANIM_DEATH)) {
+                drop(ITEM_SHOTGUN);
+            }
             return goalState;
+        }
 
         switch (state)
         {
@@ -2818,7 +3418,7 @@ struct MrT : Gunman
                     nextState = STATE_RUN;
                 else if (canShoot())
                     nextState = STATE_AIM;
-                else if (tinfo.dist > DIST_WALK)
+                else if (tinfo.dist2 > DIST_WALK * DIST_WALK)
                     nextState = STATE_RUN;
                 else
                     break;
@@ -2828,7 +3428,7 @@ struct MrT : Gunman
             case STATE_RUN:
             {
                 extraE->maxTurn = ANGLE(6);
-                tinfo.tilt = tinfo.turn >> 1;
+                tinfo.tilt = tinfo.turn / 2;    // rounded toward zero, as retail
 
                 if (mood != MOOD_ESCAPE || tinfo.front)
                 {
@@ -2855,7 +3455,7 @@ struct MrT : Gunman
             {
                 if (!turnSpeed)
                 {
-                    shoot(DAMAGE, _vec3i(-20, 440, 20), 9, tinfo.dist >> 1);
+                    shoot(DAMAGE, _vec3i(-20, 440, 20), 9, tinfo.dist2 >> 1);   // retail halves Kold's squared distance
                     turnSpeed = 1;
                 }
                 if (mood == MOOD_ESCAPE) {
@@ -2870,10 +3470,11 @@ struct MrT : Gunman
 };
 
 
-// Atlantis' mutants: they claw at Lara close up and, the shooter and the
-// winged one, fire on her from afar (TR1's mutant control, on the ground:
-// the winged one doesn't take to the air here, and their shards and bombs
-// strike at once rather than fly). They burst when killed.
+// Atlantis' mutants, as retail's FlyerControl (06030ffc): they claw at Lara
+// close up and, the shooter and the winged one, fire shards and rockets on
+// her from afar. The winged one takes to the air when it can neither reach
+// nor shoot her, or flees, and lands once it can reach her. turnSpeed is
+// retail's creature flags (BULLET_1, BULLET_2, FLY_MODE, TWIST).
 struct Mutant : Gunman
 {
     enum {
@@ -2885,8 +3486,14 @@ struct Mutant : Gunman
         DIST_SHOOT = 3840,
         DAMAGE_CHARGE = 100,
         DAMAGE_LUNGE = 150,
-        DAMAGE_PUNCH = 200,
-        DAMAGE_SHOT = 100
+        DAMAGE_PUNCH = 200
+    };
+
+    enum {
+        BULLET_1 = 1,
+        BULLET_2 = 2,
+        FLY_MODE = 4,
+        TWIST    = 8
     };
 
     enum {
@@ -2912,115 +3519,186 @@ struct Mutant : Gunman
         if (type != ITEM_MUTANT_1) {
             visibleMask = 0xFFE07FFF; // no wings
         }
-    }
-
-    virtual void hit(int32 damage, const vec3i &point, int32 soundId)
-    {
-        Enemy::hit(damage, point, soundId);
-
-        if (health <= 0)
-        {
-            soundPlay(SND_MUTANT_DEATH, &pos);
-            fxBlood(pos, angle.y, 0);
-            health = NOT_ENEMY;
-            flags &= ~ITEM_FLAG_STATUS;
-            flags |= ITEM_FLAG_STATUS_INVISIBLE;
-            disable();
-            deactivate();
+        if (type == ITEM_MUTANT_2) {
+            aggression = 0x2000;    // the shooter's smartness (retail's object table)
         }
     }
 
-    virtual int32 updateState()
+    // its path on the ground, or in the air at 32 a tick
+    void ground()
     {
-        if (health <= 0)
-            return goalState;
+        extraE->nav.stepHeight = 256;
+        extraE->nav.dropHeight = -256;
+        extraE->nav.vSpeed = 0;
+        extraE->nav.zoneType = ZONE_GROUND_1;
+    }
 
-        bool canFire = (type != ITEM_MUTANT_3) && canShoot() && (!checkZone() || tinfo.dist > DIST_SHOOT) &&
-                     abs(tinfo.angle) < ANGLE_45;
+    void air()
+    {
+        extraE->nav.stepHeight = 30 * 1024;
+        extraE->nav.dropHeight = -30 * 1024;
+        extraE->nav.vSpeed = 32;
+        extraE->nav.zoneType = ZONE_FLY;
+    }
+
+    virtual void update()
+    {
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
+        {
+            if (!enable(false))
+                return;
+            flags &= ~ITEM_FLAG_STATUS;
+            flags |= ITEM_FLAG_STATUS_ACTIVE;
+        }
+
+        if (!extraE)
+            return;
+
+        // dead, it bursts (FlyerControl: ExplodingDeath, 100 a part)
+        if (health <= 0)
+        {
+            if (explodingDeath(this, 0xFFFFFFFF, 100))
+            {
+                soundPlay(SND_MUTANT_DEATH, &pos);
+                untarget(this);
+                health = NOT_ENEMY;
+                flags &= ~ITEM_FLAG_STATUS;
+                flags |= ITEM_FLAG_STATUS_INVISIBLE;
+                disable();
+                deactivate();
+            }
+            return;
+        }
+
+        ground();
+        updateTargetInfo();
+
+        // a shot: in sight, out of reach or far, its side picking the gun
+        bool shoot1 = false;
+        bool shoot2 = false;
+        if (type != ITEM_MUTANT_3 && canShoot() && (!checkZone() || tinfo.dist2 > DIST_SHOOT * DIST_SHOOT))
+        {
+            if (tinfo.angle > 0 && tinfo.angle < ANGLE_45) {
+                shoot1 = true;
+            } else if (tinfo.angle < 0 && tinfo.angle > -ANGLE_45) {
+                shoot2 = true;
+            }
+        }
+
+        bool found = false;
+        if (type == ITEM_MUTANT_1)
+        {
+            if (state == STATE_FLY)
+            {
+                if ((turnSpeed & FLY_MODE) && mood != MOOD_ESCAPE && checkZone()) {
+                    turnSpeed &= ~FLY_MODE;
+                }
+                // retail's CreatureMood holds the way's search and its next
+                // spot: out of fly mode it comes before the air's settings,
+                // so the way is the ground's and it keeps its height
+                if (!(turnSpeed & FLY_MODE)) {
+                    updateMood(true);
+                    findWaypoint();
+                    found = true;
+                }
+                air();
+                updateTargetInfo();
+            }
+            else if ((!checkZone() && !shoot1 && !shoot2 && (!tinfo.front || mood == MOOD_SLEEP)) || mood == MOOD_ESCAPE)
+            {
+                turnSpeed |= FLY_MODE;
+            }
+        }
+
+        int16 head = tinfo.front ? tinfo.angle : 0;
+
+        if (state != STATE_FLY) {
+            updateMood(false);
+        } else if (turnSpeed & FLY_MODE) {
+            updateMood(true);
+        }
+
+        updateNavigation(found);
 
         switch (state)
         {
             case STATE_MUMMY:
-            case STATE_FLY:
-                return STATE_STOP;
+                goalState = STATE_STOP;
+                break;
 
             case STATE_STOP:
-            {
-                if (hitMask & HIT_MASK)
-                    return STATE_ATTACK_3;
-                if (tinfo.canAttack && tinfo.dist < DIST_ATTACK_3)
-                    return STATE_ATTACK_3;
-                if (tinfo.canAttack && tinfo.dist < DIST_ATTACK_1)
-                    return STATE_ATTACK_1;
-                if (canFire)
-                    return (tinfo.angle > 0) ? STATE_AIM_1 : STATE_AIM_2;
-                if (mood == MOOD_SLEEP || (mood == MOOD_STALK && tinfo.dist < DIST_WALK))
-                    return STATE_POSE;
-                return STATE_RUN;
-            }
+                turnSpeed &= ~(BULLET_1 | BULLET_2 | TWIST);
+                if (turnSpeed & FLY_MODE) {
+                    goalState = STATE_FLY;
+                } else if ((hitMask & HIT_MASK) || (tinfo.canAttack && tinfo.dist < DIST_ATTACK_3)) {
+                    goalState = STATE_ATTACK_3;
+                } else if (tinfo.canAttack && tinfo.dist < DIST_ATTACK_1) {
+                    goalState = STATE_ATTACK_1;
+                } else if (shoot1) {
+                    goalState = STATE_AIM_1;
+                } else if (shoot2) {
+                    goalState = STATE_AIM_2;
+                } else if (mood == MOOD_SLEEP || (mood == MOOD_STALK && tinfo.dist < DIST_WALK)) {
+                    goalState = STATE_POSE;
+                } else {
+                    goalState = STATE_RUN;
+                }
+                break;
 
             case STATE_POSE:
-            {
-                if (canFire)
-                    return STATE_STOP;
-                if (mood == MOOD_STALK)
-                {
-                    if (tinfo.dist >= DIST_WALK)
-                        return STATE_STOP;
-                    if (checkZone() || rand_logic() < 256)
-                        return STATE_WALK;
-                }
-                else if (mood == MOOD_SLEEP)
-                {
-                    if (rand_logic() < 256)
-                        return STATE_WALK;
-                }
-                else
-                {
-                    return STATE_STOP;
+                head = 0;
+                if (shoot1 || shoot2 || (turnSpeed & FLY_MODE)) {
+                    goalState = STATE_STOP;
+                } else if (mood == MOOD_STALK) {
+                    if (tinfo.dist < DIST_WALK) {
+                        if (checkZone() || rand_logic() < 0x100) {
+                            goalState = STATE_WALK;
+                        }
+                    } else {
+                        goalState = STATE_STOP;
+                    }
+                } else if (mood == MOOD_SLEEP && rand_logic() < 0x100) {
+                    goalState = STATE_WALK;
+                } else if (mood == MOOD_ATTACK || mood == MOOD_ESCAPE) {
+                    goalState = STATE_STOP;
                 }
                 break;
-            }
 
             case STATE_WALK:
-            {
                 extraE->maxTurn = ENEMY_TURN_2;
-
-                if (canFire || mood == MOOD_ATTACK || mood == MOOD_ESCAPE)
-                    return STATE_STOP;
-                if (mood == MOOD_SLEEP || (mood == MOOD_STALK && !checkZone()))
-                {
-                    if (rand_logic() < 80)
-                        return STATE_POSE;
-                }
-                else if (mood == MOOD_STALK && tinfo.dist > DIST_WALK)
-                {
-                    return STATE_STOP;
+                if (shoot1 || shoot2 || (turnSpeed & FLY_MODE)) {
+                    goalState = STATE_STOP;
+                } else if (mood == MOOD_ATTACK || mood == MOOD_ESCAPE) {
+                    goalState = STATE_STOP;
+                } else if (mood == MOOD_SLEEP || (mood == MOOD_STALK && !checkZone())) {
+                    if (rand_logic() < 80) {
+                        goalState = STATE_POSE;
+                    }
+                } else if (mood == MOOD_STALK && tinfo.dist2 > DIST_WALK * DIST_WALK) {
+                    goalState = STATE_STOP;
                 }
                 break;
-            }
 
             case STATE_RUN:
-            {
                 extraE->maxTurn = ANGLE(6);
-
-                if (hitMask & HIT_MASK)
-                    return STATE_STOP;
-                if (tinfo.canAttack && tinfo.dist < DIST_ATTACK_1)
-                    return STATE_STOP;
-                if (tinfo.front && tinfo.dist < DIST_ATTACK_2)
-                    return STATE_ATTACK_2;
-                if (canFire)
-                    return STATE_STOP;
-                if (mood == MOOD_SLEEP || (mood == MOOD_STALK && tinfo.dist < DIST_WALK))
-                    return STATE_STOP;
+                if (turnSpeed & FLY_MODE) {
+                    goalState = STATE_STOP;
+                } else if (hitMask & HIT_MASK) {
+                    goalState = STATE_STOP;
+                } else if (tinfo.canAttack && tinfo.dist < DIST_ATTACK_1) {
+                    goalState = STATE_STOP;
+                } else if (tinfo.front && tinfo.dist < DIST_ATTACK_2) {
+                    goalState = STATE_ATTACK_2;
+                } else if (shoot1 || shoot2) {
+                    goalState = STATE_STOP;
+                } else if (mood == MOOD_SLEEP || (mood == MOOD_STALK && tinfo.dist < DIST_WALK)) {
+                    goalState = STATE_STOP;
+                }
                 break;
-            }
 
             case STATE_ATTACK_1:
             case STATE_ATTACK_2:
             case STATE_ATTACK_3:
-            {
                 if (!nextState && (hitMask & HIT_MASK))
                 {
                     int32 damage = (state == STATE_ATTACK_1) ? DAMAGE_LUNGE :
@@ -3029,42 +3707,71 @@ struct Mutant : Gunman
                     nextState = (state == STATE_ATTACK_2) ? STATE_RUN : STATE_STOP;
                 }
                 break;
-            }
 
             case STATE_AIM_1:
+                turnSpeed |= TWIST | BULLET_1;
+                goalState = shoot1 ? STATE_SHOOT : STATE_STOP;
+                break;
+
             case STATE_AIM_2:
-            {
-                turnSpeed = (state == STATE_AIM_1) ? 1 : 2;
-                return canFire ? STATE_SHOOT : STATE_STOP;
-            }
+                turnSpeed |= BULLET_2;
+                goalState = shoot2 ? STATE_SHOOT : STATE_STOP;
+                break;
 
             case STATE_SHOOT:
-            {
-                if (turnSpeed == 1) {
-                    shoot(DAMAGE_SHOT, _vec3i(-35, 269, 0), 9, tinfo.dist);
-                } else if (turnSpeed == 2) {
-                    shoot(DAMAGE_SHOT, _vec3i(51, 213, 0), 14, tinfo.dist);
+                if (turnSpeed & BULLET_1)
+                {
+                    turnSpeed &= ~BULLET_1;
+                    fire(ITEM_MUTANT_BULLET, _vec3i(-35, 269, 0), 9);
                 }
-                turnSpeed = 0;
+                else if (turnSpeed & BULLET_2)
+                {
+                    turnSpeed &= ~BULLET_2;
+                    fire(ITEM_CENTAUR_BULLET, _vec3i(51, 213, 0), 14);
+                }
                 break;
-            }
+
+            case STATE_FLY:
+                if (!(turnSpeed & FLY_MODE) && pos.y == roomFloor) {
+                    goalState = STATE_STOP;
+                }
+                break;
         }
 
-        return goalState;
+        // the head turns with its body twisted to aim, the neck otherwise
+        if (!(turnSpeed & TWIST)) {
+            extraE->rotHead = extraE->rotNeck;
+        }
+        extraE->rotHead = angleLerp(extraE->rotHead, head, ANGLE(5));
+        if (!(turnSpeed & TWIST))
+        {
+            extraE->rotNeck = extraE->rotHead;
+            extraE->rotHead = 0;
+        } else {
+            extraE->rotNeck = 0;
+        }
+
+    #ifdef TRS_HOST
+        hostTargetInfo(this);
+    #endif
+
+        hitMask = 0;
+        flags &= ~ITEM_FLAG_INJURED;
+
+        animProcess();
+        updateLocation();
     }
 };
 
 
-// Centaurs rear up and kick close by, and fire on Lara from afar (TR1's
-// CentaurControl; the bomb strikes at once rather than flying). They burst
-// when their death is done.
+// Centaurs rear up and kick close by, and fire rockets on Lara from afar
+// (TR1's CentaurControl). They burst when their death is done.
 struct Centaur : Gunman
 {
     enum {
         HIT_MASK = 0x30199,
         DIST_REAR = 1536,
         DAMAGE_REAR = 200,
-        DAMAGE_SHOT = 100,
         ANIM_DEATH = 8
     };
 
@@ -3083,22 +3790,22 @@ struct Centaur : Gunman
         headOffset = 400;
     }
 
-    virtual void hit(int32 damage, const vec3i &point, int32 soundId)
+
+    // it bursts (CentaurControl), 100 a part
+    virtual void deathEnd()
     {
-        Enemy::hit(damage, point, soundId);
-        deathAnim(ANIM_DEATH);
+        soundPlay(SND_MUTANT_DEATH, &pos);
+        explodingDeath(this, 0xFFFFFFFF, 100);
+        untarget(this);
+        flags &= ~ITEM_FLAG_STATUS;
+        flags |= ITEM_FLAG_STATUS_INVISIBLE;
     }
 
     virtual int32 updateState()
     {
         if (health <= 0)
         {
-            if (animIsEnd(0))
-            {
-                soundPlay(SND_MUTANT_DEATH, &pos);
-                flags &= ~ITEM_FLAG_STATUS;
-                flags |= ITEM_FLAG_STATUS_INVISIBLE;
-            }
+            fall(ANIM_DEATH);
             return goalState;
         }
 
@@ -3108,6 +3815,7 @@ struct Centaur : Gunman
         {
             case STATE_STOP:
             {
+                extraE->rotNeck = 0;
                 if (nextState)
                     return nextState;
                 if (tinfo.canAttack && tinfo.dist < DIST_REAR)
@@ -3141,8 +3849,12 @@ struct Centaur : Gunman
             {
                 if (!nextState)
                 {
+                    // its torso tilts to the rocket's pitch till it next
+                    // stops (CentaurControl's neck), where Lara's shots meet it
                     nextState = STATE_AIM;
-                    shoot(DAMAGE_SHOT, _vec3i(11, 415, 41), 13, tinfo.dist);
+                    if (ItemObj* fx = fire(ITEM_CENTAUR_BULLET, _vec3i(11, 415, 41), 13)) {
+                        extraE->rotNeck = fx->angle.x;
+                    }
                 }
                 break;
             }
@@ -3163,18 +3875,21 @@ struct Centaur : Gunman
 };
 
 
-// Natla, in two stages (TR1's NatlaControl, on the ground: she doesn't fly
-// here, and her bombs and shards strike at once). Brought down to half her
-// health she falls and lies still for sixteen seconds, then rises with that
-// half and runs at Lara firing. turnSpeed is her shot timer, aggression marks
-// the second stage.
+// Natla, as retail's NatlaControl (0602500c). Above 200 hit points she
+// flies, firing a rocket every 30 ticks, until she has a shot, when she
+// lands (1 in 256 a tick) and fires three rockets at once from the ground,
+// taking off again whenever she has none. Brought down to 200 she falls and
+// lies untargetable for 16 seconds, then rises to the music of track 54 and
+// runs at Lara firing shards every 20 ticks. In flight her body turns to
+// Lara 5 degrees a tick while she moves along her path. turnSpeed is
+// retail's creature flags: the tick count below, FLY_MODE above.
 struct Natla : Gunman
 {
     enum {
-        HEALTH_STAGE_2 = 200,
-        DIE_TIME = 30 * 16,
-        DAMAGE_BOMB = 100,
-        DAMAGE_SHARD = 100
+        NEAR_DEATH = 200,
+        DIE_TIME   = 30 * 16,
+        FLY_MODE   = 0x8000,
+        TIMER      = 0x7FFF
     };
 
     enum {
@@ -3190,130 +3905,278 @@ struct Natla : Gunman
         STATE_DEATH
     };
 
-    Natla(Room* room) : Gunman(room, 400, 204)
+    Natla(Room* room) : Gunman(room, 400, 204) {}
+
+    // her path on the ground, or in the air at 32 a tick
+    void ground()
     {
-        aggression = 0;
+        extraE->nav.stepHeight = 256;
+        extraE->nav.dropHeight = -256;
+        extraE->nav.vSpeed = 0;
+        extraE->nav.zoneType = ZONE_GROUND_1;
     }
 
-    virtual void hit(int32 damage, const vec3i &point, int32 soundId)
+    void air()
     {
-        if (state == STATE_SEMIDEATH)
-            return;
+        extraE->nav.stepHeight = 20 * 1024;
+        extraE->nav.dropHeight = -20 * 1024;
+        extraE->nav.vSpeed = 32;
+        extraE->nav.zoneType = ZONE_FLY;
+    }
 
-        health -= damage;
-        fxBlood(point, 0, 0);
+    bool hasShot()
+    {
+        return abs(tinfo.angle) < ANGLE(30) && canShoot();
+    }
 
-        if (!aggression && health <= HEALTH_STAGE_2) {
-            health = 1; // she plays dead before the second stage
-        } else if (health <= 0) {
-            gSaveGame.kills++;
+    // a shot from her gun, its pitch held by her gun arm, and its sound
+    void shoot(ItemType fxType, int16 &gun, bool sound)
+    {
+        if (ItemObj* fx = fire(fxType, _vec3i(5, 220, 7), 4))
+        {
+            gun = fx->angle.x;
+            if (sound) {
+                soundPlay(SND_NATLA_SHOT, &fx->pos);
+            }
         }
     }
 
-    virtual int32 updateState()
+    virtual void update()
     {
-        turnSpeed++;
+        static int16 facing;    // retail's own static: her body's turn from her path
 
-        if (health <= 0 && state != STATE_SEMIDEATH)
-            return STATE_DEATH;
-
-        bool canFire = abs(tinfo.angle) < ANGLE(30) && canShoot();
-
-        if (aggression || health <= 1)
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
         {
+            if (!enable(false))
+                return;
+            flags &= ~ITEM_FLAG_STATUS;
+            flags |= ITEM_FLAG_STATUS_ACTIVE;
+        }
+
+        if (!extraE)
+            return;
+
+        int16 head = 0;
+        int16 turn = 0;
+        int16 bank = 0;
+        int16 gun = int16(extraE->rotHead * 7 / 8);
+        int32 timer = turnSpeed & TIMER;
+
+        if (health <= 0 && health > NOT_ENEMY)
+        {
+            goalState = STATE_DEATH;
+        }
+        else if (health <= NEAR_DEATH)
+        {
+            ground();
+            updateTargetInfo();
+            if (tinfo.front) {
+                head = tinfo.angle;
+            }
+            updateMood(true);
             extraE->maxTurn = ANGLE(6);
+            updateNavigation();
+            turn = tinfo.turn;
+
+            bool shot = hasShot();
+
+            if (facing)
+            {
+                angle.y += facing;
+                facing = 0;
+            }
 
             switch (state)
             {
                 case STATE_FALL:
-                {
-                    if (pos.y >= roomFloor)
+                    if (pos.y < roomFloor)
+                    {
+                        flags |= ITEM_FLAG_GRAVITY;
+                        hSpeed = 0;
+                    }
+                    else
                     {
                         flags &= ~ITEM_FLAG_GRAVITY;
+                        goalState = STATE_SEMIDEATH;
                         pos.y = roomFloor;
-                        turnSpeed = 0;
-                        return STATE_SEMIDEATH;
+                        timer = 0;
                     }
-                    flags |= ITEM_FLAG_GRAVITY;
                     break;
-                }
 
                 case STATE_STAND:
-                case STATE_RUN:
-                {
-                    if (state == STATE_RUN) {
-                        tinfo.tilt = tinfo.turn;
+                    if (!shot) {
+                        goalState = STATE_RUN;
                     }
-                    if (turnSpeed >= 20)
+                    if (timer >= 20)
                     {
-                        shoot(DAMAGE_SHARD, _vec3i(5, 220, 7), 4, tinfo.dist);
-                        turnSpeed = 0;
+                        shoot(ITEM_MUTANT_BULLET, gun, true);
+                        timer = 0;
                     }
-                    if (state == STATE_STAND && !canFire)
-                        return STATE_RUN;
-                    if (state == STATE_RUN && canFire)
-                        return STATE_STAND;
                     break;
-                }
+
+                case STATE_RUN:
+                    bank = turn;
+                    if (timer >= 20)
+                    {
+                        shoot(ITEM_MUTANT_BULLET, gun, true);
+                        timer = 0;
+                    }
+                    if (shot) {
+                        goalState = STATE_STAND;
+                    }
+                    break;
 
                 case STATE_SEMIDEATH:
-                {
-                    extraE->maxTurn = 0;
-                    if (turnSpeed >= DIE_TIME)
+                    if (timer == DIE_TIME)
                     {
-                        health = HEALTH_STAGE_2;
-                        aggression = 1;
+                        goalState = STATE_STAND;
                         turnSpeed = 0;
-                        return STATE_STAND;
+                        timer = 0;
+                        health = NEAR_DEATH;
+                        musicPlay(54);
+                    } else {
+                        health = NOT_ENEMY;     // Lara can't target her
                     }
                     break;
-                }
 
                 case STATE_FLY:
-                    turnSpeed = 0;
-                    return STATE_FALL;
+                    goalState = STATE_FALL;
+                    timer = 0;
+                    break;
 
                 case STATE_STOP:
                 case STATE_AIM:
                 case STATE_SHOOT:
-                    turnSpeed = 0;
-                    return STATE_SEMIDEATH;
+                    goalState = STATE_SEMIDEATH;
+                    timer = 0;
+                    break;
             }
-            return goalState;
         }
-
-        extraE->maxTurn = ANGLE(5);
-
-        switch (state)
+        else
         {
-            case STATE_STOP:
-                turnSpeed = 0;
-                return STATE_AIM;
+            ground();
+            updateTargetInfo();
 
-            case STATE_FLY:
-                return STATE_STOP;
+            bool shot = hasShot();
 
-            case STATE_AIM:
+            // her way's next spot is found with her mood (retail's
+            // CreatureMood): on the ground's settings as she lands, and not
+            // at all while she flies without fly mode, where she turns
+            // toward the spot found last
+            if (state == STATE_FLY && (turnSpeed & FLY_MODE))
             {
-                if (nextState)
-                    return nextState;
-                return canFire ? STATE_SHOOT : STATE_STOP;
+                if (shot && rand_logic() < 0x100) {
+                    turnSpeed &= ~FLY_MODE;
+                }
+                if (!(turnSpeed & FLY_MODE)) {
+                    updateMood(true);
+                    findWaypoint();
+                }
+                air();
+                updateTargetInfo();
+            }
+            else if (!shot)
+            {
+                turnSpeed |= FLY_MODE;
             }
 
-            case STATE_SHOOT:
+            if (tinfo.front) {
+                head = tinfo.angle;
+            }
+
+            if (state != STATE_FLY || (turnSpeed & FLY_MODE)) {
+                updateMood(false);
+                findWaypoint();
+            }
+
+            angle.y -= facing;
+            extraE->maxTurn = ANGLE(5);
+            updateNavigation(true);
+            turn = tinfo.turn;
+
+            if (state == STATE_FLY)
             {
-                if (!nextState)
-                {
-                    for (int32 i = 0; i < 3; i++) {
-                        shoot(DAMAGE_BOMB, _vec3i(5, 220, 7), 4, tinfo.dist + i * 1024);
+                facing += X_CLAMP(tinfo.angle, -ANGLE(5), ANGLE(5));
+                angle.y += facing;
+            }
+            else
+            {
+                angle.y += facing - turn;
+                facing = 0;
+            }
+
+            switch (state)
+            {
+                case STATE_STOP:
+                    timer = 0;
+                    goalState = (turnSpeed & FLY_MODE) ? STATE_FLY : STATE_AIM;
+                    break;
+
+                case STATE_FLY:
+                    if (!(turnSpeed & FLY_MODE) && pos.y == roomFloor) {
+                        goalState = STATE_STOP;
                     }
-                    nextState = STATE_STOP;
-                }
-                break;
+                    if (timer >= 30)
+                    {
+                        shoot(ITEM_CENTAUR_BULLET, gun, true);
+                        timer = 0;
+                    }
+                    break;
+
+                case STATE_AIM:
+                    if (nextState) {
+                        goalState = nextState;
+                    } else {
+                        goalState = shot ? STATE_SHOOT : STATE_STOP;
+                    }
+                    break;
+
+                case STATE_SHOOT:
+                    if (!nextState)
+                    {
+                        // three rockets, two of them spread
+                        shoot(ITEM_CENTAUR_BULLET, gun, false);
+                        for (int32 i = 0; i < 2; i++)
+                        {
+                            if (ItemObj* fx = fire(ITEM_CENTAUR_BULLET, _vec3i(5, 220, 7), 4)) {
+                                fx->angle.y += (rand_logic() - 0x4000) / 4;
+                            }
+                        }
+                        nextState = STATE_STOP;
+                    }
+                    break;
             }
         }
 
-        return goalState;
+        tilt(bank);
+        extraE->rotNeck = -head;
+        if (gun) {
+            extraE->rotHead = gun;
+        }
+
+        timer++;
+        turnSpeed = (turnSpeed & FLY_MODE) | (timer & TIMER);
+
+    #ifdef TRS_HOST
+        hostTargetInfo(this);
+    #endif
+
+        hitMask = 0;
+        flags &= ~ITEM_FLAG_INJURED;
+
+        tinfo.turn = turn;
+        angle.y -= facing;
+        animProcess();
+        updateLocation();
+        angle.y += facing;
+
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INACTIVE)
+        {
+            flags &= ~ITEM_FLAG_COLLISION;
+            health = NOT_ENEMY;
+            disable();
+            deactivate();
+        }
     }
 };
 
@@ -3359,10 +4222,42 @@ struct Adam : Enemy
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
         Enemy::hit(damage, point, SND_HIT_ADAM);
+    }
 
-        if (health <= 0) {
-            animSet(level.models[type].animIndex + ANIM_DEATH, true);
+    // falling, it only animates (AbortionControl calls AnimateItem, not
+    // CreatureAnimation): no quarter step down on top of its fall, no change
+    // of room. It lands in the tick it passes the floor CreatureAnimation
+    // last left it
+    virtual void animate()
+    {
+        if (state != STATE_FALL)
+        {
+            Enemy::animate();
+            return;
         }
+
+        animProcess();
+
+        if (pos.y > roomFloor)
+        {
+            goalState = STATE_STOP;
+            flags &= ~ITEM_FLAG_GRAVITY;
+            pos.y = roomFloor;
+            cameraBounce(500);  // retail's 06024b34
+        }
+    }
+
+    // it bursts, 250 a part, and sets off the trigger under it
+    // (AbortionControl)
+    virtual void deathEnd()
+    {
+        soundPlay(SND_MUTANT_DEATH, &pos);
+        explodingDeath(this, 0xFFFFFFFF, 250);
+        room->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+        checkTrigger(gLastFloorData, NULL);
+        untarget(this);
+        flags &= ~ITEM_FLAG_STATUS;
+        flags |= ITEM_FLAG_STATUS_INVISIBLE;
     }
 
     virtual int32 updateState()
@@ -3371,19 +4266,20 @@ struct Adam : Enemy
 
         if (health <= 0)
         {
-            if (animIsEnd(0) && (flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
+            if (state != STATE_DEATH)       // its fall, picked here as AbortionControl's
             {
-                soundPlay(SND_MUTANT_DEATH, &pos);
-                room->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
-                checkTrigger(gLastFloorData, NULL);
-                flags &= ~ITEM_FLAG_STATUS;
-                flags |= ITEM_FLAG_STATUS_INVISIBLE;
+                animSet(level.models[type].animIndex + ANIM_DEATH, true);
+                // retail sets the state itself: the death animation's own is
+                // 0, and taken from it the fall began again every tick
+                state = goalState = STATE_DEATH;
             }
             return goalState;
         }
 
         Lara* lara = (Lara*)tinfo.target;
-        int16 turn = tinfo.angle;
+
+        // it steers for its path's target, not for Lara (AbortionControl)
+        int16 turn = phd_atan(tinfo.waypoint.z - pos.z, tinfo.waypoint.x - pos.x) - angle.y;
 
         if (hitMask) {
             lara->hit(DAMAGE_TOUCH, pos, 0);
@@ -3398,26 +4294,14 @@ struct Adam : Enemy
                 flags |= ITEM_FLAG_GRAVITY;
                 return STATE_FALL;
 
-            case STATE_FALL:
-            {
-                if (pos.y >= roomFloor)
-                {
-                    flags &= ~ITEM_FLAG_GRAVITY;
-                    pos.y = roomFloor;
-                    shakeCamera(15, false);
-                    return STATE_STOP;
-                }
-                break;
-            }
-
             case STATE_STOP:
             {
                 if (lara->health <= 0)
                     break;
                 turnSpeed = 0;
-                if (turn > ANGLE_45)
+                if (turn > ANGLE(45))
                     return STATE_TURN_R;
-                if (turn < -ANGLE_45)
+                if (turn < -ANGLE(45))
                     return STATE_TURN_L;
                 if (tinfo.dist >= DIST_ATTACK)
                     return STATE_FORWARD;
@@ -3430,8 +4314,9 @@ struct Adam : Enemy
 
             case STATE_FORWARD:
             {
-                angle.y += X_CLAMP(turn, -ANGLE(3), ANGLE(3));
-                if (abs(turn) > ANGLE_45 || tinfo.dist < DIST_ATTACK)
+                // never turns: retail adds the turn to the goal state, not to
+                // the yaw (a TR1 bug, the Saturn's too), so it stops to turn
+                if (abs(turn) > ANGLE(45) || tinfo.dist < DIST_ATTACK)
                     return STATE_STOP;
                 break;
             }
@@ -3441,7 +4326,7 @@ struct Adam : Enemy
                 if (anim == ANIM_TURN_L && frame >= 14 && frame <= 22) {
                     angle.y -= ANGLE(9);
                 }
-                if (turn > -ANGLE_45)
+                if (turn > -ANGLE(45))
                     return STATE_STOP;
                 break;
             }
@@ -3451,7 +4336,7 @@ struct Adam : Enemy
                 if (anim == ANIM_TURN_R && frame >= 17 && frame <= 22) {
                     angle.y += ANGLE(14);
                 }
-                if (turn < ANGLE_45)
+                if (turn < ANGLE(45))
                     return STATE_STOP;
                 break;
             }
@@ -3470,11 +4355,20 @@ struct Adam : Enemy
 
             case STATE_ATTACK_3:
             {
+                // it takes her in its hand and crushes her: her extra model's
+                // first animation, the camera in to 2 sectors
                 if ((hitMask & HIT_MASK_RIGHT) || lara->health <= 0)
                 {
-                    lara->hit(LARA_MAX_HEALTH, pos, 0);
+                    laraKilledBy(lara, this, 0);
+                    lara->extraL->camera.targetDist = 2048;
                     return STATE_KILL;
                 }
+                break;
+            }
+
+            case STATE_KILL:
+            {
+                lara->extraL->camera.targetDist = 2048;
                 break;
             }
         }

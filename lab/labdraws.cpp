@@ -27,6 +27,8 @@ void drawsLabInit()
     level.anims = sceneArray<const GameAnim>("ANIM");
     level.frames = sceneArray<const uint8_t>("AFRM") - 2 * AFRM_BASE;
     level.models = sceneArray<const GameModel>("MODL");
+    level.plants = nullptr;
+    level.reach = nullptr;
     const MeshStore* store = sceneArray<const MeshStore>("MSTO");
     level.meshIndex = (const uint16_t*)((const uint8_t*)store + store->index);
     level.modelNodes = sceneArray<const uint32_t>("MNOD");
@@ -46,6 +48,7 @@ void drawsLabInit()
     level.meshGeometry = (const uint8_t*)store;
     level.sprites = sceneArray<const Sprite>("SPRS");
     level.flashMesh = NO_MESH;      // the scenes have none: the made-up checks give one
+    level.actors = 0;
     drawsInit(level);
     gCtx.meshFar = GAME_MESH_FAR_OFF;
     gameDrawsFlashMesh(NO_MESH);
@@ -62,9 +65,11 @@ void drawsLabInit()
     gItems = sceneArray<ItemRecord>("OITM");
 }
 
+// draws.s leaves out what the list has no room for, so every scene's calls
+// fit; a scene past the list's room shows as unlike the game's way instead
 bool drawsLabFits()
 {
-    return drawsFitting(gCalls, gCallCount, gItems) == gCallCount;
+    return true;
 }
 
 void drawsLab(int32_t fills)

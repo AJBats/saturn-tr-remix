@@ -69,12 +69,29 @@ SECTIONS
         __bss_end = .;
     } > HWRAM
 
+    /* tables a video needs while it plays, between levels (fmvplay.h FMV_TABLE): past bss, in the high work
+       RAM the level takes (os.cpp highReset), filled again for each video */
+    .fmvbss (NOLOAD) : {
+        . = ALIGN(16);
+        __fmvbss_start = .;
+        *(.fmvbss .fmvbss.*)
+        . = ALIGN(16);
+        __fmvbss_end = .;
+    } > HWRAM
+
     __stack_top = ORIGIN(HWRAM) + LENGTH(HWRAM);
 
     /* the master's stack grows down from the top into what bss leaves: it
        went 780 bytes deep through boot, a level's load, play and the
        inventory (Mednafen, 2026-10-27, HW_LOG build) */
     ASSERT(__stack_top - __bss_end >= 0x1000, "less than 4 KB of high work RAM left for the master's stack")
+
+    /* a game build: a PlayStation video's picture past the program, the
+       master's 8 KB stack kept (saturn/fmv.cpp playStream); 0 in a build
+       that doesn't ask */
+    PROVIDE(__fmv_picture_bytes = 0);
+    ASSERT(__stack_top - 0x2000 - ALIGN(__fmvbss_end, 16) >= __fmv_picture_bytes,
+           "no room past the program for a PlayStation video's picture (saturn/fmv.cpp)")
 
     /DISCARD/ : { *(.comment) *(.eh_frame) *(.eh_frame_hdr) }
 }

@@ -9,6 +9,7 @@ where the next tag starts raises an error.
 
 usage: python tools/trsat.py <DATA dir> <LEVEL>   (prints a summary)
 """
+import json
 import os
 import struct
 import sys
@@ -60,6 +61,12 @@ class Reader:
     def raw(self, n):
         v = self.data[self.pos:self.pos + n]
         self.pos += n
+        return v
+
+    def many(self, kind, count):
+        """count values of a struct kind (H, h, i ...) at once, as a list."""
+        v = list(struct.unpack_from(f">{count}{kind}", self.data, self.pos))
+        self.pos += count * struct.calcsize(kind)
         return v
 
     def expect(self, value, what):
@@ -288,9 +295,9 @@ def read_sad(lvl, data):
             r.expect(8, tag)
             lvl.ranges = [(r.u16(), r.u16(), r.u16(), r.u16()) for _ in range(r.u32())]
         elif tag == "COMMANDS":
-            r.expect(2, tag); lvl.commands = [r.s16() for _ in range(r.u32())]
+            r.expect(2, tag); lvl.commands = r.many("h", r.u32())
         elif tag == "ANIBONES":
-            r.expect(4, tag); lvl.nodes = [r.s32() for _ in range(r.u32())]
+            r.expect(4, tag); lvl.nodes = r.many("i", r.u32())
         elif tag == "ANIMOBJ ":
             r.expect(0x38, tag)
             for _ in range(r.u32()):
@@ -310,9 +317,9 @@ def read_sad(lvl, data):
                 s["flags"] = r.u16()
                 lvl.static_meshes.append(s)
         elif tag == "FRAMES  ":
-            r.expect(2, tag); lvl.frames = [r.u16() for _ in range(r.u32())]
+            r.expect(2, tag); lvl.frames = r.many("H", r.u32())
         elif tag == "MESHPTRS":
-            r.expect(4, tag); lvl.mesh_offsets = [r.s32() for _ in range(r.u32())]
+            r.expect(4, tag); lvl.mesh_offsets = r.many("i", r.u32())
         elif tag == "MESHDATA":
             r.expect(2, tag); lvl.mesh_data = r.raw(r.u32() * 2)
         elif tag == "OTEXTINF":
@@ -332,9 +339,11 @@ def read_sad(lvl, data):
 
 
 # Mesh face group types
-MESH_T_TEX_UNK, MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP = 2, 4, 8, 16
+# MESH_T_TEX_WHOLE: a triangle the original draws as the quad v0 v1 v2 v2 with its whole texture, texture
+# number in the flags' low 13 bits; the other textured triangles are parallelograms with end-coded variants
+MESH_T_TEX_WHOLE, MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP = 2, 4, 8, 16
 MESH_R_COLOR, MESH_R_TEX, MESH_R_TRANSP, MESH_R_FLIP_TEX, MESH_R_FLIP_TRANSP = 5, 9, 17, 49, 57
-MESH_TRIANGLES = (MESH_T_TEX_UNK, MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP)
+MESH_TRIANGLES = (MESH_T_TEX_WHOLE,MESH_T_COLOR, MESH_T_TEX, MESH_T_TEX_TRANSP)
 MESH_QUADS = (MESH_R_COLOR, MESH_R_TEX, MESH_R_TRANSP, MESH_R_FLIP_TEX, MESH_R_FLIP_TRANSP)
 
 
@@ -379,8 +388,34 @@ class Mesh:
         self.end = r.pos
 
 
-def meshes(lvl):
-    return [Mesh(lvl.mesh_data, off) for off in lvl.mesh_offsets]
+MESH_EDITS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mesh_edits")
+
+
+def meshes(lvl, edited=True):
+    """The level's meshes, with the edits kept for it in tools/mesh_edits/<level>/ made (edited=False: as the
+    disc has them). An edit is a small file for one mesh, tools/blender_export.py's or written by hand:
+      mesh      the mesh's number; every number sharing its data gets the edit
+      expect    the disc mesh's vertex and face counts, so an edit never lands on another mesh
+      vertices  vertices to add after the mesh's own, each x y z and its light (0 bright, 8191 black)
+      remove    faces to take out, by their number in the disc mesh
+      faces     faces to add, each [kind, flags, [vertex numbers]] as the level stores them
+    """
+    out = [Mesh(lvl.mesh_data, off) for off in lvl.mesh_offsets]
+    folder = os.path.join(MESH_EDITS, lvl.name)
+    for name in sorted(os.listdir(folder)) if edited and os.path.isdir(folder) else ():
+        with open(os.path.join(folder, name)) as f:
+            edit = json.load(f)
+        first = out[edit["mesh"]]
+        if [len(first.vertices), len(first.faces)] != edit["expect"] or not first.intensities:
+            raise ValueError(f"{lvl.name}/{name}: not the mesh this edit was made for")
+        for mesh in (m for m, off in zip(out, lvl.mesh_offsets) if off == lvl.mesh_offsets[edit["mesh"]]):
+            mesh.vertices = mesh.vertices + [tuple(v[:3]) for v in edit["vertices"]]
+            mesh.intensities = mesh.intensities + [v[3] for v in edit["vertices"]]
+            mesh.faces = ([f for k, f in enumerate(mesh.faces) if k not in edit["remove"]]
+                          + [(kind, tuple(idx), flags) for kind, flags, idx in edit["faces"]])
+            if max(i for f in mesh.faces for i in f[1]) >= len(mesh.vertices):
+                raise ValueError(f"{lvl.name}/{name}: a face names a vertex the mesh lacks")
+    return out
 
 
 TR1_TYPE_MAX = 191

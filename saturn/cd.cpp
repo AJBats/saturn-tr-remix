@@ -52,6 +52,7 @@
 #define STATUS_WAIT         0x80
 #define STATUS_REJECT       0xFF
 #define STATUS_PAUSE        0x01
+#define STATUS_PLAY         0x03
 #define STATUS_OPEN         0x06
 #define STATUS_NO_DISC      0x07
 #define STATUS_ERROR        0x09
@@ -161,25 +162,24 @@ static int cmdEndTransfer()
     return ret;
 }
 
+// Selector commands finish after their response: ESEL, cleared as each is issued, says when.
 static int cmdResetSelector(uint8_t flags, uint8_t selector)
 {
-    int ret = cmdChecked(EFLS, 0x4800 | flags, 0, selector << 8, 0);
+    int ret = cmdChecked(EFLS | ESEL, 0x4800 | flags, 0, selector << 8, 0);
     if (ret)
         return ret;
     return waitHirq(ESEL);
 }
 
-static int cmdSetSectorLength2048()
-{
-    return cmdChecked(ESEL, 0x6000, 0, 0, 0);
-}
 
 static int cmdConnectCdDevice(uint8_t filter)
 {
-    return cmdChecked(ESEL, 0x3000, 0, filter << 8, 0);
+    int ret = cmdChecked(ESEL, 0x3000, 0, filter << 8, 0);
+    return ret ? ret : waitHirq(ESEL);
 }
 
 static bool gAudio;    // a track was started and nothing has stopped it since
+static bool gPaused;   // paused by cdPauseAudio, to go on from the same place
 
 static int cmdPlay(uint32_t fad, uint32_t sectors)
 {
@@ -191,6 +191,7 @@ static int cmdPlay(uint32_t fad, uint32_t sectors)
 
 int cdPlayTrack(uint32_t track)
 {
+    gPaused = false;
     CD_HIRQ = ~PEND;
     // positions as track << 8 | index: index 1 up to the track's last index
     int ret = cmdChecked(0, 0x1000, (track << 8) | 1, 0x0000, (track << 8) | 99);
@@ -200,10 +201,46 @@ int cdPlayTrack(uint32_t track)
 
 void cdStopAudio()
 {
+    gPaused = false;
     if (!gAudio)
         return;
     gAudio = false;
     cmdChecked(0, 0x11FF, 0xFFFF, 0, 0); // seek to "pause"
+}
+
+// Retail's StartSyncedAudio (0603c794) waits as long as the seek takes: CUT1's
+// track took 33 vblanks in Mednafen, about 32,000 status reads. Ours gives up
+// only after about 15 s of reads, so a drive that never plays can't hang it.
+bool cdWaitPlaying()
+{
+    for (int32_t i = 0; i < 1000000; i++)
+    {
+        CdRegs in = { 0x0000, 0, 0, 0 };
+        CdRegs res;
+        if (cdCommand(0, in, &res) == 0 && STATUS_CODE(res.cr1) == STATUS_PLAY)
+            return true;
+    }
+    return false;
+}
+
+void cdPauseAudio()
+{
+    if (!gAudio || (CD_HIRQ & PEND))
+        return;
+    gAudio = false;
+    gPaused = true;
+    cmdChecked(0, 0x11FF, 0xFFFF, 0, 0); // seek to "pause": the pickup stays where it is
+}
+
+void cdResumeAudio()
+{
+    if (!gPaused)
+        return;
+    gPaused = false;
+    CD_HIRQ = ~PEND;
+    // play from the pickup's place to the end already set, the mode unchanged
+    int ret = cmdChecked(0, 0x10FF, 0xFFFF, 0xFFFF, 0xFFFF);
+    gAudio = (ret == 0);
 }
 
 bool cdAudioPlaying()
@@ -220,16 +257,44 @@ static int cmdSectorCount(uint8_t buffer)
     return res.cr4;
 }
 
+static uint32_t gSectorBytes = CD_SECTOR_SIZE;
+
+uint32_t cdSectorsReady()
+{
+    return cmdSectorCount(0);
+}
+
+int cdStatus(uint32_t* fad)
+{
+    CdRegs in = { 0x0000, 0, 0, 0 };    // Get Status
+    CdRegs res;
+    int ret = cdCommand(0, in, &res);
+    if (ret)
+        return ret;
+    *fad = ((res.cr3 & 0xFF) << 16) | res.cr4;
+    return STATUS_CODE(res.cr1);
+}
+
+// The data is there once DRDY is, as SBL's CDC_DataReady waits for a get. Not EHST too: on a Saturn the
+// last transfer's EHST can come after this command cleared it, and reading then starts some 40 words
+// before the sector, which comes in late by as much, its end lost.
+int cdTransferBegin(uint32_t sectors)
+{
+    int ret = cmdChecked(EHST, 0x6300, 0, 0, sectors); // get then delete sector data
+    return ret ? ret : waitHirq(DRDY);
+}
+
+int cdTransferEnd()
+{
+    return cmdEndTransfer();
+}
+
 // Moves up to size bytes from the front of buffer 0 into dst, freeing the sectors.
 static int transfer(uint8_t* dst, uint32_t size)
 {
-    uint32_t sectors = (size + CD_SECTOR_SIZE - 1) / CD_SECTOR_SIZE;
+    uint32_t sectors = (size + gSectorBytes - 1) / gSectorBytes;
 
-    int ret = cmdChecked(EHST, 0x6300, 0, 0, sectors); // get then delete sector data
-    if (ret)
-        return ret;
-
-    ret = waitHirq(DRDY | EHST);
+    int ret = cdTransferBegin(sectors);
     if (ret)
         return ret;
 
@@ -247,6 +312,33 @@ static int transfer(uint8_t* dst, uint32_t size)
     return cmdEndTransfer();
 }
 
+int cdSectorBytes(uint32_t bytes)
+{
+    // Set Sector Length: the size handed over (CR1's low byte) and put back (CR2's high byte),
+    // 0 for 2048 bytes, 1 for 2336
+    uint32_t code = bytes == CD_SECTOR_MODE2 ? 1 : 0;
+    int ret = cmdChecked(ESEL, 0x6000 | code, code << 8, 0, 0);
+    if (ret == 0 && (ret = waitHirq(ESEL)) == 0) {
+        gSectorBytes = bytes;
+    }
+    return ret;
+}
+
+int cdToc(uint32_t toc[102])
+{
+    int ret = cmdChecked(DRDY, 0x0200, 0, 0, 0);      // Get TOC: 102 longs to read
+    if (ret)
+        return ret;
+    if ((ret = waitHirq(DRDY)) != 0)
+        return ret;
+    for (int32_t i = 0; i < 102; i++)
+    {
+        uint32_t hi = CD_DTR;
+        toc[i] = (hi << 16) | CD_DTR;
+    }
+    return cmdEndTransfer();
+}
+
 int cdInit()
 {
     int ret;
@@ -256,12 +348,12 @@ int cdInit()
     if ((ret = cmdChecked(0, 0x0400, 0x0002, 0, 0x0001)) != 0) return ret; // init CD system
     if ((ret = cmdEndTransfer()) != 0) return ret;
     if ((ret = cmdResetSelector(0xFC, 0)) != 0) return ret;
-    if ((ret = cmdSetSectorLength2048()) != 0) return ret;
+    if ((ret = cdSectorBytes(CD_SECTOR_SIZE)) != 0) return ret;
 
     return 0;
 }
 
-int cdRead(uint32_t lba, uint32_t size, void* dst)
+static int readOnce(uint32_t lba, uint32_t size, void* dst)
 {
     int ret;
 
@@ -296,12 +388,33 @@ int cdRead(uint32_t lba, uint32_t size, void* dst)
     return 0;
 }
 
-int cdStreamStart(uint32_t lba, uint32_t sectors)
+// The drive answers WAIT to a command it can't take yet (ERR_REJECT): a read is tried again a vblank later, two
+// seconds at most. Seen on the Saturn loading a level straight after another: the .PLN read halted the load.
+// (The benches link this file alone: VDP2's flag waited on here.)
+#define READ_TRIES  120
+
+int cdRead(uint32_t lba, uint32_t size, void* dst)
+{
+    int ret;
+    for (int32_t tries = 0; (ret = readOnce(lba, size, dst)) == ERR_REJECT && tries < READ_TRIES; tries++)
+    {
+        while (VDP2_TVSTAT & TVSTAT_VBLANK);
+        while (!(VDP2_TVSTAT & TVSTAT_VBLANK));
+    }
+    return ret;
+}
+
+int cdStreamStartFad(uint32_t fad, uint32_t sectors)
 {
     int ret;
     if ((ret = cmdResetSelector(0, 0)) != 0) return ret;
     if ((ret = cmdConnectCdDevice(0)) != 0) return ret;
-    return cmdPlay(LBA_TO_FAD(lba), sectors);
+    return cmdPlay(fad, sectors);
+}
+
+int cdStreamStart(uint32_t lba, uint32_t sectors)
+{
+    return cdStreamStartFad(LBA_TO_FAD(lba), sectors);
 }
 
 int32_t cdStreamRead(void* dst, uint32_t maxSectors)
@@ -312,7 +425,7 @@ int32_t cdStreamRead(void* dst, uint32_t maxSectors)
     if (ready == 0)
         return 0;
 
-    int ret = transfer((uint8_t*)dst, ready * CD_SECTOR_SIZE);
+    int ret = transfer((uint8_t*)dst, ready * gSectorBytes);
     return ret ? ret : int32_t(ready);
 }
 

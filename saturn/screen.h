@@ -7,15 +7,57 @@
 
 void screenInit();
 
+// VDP2's NBG0 set back to the 15-bit bitmap the pictures use (after a video's modes, for a crash screen).
+void screenVdp2();
+
+// After fmvplay.cpp's video, which sets VDP2 up its own way and has the vertical blank's hook: its last
+// picture faded to black, VDP2 set back, a blank picture up.
+void screenAfterVideo();
+
 // This level has a plane (plane.h): it shows under the frames, and the picture when
 // there's one, from the next frame; VDP2's offsets are its and the picture's, and
 // the frames fade by what screenFramesFade gives render.cpp.
 void screenPlaneLevel(bool on);
 int32_t screenFramesFade();
 
+// The plane's fog from the next pixel drawn: its red and its green and blue darker by that many
+// steps of 8 (of 255) than the picture's fade. From the fog's interrupt (system.cpp atLines), when its DMA
+// couldn't.
+void screenPlaneFog(uint32_t red, uint32_t greenBlue);
+
+// The fog's DMA (system.cpp fogTaken) has written those steps.
+void screenFogShown(uint32_t red, uint32_t greenBlue);
+
+// What the fog's DMA writes at colour offset A's red on, four halfwords: A's red, green, blue and B's red,
+// for that change's steps, or (nullptr) the registers as they stand. Interrupts masked.
+struct LineFog;
+void screenFogWords(const LineFog* change, volatile uint16_t out[4]);
+
+// The next level's first frames fade up from black; the frame shown fades
+// to black (the level's end), returning when it's black: retail's 30 vblanks.
+void screenFadeIn();
+void screenFadeOut();
+// (A picture screenShow shows fades up from black the same way.)
+
+// The options' Gamma (-127..127): added to every colour offset but black.
+void screenGamma(int32_t gamma);
+// The title's picture dimmed (the Controls page) or back.
+void screenDimPicture(bool dim);
+
 // Shows BINDATA/<name>.BIN, a 15-bit RGB picture width x 224, centred, in
-// place of the game's frame until screenRelease.
+// place of the game's frame until screenRelease. The picture already shown
+// stays, brought back up to full; one held is copied from work RAM, not read
+// from the CD (a read stops the CD's music).
 void screenShow(const char* name, int32_t width);
+
+// <name>'s picture at data (width x 224 15-bit pixels) for screenShow, till
+// screenHeldForget: at most 2.
+void screenHoldPicture(const char* name, const void* data);
+void screenHeldForget();
+
+// <name>'s picture, if it's the one shown, copied out of the bitmap into data
+// (width x 224 pixels).
+bool screenCopyShown(const char* name, int32_t width, void* data);
 
 // A black picture to draw into, in place of the game's frame until
 // screenRelease: the bitmap, 512 pixels a line, its top left at the screen's.

@@ -1,0 +1,107 @@
+# Lost Valley at 100% (Stella: 16 pickups with the 3 cogs and the shotgun, 5
+# secrets, 13 kills).
+start LEVEL3A newgame
+wait 30
+# the wolves at the pool below the falls (shot as they come up)
+draw
+fight 8192
+# through the cave and the twisting passage (a wolf); the three wolves down
+# the tunnel to the right: its mouth is a slope down into a pit (their
+# trigger), slid down, they're fought in the pit, and a running jump up the
+# slope gets her back out; up the stepped blocks: the large medipack by the
+# skeleton
+goto 27 33280 49664
+face 270
+keys UP 25
+wait 30
+fight 8192
+leap 27 33280 49664
+pickup 28
+# into the valley (raptors) to a tunnel off the west wall, then the T-rex shot
+# from the spot it can't reach with the most of its ground in shot (pistols:
+# a long wait)
+goto 36 32256 22016
+safe 55
+# the raptor in the U-shaped passage behind (its trigger halfway along),
+# shot from wherever sees it if it keeps off
+goto 37 27136 14848
+fight 8192
+hunt 32
+# the temple: the cog under water
+pickup 40
+# secret 1, the temple's roof (magnum clips, large medipack, Uzi clips,
+# shells). Stella climbs the rocks by the north wall with standing jumps; the
+# hop search finds no way up them yet, so from the low block by the temple's
+# corner a running jump into its wall throws her up onto the roof's end
+# (retail's wall glitch: retail plays the same, checked in a retail run).
+# Off the roof's far end at a run: the slope below slides her to the ground
+goto3 62 65024 3072 8704
+hop 112.5 0 3 65 67072 7680 glitch
+pickup 59
+pickup 58
+pickup 60
+pickup 61
+expect secrets 1
+goto3 66 66560 -1536 15400 walk
+face 0
+keys UP 20
+wait 150
+# out, across the valley to the well-lit opening with the low block, along
+# the passage past the save crystal to the broken bridge, the running jump
+# across it: the cog on the platform where it meets the wall
+goto 44 72192 11776
+goto 63 60928 17920
+goto3 63 60928 1024 19968
+goto3 57 47616 1408 20992 500
+goto3 57 43520 -512 20992
+pickup 53
+# the third cog at the top of the stepped rocks by the small pool
+pickup 33
+# secret 2: the shells in the opening right of the double waterfalls
+pickup 31
+expect secrets 2
+# secret 3: up the rocks between the falls (standing jumps up the slopes'
+# sides, one to grab the high rock, one forward and right onto the flat ledge
+# by the wall: searched), a jump up to grab the crevice, along it right in
+# front of the falls till the cave's mouth is tall enough to pull up into
+# (where she grabs sets where her shimmies stop): the little room at its back
+# (magnum clips, shells)
+goto 59 43520 5632
+reach 59 43520 3584
+traverse 59 43550 3200 180 right 40850 3173 grab,up
+pickup 62
+pickup 63
+expect secrets 3
+# out of the cave's mouth into the pool below, up and out onto the valley floor
+goto 89 40860 1536 walk 32
+face 0
+keys UP 30
+wait 60
+keys DOWN+A 40
+goto 31 40448 4608
+# back past the skeleton to the start, upstream bank to bank (the stream
+# carries her over the falls: never swum against) to the wooden bridge: the
+# three cogs in the machine, its left switch (the gate downstream turns the
+# stream aside, the waterfall stops)
+usehole 7
+usehole 8
+usehole 9
+switch 10
+wait 60
+# secret 4: hung from the platform's edge by the bridge (her back to the
+# stream, the bridge on her right), along it to the left, dropped onto the
+# flat rock; the cave ahead (a large medipack)
+traverse 5 38000 93696 90 left 37800 96700
+pickup 14
+# down the stream past the gold gate: the shotgun on the explorer's remains
+pickup 12
+# secret 5: the underwater tunnel at the end of the passage, up into the
+# small room (a small medipack, two boxes of shells)
+pickup 20
+pickup 18
+pickup 19
+# up onto the ledge the waterfall hid, along the passage to its end (the
+# door there opens as she steps up to it), on to the level's end
+goto 49 38400 75264
+wait 60
+endlevel 50 43520 74240

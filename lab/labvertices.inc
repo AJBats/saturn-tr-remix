@@ -179,7 +179,7 @@ const char* verticesLabInit(const FaceRoom* rooms, uint32_t roomCount)
         gReady[gMeshCount + s] = ready;
         ready += SHADOW_VERTICES * 6;
     }
-    verticesDrawsSet(gDraws, gDrawCount, xforms);
+    verticesDrawsSet(gDraws, gDrawCount, xforms, (const uint8_t*)level.store + level.store->faceSets);
     return nullptr;
 }
 
@@ -808,7 +808,7 @@ int32_t verticesMeshesSeldomCheck()
     int32_t bad = 0, far = 0;
     for (int32_t pass = 0; pass < 2; pass++)
     {
-        MeshProject mp;
+        MeshProject mp = {};
         mp.divTable = divTable;
         mp.divScaled = gDivScaled;
         mp.inside = 0;
@@ -839,7 +839,7 @@ int32_t verticesMeshesSeldomCheck()
 
 void verticesMeshes()
 {
-    MeshProject mp;
+    MeshProject mp = {};
     mp.divTable = divTable;
     mp.divScaled = gDivScaled;
     mp.exact = meshExact;
@@ -881,7 +881,7 @@ static void roomsAsTurned(void*)
         roomTurned(i, wait);
         roomProject(i);
     }
-    MeshProject mp;
+    MeshProject mp = {};
     mp.divTable = divTable;
     mp.divScaled = gDivScaled;
     mp.exact = meshExact;
@@ -920,7 +920,7 @@ Together verticesTogether()
     uint32_t roomsEnd = ticks();
     r.masterWait = ticksCycles(w0, roomsEnd);
     uint32_t meshesAt = meshesDspStart();
-    MeshProject mp;
+    MeshProject mp = {};
     mp.divTable = divTable;
     mp.divScaled = gDivScaled;
     mp.exact = meshExact;
@@ -961,7 +961,7 @@ int32_t verticesMeshesCheck(int32_t &vertices)
 int32_t verticesFallbacksCheck()
 {
     int32_t bad = 0;
-    MeshProject mp;
+    MeshProject mp = {};
     mp.divTable = divTable;
     mp.divScaled = gDivScaled;
     mp.exact = meshExact;

@@ -1,6 +1,7 @@
 """Read the PlayStation Tomb Raider's level files (PSXDATA/*.PSX) far enough
 to compare them with the Saturn's: textures, rooms and their faces, meshes,
-object textures, sound samples and the sound map and infos. The layout
+animations and their commands, models, object textures, cameras, sound
+sources, items, sound samples and the sound map and infos. The layout
 follows OpenLara's loadTR1_PSX (external_resources/OpenLara/src/format.h).
 
 Usage: python tools/trpsx.py <PSXDATA dir> <LEVEL>   (prints a summary)
@@ -74,8 +75,9 @@ def read_room(r, index):
     r.pos = start + size * 2
 
     r.skip(r.u16(), 32)  # portals
-    zs, xs = r.u16(), r.u16()
-    r.skip(zs * xs, 8)  # sectors
+    room.z_sectors, room.x_sectors = r.u16(), r.u16()
+    # (floor_index, box_index, room_below, floor, room_above, ceiling), as tools/trsat.py's
+    room.sectors = [r.unpack("HHBbBb") for _ in range(room.z_sectors * room.x_sectors)]
     room.ambient = r.u16()
     for _ in range(r.u16()):
         x, y, z, intensity, _pad, radius = r.unpack("iiiHHi")
@@ -114,17 +116,32 @@ def load(data_dir, name):
 
     r.u32()
     lvl.rooms = [read_room(r, i) for i in range(r.u16())]
-    r.skip(r.u32(), 2)  # floor data
+    n = r.u32()
+    lvl.floor = list(r.unpack(f"{n}H"))
     lvl.mesh_data = r.raw(r.u32() * 2)
     lvl.mesh_offsets = list(r.unpack(f"{r.u32()}I"))
-    r.skip(r.u32(), 32)  # animations
-    r.skip(r.u32(), 6)  # state changes
-    r.skip(r.u32(), 8)  # anim ranges
-    r.skip(r.u32(), 2)  # anim commands
+    lvl.anims = []
+    for _ in range(r.u32()):
+        v = r.unpack("IBBHiiHHHHHHHH")
+        lvl.anims.append(dict(frame_offset=v[0], frame_rate=v[1], frame_size=v[2], state=v[3], speed=v[4],
+                              accel=v[5], frame_begin=v[6], frame_end=v[7], next_anim=v[8], next_frame=v[9],
+                              states_count=v[10], states_start=v[11], commands_count=v[12],
+                              commands_start=v[13]))
+    lvl.states = [r.unpack("3H") for _ in range(r.u32())]
+    lvl.ranges = [r.unpack("4h") for _ in range(r.u32())]
+    n = r.u32()
+    lvl.commands = list(r.unpack(f"{n}h"))
     r.skip(r.u32(), 4)  # mesh tree
-    r.skip(r.u32(), 2)  # frames
-    r.skip(r.u32(), 20)  # models
-    r.skip(r.u32(), 32)  # static meshes
+    lvl.frames = list(r.unpack(f"{r.u32()}H"))
+    lvl.models = []
+    for _ in range(r.u32()):
+        t, count, start, node, frame, anim = r.unpack("IHHIIH")
+        r.u16()
+        lvl.models.append(dict(type=t, count=count, start=start, node=node, frame=frame, anim=anim))
+    lvl.static_meshes = []
+    for _ in range(r.u32()):
+        sid, mesh = r.u32(), r.u16()
+        lvl.static_meshes.append(dict(id=sid, mesh=mesh, vbox=r.unpack("6h"), cbox=r.unpack("6h"), flags=r.u16()))
 
     lvl.object_textures = []
     for _ in range(r.u32()):
@@ -132,19 +149,52 @@ def load(data_dir, name):
         lvl.object_textures.append(dict(clut=clut, tile=tile & 0x3FFF, attribute=attribute,
                                         uv=[(x0, y0), (x1, y1), (x2, y2), (x3, y3)]))
 
-    r.skip(r.u32(), 16)  # sprite textures
+    lvl.sprite_textures = []
+    for _ in range(r.u32()):
+        l, t, rgt, b, clut, tile, u0, v0, u1, v1 = r.unpack("4hHH4B")
+        lvl.sprite_textures.append(dict(clut=clut, tile=tile & 0x3FFF, uv=[(u0, v0), (u1, v0), (u0, v1), (u1, v1)]))
     r.skip(r.u32(), 8)  # sprite sequences
-    r.skip(r.u32(), 16)  # cameras
-    r.skip(r.u32(), 16)  # sound sources
-    boxes = r.u32()
-    r.skip(boxes, 20)
-    r.skip(r.u32(), 2)  # overlaps
-    r.skip(6 * boxes, 2)  # zones
+    lvl.cameras = [r.unpack("iiihH") for _ in range(r.u32())]
+    lvl.sound_sources = [r.unpack("iiiHH") for _ in range(r.u32())]
+    count = r.u32()
+    # pathfinding boxes (z from, z to, x from, x to, floor, overlap index and flags), their overlap lists and
+    # zones, as tools/trsat.py's
+    lvl.boxes = [r.unpack("iiiihH") for _ in range(count)]
+    lvl.overlaps = list(r.unpack(f"{r.u32()}H"))
+    lvl.zones = {}
+    for flipped in (False, True):
+        for tag in ("GND_ZONE", "GND_ZON2", "FLY_ZONE"):
+            lvl.zones[(tag, flipped)] = list(r.unpack(f"{count}H"))
     r.skip(r.u32(), 2)  # animated textures
-    r.skip(r.u32(), 22)  # items
+    lvl.items = []
+    for _ in range(r.u32()):
+        t, room, x, y, z, rot, inten, flags = r.unpack("HHiiihhH")
+        lvl.items.append(dict(type=t, room=room, x=x, y=y, z=z, rotation=rot, intensity=inten, flags=flags))
     lvl.sound_map = list(r.unpack("256h"))
     lvl.sound_infos = [r.unpack("4H") for _ in range(r.u32())]
     return lvl
+
+
+class Mesh:
+    """A mesh from the mesh data: vertices, a light per vertex (0 bright, 8191 black) or normals, and faces as
+    (vertex numbers, texture); a quad's corners go round it, a b c d, while its texture's go in rows (a b get the
+    first two, d c the last two). Textures under 256 are one texel, a colour."""
+
+    def __init__(self, data, offset):
+        r = Reader(data, offset)
+        self.center = r.unpack("3h")
+        self.radius, self.flags = r.s16(), r.u16()
+        count = r.s16()
+        n = abs(count)
+        self.vertices = [r.unpack("4h")[:3] for _ in range(n)]
+        self.normals = [r.unpack("4h")[:3] for _ in range(n)] if count > 0 else None
+        self.intensities = None if count > 0 else [r.s16() for _ in range(n)]
+        self.quads = [(v[:4], v[4] & 0x7FFF) for v in (r.unpack("5H") for _ in range(r.u16()))]
+        self.triangles = [(v[:3], v[3] & 0x7FFF) for v in (r.unpack("4H") for _ in range(r.u16()))]
+
+
+def meshes(lvl):
+    return [Mesh(lvl.mesh_data, off) for off in lvl.mesh_offsets]
 
 
 def texel(lvl, tile, x, y):

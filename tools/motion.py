@@ -1,6 +1,6 @@
 """A test disc in Mednafen with keys scripted: each list's master, slave and VDP1 time, the worst ones with a picture.
 python -I tools/motion.py DISC ELF NAME START_FRAME 'KEY[+KEY]:FRAMES,...' [REPEATS]
-Overlay paged away first. Prints percentiles, and the worst lists by master, by slave and by VDP1."""
+The HW_LOG overlay closed, as it starts. Prints percentiles, and the worst lists by master, by slave and by VDP1."""
 import os
 import statistics
 import struct
@@ -40,11 +40,6 @@ try:
         if stats(m)['frames'] > 60:
             break
         m.send('frame_advance 10', 'done frame_advance', 60)
-    for _ in range(4):
-        m.send('input R', 'ok input', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
-        m.send('input_release R', 'ok input_release', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
     m.send(f'run_to_frame {start}', 'done run_to_frame', 900)
     seen = -1
     f = start

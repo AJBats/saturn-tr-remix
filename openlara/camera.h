@@ -3,14 +3,7 @@
 
 #include "common.h"
 
-#define CAM_SPEED               (1 << 3)
-#define CAM_ROT_SPEED           (1 << 9)
 #define CAM_DIST_FOLLOW         1536
-#define CAM_DIST_LOOK           768
-#define CAM_DIST_COMBAT         2048
-#define CAM_RADIUS              255
-#define CAM_ANGLE_FOLLOW        ANGLE(-10)
-#define CAM_ANGLE_COMBAT        ANGLE(-10)
 #define CAM_ANGLE_MAX           ANGLE(85)
 
 void Camera::initCinematic()
@@ -29,7 +22,7 @@ void Camera::initCinematic()
             break;
         case LVL_TR1_CUT_3:
             gCinematicCamera.targetAngle.y = ANGLE_90;
-            //level.flip();
+            flipMap();      // retail's cutscene start (0600d574), its case 0x12
             break;
         case LVL_TR1_CUT_4:
             gCinematicCamera.targetAngle.y = ANGLE_90;
@@ -38,6 +31,38 @@ void Camera::initCinematic()
             ASSERT(false);
             break;
     }
+}
+
+// A room's bounds hold the place
+static bool roomHolds(const Room* room, int32 x, int32 y, int32 z)
+{
+    const RoomInfo* info = room->info;
+    int32 rx = info->x << 8;
+    int32 rz = info->z << 8;
+    return x >= rx && x < rx + (info->xSectors << 10) && z >= rz && z < rz + (info->zSectors << 10) &&
+           y >= info->yTop && y <= info->yBottom;
+}
+
+// The cutscene camera's room: the one followed into, if it holds the camera,
+// else the room (not a flip map's other side) that does. A cut can put the
+// camera where no door from the room before leads: CUT4's two-shot of Lara
+// and Natla (frames 782-1253) is in room 16 and was walked from room 15, so
+// neither was drawn. Retail never asks, as it draws every room in a cutscene
+// (InitCinematicRooms).
+static Room* cinematicRoom(Room* room, int32 x, int32 y, int32 z)
+{
+    if (roomHolds(room, x, y, z))
+        return room;
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        bool other = false;
+        for (int32 j = 0; j < level.roomsCount && !other; j++) {
+            other = (rooms[j].alternateRoom == i);
+        }
+        if (!other && roomHolds(rooms + i, x, y, z))
+            return rooms + i;
+    }
+    return room;
 }
 
 void Camera::updateCinematic()
@@ -63,14 +88,20 @@ void Camera::updateCinematic()
     py += view.pos.y;
     pz += view.pos.z;
 
-    matrixSetView(_vec3i(px, py, pz), angle.x, angle.y + targetAngle.y);
+    cameraViewFov(_vec3i(px, py, pz), angle.x, angle.y + targetAngle.y, frame.fov);
 
     Room* nextRoom = view.room->getRoom(px, py, pz);
     if (nextRoom) {
         view.room = nextRoom;
     }
+    view.room = cinematicRoom(view.room, px, py, pz);
 
-    if (timer >= level.cameraFramesCount) {
+    // its end, or START (retail's DoCinematic, 0600d744): the pad's START is IK_SELECT (saturn/main.cpp)
+    static uint32 lastKeys = IK_SELECT;
+    bool skip = (keys & IK_SELECT) && !(lastKeys & IK_SELECT);
+    lastKeys = keys;
+
+    if (timer >= level.cameraFramesCount || skip) {
         timer = level.cameraFramesCount - 1;
         nextLevel(LevelID(gLevelID + 1));
     }
@@ -89,21 +120,17 @@ void Camera::doCutscene(const vec3i &pos, int16 angleY)
     timer = 0;
 }
 
-// False once the frames have run out while Lara lives: she gets her camera back.
-bool Camera::updateCutscene()
+// Retail's InGameCinematicCamera (0600daa4): the next frame (the first never
+// shown), held at the last; it ends only when Lara's animation hands her the
+// chase camera back (FX_LARA_NORMAL). The target, which the sounds are heard
+// from, goes where the frame looks.
+void Camera::updateCutscene()
 {
-    if (timer >= level.cameraFramesCount)
-    {
-        if (laraItem->health > 0)
-        {
-            mode = CAMERA_MODE_FOLLOW;
-            timer = 0;
-            return false;
-        }
+    if (++timer >= level.cameraFramesCount) {
         timer = level.cameraFramesCount - 1;
     }
 
-    const CameraFrame &frame = level.cameraFrames[timer++];
+    const CameraFrame &frame = level.cameraFrames[timer];
 
     int32 s, c;
     sincos(cutAngle, s, c);
@@ -119,14 +146,14 @@ bool Camera::updateCutscene()
     vec3i dir = at - eye;
     anglesFromVector(dir.x, dir.y, dir.z, angle.x, angle.y);
 
+    target.pos = at;
     view.pos = eye;
     Room* nextRoom = view.room->getRoom(eye.x, eye.y, eye.z);
     if (nextRoom) {
         view.room = nextRoom;
     }
 
-    matrixSetView(eye, angle.x, angle.y);
-    return true;
+    cameraViewFov(eye, angle.x, angle.y, frame.fov);
 }
 
 void Camera::init(ItemObj* lara)
@@ -152,26 +179,13 @@ void Camera::init(ItemObj* lara)
     timer = 0;
     index = -1;
     lastIndex = -1;
-    shake = 0;
+    bounce = 0;
     shift = 0;
 
     mode = CAMERA_MODE_FOLLOW;
 
     lastFixed = false;
-    center = false;
-}
-
-Location Camera::getLocationForAngle(int32 angle, int32 distH, int32 distV)
-{
-    int32 s, c;
-    sincos(angle, s, c);
-
-    Location res;
-    res.pos.x = target.pos.x - (distH * s >> FIXED_SHIFT);
-    res.pos.y = target.pos.y + (distV);
-    res.pos.z = target.pos.z - (distH * c >> FIXED_SHIFT);
-    res.room = target.room;
-    return res;
+    flags = 0;
 }
 
 bool checkWall(Room* room, int32 x, int32 y, int32 z)
@@ -184,311 +198,40 @@ bool checkWall(Room* room, int32 x, int32 y, int32 z)
     return (floor == WALL || ceiling == WALL || ceiling >= floor || y > floor || y < ceiling);
 }
 
-int32 checkHeight(Room* room, int32 x, int32 y, int32 z)
-{
-    Room* nextRoom = room->getRoom(x, y, z);
-    const Sector* sector = nextRoom->getSector(x, z);
-    int32 floor = sector->getFloor(x, y, z);
-    int32 ceiling = sector->getCeiling(x, y, z);
-
-    if (floor != WALL && ceiling != WALL && ceiling < floor)
-    {
-        if (y - CAM_RADIUS < ceiling && y + CAM_RADIUS > floor)
-           return (floor + ceiling) >> 1;
-
-        if (y + CAM_RADIUS > floor)
-            return floor - CAM_RADIUS;
-
-        if (y - CAM_RADIUS < ceiling)
-            return ceiling + CAM_RADIUS;
-    }
-
-    return y;
-}
-
-void Camera::clip(Location &loc)
-{
-    loc.pos.y = checkHeight(loc.room, loc.pos.x, loc.pos.y, loc.pos.z);
-
-    if (checkWall(loc.room, loc.pos.x - CAM_RADIUS, loc.pos.y, loc.pos.z)) {
-        loc.pos.x = (loc.pos.x & (~1023)) + CAM_RADIUS;
-    }
-
-    if (checkWall(loc.room, loc.pos.x + CAM_RADIUS, loc.pos.y, loc.pos.z)) {
-        loc.pos.x = (loc.pos.x | 1023) - CAM_RADIUS;
-    }
-
-    if (checkWall(loc.room, loc.pos.x, loc.pos.y, loc.pos.z - CAM_RADIUS)) {
-        loc.pos.z = (loc.pos.z & (~1023)) + CAM_RADIUS;
-    }
-
-    if (checkWall(loc.room, loc.pos.x, loc.pos.y, loc.pos.z + CAM_RADIUS)) {
-        loc.pos.z = (loc.pos.z | 1023) - CAM_RADIUS;
-    }
-
-    loc.room = loc.room->getRoom(loc.pos.x, loc.pos.y, loc.pos.z);
-}
-
-Location Camera::getBestLocation(bool clip)
-{
-    int32 s, c;
-    sincos(targetAngle.x, s, c);
-
-    int32 distH = targetDist * c >> FIXED_SHIFT;
-    int32 distV = targetDist * s >> FIXED_SHIFT;
-
-    Location best = getLocationForAngle(targetAngle.y, distH, distV);
-
-    if (trace(target, best, true))
-        return best;
-
-    if (clip && best.pos != target.pos)
-        return best;
-
-    int32 dist = fastLength(target.pos.x - best.pos.x, target.pos.z - best.pos.z);
-
-    if (dist > 768)
-        return best;
-
-    int32 minDist = INT_MAX;
-
-    for (int32 i = 0; i < 4; i++)
-    {
-        Location tmpDest = getLocationForAngle(i * ANGLE_90, distH, distV);
-        Location tmpView = view;
-
-        if (!trace(target, tmpDest, true) || !trace(tmpDest, tmpView, false))
-            continue;
-
-        dist = fastLength(view.pos.x - tmpDest.pos.x, view.pos.z - tmpDest.pos.z);
-
-        if (dist < minDist)
-        {
-            minDist = dist;
-            best = tmpDest;
-        }
-    }
-
-    return best;
-}
-
-void Camera::move(Location &to, int32 speed)
-{
-    clip(to);
-
-    vec3i d = to.pos - view.pos;
-
-    if (speed > 1)
-    {
-        if (speed == 8)
-        {
-            d.x >>= 3;
-            d.y >>= 3;
-            d.z >>= 3;
-        }
-        else
-        {
-            d.x /= speed;
-            d.y /= speed;
-            d.z /= speed;
-        }
-    }
-
-    view.pos += d;
-    view.room = to.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
-
-    const Sector* sector = view.room->getSector(view.pos.x, view.pos.z);
-
-    int32 floor = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - 256;
-    if (view.pos.y >= floor && to.pos.y >= floor)
-    {
-        trace(target, view, true);
-        view.room = view.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
-        sector = view.room->getSector(view.pos.x, view.pos.z);
-        floor = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - 256;
-    }
-
-    // As TR1's MoveCamera: a camera gone into the rock above or below its
-    // sector (rising out of a pool through the rim) looks from the nearest
-    // height the sector has room for, and from the room there.
-    shift = 0;
-    int32 ceiling = sector->getCeiling(view.pos.x, view.pos.y, view.pos.z) + 256;
-    if (floor != WALL - 256 && ceiling != WALL + 256)
-    {
-        if (floor < ceiling) {
-            floor = ceiling = (floor + ceiling) >> 1;
-        }
-
-        if (view.pos.y > floor) {
-            shift = floor - view.pos.y;
-        } else if (view.pos.y < ceiling) {
-            shift = ceiling - view.pos.y;
-        }
-
-        view.room = view.room->getRoom(view.pos.x, view.pos.y + shift, view.pos.z);
-    }
-}
-
-void Camera::updateFree()
-{
-    matrixSetView(view.pos, angle.x, angle.y);
-
-    Matrix &m = matrixGet();
-
-    if (keys & IK_UP)    angle.x -= CAM_ROT_SPEED;
-    if (keys & IK_DOWN)  angle.x += CAM_ROT_SPEED;
-    if (keys & IK_LEFT)  angle.y -= CAM_ROT_SPEED;
-    if (keys & IK_RIGHT) angle.y += CAM_ROT_SPEED;
-
-    angle.x = X_CLAMP(angle.x, -CAM_ANGLE_MAX, CAM_ANGLE_MAX);
-
-    if (keys & IK_A)
-    {
-        view.pos.x += m.e20 * CAM_SPEED >> 10;
-        view.pos.y += m.e21 * CAM_SPEED >> 10;
-        view.pos.z += m.e22 * CAM_SPEED >> 10;
-    }
-
-    if (keys & IK_B)
-    {
-        view.pos.x -= m.e20 * CAM_SPEED >> 10;
-        view.pos.y -= m.e21 * CAM_SPEED >> 10;
-        view.pos.z -= m.e22 * CAM_SPEED >> 10;
-    }
-
-    if (keys & IK_R)
-    {
-        view.pos.x += m.e00 * CAM_SPEED >> 10;
-        view.pos.y += m.e01 * CAM_SPEED >> 10;
-        view.pos.z += m.e02 * CAM_SPEED >> 10;
-    }
-
-    if (keys & IK_L)
-    {
-        view.pos.x -= m.e00 * CAM_SPEED >> 10;
-        view.pos.y -= m.e01 * CAM_SPEED >> 10;
-        view.pos.z -= m.e02 * CAM_SPEED >> 10;
-    }
-
-    view.room = view.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
-}
-
-void Camera::updateFollow(ItemObj* item)
-{
-    if (targetAngle.x == 0) {
-        targetAngle.x = CAM_ANGLE_FOLLOW;
-    }
-
-    targetAngle.x = X_CLAMP(targetAngle.x + item->angle.x, -CAM_ANGLE_MAX, CAM_ANGLE_MAX);
-    targetAngle.y += item->angle.y;
-
-    Location best = getBestLocation(false);
-
-    move(best, lastFixed ? speed : 8);
-}
-
-void Camera::updateCombat(ItemObj* item)
-{
-    ASSERT(item->type == ITEM_LARA);
-
-    targetAngle.x = item->angle.x + CAM_ANGLE_COMBAT;
-    targetAngle.y = item->angle.y;
-        
-    if (item->extraL->armR.target || item->extraL->armL.target)
-    {
-        int32 aX = item->extraL->armR.angleAim.x + item->extraL->armL.angleAim.x;
-        int32 aY = item->extraL->armR.angleAim.y + item->extraL->armL.angleAim.y;
-
-        if (item->extraL->armR.target && item->extraL->armL.target) {
-            targetAngle.x += aX >> 1;
-            targetAngle.y += aY >> 1;
-        } else {
-            targetAngle.x += aX;
-            targetAngle.y += aY;
-        }
-    } else {
-        targetAngle.x += item->extraL->head.angle.x + item->extraL->torso.angle.x;
-        targetAngle.y += item->extraL->head.angle.y + item->extraL->torso.angle.y;
-    }
-
-    targetDist = CAM_DIST_COMBAT;
-
-    Location best = getBestLocation(true);
-
-    move(best, speed);
-}
-
-void Camera::updateLook(ItemObj* item)
-{
-    ASSERT(item->type == ITEM_LARA);
-
-    targetAngle.x = item->extraL->head.angle.x + item->extraL->torso.angle.x + item->angle.x;
-    targetAngle.y = item->extraL->head.angle.y + item->extraL->torso.angle.y + item->angle.y;
-    targetDist = lookAtItem ? CAM_DIST_FOLLOW : CAM_DIST_LOOK;
-
-    Location best = getBestLocation(true);
-
-    move(best, speed);
-}
-
-void Camera::updateFixed()
-{
-    const FixedCamera* cam = level.cameras + index;
-
-    Location best;
-    best.pos = cam->pos;
-    best.room = rooms + cam->roomIndex;
-
-    lastFixed = true;
-    move(best, 1);
-
-    if (timer != 0)
-    {
-        timer--;
-        if (timer == 0) {
-            timer = -1;
-        }
-    }
-}
-
+// A trigger's target looked at (CalculateCamera 0600d128): half the way
+// round to it, within 50 degrees of her yaw and 85 of level, the head 4
+// degrees a tick (it still eases back an eighth a tick, lara.h
+// updateLookBack, so a far turn settles near 32). Out of reach she just
+// doesn't look; the target stays hers, to look at again turned back.
 void Camera::lookAt(int32 offset)
 {
     int32 dx = lookAtItem->pos.x - laraItem->pos.x;
     int32 dz = lookAtItem->pos.z - laraItem->pos.z;
 
     int16 ay = int16(phd_atan(dz, dx) - laraItem->angle.y) >> 1;
-
-    if (abs(ay) >= LARA_LOOK_ANGLE_Y)
-    {
-        lookAtItem = NULL;
+    if (ay < -0x238B || ay > 0x238B)
         return;
-    }
 
     const AABBs& box = lookAtItem->getBoundingBox(true);
 
     offset -= lookAtItem->pos.y + ((box.minY + box.maxY) >> 1);
 
     int16 ax = int16(phd_atan(phd_sqrt(X_SQR(dx) + X_SQR(dz)), offset)) >> 1;
-
-    if (ax < LARA_LOOK_ANGLE_MIN || ax > LARA_LOOK_ANGLE_MAX)
-    {
-        lookAtItem = NULL;
+    if (ax < -0x3C6D || ax > 0x3C6D)
         return;
-    }
 
-    laraItem->extraL->head.angle.x = angleLerp(laraItem->extraL->head.angle.x, ax, LARA_LOOK_TURN_SPEED);
-    laraItem->extraL->head.angle.y = angleLerp(laraItem->extraL->head.angle.y, ay, LARA_LOOK_TURN_SPEED);
+    laraItem->extraL->head.angle.x = angleLerp(laraItem->extraL->head.angle.x, ax, 0x2D8);
+    laraItem->extraL->head.angle.y = angleLerp(laraItem->extraL->head.angle.y, ay, 0x2D8);
 
     laraItem->extraL->torso.angle = laraItem->extraL->head.angle;
 
-    lookAtItem->flags |= ITEM_FLAG_ANIMATED; // use as once flag
+    lookAtItem->flags |= ITEM_FLAG_LOOKED_AT;
     mode = CAMERA_MODE_LOOK;
 }
 
-// --- the original's camera -------------------------------------------------
+// --- the camera ------------------------------------------------------------
 // CalculateCamera and what it calls (retail 0600c054 .. 0600d128), with its
-// field of view: the game's camera. OpenLara's, below, is the other choice (the
-// HW_LOG menu's Camera; a player's option in time, OPEN_ISSUES 261).
+// field of view.
 
 #define CHASE_SPEED         12
 #define COMBAT_SPEED        8
@@ -498,25 +241,39 @@ void Camera::lookAt(int32 offset)
 #define MIN_SQUARE          (256 * 256)
 #define FOV_SCALE           13424   // 209.75 / 256, 2^14: the view's x and y rows make the 256 px focal length retail's
 
-bool gCameraRetail = true;
 static int32 targetSquare;  // the chase's distance on the ground, squared
+
+// The view, its x and y rows scaled (2^14) to a focal length of scale / 64 px
+static void viewScaled(const vec3i &pos, int32 angleX, int32 angleY, int32 scale)
+{
+    matrixSetView(pos, angleX, angleY);
+    Matrix &m = matrixGet();
+    m.e00 = m.e00 * scale >> 14;
+    m.e01 = m.e01 * scale >> 14;
+    m.e02 = m.e02 * scale >> 14;
+    m.e10 = m.e10 * scale >> 14;
+    m.e11 = m.e11 * scale >> 14;
+    m.e12 = m.e12 * scale >> 14;
+    gFocalScale = scale;
+    for (int32 i = 0; i < 6; i++) {
+        gViewRotation[i] = int16(gViewRotation[i] * scale >> 14);
+    }
+}
 
 void cameraView(const vec3i &pos, int32 angleX, int32 angleY)
 {
-    matrixSetView(pos, angleX, angleY);
-    if (!gCameraRetail)
-        return;
-    Matrix &m = matrixGet();
-    m.e00 = m.e00 * FOV_SCALE >> 14;
-    m.e01 = m.e01 * FOV_SCALE >> 14;
-    m.e02 = m.e02 * FOV_SCALE >> 14;
-    m.e10 = m.e10 * FOV_SCALE >> 14;
-    m.e11 = m.e11 * FOV_SCALE >> 14;
-    m.e12 = m.e12 * FOV_SCALE >> 14;
-    gFocalScale = FOV_SCALE;
-    for (int32 i = 0; i < 6; i++) {
-        gViewRotation[i] = int16(gViewRotation[i] * FOV_SCALE >> 14);
-    }
+    viewScaled(pos, angleX, angleY, FOV_SCALE);
+}
+
+// A cutscene frame's view with its own field of view (retail's
+// phd_AlterFOV, every frame of CalculateCinematicCamera 0600d850 and
+// InGameCinematicCamera 0600daa4): half the screen's width over tan(fov / 2).
+// Its roll, a quarter of a degree at most, is left out.
+void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov)
+{
+    int32 s, c;
+    sincos(fov >> 1, s, c);
+    viewScaled(pos, angleX, angleY, (FRAME_WIDTH / 2) * 64 * c / X_MAX(s, 1));
 }
 
 static bool badPosition(Room* room, int32 x, int32 y, int32 z)
@@ -605,7 +362,7 @@ static uint16 sectorBox(const Room* room, int32 sz, int32 sx)
 // kept within the target's box and those beside it the camera could stand in.
 void Camera::smartShift(Location &ideal, bool look)
 {
-    trace(target, ideal, true);
+    trace(target, ideal);
 
     void (*shift)(int32*, int32*, int32, int32, int32, int32, int32, int32, int32) = look ? clipCamera : shiftCamera;
 
@@ -725,8 +482,37 @@ void Camera::smartShift(Location &ideal, bool look)
 
 // MoveCamera (0600c054): a speedth of the way there, out of the floor and
 // ceiling by a shift of the height it looks from.
+// Retail's bounce (MoveCamera, 0600c054): below 0, each tick a random jolt of
+// up to half of it on each axis, to the camera and its target alike (retail
+// gives the target y the x jolt too), easing by 5; above 0, both drop by it
+// for one tick.
+static void bounceView(vec3i &pos, vec3i &target, int32 &bounce)
+{
+    if (bounce > 0)
+    {
+        pos.y += bounce;
+        target.y += bounce;
+        bounce = 0;
+    }
+    else if (bounce < 0)
+    {
+        int32 d = (rand_logic() - 0x4000) * bounce / 0x7FFF;
+        pos.x += d;
+        target.y += d;
+        d = (rand_logic() - 0x4000) * bounce / 0x7FFF;
+        pos.y += d;
+        target.y += d;
+        d = (rand_logic() - 0x4000) * bounce / 0x7FFF;
+        pos.z += d;
+        target.z += d;
+        bounce += 5;
+    }
+}
+
 void Camera::moveRetail(Location &ideal, int32 speed)
 {
+    gChunky = false;
+
     view.pos.x += (ideal.pos.x - view.pos.x) / speed;
     view.pos.z += (ideal.pos.z - view.pos.z) / speed;
     view.pos.y += (ideal.pos.y - view.pos.y) / speed;
@@ -737,13 +523,16 @@ void Camera::moveRetail(Location &ideal, int32 speed)
 
     if (view.pos.y >= height && ideal.pos.y >= height)
     {
-        trace(target, view, true);
+        trace(target, view);
         view.room = view.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
         sector = view.room->getSector(view.pos.x, view.pos.z);
         height = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - GROUND_SHIFT;
     }
 
     int32 ceiling = sector->getCeiling(view.pos.x, view.pos.y, view.pos.z) + GROUND_SHIFT;
+
+    bounceView(view.pos, target.pos, bounce);
+
     shift = 0;
     if (height != WALL - GROUND_SHIFT && ceiling != WALL + GROUND_SHIFT)
     {
@@ -862,7 +651,8 @@ void Camera::combatRetail(ItemObj* item)
     Location ideal;
     ideal.pos.y = target.pos.y + (targetDist * s >> FIXED_SHIFT);
 
-    targetSquare = X_SQR(distance);
+    // targetSquare stays the last chase camera's, as retail's and TRX's
+    // (issue 11): the shift along a wall keeps that distance
 
     sincos(targetAngle.y, s, c);
     ideal.pos.x = target.pos.x - (distance * s >> FIXED_SHIFT);
@@ -929,7 +719,7 @@ void Camera::fixedRetail()
     ideal.pos = cam->pos;
     ideal.room = rooms + cam->roomIndex;
 
-    if (!trace(target, ideal, true)) {
+    if (!trace(target, ideal)) {
         shiftClamp(ideal, 256);
     }
 
@@ -949,6 +739,12 @@ void Camera::fixedRetail()
 // free camera.
 void Camera::updateRetail()
 {
+    // the camera looks for its place with steep slopes flat (but in a
+    // slide), till it moves (retail's ChunkyFlag)
+    if (flags != CAM_NO_CHUNKY) {
+        gChunky = true;
+    }
+
     bool isFixed = lookAtItem && (mode == CAMERA_MODE_FIXED || mode == CAMERA_MODE_OBJECT);
     ItemObj* item = isFixed ? lookAtItem : laraItem;
 
@@ -991,7 +787,7 @@ void Camera::updateRetail()
         target.pos.x = item->pos.x;
         target.pos.z = item->pos.z;
 
-        if (center)
+        if (flags == CAM_CENTER)
         {
             int32 s, c;
             sincos(item->angle.y, s, c);
@@ -1016,7 +812,12 @@ void Camera::updateRetail()
 
         target.room = target.room->getRoom(target.pos.x, target.pos.y, target.pos.z);
 
-        if (mode == CAMERA_MODE_FOLLOW) {
+        // a target under the flattened floor: slopes as they are
+        if (target.pos.y > target.room->getSector(target.pos.x, target.pos.z)->getFloor(target.pos.x, target.pos.y, target.pos.z)) {
+            gChunky = false;
+        }
+
+        if (mode == CAMERA_MODE_FOLLOW || flags == CAM_CHASE_OBJECT) {
             chaseRetail(item);
         } else {
             fixedRetail();
@@ -1025,6 +826,7 @@ void Camera::updateRetail()
 
     lastIndex = index;
     lastFixed = isFixed;
+    gChunky = false;
 
     if (mode != CAMERA_MODE_OBJECT || timer == -1)
     {
@@ -1035,7 +837,7 @@ void Camera::updateRetail()
         targetAngle.x = 0;
         targetAngle.y = 0;
         targetDist = CAM_DIST_FOLLOW;
-        center = false;
+        flags = 0;
     }
 
     vec3i pos = view.pos;
@@ -1043,12 +845,14 @@ void Camera::updateRetail()
 
     vec3i dir = target.pos - pos;
     anglesFromVector(dir.x, dir.y, dir.z, angle.x, angle.y);
-
-    if (shake > 0)
-    {
-        pos.y += (sin(shake * (7 * ANGLE_180 / 30)) * shake * 48 / 30) >> FIXED_SHIFT;
-        shake--;
-    }
+#ifdef CAMERA_AT
+    // testing: a view the user reported, held (Makefile CAMERA_AT)
+    static const int32 at[6] = { CAMERA_AT };
+    view.room = rooms + at[0];
+    view.pos = pos = vec3i::create(at[1], at[2], at[3]);
+    angle.x = int16(at[4]);
+    angle.y = int16(at[5]);
+#endif
 
     cameraView(pos, angle.x, angle.y);
 }
@@ -1063,130 +867,17 @@ void Camera::update()
         soundStop(SND_UNDERWATER);
     }
 
-    if (mode == CAMERA_MODE_CUTSCENE && updateCutscene())
-        return;
-
-    if (mode == CAMERA_MODE_FREE)
+    if (mode == CAMERA_MODE_CUTSCENE)
     {
-        updateFree();
-        matrixSetView(view.pos, angle.x, angle.y);
+        updateCutscene();
         return;
     }
 
-    if (gCameraRetail)
-    {
-        updateRetail();
-        return;
-    }
-
-    bool isFixed = false;
-    ItemObj* item = laraItem;
-
-    if (lookAtItem && (mode == CAMERA_MODE_FIXED || mode == CAMERA_MODE_OBJECT))
-    {
-        isFixed = true;
-        item = lookAtItem;
-    }
-
-    ASSERT(item);
-
-    target.room = item->room;
-    target.pos.x = item->pos.x;
-    target.pos.z = item->pos.z;
-
-    const AABBs &box = item->getBoundingBox(true);
-
-    int32 y = item->pos.y;
-    if (isFixed) {
-        y += (box.minY + box.maxY) >> 1;
-    } else {
-        y += box.maxY + ((box.minY - box.maxY) * 3 >> 2);
-    }
-
-    if (!isFixed && lookAtItem) {
-        lookAt(y);
-    }
-
-    if (mode == CAMERA_MODE_LOOK || mode == CAMERA_MODE_COMBAT)
-    {
-        y -= 256;
-
-        if (lastFixed) {
-            target.pos.y = 0;
-            speed = 1;
-        } else {
-            target.pos.y += (y - target.pos.y) >> 2;
-            speed = (mode == CAMERA_MODE_LOOK) ? 4 : 8;
-        }
-
-    } else {
-
-        if (center)
-        {
-            int32 dx = (box.minX + box.maxX) >> 1;
-            int32 dz = (box.minZ + box.maxZ) >> 1;
-            int32 s, c;
-            sincos(item->angle.y, s, c);
-            X_ROTXY(dz, dx, s, c);
-
-            target.pos.x += dx;
-            target.pos.z += dz;
-        }
-
-        lastFixed = (int32(lastFixed) ^ int32(isFixed)) != 0; // armcpp 3DO compiler (lastFixed ^= isFixed)
-
-        if (lastFixed) {
-            target.pos.y = y;
-            speed = 1;
-        } else {
-            target.pos.y += (y - target.pos.y) >> 2;
-        }
-    }
-
-    switch (mode)
-    {
-        case CAMERA_MODE_FOLLOW : updateFollow(item); break;
-        case CAMERA_MODE_COMBAT : updateCombat(item); break;
-        case CAMERA_MODE_LOOK   : updateLook(item); break;
-        default                 : updateFixed();
-    }
-
-    lastFixed = isFixed;
-    lastIndex = index;
-
-    if (mode != CAMERA_MODE_OBJECT || timer == -1)
-    {
-        mode = CAMERA_MODE_FOLLOW;
-        index = -1;
-        lastItem = lookAtItem;
-        lookAtItem = NULL;
-        targetAngle.x = 0;
-        targetAngle.y = 0;
-        targetDist = CAM_DIST_FOLLOW;
-        center = false;
-    }
-
-    vec3i pos = view.pos;
-    pos.y += shift;
-
-    vec3i dir = target.pos - pos;
-    anglesFromVector(dir.x, dir.y, dir.z, angle.x, angle.y);
-
-    // earthquakes and stomps bob the view: sin(7 pi t) * t * 48, t in seconds
-    if (shake > 0)
-    {
-        pos.y += (sin(shake * (7 * ANGLE_180 / 30)) * shake * 48 / 30) >> FIXED_SHIFT;
-        shake--;
-    }
-
-    matrixSetView(pos, angle.x, angle.y);
+    updateRetail();
 }
 
 void Camera::toCombat()
 {
-    if (mode == CAMERA_MODE_FREE)
-        return;
-
     if (mode == CAMERA_MODE_CUTSCENE)
         return;
 

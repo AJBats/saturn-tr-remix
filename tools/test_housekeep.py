@@ -73,6 +73,17 @@ try:
     write(os.path.join(res, 'retail.bin'), 'retail disc')
     AUDIO = os.path.join(res, 'audio.bin')
     write(AUDIO, 'audio')
+    # The retail disc: a data track and two audio tracks of different lengths.
+    retail = os.path.join(res, 'tomb_raider_usa')
+    write(os.path.join(retail, 'Tomb Raider (USA).cue'),
+          'FILE "Tomb Raider (USA) (Track 01).bin" BINARY\nFILE "Tomb Raider (USA) (Track 02).bin" BINARY\n'
+          'FILE "Tomb Raider (USA) (Track 03).bin" BINARY\n')
+    write(os.path.join(retail, 'Tomb Raider (USA) (Track 01).bin'), 'retail data track')
+    TRACK2 = os.path.join(retail, 'Tomb Raider (USA) (Track 02).bin')
+    TRACK3 = os.path.join(retail, 'Tomb Raider (USA) (Track 03).bin')
+    write(TRACK2, 'track two music')
+    write(TRACK3, 'track three, longer music')
+    ino = lambda p: (os.stat(p).st_dev, os.stat(p).st_ino)
 
     b = os.path.join(repo, 'build')
     disc(os.path.join(b, 'disc'))
@@ -111,6 +122,35 @@ try:
     write(os.path.join(b, 'night', 'unread.mkv'))
     write(os.path.join(b, 'data', 'LEVEL1.PKD'))
 
+    # Audio tracks copied rather than linked, in discs of every kind; files that only look like them.
+    young = time.time() - 3600
+    write(os.path.join(b, 'disc_copied', 'tomb_track01.iso'), 'data', young)
+    write(os.path.join(b, 'disc_copied', 'tomb.cue'), 'cue', young)
+    shutil.copy(TRACK2, os.path.join(b, 'disc_copied', 'tomb_track02.bin'))
+    shutil.copy(TRACK3, os.path.join(b, 'disc_copied', 'tomb_track03.bin'))
+    shutil.copy(TRACK2, os.path.join(b, 'disc_marked', 'tomb_track09.bin'))
+    os.makedirs(os.path.join(b, 'deep', 'er'))
+    shutil.copy(TRACK2, os.path.join(b, 'deep', 'er', 'music.bin'))
+    write(os.path.join(b, 'disc_copied', 'same_size.bin'), 'track two MUSIC', young)
+    write(os.path.join(b, 'disc_copied', 'same_bytes.iso'), 'track two music', young)
+    shutil.copy(TRACK2, os.path.join(b, 'disc_copied', 'held_open.bin'))
+    write(os.path.join(b, 'disc_copied', 'tomb_track05.bin.housekeep-link'), 'a link left by a stopped run', young)
+    os.makedirs(os.path.join(root, 'outside_audio'))
+    shutil.copy(TRACK2, os.path.join(root, 'outside_audio', 'tomb_track02.bin'))
+    link_dir(os.path.join(b, 'audio_link'), os.path.join(root, 'outside_audio'))
+    full = []
+    if os.name == 'nt':
+        # NTFS gives a file 1023 names: track 3 is given them all, so a copy of it can't link to it.
+        names = os.path.join(res, 'names')
+        os.makedirs(names)
+        for i in range(1022):
+            os.link(TRACK3, os.path.join(names, str(i)))
+        full = [os.path.join(b, 'disc_full', n) for n in ('a_track03.bin', 'b_track03.bin', 'c_track03.bin')]
+        os.makedirs(os.path.join(b, 'disc_full'))
+        for f in full:
+            shutil.copy(TRACK3, f)
+        os.remove(os.path.join(b, 'disc_copied', 'tomb_track03.bin'))
+
     # A worktree, its own disc swept like the main checkout's, its link to the resources left alone.
     wt = os.path.join(root, 'hkwt_side')
     git('worktree', 'add', '-q', '-b', 'side', wt)
@@ -120,14 +160,18 @@ try:
 
     dry = run('--dry-run')
     check('dry run clears nothing', os.path.exists(os.path.join(b, 'disc_old', 'tomb.cue')) and 'would remove' in dry.stdout)
+    check('dry run links nothing', ino(os.path.join(b, 'disc_copied', 'tomb_track02.bin')) != ino(TRACK2)
+          and 'would make' in dry.stdout)
 
     held = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', os.path.join(b, 'disc_running', 'tomb.cue').replace('\\', '/')])
     held2 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'hw.py', 'test', os.path.relpath(os.path.join(b, 'disc_running2'), root)])
     handle = open(os.path.join(b, 'disc_open', 'tomb_track01.iso'), 'rb')
+    handle2 = open(os.path.join(b, 'disc_copied', 'held_open.bin'), 'rb')
     out = run()
     if out.returncode:
         print(out.stdout, out.stderr)
     handle.close()
+    handle2.close()
     held.kill()
     held2.kill()
     held.wait()
@@ -158,8 +202,30 @@ try:
     check('other build output stays', e('data', 'LEVEL1.PKD'))
     check("a worktree's disc goes", not os.path.exists(os.path.join(wt, 'build', 'disc_tree')))
     check('builds/ is left alone', os.path.exists(os.path.join(wt, 'builds', 'video', 'tomb.cue')))
+    c = lambda *p: os.path.join(b, 'disc_copied', *p)
+    check('a copied audio track becomes a link to the retail track', ino(c('tomb_track02.bin')) == ino(TRACK2)
+          and open(c('tomb_track02.bin')).read() == 'track two music')
+    if os.name != 'nt':
+        check('each track links to its own retail track', ino(c('tomb_track03.bin')) == ino(TRACK3))
+    check('a copy in a held disc is linked too, the disc kept', ino(os.path.join(b, 'disc_marked', 'tomb_track09.bin')) == ino(TRACK2)
+          and e('disc_marked', 'KEEP'))
+    check('a copy anywhere under build/ is linked', ino(os.path.join(b, 'deep', 'er', 'music.bin')) == ino(TRACK2))
+    check('same size, other bytes: left alone', ino(c('same_size.bin')) != ino(TRACK2) and open(c('same_size.bin')).read() == 'track two MUSIC')
+    check('only .bin files are linked', ino(c('same_bytes.iso')) != ino(TRACK2))
+    check('nothing is linked through a link', ino(os.path.join(root, 'outside_audio', 'tomb_track02.bin')) != ino(TRACK2))
+    check('a link left by a stopped run is cleared', not e('disc_copied', 'tomb_track05.bin.housekeep-link'))
+    check('the retail tracks are intact', open(TRACK2).read() == 'track two music' and open(TRACK3).read() == 'track three, longer music')
+    check('no link left beside a copy', not [n for n in os.listdir(c()) if n.endswith('.housekeep-link')])
+    if os.name == 'nt':
+        check('a copy held open stays a copy', ino(c('held_open.bin')) != ino(TRACK2) and open(c('held_open.bin')).read() == 'track two music')
+        check('a full retail track: the first copy keeps its bytes', ino(full[0]) != ino(TRACK3) and open(full[0]).read() == 'track three, longer music')
+        check('a full retail track: later copies link to the first', ino(full[1]) == ino(full[0]) and ino(full[2]) == ino(full[0]))
     log = open(os.path.join(b, 'housekeep.log')).read()
     check('every removal is logged', 'disc_old' in log and 'old.trace.txt' in log and 'read.mkv' in log)
+    check('the linking is logged', 'retail audio copies made links' in log)
+    again = run('--dry-run')
+    left = 'would make 1 copies' if os.name == 'nt' else 'would make'      # the copy that was held open
+    check('a second run finds no more to link than the copy held open', (left in again.stdout) == (os.name == 'nt'))
     check('no half-deleted folder left', not [n for n in os.listdir(b) if n.endswith('.housekeep-del')])
 
     disc(os.path.join(b, 'disc_due'))
@@ -171,10 +237,9 @@ try:
 
     # drop
     check('drop refuses the main checkout', run('drop', 'repo').returncode != 0 and os.path.exists(os.path.join(repo, 'code.txt')))
-    os.utime(os.path.join(wt, 'code.txt'), None)
+    write(os.path.join(wt, 'code.txt'), 'one\nchanged\n', None)
     young = run('drop', 'hkwt_side')
-    check('drop refuses a tree written to today', 'written to within a day' in young.stderr and os.path.exists(os.path.join(wt, 'code.txt')))
-    write(os.path.join(wt, 'code.txt'), 'one\nchanged\n')
+    check('drop refuses an unfinished tree written to today', 'written to within a day' in young.stderr and os.path.exists(os.path.join(wt, 'code.txt')))
     write(os.path.join(wt, 'run.log'), 'log')
     age_tree(wt)
     busy = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', wt])
@@ -190,6 +255,46 @@ try:
     check('drop keeps uncommitted changes as a patch', 'changed' in open(os.path.join(b, 'worktree_leftovers', 'hkwt_side.patch')).read())
     check('drop keeps untracked files', os.path.exists(os.path.join(b, 'worktree_leftovers', 'hkwt_side', 'run.log')))
     check('drop keeps the branch', 'side' in git('branch', '--list', 'side').stdout)
+
+    # A finished tree, its branch merged and nothing uncommitted, goes the day it is written to.
+    wt5 = os.path.join(root, 'hkwt_done')
+    git('worktree', 'add', '-q', '-b', 'done', wt5)
+    write(os.path.join(wt5, 'feature.txt'), 'feature\n', None)
+    git('add', '.', cwd=wt5)
+    git('commit', '-qm', 'the feature', cwd=wt5)
+    unmerged = run('drop', 'hkwt_done')
+    check('drop refuses a fresh tree whose commit is not in main', 'not finished' in unmerged.stderr and os.path.exists(wt5))
+    git('merge', '-q', '--no-ff', '-m', 'merge done', 'done')
+    write(os.path.join(wt5, 'build', 'out.txt'), 'today', None)
+    check('the report lists a finished tree', 'hkwt_done' in run('--dry-run').stdout.split('worktrees finished')[-1].splitlines()[0])
+    gone_today = run('drop', 'hkwt_done')
+    if gone_today.returncode:
+        print(gone_today.stdout, gone_today.stderr)
+    check('drop takes a finished tree written to today', not os.path.exists(wt5) and 'done' in git('branch', '--list', 'done').stdout)
+
+    # Log watchers a session left running (tail -f, by full path and by a path from inside the tree) don't hold a tree.
+    tail = shutil.which('tail')
+    if tail:
+        wt6 = os.path.join(root, 'hkwt_watched')
+        git('worktree', 'add', '-q', '--detach', wt6)
+        write(os.path.join(wt6, 'top.log'), 'top', None)
+        write(os.path.join(wt6, 'build', 'run.log'), 'run', None)
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        watchers = [subprocess.Popen([tail, '-n', '+1', '-f', os.path.join(wt6, 'top.log').replace('\\', '/')], **quiet),
+                    subprocess.Popen([tail, '-n', '+1', '-F', 'build/run.log'], cwd=wt6, **quiet)]
+        time.sleep(1)
+        watched = run('drop', 'hkwt_watched')
+        if watched.returncode:
+            print(watched.stdout, watched.stderr)
+        sweep = run()
+        for w in watchers:
+            w.kill()
+            w.wait()
+        check('drop takes a finished tree that log watchers follow', not os.path.exists(wt6))
+        check("drop keeps a watched file that wasn't build output", open(os.path.join(b, 'worktree_leftovers', 'hkwt_watched', 'top.log')).read() == 'top')
+        check('a sweep runs with log watchers about', sweep.returncode == 0)
+    else:
+        print('skip  no tail here: log watchers untested')
 
     # A detached commit main doesn't have would be lost, so it is refused.
     wt2 = os.path.join(root, 'hkwt_two')
@@ -207,6 +312,36 @@ try:
         f.truncate(11 * 1024 * 1024)
     age_tree(wt3)
     check('drop refuses big untracked files', 'too big' in run('drop', 'hkwt_three').stderr and os.path.exists(os.path.join(wt3, 'big.dat')))
+
+    # The user asked (--asked): an unfinished tree written to today goes, big untracked files with it; its unmerged
+    # branch stays even with --branch, and a merged one goes with --branch.
+    wt7 = os.path.join(root, 'hkwt_asked')
+    git('worktree', 'add', '-q', '-b', 'asked', wt7)
+    write(os.path.join(wt7, 'switch.txt'), 'measuring\n', None)
+    git('add', '.', cwd=wt7)
+    git('commit', '-qm', 'measuring only', cwd=wt7)
+    with open(os.path.join(wt7, 'huge.dat'), 'wb') as f:
+        f.truncate(11 * 1024 * 1024)
+    write(os.path.join(wt7, 'note.txt'), 'note', None)
+    check('drop without --asked still refuses it', 'written to within a day' in run('drop', 'hkwt_asked').stderr and os.path.exists(wt7))
+    asked = run('drop', 'hkwt_asked', '--asked', '--branch')
+    if asked.returncode:
+        print(asked.stdout, asked.stderr)
+    check('drop --asked takes an unfinished tree written to today', not os.path.exists(wt7) and 'hkwt_asked' not in git('worktree', 'list').stdout)
+    check('drop --asked keeps small untracked files aside', os.path.exists(os.path.join(b, 'worktree_leftovers', 'hkwt_asked', 'note.txt')))
+    check("drop --asked doesn't keep big untracked files", not os.path.exists(os.path.join(b, 'worktree_leftovers', 'hkwt_asked', 'huge.dat')))
+    check('drop --asked logs the big files it took', 'huge.dat' in open(os.path.join(b, 'housekeep.log')).read())
+    check('drop --branch keeps an unmerged branch', 'asked' in git('branch', '--list', 'asked').stdout and 'branch kept' in asked.stdout)
+    wt8 = os.path.join(root, 'hkwt_merged')
+    git('worktree', 'add', '-q', '-b', 'merged', wt8)
+    write(os.path.join(wt8, 'fix.txt'), 'fix\n', None)
+    git('add', '.', cwd=wt8)
+    git('commit', '-qm', 'the fix', cwd=wt8)
+    git('merge', '-q', '--no-ff', '-m', 'merge fix', 'merged')
+    merged = run('drop', 'hkwt_merged', '--branch')
+    if merged.returncode:
+        print(merged.stdout, merged.stderr)
+    check('drop --branch takes a merged branch with its tree', not os.path.exists(wt8) and not git('branch', '--list', 'merged').stdout.strip())
 finally:
     if os.name == 'nt':
         for dp, dn, _ in os.walk(root):

@@ -1,5 +1,6 @@
 // The draw list (draws.h): the frame's calls through draws.s.
 #include "draws.h"
+#include "rooms.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -16,19 +17,33 @@ static_assert(offsetof(DrawsContext, camera) == 60 && offsetof(DrawsContext, vie
               offsetof(DrawsContext, frameA) == 156 && offsetof(DrawsContext, viewMin) == 176 &&
               offsetof(DrawsContext, drawCount) == 184 && offsetof(DrawsContext, hintOpen) == 204 &&
               offsetof(DrawsContext, shown) == 208 && offsetof(DrawsContext, flashMax) == 224 &&
-              offsetof(DrawsContext, modelDrawn) == 228 && offsetof(DrawsContext, meshFar) == 232,
+              offsetof(DrawsContext, modelDrawn) == 228 && offsetof(DrawsContext, meshFar) == 232 &&
+              offsetof(DrawsContext, given) == 236 && offsetof(DrawsContext, givenMax) == 244 &&
+              offsetof(DrawsContext, divNear) == 248 && offsetof(DrawsContext, divScaled) == 252 &&
+              offsetof(DrawsContext, bare) == 256 && offsetof(DrawsContext, actors) == 260 &&
+              offsetof(DrawsContext, fades) == 264 && offsetof(DrawsContext, windowed) == 268 &&
+              offsetof(DrawsContext, plants) == 272 && offsetof(DrawsContext, reach) == 276,
               "draws.s's DrawsContext");
 static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseLight) == 12 &&
+              offsetof(PoseItem, item) == 70 && offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 &&
               sizeof(PoseStatic) == 20 && sizeof(PoseShadow) == 8 && sizeof(Face) == 16 && sizeof(Vertex) == 8 &&
               sizeof(Sprite) == 16 && sizeof(HintedCall) == 8 && offsetof(ItemRecord, index) == 78 && sizeof(ItemRecord) == 80 &&
-              sizeof(PoseFlash) == 12,
+              sizeof(PoseFlash) == 12 && sizeof(PoseMesh) == 4 && sizeof(MeshPlant) == 32 &&
+              offsetof(MeshPlant, small) == 6 && offsetof(MeshPlant, plane) == 8 && offsetof(MeshPlant, run) == 20,
               "draws.s's records");
 
 #define X_MAX(a, b)         ((a) > (b) ? (a) : (b))
 
 static DrawsContext gCtx;
+
+// The store's statics reaching through a portal of their room (types.h MeshStore.reach), or none: a room beyond
+// in the frame's walk is flagged, its static drawn whole (draws.s .Lreach); else it's cut to its room's window.
+#define REACH_SEEN  0x8000
+static uint16_t* gReach;
 static int32_t gView[12];
 static DrawList gList;
+static_assert(MAX_DRAWS == 256 && MAX_DRAW_ITEMS == 64 && MAX_DRAW_STATICS == 128 && MAX_DRAW_SHADOWS == 32 &&
+              MAX_DRAW_FACES == 256, "draws.s's MAX_ for its ROOM checks");
 static DrawScene gDraws[MAX_DRAWS];
 static HintedCall gHinted[MAX_DRAW_ITEMS + MAX_DRAW_STATICS];
 static PoseItem gItems[MAX_DRAW_ITEMS];
@@ -38,6 +53,7 @@ static PoseShadow gShadows[MAX_DRAW_SHADOWS];
 static Face gFaces[MAX_DRAW_FACES];
 static Vertex gFaceVertices[2 * MAX_DRAW_FACES];
 static PoseFlash gFlashes[MAX_DRAW_FLASHES];
+static PoseMesh gGivenMeshes[MAX_DRAW_MESHES];
 
 void drawsOn(DrawsContext &c, const DrawList &l)
 {
@@ -49,6 +65,7 @@ void drawsOn(DrawsContext &c, const DrawList &l)
     c.faces = l.faces;
     c.vertices = l.vertices;
     c.flashes = l.flashes;
+    c.given = l.meshes;
 }
 
 void drawsRun(DrawsContext &c, DrawList &l, int32_t fills)
@@ -63,6 +80,7 @@ void drawsRun(DrawsContext &c, DrawList &l, int32_t fills)
     l.shadowCount = c.shadowCount;
     l.faceCount = c.faceCount;
     l.flashCount = c.flashCount;
+    l.meshCount = c.givenCount;
 }
 
 void drawsInit(const DrawsLevel &level)
@@ -81,7 +99,12 @@ void drawsInit(const DrawsLevel &level)
     gCtx.meshGeometry = level.meshGeometry;
     gCtx.sprites = level.sprites;
     gCtx.flashMesh = level.flashMesh;
+    gCtx.actors = level.actors;
+    gCtx.plants = level.plants && level.plants[0] ? level.plants : nullptr;
+    gCtx.reach = level.reach && level.reach[0] ? level.reach : nullptr;
+    gReach = const_cast<uint16_t*>(gCtx.reach);
     gCtx.flashMax = MAX_DRAW_FLASHES;
+    gCtx.givenMax = MAX_DRAW_MESHES;
     gCtx.view = gView;
     gCtx.divTable = divTable;
     gCtx.k20 = 1 << 20;
@@ -98,6 +121,7 @@ void drawsInit(const DrawsLevel &level)
     gList.faces = gFaces;
     gList.vertices = gFaceVertices;
     gList.flashes = gFlashes;
+    gList.meshes = gGivenMeshes;
     drawsOn(gCtx, gList);
 }
 
@@ -126,25 +150,6 @@ void drawsJointsDrawn(uint32_t* drawn, const GameModel* models, const uint32_t* 
     }
 }
 
-uint32_t drawsFitting(const CallRecord* calls, uint32_t count, const ItemRecord* items)
-{
-    uint32_t draws = 0, models = 0, statics = 0, shadows = 0, faces = 0;
-    for (uint32_t i = 0; i < count; i++)
-    {
-        const CallRecord &c = calls[i];
-        uint32_t meshes = c.kind == CALL_MODEL ? X_MAX(gCtx.models[items[c.index].item.type].count, 0) : 1;
-        models += c.kind == CALL_MODEL;
-        statics += c.kind == CALL_STATIC;
-        shadows += c.kind == CALL_SHADOW;
-        faces += c.kind == CALL_SPRITE || c.kind == CALL_RECT || c.kind == CALL_GLYPH;
-        draws += c.kind == CALL_VIEWPORT ? 0 : meshes;
-        if (draws > MAX_DRAWS || models > MAX_DRAW_ITEMS || statics > MAX_DRAW_STATICS ||
-            shadows > MAX_DRAW_SHADOWS || faces > MAX_DRAW_FACES)
-            return i;
-    }
-    return count;
-}
-
 void drawsHints(const uint32_t masks[2])
 {
     gCtx.hintItems = masks[0];
@@ -157,11 +162,36 @@ void drawsFar(int32_t far)
     gCtx.meshFar = gCtx.viewMax;
 }
 
+void drawsDivide(const uint16_t* divNear, const int16_t* divScaled)
+{
+    gCtx.divNear = divNear;
+    gCtx.divScaled = divScaled;
+}
+
 void draws(const CallRecord* calls, uint32_t count, ItemRecord* items, int32_t fills)
 {
     gCtx.calls = calls;
     gCtx.callCount = count;
     gCtx.items = items;
+    gCtx.fades = roomsFades();
+    if (gReach)
+    {
+        // each room a static reaches into flagged while the frame's walk lists it: only then is its draw whole
+        uint32_t listed;
+        const FaceRoom* jobs = roomsJobs(listed);
+        for (uint16_t *r = gReach + 3, *end = r + 2 * gReach[0]; r < end; r += 2)
+        {
+            *r &= ~REACH_SEEN;
+            for (uint32_t k = 0; k < listed; k++)
+            {
+                if (jobs[k].room == *r)
+                {
+                    *r |= REACH_SEEN;
+                    break;
+                }
+            }
+        }
+    }
     drawsRun(gCtx, gList, fills);
 }
 

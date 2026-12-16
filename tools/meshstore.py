@@ -9,7 +9,8 @@ quads and triangles). The level packer writes one for the whole level
 meshes: each mesh's bytes in the game's layout, once each; index: each
 level mesh's place in meshes, or NO_MESH; textures: the level's texture
 entries (srca, colr, size, attr, color); palette: its 256 colours; pmod:
-textured faces' draw mode.
+textured faces' draw mode; crystal: the save crystal's section
+(renderer/types.h CrystalArt), or none.
 
 The store: its header (MeshStore), each level mesh's record (uint16), each
 record's offset in the store (uint32), each record's faces' offset from that
@@ -18,14 +19,18 @@ Material); then the records, each the mesh's 20-byte header as the game
 keeps it, its groups for meshrot.dsp (4 vertices each: lit by normals, the 4
 normals' bytes + 128 then the 4 vertices' int16 x y z, 10 longwords; else
 the vertices alone, 6), its shades (a byte a vertex, to a longword), its
-faces.
+faces; then the crystal's section (renderer/types.h CrystalArt); then the
+distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
+(renderer/types.h MeshWaterline: tools/waterline.py's masks by record); then
+the panels drawn simpler far off (renderer/types.h MeshMip); then the trees (renderer/types.h MeshPlant); then the
+statics reaching through a portal of their room (renderer/types.h MeshStore.reach).
 """
 import struct
 
 import facepack
 
-MAGIC = 0x4D534831          # 'MSH1'
-HEADER = struct.Struct('>8I')
+MAGIC = 0x4D534839          # 'MSH9'
+HEADER = struct.Struct('>14I')
 NO_MESH = 0xFFFF
 
 
@@ -62,7 +67,19 @@ def shades(mesh):
     return data + bytes(-len(data) % 4)
 
 
-def build(meshes, index, textures, palette, pmod):
+def waterline_section(dry):
+    """dry: {record: its words}: a count, each record and its first word,
+    then the words."""
+    entries, words = [], []
+    for record in sorted(dry):
+        entries.append((record, len(words)))
+        words += dry[record]
+    return struct.pack(f'>I{2 * len(entries)}H{len(words)}I', len(entries),
+                       *[x for e in entries for x in e], *words)
+
+
+def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b'',
+          reach=b''):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -76,18 +93,40 @@ def build(meshes, index, textures, palette, pmod):
     materials_at = sets_at + 4 * len(records)
     at = materials_at + len(material_bytes)
     offsets, set_offsets, body = [], [], bytearray()
+    heads = {}      # records with the same header and corners (a tree and its small one) keep them once
     for head, faces in records:
-        offsets.append(at + len(body))
-        body += head
+        if head not in heads:
+            heads[head] = at + len(body)
+            body += head
+        offsets.append(heads[head])
         set_offsets.append(at + len(body) - sets_at)
         body += faces
         body += bytes(-len(body) % 4)
+    crystal_at = (at + len(body)) if crystal else 0
+    crystal = crystal + bytes(-len(crystal) % 4)
+    bodies_at = (at + len(body) + len(crystal)) if bodies else 0
+    bodies = bodies + bytes(-len(bodies) % 4)
+    waterline = waterline_section(dry) if dry else b''
+    waterline_at = (at + len(body) + len(crystal) + len(bodies)) if waterline else 0
+    waterline = waterline + bytes(-len(waterline) % 4)
+    mips_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline)) if mips else 0
+    mips = mips + bytes(-len(mips) % 4)
+    plants_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips)) if plants else 0
+    plants = plants + bytes(-len(plants) % 4)
+    reach_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants)) if reach else 0
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
-                                index_at, meshes_at, sets_at, materials_at))
+                                index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at,
+                                mips_at, plants_at, reach_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
     out += struct.pack(f'>{len(set_offsets)}I', *set_offsets)
     out += material_bytes
     out += body
+    out += crystal
+    out += bodies
+    out += waterline
+    out += mips
+    out += plants
+    out += reach
     return bytes(out)

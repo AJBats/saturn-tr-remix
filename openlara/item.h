@@ -26,17 +26,179 @@ int32 alignOffset(int32 a, int32 b)
     return -(a + 1);
 }
 
-void* soundPlay(int16 id, const vec3i* pos)
+#define MAX_LOOPS 8
+
+struct Loop
 {
-#if defined(__32X__) || defined(__WIN32__) // TODO
-    return NULL;
-#endif
+    int16 id;
+    int16 index;    // the sample, chosen when it started
+    int16 pitch;
+    int16 volume;   // the loudest this update, 0 if unplayed
+    int16 pan;      // the loudest's
+};
 
-    if (!gSettings.audio_sfx)
-        return NULL;
+static Loop gLoops[MAX_LOOPS];
+static int32 gLoopsCount;
 
+void soundLoop(int16 id, int32 index, int32 volume, int32 pitch, int32 pan);
+
+// Retail's sound slots (Sound_GetSlot 06023af4, the slot loop 06023c7c): a
+// sound that isn't a loop holds one, known by its id and the place it
+// plays from, the same place pointer as long as it plays. WAIT plays
+// nothing while its slot's sound plays on; RESTART starts it over; each
+// frame a placed one's level and pan follow its place (UpdateSlotParams
+// 06023da0). Retail has 24, the first 8 its loops' (gLoops here).
+#define MAX_SOUND_SLOTS 16
+
+struct SoundSlot
+{
+    const vec3i* pos;   // NULL: plays from nowhere
+    int32 handle;       // sndPlaySample's, -1 when free
+    int16 id;
+};
+
+static SoundSlot gSlots[MAX_SOUND_SLOTS];
+
+// A sound's level at its place, by retail's distance falloff from the
+// camera's target; 0 out of hearing
+static int32 soundVolume(const SoundInfo* b, const vec3i* pos)
+{
+    int32 volume = b->volume;
+    if (pos)
+    {
+        vec3i d = *pos - playersExtra[0].camera.target.pos;
+        if (abs(d.x) >= SND_MAX_DIST || abs(d.y) >= SND_MAX_DIST || abs(d.z) >= SND_MAX_DIST)
+            return 0;
+        volume -= (phd_sqrt(dot(d, d)) << 2);
+    }
+    return volume;
+}
+
+// The DIPAN steps' cuts (none, 2.5 dB, 6, 8.5, 12 and on), the ratio of the
+// far side's level to the near side's (of 4096) halfway between each step
+// and the next
+static const uint16 kPanSteps[14] = {
+    3547, 2508, 1774, 1254, 887, 627, 443, 314, 222, 157, 111, 78, 55, 39
+};
+
+// A sound's level as the PlayStation mixes it (issue 411,
+// docs/sound-balance.md), at its start-up effects setting (200 of 255, 50 of
+// 64): its two sides in 7 bits as its driver works them out (80058474), 0.625
+// of the level each for a sound in front, to one side 1.0 near and 0.25 far
+// by the pan's sine (of 0x4000). A sound with no place that isn't a loop
+// starts squared and stays so: its sound library starts every sound so
+// (80065520), and only a placed sound's or a loop's level is set again after.
+// The music goes in at 0.5 of full under the master volume's 0.75
+// (saturn/sound.cpp) where the PlayStation plays it at 0.39, so the levels are
+// its own times 1.28: both come out 0.4 dB under the PlayStation's.
+// Returns the driver's level for the near side, 1..64 (1 for a sound the
+// PlayStation leaves silent, as quiet as it gets), 0 for a volume of none,
+// and *pan the SCSP's DIPAN, the far side's cut (bit 4: the right's, for a
+// place on the left; 15 silent).
+static int32 soundMix(int32 volume, int32 sine, bool squared, int32* pan)
+{
+    *pan = 0;
+    if (volume <= 0)
+        return 0;
+    int32 v = (X_MIN(volume, 0x7FFF) * 50) >> 6;
+    int32 centre = (v >> 1) + (v >> 3);
+    int32 side = (((v >> 2) + (v >> 3)) * abs(sine)) >> 14;
+    int32 nearSide = (centre + side) >> 8;
+    int32 farSide = (centre - side) >> 8;
+    int32 level = squared ? (nearSide * nearSide * 5326 + (1 << 19)) >> 20 : (nearSide * 661 + 512) >> 10;
+    if (farSide < nearSide)
+    {
+        int32 step = 15;
+        if (farSide > 0)
+        {
+            int32 ratio = (farSide << 12) / nearSide;
+            step = 0;
+            while (step < 14 && ratio < kPanSteps[step]) {
+                step++;
+            }
+        }
+        *pan = step | ((sine < 0) ? 0x10 : 0);
+    }
+    return X_CLAMP(level, 1, 64);
+}
+
+// The pan's direction as TRX's (sound/common.c M_GetPan, issue 179): the
+// place's turn from the camera's heading, heard from a point the focal length
+// in front of the camera, as its sine (of 0x4000, negative on the left);
+// none with no place or the sound's no-pan flag.
+static int32 soundSine(const SoundInfo* b, const vec3i* pos)
+{
+    if (!pos || SI_CAMERA(b->flags))
+        return 0;
+
+    const Camera &camera = playersExtra[0].camera;
+    const vec3i &eye = camera.view.pos;
+    int16 heading = int16(phd_atan(camera.target.pos.z - eye.z, camera.target.pos.x - eye.x));
+    int32 s, c;
+    sincos(heading, s, c);
+    int32 dx = pos->x - (eye.x + (s * 210 >> FIXED_SHIFT));
+    int32 dz = pos->z - (eye.z + (c * 210 >> FIXED_SHIFT));
+    if (!dx && !dz)
+        return 0;
+
+    int16 turn = int16(phd_atan(dz, dx) - heading);
+    sincos(turn, s, c);
+    return s;
+}
+
+void soundSlotsClear()
+{
+    for (int32 i = 0; i < MAX_SOUND_SLOTS; i++) {
+        gSlots[i].handle = -1;
+    }
+}
+
+void soundSlotsUpdate()
+{
+    for (int32 i = 0; i < MAX_SOUND_SLOTS; i++)
+    {
+        SoundSlot &slot = gSlots[i];
+        if (slot.handle < 0)
+            continue;
+
+        if (!sndSamplePlaying(slot.handle))
+        {
+            slot.handle = -1;
+            continue;
+        }
+
+        if (!slot.pos)
+            continue;
+
+        const SoundInfo* b = level.soundsInfo + level.soundMap[slot.id];
+        int32 pan;
+        int32 volume = soundMix(soundVolume(b, slot.pos), soundSine(b, slot.pos), false, &pan);
+        if (!volume)
+        {
+            sndStopHandle(slot.handle);
+            slot.handle = -1;
+            continue;
+        }
+        sndSetSample(slot.handle, volume, pan);
+    }
+}
+
+// Retail's Sound_Effect (060236e0): a sound for the camera's side of the
+// water only, unless it plays anywhere; that's the whole of its underwater
+// sound (there's no muffling).
+void soundPlay(int16 id, const vec3i* pos, int32 where)
+{
     if (id < 0)
-        return NULL;
+        return;
+
+    // (a cutscene's camera is its own: there the side isn't asked)
+    if (pos && where != SND_ANY && gLevelID != LVL_TR1_CUT_1 && gLevelID != LVL_TR1_CUT_2 &&
+        gLevelID != LVL_TR1_CUT_3 && gLevelID != LVL_TR1_CUT_4)
+    {
+        const Room* cam = playersExtra[0].camera.view.room;
+        if (cam && (where & 1) != ROOM_FLAG_WATER(cam->info->flags))
+            return;
+    }
 
     // TODO gym
     // 0 -> 200
@@ -45,40 +207,38 @@ void* soundPlay(int16 id, const vec3i* pos)
     int16 a = level.soundMap[id];
 
     if (a == -1)
-        return NULL;
+        return;
 
     const SoundInfo* b = level.soundsInfo + a;
 
     if (b->chance && b->chance < rand_draw())
-        return NULL;
-
-    int32 volume = b->volume;
+        return;
 
     if (pos)
     {
-        vec3i d = *pos - playersExtra[0].camera.target.pos; // TODO find nearest camera for coop
-
+        vec3i d = *pos - playersExtra[0].camera.target.pos;
         if (abs(d.x) >= SND_MAX_DIST || abs(d.y) >= SND_MAX_DIST || abs(d.z) >= SND_MAX_DIST)
-            return NULL;
-
-        volume -= (phd_sqrt(dot(d, d)) << 2);
+            return;
     }
+    int32 volume = soundVolume(b, pos);
 
     if (SI_GAIN(b->flags)) {
         volume -= rand_draw() >> 2;
     }
 
-    volume = X_MIN(volume, 0x7FFF) >> 9;
+    int32 mode = SI_MODE(b->flags);
+    int32 pan;
+    volume = soundMix(volume, soundSine(b, pos), !pos && mode != LOOP, &pan);
+    if (!volume)
+        return;
 
-    if (volume <= 0)
-        return NULL;
-
-    volume += 1; // 63 to 64 (1 << SND_VOL_SHIFT) for 100% vol samples
-
+    // retail's pitch wobble moves the frequency by a few raw FNS units, far
+    // too little to hear (its driver adds (pitch - 100) >> 1): the draw is
+    // taken as retail takes it, the pitch left alone
     int32 pitch = 128;
 
     if (SI_PITCH(b->flags)) {
-        pitch += ((rand_draw() * 13) >> 14) - 13;
+        rand_draw();
     }
 
     int32 index = b->index;
@@ -86,15 +246,45 @@ void* soundPlay(int16 id, const vec3i* pos)
         index += (rand_draw() * SI_COUNT(b->flags)) >> 15;
     }
 
-    return sndPlaySample(index, volume, pitch, SI_MODE(b->flags));
+    if (mode == LOOP)
+    {
+        soundLoop(id, index, volume, pitch, pan);
+        return;
+    }
+
+    if (mode > LOOP)    // retail's mode 3 never plays
+        return;
+
+    SoundSlot* slot = NULL;
+    SoundSlot* spare = NULL;
+    for (int32 i = 0; i < MAX_SOUND_SLOTS; i++)
+    {
+        if (gSlots[i].handle < 0) {
+            spare = gSlots + i;
+        } else if (gSlots[i].id == id && gSlots[i].pos == pos) {
+            slot = gSlots + i;
+            break;
+        }
+    }
+
+    if (slot)
+    {
+        if (mode == UNIQUE)
+            return;
+        sndStopHandle(slot->handle);
+    } else {
+        slot = spare;
+        if (!slot)
+            return;
+    }
+
+    slot->handle = sndPlaySample(index, volume, pitch, mode, pan);
+    slot->id = id;
+    slot->pos = pos;
 }
 
 void soundStop(int16 id)
 {
-#if defined(__32X__) || defined(__WIN32__) // TODO
-    return;
-#endif
-
     int16 a = level.soundMap[id];
 
     if (a == -1)
@@ -106,6 +296,74 @@ void soundStop(int16 id)
     {
         sndStopSample(b->index + i);
     }
+
+    for (int32 i = 0; i < gLoopsCount; i++)
+    {
+        if (gLoops[i].id == id) {
+            gLoops[i] = gLoops[--gLoopsCount];
+            break;
+        }
+    }
+}
+
+// The looped sounds played this update, started or set to their level at its
+// end (soundLoopsEnd).
+void soundLoop(int16 id, int32 index, int32 volume, int32 pitch, int32 pan)
+{
+    int32 i = 0;
+    while (i < gLoopsCount && gLoops[i].id != id) {
+        i++;
+    }
+
+    if (i == gLoopsCount)
+    {
+        if (gLoopsCount == MAX_LOOPS)
+            return;
+        gLoopsCount++;
+        gLoops[i].id = id;
+        gLoops[i].index = int16(index);
+        gLoops[i].pitch = int16(pitch);
+        gLoops[i].volume = 0;
+    }
+
+    // the nearest source sets the level and the pan
+    if (gLoops[i].volume < volume) {
+        gLoops[i].volume = int16(volume);
+        gLoops[i].pan = int16(pan);
+    }
+}
+
+// A looped sound plays for as long as something plays it every update, at
+// the level of the nearest source; one nobody played this update, or played
+// out of hearing, stops (retail's SoundEffects 06014fbc and 06023c7c). Retail
+// also restarts the loops items play every frame, as it resets the levels
+// after the items ran; ours keeps them (issue 183).
+void soundLoopsEnd()
+{
+    int32 i = 0;
+    while (i < gLoopsCount)
+    {
+        Loop &loop = gLoops[i];
+        if (loop.volume)
+        {
+            sndPlaySample(loop.index, loop.volume, loop.pitch, LOOP, loop.pan);
+            loop.volume = 0;
+            i++;
+        } else {
+            sndStopSample(loop.index);
+            gLoops[i] = gLoops[--gLoopsCount];
+        }
+    }
+}
+
+// Every loop stopped: a flip of the rooms (retail's FlipMap 060112a8 calls
+// StopAmbientSounds), a new level.
+void soundLoopsStop()
+{
+    for (int32 i = 0; i < gLoopsCount; i++) {
+        sndStopSample(gLoops[i].index);
+    }
+    gLoopsCount = 0;
 }
 
 int32 ItemObj::getFrames(const AnimFrame* &frameA, const AnimFrame* &frameB, int32 &animFrameRate) const
@@ -124,9 +382,6 @@ int32 ItemObj::getFrames(const AnimFrame* &frameA, const AnimFrame* &frameB, int
     int32 frameSize = (sizeof(AnimFrame) >> 1) + (level.models[type].count << 1);
 
     int32 frame = frameIndex - anim->frameBegin;
-
-//    int32 d = FixedInvU(animFrameRate);
-//    int32 indexA = frame * d >> 16;
 
     int32 indexA, indexB;
     int32 frameDelta;
@@ -152,17 +407,14 @@ int32 ItemObj::getFrames(const AnimFrame* &frameA, const AnimFrame* &frameB, int
         frameDelta = frame - (indexA * animFrameRate);
     }
 
+    // always toward the next keyframe, the rate cut short past the end
+    // (retail's GetFrames, 06014dc4)
     indexB = indexA + 1;
-
-    if (indexB * animFrameRate >= anim->frameEnd)
-    {
-        indexB = indexA;
-    }
 
     frameA = (AnimFrame*)(level.animFrames + (anim->frameOffset >> 1) + indexA * frameSize);
     frameB = (AnimFrame*)(level.animFrames + (anim->frameOffset >> 1) + indexB * frameSize);
 
-    if (!frameDelta || frameA == frameB)
+    if (!frameDelta)
         return 0;
 
     indexB *= animFrameRate;
@@ -196,9 +448,8 @@ const AABBs& ItemObj::getBoundingBox(bool lerp) const
     if (!frameDelta)
         return frameA->box;
 
-    int32 d = GET_FRAME_T(frameDelta, frameRate);
-
-    #define COMP_LERP(COMP) tmpBox.COMP = frameA->box.COMP + ((frameB->box.COMP - frameA->box.COMP) * d >> 16);
+    // divided exactly, as retail's GetBoundsAccurate (06014e84)
+    #define COMP_LERP(COMP) tmpBox.COMP = frameA->box.COMP + (frameB->box.COMP - frameA->box.COMP) * frameDelta / frameRate;
 
     COMP_LERP(minX);
     COMP_LERP(maxX);
@@ -220,10 +471,16 @@ void ItemObj::move()
 
     if (flags & ITEM_FLAG_GRAVITY)
     {
-        sp += anim->accel * (frameIndex - anim->frameBegin - 1);
-        hSpeed -= sp >> 16;
-        sp += anim->accel;
-        hSpeed += sp >> 16;
+        // in the air Lara's speed follows her animation's acceleration
+        // (retail's AnimateLara); anything else keeps the speed it had
+        // (AnimateItem, 0600f894)
+        if (type == ITEM_LARA)
+        {
+            sp += anim->accel * (frameIndex - anim->frameBegin - 1);
+            hSpeed -= sp >> 16;
+            sp += anim->accel;
+            hSpeed += sp >> 16;
+        }
 
         vSpeed += (vSpeed < 128) ? GRAVITY : 1;
 
@@ -358,7 +615,7 @@ void ItemObj::animCmd(bool fx, const Anim* anim)
             case ANIM_CMD_SOUND:
             {
                 if (fx && frameIndex == ptr[0]) {
-                    soundPlay(ptr[1] & 0x03FFF, &pos);
+                    soundPlay(ptr[1] & 0x03FFF, &pos, (type == ITEM_LARA) ? SND_ANY : ROOM_FLAG_WATER(room->info->flags));
                 }
                 ptr += 2;
                 break;
@@ -393,10 +650,13 @@ void ItemObj::animCmd(bool fx, const Anim* anim)
                             break;
                         }
 
+                        // retail's LaraNormal (06015a7c): standing, and the chase
+                        // camera back, which ends an in-level cinematic
                         case FX_LARA_NORMAL :
                         {
                             ASSERT(type == ITEM_LARA);
                             animSet(11, true); // Lara::ANIM_STAND
+                            extraL->camera.mode = CAMERA_MODE_FOLLOW;
                             break;
                         }
 
@@ -412,18 +672,19 @@ void ItemObj::animCmd(bool fx, const Anim* anim)
                             extraL->weaponState = WEAPON_STATE_FREE;
                             break;
                         }
-                    /*
-                        case FX_DRAW_RIGHTGUN  : drawGun(true); break;
-                        case FX_DRAW_LEFTGUN   : drawGun(false); break;
-                        case FX_SHOT_RIGHTGUN  : game->addMuzzleFlash(this, LARA_RGUN_JOINT, LARA_RGUN_OFFSET, 1 + camera->cameraIndex); break;
-                        case FX_SHOT_LEFTGUN   : game->addMuzzleFlash(this, LARA_LGUN_JOINT, LARA_LGUN_OFFSET, 1 + camera->cameraIndex); break;
-                        case FX_MESH_SWAP_1    : 
-                        case FX_MESH_SWAP_2    : 
-                        case FX_MESH_SWAP_3    : Character::cmdEffect(fx);
-                        case 26 : break; // TODO TR2 reset_hair
-                        case 32 : break; // TODO TR3 footprint
-                        default : LOG("unknown effect command %d (anim %d)\n", fx, animation.index); ASSERT(false);
-                    */
+
+                        // its right thigh and hand trade meshes with the
+                        // pistols' model, back again the next time (retail's
+                        // LaraDrawRightGun, 06015da4: CUT4's Lara draws hers)
+                        case FX_DRAW_RIGHTGUN :
+                        {
+                            const int32 own = level.models[type].start;
+                            const int32 guns = level.models[ITEM_LARA_PISTOLS].start;
+                            renderMeshSwap(own + JOINT_LEG_R1, guns + JOINT_LEG_R1);
+                            renderMeshSwap(own + JOINT_ARM_R3, guns + JOINT_ARM_R3);
+                            break;
+                        }
+
                         default : ;
                     }
                 }
@@ -434,7 +695,7 @@ void ItemObj::animCmd(bool fx, const Anim* anim)
     }
 }
 
-void ItemObj::animSkip(int32 stateBefore, int32 stateAfter, bool advance)
+void ItemObj::animSkip(int32 stateBefore, int32 stateAfter)
 {
     goalState = stateBefore;
 
@@ -443,10 +704,6 @@ void ItemObj::animSkip(int32 stateBefore, int32 stateAfter, bool advance)
     while (state != goalState)
     {
         animProcess(false);
-    }
-
-    if (advance) {
-        animProcess();
     }
 
     pos = p;
@@ -508,13 +765,31 @@ bool ItemObj::animIsEnd(int32 offset) const
     return frameIndex == level.anims[animIndex].frameEnd - offset;
 }
 
-void ItemObj::animHit(int32 dirX, int32 dirZ, int32 hitTimer)
+// a tick of Lara's hit pose, the slam sound as it starts
+void staggerTick(ItemObj* lara)
+{
+    if (!lara->extraL->hitFrame) {
+        soundPlay(SND_HIT, &lara->pos);
+    }
+    lara->extraL->hitFrame = X_MIN(lara->extraL->hitFrame + 1, 34);
+}
+
+// Lara staggered from (dirX, dirZ) off her: by what she's against, this tick
+// (ticks 0: retail's ItemPushLara, 0600edf8); by an effect, the next ticks
+// many (its spaz_effect_count), kept with the way in hitTimer's high bits.
+void ItemObj::animHit(int32 dirX, int32 dirZ, int32 ticks)
 {
     ASSERT(type == ITEM_LARA);
     ASSERT(extraL != NULL);
 
-    extraL->hitQuadrant = uint16(angle.y - phd_atan(dirZ, dirX) + ANGLE_180 + ANGLE_45) >> ANGLE_SHIFT_90;
-    extraL->hitTimer = hitTimer;
+    int32 quadrant = uint16(angle.y - phd_atan(dirZ, dirX) + ANGLE_180 + ANGLE_45) >> ANGLE_SHIFT_90;
+    if (ticks)
+    {
+        extraL->hitTimer = int8(ticks | (quadrant << 4));
+        return;
+    }
+    extraL->hitQuadrant = quadrant;
+    staggerTick(this);
 }
 
 bool ItemObj::moveTo(const vec3i &point, ItemObj* item, bool lerp)
@@ -529,19 +804,17 @@ bool ItemObj::moveTo(const vec3i &point, ItemObj* item, bool lerp)
         return true;
     }
 
+    // 16 units a tick toward it, divided exactly, there once within 16
+    // (retail's Move3DPosTo3DPos, 0600f504)
     vec3i posDelta = p - pos;
 
-    int32 dist = X_SQR(posDelta.x) + X_SQR(posDelta.y) + X_SQR(posDelta.z);
+    int32 dist = phd_sqrt(X_SQR(posDelta.x) + X_SQR(posDelta.y) + X_SQR(posDelta.z));
 
-    if (dist > ANIM_MOVE_LERP_POS * ANIM_MOVE_LERP_POS)
+    if (dist > ANIM_MOVE_LERP_POS)
     {
-        dist = phd_sqrt(dist) >> 1;
-        ASSERT(dist < DIV_TABLE_SIZE);
-        dist = FixedInvU(dist);
-
-        pos.x += posDelta.x * dist >> (16 + 1 - ANIM_MOVE_LERP_POS_SHIFT);
-        pos.y += posDelta.y * dist >> (16 + 1 - ANIM_MOVE_LERP_POS_SHIFT);
-        pos.z += posDelta.z * dist >> (16 + 1 - ANIM_MOVE_LERP_POS_SHIFT);
+        pos.x += posDelta.x * ANIM_MOVE_LERP_POS / dist;
+        pos.y += posDelta.y * ANIM_MOVE_LERP_POS / dist;
+        pos.z += posDelta.z * ANIM_MOVE_LERP_POS / dist;
     }
     else
     {
@@ -556,15 +829,50 @@ bool ItemObj::moveTo(const vec3i &point, ItemObj* item, bool lerp)
     return (pos == p && angle == item->angle);
 }
 
+EWRAM_DATA int32 gEffectsCount;     // the effects alive, MAX_EFFECTS at most
+
+// What retail keeps as effects, not items (its FX list: gun flashes,
+// splashes, blood, missiles, flames...)
+bool isEffectType(int32 type)
+{
+    switch (type)
+    {
+        case ITEM_EXPLOSION:
+        case ITEM_SPLASH:
+        case ITEM_BUBBLE:
+        case ITEM_BLOOD:
+        case ITEM_SMOKE:
+        case ITEM_RICOCHET:
+        case ITEM_SPARKLES:
+        case ITEM_MUZZLE_FLASH:
+        case ITEM_MUTANT_BULLET:
+        case ITEM_CENTAUR_BULLET:
+        case ITEM_BODY_PART:
+        case ITEM_LAVA_PARTICLE:
+        case ITEM_FLAME:
+            return true;
+        default:
+            return false;
+    }
+}
+
 ItemObj* ItemObj::add(ItemType type, Room* room, const vec3i &pos, int32 angleY)
 {
+    // retail's effects are 100 at most (its FX array, 4000 bytes): its
+    // CreateEffect gives none past them
+    const bool effect = isEffectType(type);
+    if (effect && gEffectsCount >= MAX_EFFECTS)
+        return NULL;
+
     if (!ItemObj::sFirstFree) {
         ASSERT(false);
         return NULL;
     }
 
-    ItemObj* item = ItemObj::sFirstFree;
+        ItemObj* item = ItemObj::sFirstFree;
     ItemObj::sFirstFree = item->nextItem;
+    ItemObj::sFreeCount--;
+    gEffectsCount += effect;
 
     // the slot can still hold the flags of an item of the last level: a full
     // trigger mask among them makes the constructor activate it, and an effect
@@ -592,18 +900,33 @@ void ItemObj::remove()
         if (playersExtra[i].armL.target == this) playersExtra[i].armL.target = NULL;
     }
 
-    nextItem = ItemObj::sFirstFree;
+        nextItem = ItemObj::sFirstFree;
     ItemObj::sFirstFree = this;
+    ItemObj::sFreeCount++;
+    gEffectsCount -= isEffectType(type);
 }
 
 void ItemObj::activate()
 {
-    //ASSERT(!flags.active) TODO check LEVEL3B
+    // once on the list only: a second insert would loop the list (retail's
+    // AddActiveItem stops the game there)
+    if (flags & ITEM_FLAG_ACTIVE)
+        return;
 
     flags |= ITEM_FLAG_ACTIVE;
 
     nextActive = ItemObj::sFirstActive;
     ItemObj::sFirstActive = this;
+}
+
+// Retail TestTriggers (06010350): an item that isn't a creature turns active
+// whatever its status, so one the level hides until triggered appears.
+void ItemObj::trigger()
+{
+    hitMask = 0;
+    flags &= ~ITEM_FLAG_STATUS;
+    flags |= ITEM_FLAG_STATUS_ACTIVE;
+    activate();
 }
 
 void ItemObj::deactivate()
@@ -641,6 +964,10 @@ void ItemObj::hit(int32 damage, const vec3i &point, int32 soundId)
 
 void ItemObj::fxBubbles(Room *fxRoom, int32 fxJoint, const vec3i &fxOffset)
 {
+#ifdef TRS_HOST
+    if (hostNoBubbles())
+        return;
+#endif
     int32 count = rand_draw() % 3;
 
     if (!count)
@@ -696,6 +1023,9 @@ void ItemObj::fxSplash()
 {
     vec3i fxPos = pos;
     fxPos.y = getWaterLevel();
+
+    soundPlay(SND_SPLASH, &pos);    // retail's Splash (060156e8)
+
 
     // TODO TR3+
     for (int32 i = 0; i < 10; i++)
@@ -776,10 +1106,12 @@ int32 ItemObj::getBridgeFloor(int32 x, int32 z) const
     return pos.y + ((type == ITEM_BRIDGE_TILT_1) ? (h >> 2) : (h >> 1));
 }
 
+// A closed trapdoor covers its own sector and the one ahead of it (retail's
+// OnTrapDoor, 0602fadc).
 int32 ItemObj::getTrapDoorFloor(int32 x, int32 z) const
 {
-    int32 dx = (pos.x >> 10) - (x >> 10);
-    int32 dz = (pos.z >> 10) - (z >> 10);
+    int32 dx = (x >> 10) - (pos.x >> 10);
+    int32 dz = (z >> 10) - (pos.z >> 10);
 
     if (((dx ==  0) && (dz ==  0)) ||
         ((dx ==  0) && (dz ==  1) && (angle.y ==  ANGLE_0))   ||
@@ -836,22 +1168,6 @@ void ItemObj::getItemFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int32
             h = getBridgeFloor(x, z);
             break;
         }
-        case ITEM_HAMMER_HANDLE:
-        {
-            // the fallen head, two sectors high, three sectors ahead
-            if (state != 3 || y > pos.y)
-                return;
-
-            int32 s, c;
-            sincos(angle.y, s, c);
-            int32 hx = pos.x + (3072 * s >> FIXED_SHIFT);
-            int32 hz = pos.z + (3072 * c >> FIXED_SHIFT);
-            if ((hx >> 10) != (x >> 10) || (hz >> 10) != (z >> 10))
-                return;
-
-            h = pos.y - 2048;
-            break;
-        }
         case ITEM_TRAP_DOOR_1:
         case ITEM_TRAP_DOOR_2:
         {
@@ -899,6 +1215,9 @@ vec3i ItemObj::getJoint(int32 jointIndex, const vec3i &offset) const
 
     ASSERT(jointIndex < model->count);
 
+    // an enemy's head and neck turns, as getSpheres (retail's GetJointAbsPosition)
+    const int16* extraAngles = (type != ITEM_LARA && extra) ? (const int16*)extra : NULL;
+
     for (int32 i = 0; i < jointIndex; i++)
     {
         if (node->flags & 1) matrixPop();
@@ -906,7 +1225,12 @@ vec3i ItemObj::getJoint(int32 jointIndex, const vec3i &offset) const
 
         matrixFrame(&node->pos, ++frameAngles);
 
-        // TODO extra rotations
+        if (extraAngles)
+        {
+            if (node->flags & NODE_FLAG_ROTY) matrixRotateY(*extraAngles++);
+            if (node->flags & NODE_FLAG_ROTX) matrixRotateX(*extraAngles++);
+            if (node->flags & NODE_FLAG_ROTZ) matrixRotateZ(*extraAngles++);
+        }
 
         node++;
     }
@@ -968,6 +1292,12 @@ int32 ItemObj::getSpheres(Sphere* spheres, bool flag) const
     }
     matrixPop();
     
+    // an enemy's head and neck turns on the nodes flagged for them, in their
+    // order, as its drawing takes them (retail's GetSpheres, from the
+    // creature block). A creature with no AI slot (dead and done, or out of
+    // slots) turns nothing, as TRX: retail reads its turns from address 0
+    const int16* extraAngles = (type != ITEM_LARA && extra) ? (const int16*)extra : NULL;
+
     for (int32 i = 1; i < model->count; i++)
     {
         if (node->flags & 1) matrixPop();
@@ -975,7 +1305,12 @@ int32 ItemObj::getSpheres(Sphere* spheres, bool flag) const
 
         matrixFrame(&node->pos, ++frameAngles);
 
-        // TODO extra rotations
+        if (extraAngles)
+        {
+            if (node->flags & NODE_FLAG_ROTY) matrixRotateY(*extraAngles++);
+            if (node->flags & NODE_FLAG_ROTX) matrixRotateX(*extraAngles++);
+            if (node->flags & NODE_FLAG_ROTZ) matrixRotateZ(*extraAngles++);
+        }
 
         matrixPush();
         {
@@ -1019,11 +1354,13 @@ ItemObj::ItemObj(Room* room)
     animIndex   = level.models[type].animIndex;
     frameIndex  = level.anims[animIndex].frameBegin;
     state       = uint8(level.anims[animIndex].state);
-    nextState   = state;
+    nextState   = 0;        // none, as retail's InitialiseItem (required_anim_state)
     goalState   = state;
     extra       = NULL;
     health      = NOT_ENEMY;
     timer       = 0;    // as retail's InitialiseItem: the slot's item of the last level may have left one
+    headOffset  = 0;    // a flame emitter's flame, lava's stop (retail's data, cleared there too)
+    aggression  = 0;    // a lightning's strike on, as retail's InitialiseLightning (onstate)
     hitMask     = 0;
     visibleMask = 0xFFFFFFFF;
 
@@ -1057,6 +1394,10 @@ ItemObj::ItemObj(Room* room)
     ASSERT(room);
 
     room->add(this);
+
+    // the floor under it, as retail's InitialiseItem takes item->floor: a
+    // creature's first step follows it
+    roomFloor = room->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
 }
 
 #ifdef __GNUC__
@@ -1212,7 +1553,9 @@ bool ItemObj::collideBounds(Lara* lara, CollisionInfo* cinfo) const
            (pz <= a.maxZ + r);
 }
 
-void ItemObj::collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit) const
+// retail's ItemPushLara (0600edf8): Lara out of the item's box (grown by
+// her radius for a big push), staggered if asked, then collided where she is
+void ItemObj::collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit, bool bigPush) const
 {
     int32 dx = lara->pos.x - pos.x;
     int32 dz = lara->pos.z - pos.z;
@@ -1224,15 +1567,16 @@ void ItemObj::collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit) const
     int32 pz = X_ROTY(dx, dz, s, c);
 
     const AABBs &box = getBoundingBox(false);
-    int32 minX = box.minX - cinfo->radius;
-    int32 maxX = box.maxX + cinfo->radius;
-    int32 minZ = box.minZ - cinfo->radius;
-    int32 maxZ = box.maxZ + cinfo->radius;
+    int32 r = bigPush ? cinfo->radius : 0;
+    int32 minX = box.minX - r;
+    int32 maxX = box.maxX + r;
+    int32 minZ = box.minZ - r;
+    int32 maxZ = box.maxZ + r;
 
     if ((px < minX) || (px > maxX) || (pz < minZ) || (pz > maxZ))
         return;
 
-    enemyHit = enemyHit && cinfo->enemyHit && ((box.maxY - box.minY) > 256);
+    enemyHit = enemyHit && cinfo->enemyHit;
 
     int32 ax = px - minX;
     int32 bx = maxX - px;
@@ -1243,10 +1587,10 @@ void ItemObj::collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit) const
         px -= ax;
     } else if (bx <= ax && bx <= az && bx <= bz) {
         px += bx;
-    } else if (az <= ax && az <= bx && az <= bz) {
-        pz -= az;
-    } else {
+    } else if (bz <= ax && bz <= bx && bz <= az) {
         pz += bz;
+    } else {
+        pz -= az;
     }
 
     s = -s;
@@ -1256,11 +1600,11 @@ void ItemObj::collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit) const
 
     if (enemyHit)
     {
-        int32 cx = (minX + maxX) >> 1;
-        int32 cz = (minZ + maxZ) >> 1;
+        int32 cx = (minX + maxX) / 2; // @DIV (retail halves toward zero)
+        int32 cz = (minZ + maxZ) / 2; // @DIV
         dx -= X_ROTX(cx, cz, s, c);
         dz -= X_ROTY(cx, cz, s, c);
-        lara->animHit(dx, dz, 5);
+        lara->animHit(dx, dz, 0);
     }
 
     int32 tmpAngle = cinfo->angle;
@@ -1270,8 +1614,8 @@ void ItemObj::collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit) const
     cinfo->gapCeiling = 0;
 
     cinfo->setAngle(phd_atan(lara->pos.z - cinfo->pos.z, lara->pos.x - cinfo->pos.x));
-    
-    collideRoom(LARA_HEIGHT, 0);
+
+    lara->collideRoom(LARA_HEIGHT, 0);
 
     cinfo->setAngle(tmpAngle);
 
@@ -1477,7 +1821,19 @@ void ItemObj::meshSwap(ItemType type, uint32 mask)
     }
 }
 
+// The item's own object; in the bonus game a creature has twice its hit
+// points (retail's InitialiseItem doubles every item's before its own
+// initialise, which puts Lara's back to 1000).
 ItemObj* ItemObj::init(Room* room)
+{
+    ItemObj* item = create(room);
+    if (gProgress.bonus && item->health > 0 && type != ITEM_LARA) {
+        item->health *= 2;
+    }
+    return item;
+}
+
+ItemObj* ItemObj::create(Room* room)
 {
     #define INIT_ITEM(type, className) case ITEM_##type : return new (this) className(room)
 
@@ -1623,13 +1979,13 @@ ItemObj* ItemObj::init(Room* room)
         // INIT_ITEM( UNUSED_5              , ??? );
         INIT_ITEM( SCION_PICKUP_QUALOPEC , Pickup );
         INIT_ITEM( SCION_PICKUP_DROP     , Pickup );
-        INIT_ITEM( SCION_TARGET          , ViewTarget );
+        INIT_ITEM( SCION_TARGET          , Scion3 );
         INIT_ITEM( SCION_PICKUP_HOLDER   , Pickup );
-        // INIT_ITEM( SCION_HOLDER          , ??? );
+        INIT_ITEM( SCION_HOLDER          , ScionHolder );
         // INIT_ITEM( UNUSED_6              , ??? );
         // INIT_ITEM( UNUSED_7              , ??? );
         // INIT_ITEM( INV_SCION             , ??? );
-        // INIT_ITEM( EXPLOSION             , ??? );
+        INIT_ITEM( EXPLOSION             , SpriteEffect );
         // INIT_ITEM( UNUSED_8              , ??? );
         INIT_ITEM( SPLASH                , SpriteEffect );
         // INIT_ITEM( UNUSED_9              , ??? );
@@ -1644,17 +2000,17 @@ ItemObj* ItemObj::init(Room* room)
         INIT_ITEM( MUTANT_EGG_SMALL      , MutantEgg );
         INIT_ITEM( RICOCHET              , SpriteEffect );
         INIT_ITEM( SPARKLES              , SpriteEffect );
-        // INIT_ITEM( MUZZLE_FLASH          , ??? );
         // INIT_ITEM( UNUSED_13             , ??? );
         // INIT_ITEM( UNUSED_14             , ??? );
+        INIT_ITEM( MUZZLE_FLASH          , GunFlash );
         INIT_ITEM( VIEW_TARGET           , ViewTarget );
         INIT_ITEM( WATERFALL             , Waterfall );
         // INIT_ITEM( NATLA_BULLET          , ??? );
-        // INIT_ITEM( MUTANT_BULLET         , ??? );
-        // INIT_ITEM( CENTAUR_BULLET        , ??? );
-        // INIT_ITEM( UNUSED_15             , ??? );
+        INIT_ITEM( MUTANT_BULLET         , Missile );
+        INIT_ITEM( CENTAUR_BULLET        , Missile );
+        INIT_ITEM( BODY_PART             , BodyPart );
         // INIT_ITEM( UNUSED_16             , ??? );
-        // INIT_ITEM( LAVA_PARTICLE         , ??? );
+                INIT_ITEM( LAVA_PARTICLE         , LavaParticle );
         INIT_ITEM( LAVA_EMITTER          , LavaEmitter );
         INIT_ITEM( FLAME                 , Flame );
         INIT_ITEM( FLAME_EMITTER         , FlameEmitter );

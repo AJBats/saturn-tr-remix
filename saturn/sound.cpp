@@ -29,7 +29,11 @@
 
 // Effect sends of slots 16 and 17 carry the external input, CD audio left and
 // right. EFPAN bit 4 picks the side attenuated by bits 3-0; 15 mutes it.
-#define EXTS_LEVEL      (5 << 5)            // the original's level
+// The music at 0.5 under the master volume's 0.75: 0.375 of full, the
+// PlayStation's 0.39 at its start-up setting less 0.4 dB (issue 411,
+// openlara/item.h soundMix; retail Saturn's is 0.25 at full master volume)
+#define EXTS_LEVEL      (6 << 5)
+#define MASTER_VOLUME   0xE                 // 0.75
 #define EXTS_LEFT_ONLY  0x1F
 #define EXTS_RIGHT_ONLY 0x0F
 
@@ -67,10 +71,27 @@ struct Voice
     int32 sample;   // -1 when free
     uint8 gen;      // its play's, which DONE shows when it has played out
     uint8 tl;
+    uint8 pan;      // DIPAN
+    uint8 loop;
     uint32 load;    // the sound CPU's cycles a second decoding it (0: none)
 };
 
 static Voice gVoices[VOICES];
+
+// A play's handle: its voice and the voice's generation then, so a handle
+// whose voice has moved on to another sound is known stale
+static int32 handleOf(int32 v)
+{
+    return v | (int32(gVoices[v].gen) << 8);
+}
+
+static int32 voiceOf(int32 handle)
+{
+    if (handle < 0)
+        return -1;
+    int32 v = handle & 0xFF;
+    return (v < VOICES && gVoices[v].sample >= 0 && gVoices[v].gen == uint8(handle >> 8)) ? v : -1;
+}
 
 struct Command
 {
@@ -81,13 +102,17 @@ struct Command
 };
 static_assert(sizeof(Command) == 16, "sound.68k's commands");
 
-// OpenLara volume (1..64, 64 full) as SCSP total level: 16 steps per halving
+// OpenLara volume (1..64, 64 full) as SCSP total level, in amplitude as the
+// PlayStation's SPU takes it: TL = -20 log10(volume / 64) / 0.375 dB, so 1 is
+// about -36 dB and a sound fades to near silence at the edge of hearing.
+// Retail Saturn's curve (06046d60) spans only 0 to -21 dB, so its sounds pop
+// in and out there (issue 423); 0 is silent
 static const uint8 gVolumeTL[65] = {
     255, 96, 80, 71, 64, 59, 55, 51, 48, 45, 43, 41, 39,
-    37, 35, 33, 32, 31, 29, 28, 27, 26, 25, 24, 23, 22,
-    21, 20, 19, 18, 17, 17, 16, 15, 15, 14, 13, 13, 12,
+    37, 35, 34, 32, 31, 29, 28, 27, 26, 25, 24, 23, 22,
+    21, 20, 19, 18, 18, 17, 16, 15, 15, 14, 13, 13, 12,
     11, 11, 10, 10, 9, 9, 8, 8, 7, 7, 6, 6, 5,
-    5, 4, 4, 3, 3, 3, 2, 2, 1, 1, 1, 0, 0,
+    5, 4, 4, 4, 3, 3, 2, 2, 1, 1, 1, 0, 0,
 };
 
 static uint32 entryOf(int32 index)
@@ -208,7 +233,7 @@ void sndInit()
 {
     smpcCommand(SMPC_SNDOFF);
 
-    SCSP_MIXER = (1 << 9) | 0xF;
+    SCSP_MIXER = (1 << 9) | MASTER_VOLUME;
 
     for (int32 s = 0; s < 32; s++) {
         SCSP_SLOT(s, 0) = 0;
@@ -219,6 +244,17 @@ void sndInit()
     SCSP_SLOT_SEND(17) = EXTS_LEVEL | EXTS_RIGHT_ONLY;
 
     driverStart();
+}
+
+// The sound CPU's count, read whole (the SH-2 reads the long a word at a time)
+uint32_t sndClock()
+{
+    volatile uint32* samples = (volatile uint32*)(SOUND_RAM + DRIVER_SAMPLES);
+    uint32 a = *samples, b;
+    while ((b = *samples) != a) {
+        a = b;
+    }
+    return a;
 }
 
 #ifdef SOUND_BENCH
@@ -317,16 +353,6 @@ void sndBench()
 #define SCSP_MONITOR    SCSP_REG(0x408)     // MSLC (15-11) written, CA (10-7) read
 #define CAL_SLOT        31
 
-static uint32 driverSamples()
-{
-    volatile uint32* samples = (volatile uint32*)(SOUND_RAM + DRIVER_SAMPLES);
-    uint32 a = *samples, b;
-    while ((b = *samples) != a) {
-        a = b;
-    }
-    return a;
-}
-
 static uint32 calibrate(uint16 pitch)
 {
     SCSP_SLOT(CAL_SLOT, 0) = KYONEX;
@@ -353,7 +379,7 @@ static uint32 calibrate(uint16 pitch)
         uint32 now = (SCSP_MONITOR >> 7) & 15;
         if (now != ca)
         {
-            last = driverSamples();
+            last = sndClock();
             if (!steps) {
                 first = last;
             }
@@ -367,9 +393,9 @@ static uint32 calibrate(uint16 pitch)
 
 void sndCalibrate()
 {
-    uint32 s0 = driverSamples(), v = gVblankCount;
+    uint32 s0 = sndClock(), v = gVblankCount;
     while (gVblankCount - v < 60);
-    crashLog("SCLK", driverSamples() - s0);
+    crashLog("SCLK", sndClock() - s0);
     crashLog("SCAL0", calibrate((0xE << 11) | 0));
     crashLog("SCAL1", calibrate((0xE << 11) | 0x200));
 }
@@ -406,38 +432,70 @@ void sndFrame()
     }
 }
 
-void* sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode)
+// A voice's level and pan posted when either has changed
+static void voiceLevel(int32 v, uint32 tl, uint32 pan)
 {
-    if (!gSettings.audio_sfx || index < 0 || index >= level.soundOffsetsCount)
-        return NULL;
+    if (gVoices[v].tl == tl && gVoices[v].pan == pan)
+        return;
+    Command c = {};
+    c.op = OP_LEVEL;
+    c.voice = uint8(v);
+    c.tl = uint8(tl);
+    c.pan = uint8(pan);
+    post(c);
+    gVoices[v].tl = uint8(tl);
+    gVoices[v].pan = uint8(pan);
+}
+
+#ifdef TICK_REPLAY
+static bool gQuiet;
+
+void sndQuiet(bool quiet)
+{
+    gQuiet = quiet;
+    for (int32 v = 0; quiet && v < VOICES; v++)
+    {
+        if (gVoices[v].sample >= 0) {
+            voiceStop(v);
+        }
+    }
+}
+#endif
+
+int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pan)
+{
+    if (index < 0 || index >= level.soundOffsetsCount)
+        return -1;
+#ifdef TICK_REPLAY
+    if (gQuiet)
+        return -1;
+#endif
 
     uint32 entry = entryOf(index);
     uint32 size = uint32(level.soundOffsets[index * 2 + 1]);
     uint32 length = size & SOUND_LENGTH_MASK;
     if (!length)
-        return NULL;
+        return -1;
     uint32 format = (entry >> SOUND_FORMAT_SHIFT) & SOUND_FORMAT_MASK;
     bool decoded = format == SOUND_FORMAT_ADPCM;
     uint32 load = decoded ? (size >> SOUND_COST_SHIFT) * 2 * DECODE_RATE * uint32(X_MAX(pitch, 1)) / 128 : 0;
     uint32 tl = sampleTL(index, volume);
 
-    // already playing: its level updated, or restarted for REPLAY
-    int32 v = 0;
-    while (v < VOICES && gVoices[v].sample != index) {
-        v++;
-    }
-    if (v < VOICES && mode != REPLAY)
+    // a loop plays once, its level and pan set by the nearest source
+    // (item.h's soundLoopsEnd); any other sound takes a voice of its own,
+    // as the game's slots ask for it (item.h soundPlay)
+    int32 v = VOICES;
+    if (mode == LOOP)
     {
-        if (gVoices[v].tl != tl)
-        {
-            Command c = {};
-            c.op = OP_LEVEL;
-            c.voice = uint8(v);
-            c.tl = uint8(tl);
-            post(c);
-            gVoices[v].tl = uint8(tl);
+        v = 0;
+        while (v < VOICES && !(gVoices[v].sample == index && gVoices[v].loop)) {
+            v++;
         }
-        return gVoices + v;
+        if (v < VOICES)
+        {
+            voiceLevel(v, tl, uint32(pan));
+            return handleOf(v);
+        }
     }
 
     // past what the sound CPU can decode, the quietest voices decoding give
@@ -459,21 +517,18 @@ void* sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode)
                 }
             }
             if (quietest < 0 || gVoices[quietest].tl <= tl)
-                return NULL;
+                return -1;
             total -= gVoices[quietest].load;
             voiceStop(quietest);
         }
     }
 
-    if (v == VOICES)
-    {
-        v = 0;
-        while (v < VOICES && gVoices[v].sample >= 0) {
-            v++;
-        }
-        if (v == VOICES)
-            return NULL;
+    v = 0;
+    while (v < VOICES && gVoices[v].sample >= 0) {
+        v++;
     }
+    if (v == VOICES)
+        return -1;
 
     Voice &voice = gVoices[v];
     Command c = {};
@@ -485,15 +540,38 @@ void* sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode)
     c.length = decoded ? length : (format == SOUND_FORMAT_PCM8 ? length : length >> 1);
     c.pitch = pitchOctFns(gRates[(entry >> SOUND_RATE_SHIFT) & SOUND_RATE_MASK], pitch);
     c.tl = uint8(tl);
-    c.pan = 0;
+    c.pan = uint8(pan);
     if (!post(c))
-        return NULL;
+        return -1;
 
     voice.sample = index;
     voice.gen = c.gen;
     voice.tl = uint8(tl);
+    voice.pan = uint8(pan);
+    voice.loop = uint8(mode == LOOP);
     voice.load = load;
-    return &voice;
+    return handleOf(v);
+}
+
+void sndSetSample(int32 handle, int32 volume, int32 pan)
+{
+    int32 v = voiceOf(handle);
+    if (v >= 0) {
+        voiceLevel(v, sampleTL(gVoices[v].sample, volume), uint32(pan));
+    }
+}
+
+bool sndSamplePlaying(int32 handle)
+{
+    return voiceOf(handle) >= 0;
+}
+
+void sndStopHandle(int32 handle)
+{
+    int32 v = voiceOf(handle);
+    if (v >= 0) {
+        voiceStop(v);
+    }
 }
 
 // OpenLara's track numbers are the original disc's (the Caves play 5 and the
@@ -505,12 +583,6 @@ static bool trackOnDisc(int32 track)
 
 void sndPlayTrack(int32 track)
 {
-    if (!gSettings.audio_music)
-        return;
-
-    if (track == gCurTrack)
-        return;
-
     gCurTrack = track;
 
     if (!trackOnDisc(track))
@@ -542,6 +614,29 @@ void sndStopSample(int32 index)
             voiceStop(v);
         }
     }
+}
+
+// The inventory open over the game (retail's Display_Inventory, 06017420):
+// every sample stopped, the CD paused; and on, where it was, after.
+void sndPause()
+{
+    for (int32 v = 0; v < VOICES; v++)
+    {
+        if (gVoices[v].sample >= 0) {
+            voiceStop(v);
+        }
+    }
+    cdPauseAudio();
+}
+
+void sndResume()
+{
+    cdResumeAudio();
+}
+
+bool sndWaitTrack()
+{
+    return trackOnDisc(gCurTrack) && cdWaitPlaying();
 }
 
 // Stops every voice and waits for the sound CPU to have (so the samples may

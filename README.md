@@ -90,17 +90,34 @@ regions and revisions haven't been tried.
 
 ## With or without the PlayStation disc
 
-The disc changes only the sound effects: the levels' textures and meshes are byte for
-byte the same either way.
+The disc changes the sound effects and the videos, and adds a choice of colours. The
+levels' textures and meshes in the Saturn's colours are byte for byte the same either way.
 
-| | Sound effect samples |
-|---|---|
-| With | The PlayStation's, at 11025 Hz |
-| Without | The retail Saturn's: 5512.5 Hz, or 2500 Hz for 56 of the sounds |
+| | Sound effect samples | Videos |
+|---|---|---|
+| With | The PlayStation's, at 11025 Hz | The PlayStation's pictures, re-encoded for the Saturn in 24-bit colour, with the Saturn's own sound |
+| Without | The retail Saturn's: 5512.5 Hz, or 2500 Hz for 56 of the sounds | The retail Saturn's |
+
+With the PlayStation disc every level is on the disc a second time, in the PlayStation's
+colours and its light: its pictures for the rooms, its colours for everything else, held a
+little under full brightness so that light can add as well as take away. The options ring's
+Graphics item (the sunglasses) then has a Lighting row, Original (the Saturn's) or Remix (the
+PlayStation's), changed with left and right; the next level loaded has the choice, and it is
+saved with the game.
 
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in
 both, as the PlayStation disc has none for them. A disc built without it has so far
 been tested only in Mednafen.
+
+With the PlayStation disc there, `make disc` builds its videos, which needs
+[ffmpeg](https://ffmpeg.org/) on the PATH, or in a folder named by `FFMPEG_DIR`
+(`make disc FFMPEG_DIR=path/to/ffmpeg`, or that line in a file `local.mk` beside the
+Makefile); make stops if it can't find it. `make disc FMV=saturn` keeps the retail
+videos instead. The game is built with one video player or the other, never both, so
+a change between them means a full rebuild. The first build encodes every
+video at several settings, which takes about 15 minutes on 16 cores; later builds reuse
+the encodes in `build/fmv/cache` (2.2 GB). The videos add a 212 MB track to the disc,
+and the disc runs about 56 minutes.
 
 ## Playing
 

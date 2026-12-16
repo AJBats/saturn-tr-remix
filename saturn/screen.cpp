@@ -5,8 +5,8 @@
 //
 // VDP2's colour offsets darken the layers: A the bitmap, B VDP1's frames,
 // each fading at the vblanks (0 as drawn, -255 black). A level with a plane
-// (plane.h) has three layers to two offsets, and the plane's fog holds one down
-// by its constant: there A is the plane, B the bitmap, each on the bitmap's fade.
+// (plane.h) has three layers to two offsets, and the plane's fog darkens one
+// further line by line: there A is the plane, B the bitmap, each on the bitmap's fade.
 
 #include "screen.h"
 #include "cd.h"
@@ -35,6 +35,13 @@ static bool gCaptured;          // the picture is the frame screenCapture took, 
 static bool gPlaneLevel;        // the level has a plane
 static volatile bool gPlaneShown;
 static uint32_t gPictures;
+static const char* gShownName;  // the picture screenShow put in the bitmap, while it's there
+static int32_t gShownWidth;     // ... its width
+
+// Pictures held in work RAM (screenHoldPicture): shown with no CD read, which
+// would stop the CD's music
+#define HELD_PICTURES   2
+static struct { const char* name; const void* data; } gHeld[HELD_PICTURES];
 
 // The colour offsets' fades, the bitmap's and the frames': each one's offset
 // << 16, its step a vblank, its target and the vblanks left.
@@ -44,13 +51,71 @@ static volatile int32_t gFadeStep[2];
 static volatile int32_t gFadeTarget[2];
 static volatile uint32_t gFadeLeft[2];
 
+static int32_t gScreenGamma;    // the options' Gamma: every offset from it, black still black
+// The plane's fog: colour offset A for each number of steps, as screenPlaneFog writes it (irq.s lineEntry's), and
+// the steps on the lines being drawn, red's and green and blue's.
+#define PLANE_STEPS     32
+extern "C" { volatile uint16_t gPlaneOffsets[PLANE_STEPS]; volatile uint8_t gPlaneSteps[2]; }
+
+static uint16_t offset(int32_t value)
+{
+    if (value > -255) {
+        value = value + gScreenGamma < -255 ? -255 : value + gScreenGamma > 255 ? 255 : value + gScreenGamma;
+    }
+    return uint16_t(value) & 0x1FF;
+}
+
+// Colour offset A's red, green, blue and B's red as last written, by us or the fog's DMA.
+static uint16_t gOffsets[4];
+
+// Held from the fog's DMA and interrupt (system.cpp fogTaken, screenPlaneFog), which write A too.
 static void fadeWrite()
 {
+    for (int32_t s = 0; s < PLANE_STEPS; s++) {
+        gPlaneOffsets[s] = offset((gFadeValue[FADE_PICTURE] >> 16) - s * 8);
+    }
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
-    uint16_t a = uint16_t(gPlaneLevel ? picture + PLANE_OFFSET : picture) & 0x1FF;
-    uint16_t b = uint16_t(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16) & 0x1FF;
-    VDP2_COAR = VDP2_COAG = VDP2_COAB = a;
-    VDP2_COBR = VDP2_COBG = VDP2_COBB = b;
+    int32_t red = gPlaneLevel ? gPlaneSteps[0] * -8 : 0, greenBlue = gPlaneLevel ? gPlaneSteps[1] * -8 : 0;
+    uint16_t b = offset(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16);
+    VDP2_COAR = gOffsets[0] = offset(picture + red);
+    VDP2_COAG = VDP2_COAB = gOffsets[1] = gOffsets[2] = offset(picture + greenBlue);
+    VDP2_COBR = VDP2_COBG = VDP2_COBB = gOffsets[3] = b;
+    fogOffsetsChanged();
+    asm volatile("ldc %0, sr" : : "r"(sr));
+}
+
+void screenPlaneFog(uint32_t red, uint32_t greenBlue)
+{
+    VDP2_COAR = gPlaneOffsets[red];
+    VDP2_COAG = VDP2_COAB = gPlaneOffsets[greenBlue];
+    screenFogShown(red, greenBlue);
+}
+
+void screenFogShown(uint32_t red, uint32_t greenBlue)
+{
+    gOffsets[0] = gPlaneOffsets[red];
+    gOffsets[1] = gOffsets[2] = gPlaneOffsets[greenBlue];
+    gPlaneSteps[0] = uint8_t(red);
+    gPlaneSteps[1] = uint8_t(greenBlue);
+}
+
+void screenFogWords(const LineFog* change, volatile uint16_t out[4])
+{
+    if (change)
+    {
+        out[0] = gPlaneOffsets[change->red];
+        out[1] = out[2] = gPlaneOffsets[change->greenBlue];
+    }
+    else
+    {
+        out[0] = gOffsets[0];
+        out[1] = gOffsets[1];
+        out[2] = gOffsets[2];
+    }
+    out[3] = gOffsets[3];
 }
 
 static void fadeVblank()
@@ -71,15 +136,16 @@ static void fadeVblank()
     }
 }
 
-// The layer's offset from where it stands to target, over that many vblanks
-// (0: at once). From the vblank-out interrupt too.
-static void fade(uint32_t layer, int32_t target, uint32_t vblanks)
+// The layer's offset to target over that many vblanks (0: at once), by step
+// a vblank. Interrupt code calls this one, with the step worked out: it must
+// not divide, as the divider is the main line's (divide.s).
+static void fadeBy(uint32_t layer, int32_t target, uint32_t vblanks, int32_t step)
 {
     gFadeLeft[layer] = 0;
     gFadeTarget[layer] = target;
     if (vblanks)
     {
-        gFadeStep[layer] = ((target << 16) - gFadeValue[layer]) / int32_t(vblanks);
+        gFadeStep[layer] = step;
         gFadeLeft[layer] = vblanks;
     }
     else
@@ -87,6 +153,13 @@ static void fade(uint32_t layer, int32_t target, uint32_t vblanks)
         gFadeValue[layer] = target << 16;
         fadeWrite();
     }
+}
+
+// The layer's offset from where it stands to target, over that many vblanks
+// (0: at once).
+static void fade(uint32_t layer, int32_t target, uint32_t vblanks)
+{
+    fadeBy(layer, target, vblanks, vblanks ? ((target << 16) - gFadeValue[layer]) / int32_t(vblanks) : 0);
 }
 
 static void fadesClear()
@@ -99,6 +172,20 @@ static void showLayers()
 {
     VDP2_PRINA = gPicture ? PICTURE_PRIORITY : OVERLAY_PRIORITY;
     VDP2_BGON = ((gPicture || gOverlay) ? BGON_N0ON : 0) | (gPlaneShown ? BGON_R0ON | BGON_R0TPON : 0);
+
+    // the offsets the layers take: A the bitmap, B the frames; on a plane
+    // level A the plane, B the bitmap and, while no picture shows, the frames
+    // (over a picture the ring fades by its shades, render.cpp shadesFade)
+    if (gPlaneLevel)
+    {
+        VDP2_CLOFSL = gPicture ? CLOF_N0 : CLOF_N0 | CLOF_SP;
+        VDP2_CLOFEN = gPicture ? CLOF_N0 | CLOF_R0 : CLOF_N0 | CLOF_R0 | CLOF_SP;
+    }
+    else
+    {
+        VDP2_CLOFSL = CLOF_SP;
+        VDP2_CLOFEN = CLOF_N0 | CLOF_SP;
+    }
 }
 
 static void showFrames()
@@ -106,13 +193,39 @@ static void showFrames()
     VDP2_PRISA = VDP2_PRISB = VDP2_PRISC = VDP2_PRISD = SPRITE_PRIORITY;
 }
 
+static bool gFadeInDue;         // the next frames shown are a level's first
+
 static void showFramesOnly()
 {
     gPicture = false;
     gPlaneShown = gPlaneLevel;
     showLayers();
     showFrames();
-    fadesClear();
+    if (gFadeInDue)
+    {
+        // up from black over 30 vblanks (retail's level render init, 060373fc)
+        gFadeInDue = false;
+        fade(FADE_PICTURE, -255, 0);
+        fade(FADE_FRAMES, -255, 0);
+        fade(FADE_PICTURE, 0, 30);
+        fade(FADE_FRAMES, 0, 30);
+    }
+    else
+    {
+        fadesClear();
+    }
+}
+
+void screenFadeIn()
+{
+    gFadeInDue = true;
+}
+
+void screenFadeOut()
+{
+    fade(FADE_PICTURE, -255, 30);
+    fade(FADE_FRAMES, -255, 30);
+    while (gFadeLeft[FADE_PICTURE] || gFadeLeft[FADE_FRAMES]);
 }
 
 static void hideFrames()
@@ -134,9 +247,22 @@ void screenFramesHidden(bool hidden)
 void screenPlaneLevel(bool on)
 {
     gPlaneLevel = on;
-    VDP2_CLOFSL = on ? CLOF_N0 : CLOF_SP;
-    VDP2_CLOFEN = on ? CLOF_N0 | CLOF_R0 : CLOF_N0 | CLOF_SP;
+    gPlaneSteps[0] = gPlaneSteps[1] = uint8_t(on ? planeLineSteps() : 0);
+    showLayers();
     fadeWrite();
+}
+
+void screenGamma(int32_t gamma)
+{
+    gScreenGamma = gamma;
+    fadeWrite();
+}
+
+// The Controls page's dim of the title's picture to -128, and back to the
+// gamma, each over 30 vblanks (retail's Option_Control, 0602733c, 060274b8).
+void screenDimPicture(bool dim)
+{
+    fade(FADE_PICTURE, dim ? -128 - gScreenGamma : 0, 30);
 }
 
 int32_t screenFramesFade()
@@ -147,6 +273,7 @@ int32_t screenFramesFade()
 // The bitmap is about to take a picture.
 static void takeBitmap()
 {
+    gShownName = nullptr;
     gPicture = gOverlay = gCaptured = false;
     gPictures++;
     showLayers();
@@ -163,12 +290,9 @@ static void takeScreen()
     takeBitmap();
 }
 
-void screenInit()
+// NBG0 the 512 x 256 15-bit bitmap at VRAM 0, unscrolled, unwindowed.
+void screenVdp2()
 {
-    hideFrames();       // until the first frame is drawn
-    gPicture = gOverlay = false;
-    showLayers();
-
     // A 15-bit bitmap needs four reads per bank it spans; the CPU has the rest.
     uint16_t bitmap = (CYCP_N0CG << 12) | (CYCP_N0CG << 8) | (CYCP_N0CG << 4) | CYCP_N0CG;
     uint16_t cpu = (CYCP_CPU << 12) | (CYCP_CPU << 8) | (CYCP_CPU << 4) | CYCP_CPU;
@@ -187,30 +311,119 @@ void screenInit()
     VDP2_SCXIN0 = VDP2_SCXDN0 = VDP2_SCYIN0 = VDP2_SCYDN0 = 0;
     VDP2_ZMXIN0 = VDP2_ZMYIN0 = 1;
     VDP2_ZMXDN0 = VDP2_ZMYDN0 = 0;
+}
 
+void screenInit()
+{
+    hideFrames();       // until the first frame is drawn
+    gPicture = gOverlay = false;
+    showLayers();
+    screenVdp2();
     fadesClear();
-    VDP2_CLOFSL = CLOF_SP;
-    VDP2_CLOFEN = CLOF_N0 | CLOF_SP;
+    showLayers();
     onVblank(fadeVblank);
+}
+
+void screenAfterVideo()
+{
+    onVblank(fadeVblank);
+    screenFadeOut();
+    screenVdp2();
+    screenBlank();
+}
+
+void screenHoldPicture(const char* name, const void* data)
+{
+    for (int32_t i = 0; i < HELD_PICTURES; i++)
+    {
+        if (!gHeld[i].name)
+        {
+            gHeld[i].name = name;
+            gHeld[i].data = data;
+            return;
+        }
+    }
+}
+
+void screenHeldForget()
+{
+    memset(gHeld, 0, sizeof(gHeld));
+}
+
+bool screenCopyShown(const char* name, int32_t width, void* data)
+{
+    if (!gPicture || !gShownName || strcmp(gShownName, name))
+        return false;
+    uint32_t left = (SCREEN_WIDTH - width) / 2;
+    uint32_t top = (SCREEN_HEIGHT - PICTURE_HEIGHT) / 2;
+    uint32_t* dst = (uint32_t*)data;
+    for (uint32_t y = top; y < top + PICTURE_HEIGHT; y++)
+    {
+        const volatile uint32_t* src = (const volatile uint32_t*)(VDP2_VRAM + y * BITMAP_WIDTH * 2 + left * 2);
+        for (uint32_t x = 0; x < uint32_t(width) / 2; x++) {
+            *dst++ = src[x];
+        }
+    }
+    return true;
 }
 
 void screenShow(const char* name, int32_t width)
 {
     vdp1OnNextFrame(nullptr);
     hideFrames();
-    takeScreen();
 
-    char path[32] = "BINDATA/";
-    strcat(path, name);
-    strcat(path, ".BIN");
-    if (cdLoadFile(path, (void*)STAGING, STAGING_SIZE) != width * PICTURE_HEIGHT * 2)
+    // the picture already up stays, back up to full from a dim or a fade
+    if (gPicture && gShownName && !strcmp(gShownName, name))
+    {
+        fade(FADE_PICTURE, 0, 30);
         return;
+    }
+
+    const void* from = nullptr;
+    for (int32_t i = 0; i < HELD_PICTURES; i++)
+    {
+        if (gHeld[i].name && !strcmp(gHeld[i].name, name)) {
+            from = gHeld[i].data;
+        }
+    }
 
     // centred on the 352x240 screen; 0 is transparent, showing the back colour
     uint32_t left = (SCREEN_WIDTH - width) / 2;
     uint32_t top = (SCREEN_HEIGHT - PICTURE_HEIGHT) / 2;
+
+    // a held picture over one shown: straight over it from a vblank, ahead of
+    // the beam down the screen, with no black between
+    if (from && gPicture && gShownName && gShownWidth == width)
+    {
+        waitVblank();
+        const uint32_t* src = (const uint32_t*)from;
+        for (uint32_t y = top; y < top + PICTURE_HEIGHT; y++)
+        {
+            volatile uint32_t* dst = (volatile uint32_t*)(VDP2_VRAM + y * BITMAP_WIDTH * 2 + left * 2);
+            for (uint32_t x = 0; x < uint32_t(width) / 2; x++) {
+                dst[x] = *src++;
+            }
+        }
+        gShownName = name;
+        gPictures++;
+        fade(FADE_PICTURE, 0, 0);
+        crashLogShow();
+        return;
+    }
+
+    takeScreen();
+    if (!from)
+    {
+        char path[32] = "BINDATA/";
+        strcat(path, name);
+        strcat(path, ".BIN");
+        if (cdLoadFile(path, (void*)STAGING, STAGING_SIZE) != width * PICTURE_HEIGHT * 2)
+            return;
+        from = (const void*)STAGING;
+    }
+
     volatile uint32_t* dst = (volatile uint32_t*)VDP2_VRAM;
-    const volatile uint32_t* src = (const volatile uint32_t*)STAGING;
+    const volatile uint32_t* src = (const volatile uint32_t*)from;
 
     for (uint32_t y = 0; y < BITMAP_HEIGHT; y++)
     {
@@ -229,16 +442,22 @@ void screenShow(const char* name, int32_t width)
         }
     }
 
+    // up from black over 30 vblanks, as retail's pictures
+    fade(FADE_PICTURE, -255, 0);
+    gShownName = name;
+    gShownWidth = width;
     gPicture = true;
     showLayers();
+    fade(FADE_PICTURE, 0, 30);
     crashLogShow();
 }
 
 // The frames back over the picture, fading in.
+// From the vblank-out interrupt: the frames stand at PICTURE_DIM since screenCapture.
 static void showCapturedFrames()
 {
     showFrames();
-    fade(FADE_FRAMES, 0, 5);
+    fadeBy(FADE_FRAMES, 0, 5, -PICTURE_DIM * 65536 / 5);
 }
 
 void screenCapture(void* scratch, uint32_t scratchSize)

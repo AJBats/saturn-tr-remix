@@ -223,7 +223,7 @@ void facesMeshC(const FaceSet* set, const Vertex* vertices, uint32_t mode, Comma
         const Vertex* b = corner(vertices, q->corners[1]);
         const Vertex* c = corner(vertices, q->corners[2]);
         const Vertex* d = corner(vertices, q->corners[3]);
-        if (backface(a, b, c))
+        if (i < set->quads - set->cards && backface(a, b, c))
             continue;
         MeshFace fate = inside ? MESH_FACE_DRAWN : meshFace(a, b, c, d);
         if (fate == MESH_FACE_LEFT)

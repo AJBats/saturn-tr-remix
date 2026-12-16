@@ -54,7 +54,12 @@
 ! hidden; +160 by room, seen nearer than where it is all at the fog's floor;
 ! +164 windows under so many pixels aren't entered (rooms.h roomsTiny); +168 the
 ! solid boxes on the frame (BoxSeen), +172 their count; +184 the divide table from
-! its entry 32 (z 512), +188 z >> 18 at the far plane less 32.
+! its entry 32 (z 512), +188 z >> 18 at the far plane less 32; +192 by room, how
+! the walk came to it (REACH_*); +196 by room, its fade (rooms.h ROOM_FADE_DARK).
+!
+! A tiny window is noted (REACH_TINY) and entered all the same while the room
+! beyond isn't faded black, so that it darkens before it goes; any other window
+! entered is noted REACH_CLEAR.
 !
 ! A portal whose window lies in a box's rectangle and whose corners are all past
 ! the box's sides that face the camera isn't entered: whatever is seen through it
@@ -104,12 +109,18 @@
     .equ    R_SOLID_COUNT,  180
     .equ    R_DIV_FROM,     184
     .equ    R_Z_TOP,        188
+    .equ    R_REACH,        192
+    .equ    R_FADED,        196
+    .equ    REACH_CLEAR,    1       ! rooms.h's
+    .equ    REACH_TINY,     2
+    .equ    ROOM_FADE_DARK, 8
     .equ    BOX,            40      ! BoxSeen
     .equ    BOX_NEAR,       8
     .equ    BOX_LO,         12
     .equ    BOX_HI,         24
     .equ    BOX_AREA,       36
     .equ    TINY_UNFILLED,  16      ! a window under these pixels isn't even filled
+    .equ    ROOM_PAST_FLOOR, 6      ! types.h ROOM_UNDER | ROOM_DOORWAY: rooms past a floor on VDP2
     .equ    ROOM_ENTRIES,   128
     .equ    ROOM_FILLS,     64
 
@@ -677,8 +688,18 @@
     bf      24f
     bra     .Lboxes
     nop
-    ! too small to matter: nothing behind it, its window filled if it's worth it
-24: mov.l   @(R_TINY,gbr), r0
+    ! too small to matter: nothing behind it, its window filled if it's worth it; but a room past a floor
+    ! on VDP2 always matters, as the floor would show in its stead (types.h ROOM_UNDER, ROOM_DOORWAY)
+24: mov.w   @r9, r0
+    extu.w  r0, r5
+    shll2   r5
+    shll2   r5
+    mov.l   @(R_LEVEL,gbr), r0
+    add     r0, r5
+    mov.b   @(6,r5), r0             ! RoomLevel.flags
+    tst     #ROOM_PAST_FLOOR, r0
+    bf      21f
+    mov.l   @(R_TINY,gbr), r0
     tst     r0, r0
     bt      21f
     tst     r10, r10
@@ -691,6 +712,19 @@
     sts     macl, r5
     cmp/hs  r0, r5
     bt      21f
+    ! tiny: noted; entered all the same while the room beyond isn't faded black, else not
+    mov.w   @r9, r0
+    extu.w  r0, r7                  ! the next room
+    mov.l   @(R_REACH,gbr), r0
+    mov     r0, r6
+    mov.b   @(r0,r7), r0
+    or      #REACH_TINY, r0
+    add     r7, r6
+    mov.b   r0, @r6
+    mov.l   @(R_FADED,gbr), r0
+    mov.b   @(r0,r7), r0
+    cmp/eq  #ROOM_FADE_DARK, r0
+    bf      .LtinyIn
     mov     #TINY_UNFILLED, r0
     cmp/hs  r0, r5
     bf      20b
@@ -711,8 +745,14 @@
     add     #1, r0
     bra     20b
     mov.l   r0, @(R_VOIDS,gbr)
+    ! entered through a window past tiny: noted (over a tiny one's note, which matters only
+    ! without this)
 21: mov.w   @r9, r0
-    extu.w  r0, r7
+    extu.w  r0, r7                  ! the next room
+    mov.l   @(R_REACH,gbr), r0
+    mov     #REACH_CLEAR, r6
+    mov.b   r6, @(r0,r7)
+.LtinyIn:
     shll2   r7
     shll2   r7
     mov.l   @(R_CLIP,gbr), r0
@@ -1984,3 +2024,47 @@ _roomsJobsAsm:
     mov.l   @r15+, r9
     rts
     mov.l   @r15+, r8
+
+! void roomsFadeAsm(Vertex* vertices, int32 count, int32 fade)
+!
+! A room's vertices as projected, each shade (+6) fade / ROOM_FADE_DARK of the way to black: the
+! darkest the projection gives (roomproject.s's fog's limit).
+
+    .ifdef FINE_LIGHT
+    .ifdef FINE_EIGHTHS
+    .equ    SHADE_BLACK,    255
+    .else
+    .equ    SHADE_BLACK,    127
+    .endif
+    .else
+    .equ    SHADE_BLACK,    31
+    .endif
+
+    .global _roomsFadeAsm
+_roomsFadeAsm:
+    tst     r5, r5
+    bt      2f
+    add     #6, r4
+    .if SHADE_BLACK > 127
+    mov     #-1, r7
+    extu.b  r7, r7
+    .else
+    mov     #SHADE_BLACK, r7
+    .endif
+1:  mov.b   @r4, r0
+    .if SHADE_BLACK > 127
+    extu.b  r0, r0
+    .endif
+    mov     r7, r1
+    sub     r0, r1                  ! to black
+    mulu.w  r1, r6
+    sts     macl, r1
+    shlr2   r1
+    shlr    r1                      ! / ROOM_FADE_DARK
+    dt      r5                      ! (after SHLR, which sets T)
+    add     r1, r0
+    mov.b   r0, @r4
+    bf/s    1b
+    add     #8, r4
+2:  rts
+    nop

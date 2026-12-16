@@ -1,0 +1,284 @@
+# St. Francis' Folly at 100% (Stella: 23 kills, 19 pickups with the 4 keys,
+# 4 secrets). tools/levelmap.py draws the level.
+start LEVEL4 newgame
+wait 30
+draw
+# the two lions shot from the low platform north of the way in
+safe 2 55 23040 42496
+safe 4 55 23040 42496
+# the block in the groove: pulled onto the near omega (half of the balcony
+# door's opening), pushed twice onto the other (the gorilla room's door
+# opens), once more to the groove's end
+pull 0 270 1
+wait 30
+push 0 90 2
+wait 60
+push 0 90 1
+# the gorilla room: two gorillas come down from the platforms; the switch at
+# the middle of the lower floor opens the balcony door (and brings the third)
+goto 0 39424 39424
+fight 8192
+switch 7
+fight 8192
+# the door shut behind her (the omega pad inside it): its switch up on the
+# platform on the right. Pierre among the blocks: shot till he runs off and goes
+switch 66
+goto 0 37888 39424
+fight 8192
+# (hit down to 40 he runs, and goes once the camera has lost him a moment:
+# into the gorilla room till then)
+goto 2 43008 39424
+wait 150
+# up the pillars: onto the block, a standing jump to grab the low block two
+# sectors on, running jumps to the pillar west and the one south, in front
+# of the secret room's doorway
+goto 0 34304 36352
+leap 0 34304 38400
+leap 1 31232 38400
+leap 1 31232 35328 -3328
+# secret 1, the room through that doorway: in the doorway facing the angled
+# block on the left, walked up to it, a hop back; Jump and forward with
+# Action held, forward let go: onto the block, a backflip off it onto the one
+# behind, which turns her and jumps her to grab the middle level's ledge.
+# There, her back to the taller block, the same onto the lower one: up to the
+# top (large medipack, shells; the break-away tiles in the corner left be)
+goto3 59 30200 -3328 34300 walk 32
+attempt 56 29184 32256 12
+goto 59 30400 33740 walk 24
+face 90
+keys UP+L 30
+wait 15
+keys DOWN 2
+wait 30
+keys UP+A+B 14
+keys A+B 80
+keys UP+B 140
+end
+attempt 52 30208 32256 12
+goto 56 28800 32256 walk 24
+face 90
+keys DOWN 2
+wait 30
+keys UP+A+B 14
+keys A+B 80
+keys UP+B 110
+keys B 30
+end
+pickup 99
+pickup 98
+expect secrets 1
+goto3 59 30200 -3328 35300
+# back over the pillars to the tall one with the large medipack, a running
+# jump onto the north wall's ledges, along them west and down the west
+# wall's to the balcony door (open: the omega block and the gorilla switch)
+leap 1 31232 38400 -3072
+leap 0 34304 38400 -2304
+leap 1 34304 40448 -3840
+pickup 5
+leap 1 35328 43520 -3072
+leap 1 32256 43520 -3072
+goto 1 31232 43520
+leap 1 28160 43520 -3072
+leap 1 25088 43520 -3072
+leap 1 25088 41472 -3072
+goto 1 25088 38400
+# through the door and down the hall to the top of the long slide. Secret 2:
+# down it backwards (a hop back onto it), Action held at its end: she hangs
+# from it, pulls up, slips off; Jump held as she lands on the short slope
+# below backflips her into the opening over the water (small medipack, the
+# shotgun or shells)
+goto 6 23040 34304
+attempt 11 38400 34304 12
+goto 6 23035 34338 walk 24
+face 270
+keys DOWN 2
+wait 220
+keys B 60
+keys UP+B 76
+wait 12
+keys A 80
+wait 60
+end
+pickup 16
+pickup 17
+expect secrets 2
+# secret 3, before the water's drained: through the switch room into the
+# water off its far ledge (the crocodile left be), back under the switch room
+# low, up through the hole in the ceiling into the little room (the shotgun or
+# shells); back to the switch room. The switch drains the water, the crocodile
+# fought on the floor
+ignore on
+goto 13 43008 34304 256
+goto 14 46592 34304
+face 90
+keys UP 15
+wait 40
+swim 41472 12400 34304
+swim 41472 10900 34304
+pickup 22
+expect secrets 3
+goto 13 43008 34304 256
+ignore off
+switch 18
+wait 120
+goto 12 41984 34304
+fight 8192
+# along the drained passage west and up the stairs to the tall room's top
+goto3 18 33280 11008 41472
+# the tall room: a running jump from the west ledge onto the central
+# structure; the switch on the fifth level (opens the door on the third),
+# then down to the bottom's switch (opens the door at the top). Next: back up
+# by Stella's ledges (the planner finds no way up), the keys behind the doors
+draw
+fight 8192
+goto3 18 38400 11520 42496
+fight 8192
+switch 49
+# secret 4: onto the pressure pad across the gap (it opens the timed door at
+# the bottom, held open a while once she steps off), facing north on its back
+# edge: two hops back with Action held hang her from the ledge's edge; let
+# go, Roll held as she lands on the ledge below (she comes up facing back),
+# a run off it, Roll held again as she lands on the long ledge, a run along
+# it and off its end through the door (large medipack, magnum clips)
+# (first across the little square opening by the switch: two bats wake in
+# the dark overhead and come down to her: shot before the jumps to the pad,
+# facing west, so that she can back away east from one over her head)
+goto 20 38400 41472
+face 270
+draw
+shoot 26
+shoot 28
+goto 20 43520 41050 walk 16
+draw
+shoot 26
+shoot 28
+goto 20 43520 41050 walk 16
+face 0
+attempt 60 43520 47616 24
+keys DOWN+B 2
+wait 30
+keys DOWN+B 2
+keys B 40
+keys R 45
+wait 18
+keys UP 48
+keys R 30
+wait 15
+keys UP 300
+end
+pickup 105
+pickup 106
+expect secrets 4
+# out: the door opens again as she steps up to it
+goto 60 43520 46592
+wait 60
+switch 9
+# the bottom: the Atlas switch (opens the Atlas door on the fourth level)
+switch 79
+# back up by the steps in the east corner and the ledges over them to the
+# magnum clips on the west ledge
+pickup 10
+# the large medipack on the ledge over the Damocles door
+pickup 58
+# the third level's west ledge: two bats wake as she steps on it
+goto 23 35328 38400
+draw
+shoot 59 600
+shoot 60 600
+# up the central structure to the fourth level: the Damocles switch (opens
+# the Damocles door on the second), the small medipack across the gap
+switch 51
+# the fourth level's north ledge: two bats wake as she steps on it; back by
+# hops (searched: the planner finds no way off it)
+goto 21 38912 37376
+shoot 54 600
+shoot 55 600
+reach 21 39936 42496
+pickup 53
+# the fifth level's west side: the last bat wakes there
+goto 20 35328 39936
+shoot 50 600
+# the Neptune room through the door at the top: down the pool with the
+# current, the lever in the alcove off the passage (opens the gate, stops the
+# current), the Neptune key past the gate
+goto 4 39424 46592
+lever 100
+pickup 65
+# the Atlas room (its door on the fourth level): the gorilla, the pad in front
+# of the gate at its far end opens it, the small medipack in the pit at the
+# end of the hall beyond (the gate shuts behind her, the pit opens it again)
+goto 48 47104 44544
+fight 8192
+goto 48 48640 47616
+pickup 94
+# the boulder: off the ramp's foot (its trigger) two backflips up the hall, a
+# hop back holding Action to hang from the pit's edge, and down under its lip
+# while the boulder rolls over into the pit's far end
+attempt 47 49664 48640 24
+goto 47 49664 44200 walk 32
+face 180
+keys UP+L 14
+keys DOWN+A 40
+wait 10
+keys DOWN+A 40
+wait 50
+keys DOWN+B 10
+keys B 30
+wait 150
+end
+# up the ledges left of the ramp to the Atlas key
+pickup 92
+# the Thor room (its door on the third level): across the lightning room
+# from its corner while the lightning is off; the pad under Thor's hammer
+# till it falls, then a hop back off it (the hammer brings down two blocks)
+goto 24 48640 39424
+timed 25 55808 39424 120
+goto 25 57856 40020 walk 32
+face 0
+until 63 2
+keys DOWN 12
+wait 90
+# the block on the floor pushed against the ledge, the one on the ledge pulled
+# along it to under the tall block in the corner: up them to its small
+# medipack, a running jump to the ledge on the far wall, the alcove's Thor key
+push 20 180 3
+pull 19 90 3
+pickup 21
+pickup 89
+# the Damocles room (its door on the second level): through the swords' hall
+# to the chamber's Damocles key, the platform above's shells and small
+# medipack; back out through the hall (the swords fall where she was). The
+# lions and Pierre are awake at the bottom by now: left be on the way
+goto 25 55808 39424
+timed 24 48640 39424 120
+ignore on
+goto 3 36352 45568
+ignore off
+swords 19 33792 45568
+swords 38 22016 45568
+pickup 71
+pickup 73
+pickup 72
+swords 19 23040 45312
+swords 19 25088 45312
+swords 19 27136 45036
+swords 19 30208 45568
+swords 3 36352 45568
+# the lions woken below fought from the swords' end as they come up, then
+# down by the near way to the bottom, the rest fought there as they come (on
+# the far way they caught her at a climb), Pierre driven off again; the four
+# keys in their holes on the west wall (the bars over the exit go aside), out
+# along the corridor from the east (the open door's panel lies across its
+# mouth from the north)
+draw
+fight 8192
+goto 42 37888 41984 384
+fight 8192
+goto 42 38400 41472
+fight 8192
+usehole 80
+usehole 81
+usehole 82
+usehole 83
+goto 42 32768 38400
+endlevel 46 28160 38400

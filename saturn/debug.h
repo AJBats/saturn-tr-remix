@@ -1,24 +1,33 @@
-// The debug pad on port 2: a menu of options to compare in game, and lines of
-// frame statistics.
+// HW_LOG builds' debug pad on port 2: a menu of options to compare in game,
+// and lines of frame statistics. The game as shipped has none of it.
 #ifndef DEBUG_H
 #define DEBUG_H
 
 #include <stdint.h>
 
+#ifdef HW_LOG
 // Once a frame, before the game update: reads the debug pad.
 void debugUpdate();
 
 // The keys the game gets of the player's: none while the overlay's menu has the
-// pad, only look while the view is frozen (HW_LOG).
+// pad, only look while the view is frozen.
 uint32_t debugGameKeys(uint32_t pressed);
+#ifdef HW_LOOK
+uint32_t debugLookTick(uint32_t pressed);    // a tick's keys, a test disc looking by itself
+#endif
 
-#ifdef HW_LOG
 // Starts the measurement table's sampling profiler (debug.cpp).
 void debugProfileInit();
 
 // The overlay's playback page holds the game: the main loop skips the
 // frame and gives the tick to tracePlayFrame.
 bool debugHeld();
+#if defined(HW_TRACE_AT) && defined(TICK_REPLAY)
+extern bool gReplayTraced;      // saturn/main.cpp: the replay's samples done, the trace's playback to show
+#endif
+#ifdef TICK_REPLAY
+extern bool gReplayLive;        // saturn/main.cpp: a replay's takeover done, the pad playing
+#endif
 void debugPlayFrame();
 
 // Once a frame, after it is drawn and its plot asked for: notes its CPU time

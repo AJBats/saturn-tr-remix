@@ -12,7 +12,7 @@ bool read_PKD(DataStream &f)
 
     { // fix level data offsets
         uint32* ptr = (uint32*)&level.palette;
-        while (ptr <= (uint32*)&level.roomsHigh)
+        while (ptr <= (uint32*)&level.soundOffsets)
         {
             *ptr++ += (uint32)data;
         }
@@ -40,7 +40,7 @@ bool read_PKD(DataStream &f)
 #ifndef MODEHW
     // initialize global pointers
     gBrightness = -128;
-    palSet(level.palette, gSettings.video_gamma << 4, gBrightness);
+    palSet(level.palette, 0, gBrightness);
     memcpy(gLightmap, level.lightmap, sizeof(gLightmap));
 #endif
 

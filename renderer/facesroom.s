@@ -61,6 +61,16 @@
     .equ    RUN_BOXES,      348
     .equ    RUN_POINTS,     352
     .equ    RUN_FULL_OUT,   356
+    .equ    RUN_SHADE_OF,   360
+    .equ    RUN_EDGE_LINES, 364     ! a face over this many lines seen edge on is left out (faces.h EDGE_LINES, DECIDE)
+    .ifdef FINE_COMPACT
+    .equ    RUN_COMPACT,    368
+    .equ    RUN_CONV,       372
+    .equ    RUN_STUDY,      376
+    .else
+    .equ    RUN_STUDY,      368
+    .endif
+    .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
     .equ    VOIDS_NONE,     2
     .equ    CLIP_LEFT,      2
@@ -76,6 +86,7 @@
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
     .equ    SPARSE_LINES,   64  ! faces.cpp's
+    .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on are left out
 
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
@@ -180,8 +191,8 @@
 ! way must save an eighth of the lines: a face about square on the frame
 ! would otherwise turn back and forth as the camera moves, and the texels
 ! Fast leaves out streak along its lines, so its grain would turn with them.
-! A sparse texture over too many lines at full res: to 'drop', nothing kept
-! for it.
+! A sparse texture over too many lines at full res, or a face seen edge on:
+! to 'drop', nothing kept for it.
     .macro  DECIDE drop
     mov     #0, r13
     SPAN    r1, r7, r13, r8     ! AD
@@ -214,7 +225,64 @@
     mov     r13, r6             ! turned: the lines as long as AD, BC
     mov     #1, r0
 1:  mov     r0, r13
-    mov.l   @(RUN_LOD, gbr), r0
+    ! seen edge on: over the run's edge lines (EDGE_LINES, or EDGE_NONE in a level that keeps every face) and
+    ! under half a pixel of area for each (twice its area, its diagonals' cross product, under the lines); or a
+    ! thin strip VDP1 walks dear: under 2 pixels thick (twice its area under 4 times its longest side's span) and
+    ! its lines times their length over 24 times its area: to 'drop', nothing kept. VDP1 walks a row of pixels
+    ! over and over for it, and what lies either side covers where it lies (OPEN_ISSUES 437)
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    cmp/gt  r0, r8
+    bf      19f
+    mov.l   r6, @-r15           ! the lines' length
+    mov.l   r8, @-r15           ! the lines
+    mov.l   @r7, r0
+    mov.l   @r2, r6
+    sub     r6, r0              ! dy - by, in its low word
+    mov.w   @r3, r8
+    mov.w   @r1, r6
+    sub     r6, r8              ! cx - ax
+    muls.w  r8, r0
+    mov.l   @r3, r0
+    mov.l   @r1, r6
+    sub     r6, r0              ! cy - ay
+    mov.w   @r7, r8
+    mov.w   @r2, r6
+    sub     r6, r8              ! dx - bx
+    sts     macl, r6
+    muls.w  r8, r0
+    sts     macl, r0
+    sub     r0, r6              ! twice its area, either way round
+    mov.l   @r15, r8
+    cmp/pz  r6
+    bt      11f
+    neg     r6, r6
+11: cmp/hs  r8, r6
+    bf      18f                 ! seen edge on
+    mov.l   @(4, r15), r0
+    cmp/gt  r8, r0
+    bt      12f
+    mov     r8, r0              ! the longest side's span: the lines' or their length
+12: shll2   r0
+    cmp/hs  r0, r6
+    bt      17f                 ! 2 pixels thick or more
+    mov.l   @(4, r15), r0
+    mulu.w  r0, r8              ! the lines times their length
+    mov     r6, r0
+    shll    r0
+    add     r6, r0
+    shll2   r0                  ! 12 x twice its area
+    sts     macl, r8
+    cmp/hi  r0, r8
+    bt      18f                 ! VDP1 walks it over 24 times
+17: mov.l   @r15+, r8
+    bra     19f
+    mov.l   @r15+, r6
+18: add     #8, r15
+    mov     #0, r0
+    mov.b   r0, @r4             ! not kept: decided again next frame
+    bra     \drop
+    nop
+19: mov.l   @(RUN_LOD, gbr), r0
     tst     r0, r0
     bt      9f                  ! full res only
     mulu.w  r0, r6              ! lod x the lines' length
@@ -267,6 +335,20 @@
 ! r6 the bucket of the corners' largest z, doubled (a triangle's C twice,
 ! wherever turning and mirroring put it); r0
     .macro  BUCKET
+    .ifdef DEPTH_STUDY
+    mov.l   @(RUN_STUDY, gbr), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(4, r1), r0
+    mov.l   r0, @r14
+    mov.l   @(4, r2), r0
+    mov.l   r0, @(4, r14)
+    mov.l   @(4, r3), r0
+    mov.l   r0, @(8, r14)
+    mov.l   @(4, r7), r0
+    mov.l   r0, @(12, r14)
+    .endif
     mov.w   @(4, r1), r0
     mov     r0, r6
     mov.w   @(4, r2), r0
@@ -286,21 +368,48 @@
     add     r6, r6
     .endm
 
-! the command's first word r8 linked to the last in bucket r6 (doubled), and
-! the bucket's last made this; its last word; r0, r14
+! the command's first word r8, and the command on to the end of bucket r6's
+! (doubled) chain: the last made links to it, so that a bucket's faces are
+! drawn in the order made; its last word; r0, r14
     .macro  LINK
+    mov.l   @(RUN_TAILS, gbr), r0
+    add     r6, r0
+    mov.w   @r0, r14            ! the bucket's last made (0: none)
+    mov.w   r11, @r0            ! now this
+    tst     r14, r14
+    bf/s    .Llinks\@
+    mov.l   r8, @r9             ! w0: the chain's end
+    mov.l   @(RUN_HEADS, gbr), r0
+    add     r6, r0
+    bra     .Llinked\@
+    mov.w   r11, @r0            ! the bucket's first
+.Llinks\@:
+    sub     r11, r14
+    shll2   r14
+    shll    r14
+    add     r9, r14             ! the last made's command
+    mov     r11, r0
+    mov.w   r0, @(2, r14)       ! its link: this
+.Llinked\@:
+    mov.l   r12, @(28, r9)      ! w7: the gouraud table
+    .endm
+
+! the command's first word r8 linked to the first in bucket r6 (doubled), and
+! the bucket's first made this: drawn before what the bucket holds; its last
+! word; r0, r14
+    .macro  LINK_FIRST
     mov.l   @(RUN_HEADS, gbr), r0
     add     r6, r0              ! the bucket's head
     mov.w   @r0, r14
     extu.w  r14, r14
-    mov.w   r11, @r0            ! this the bucket's last
+    mov.w   r11, @r0            ! this the bucket's first
     tst     r14, r14
     or      r14, r8
     bf/s    1f
     mov.l   r8, @r9             ! w0
     mov.l   @(RUN_TAILS, gbr), r0
     add     r6, r0
-    mov.w   r11, @r0            ! and its first
+    mov.w   r11, @r0            ! and its last
 1:  mov.l   r12, @(28, r9)      ! w7: the gouraud table
     .endm
 
@@ -317,11 +426,103 @@
     .endm
 
 ! corner v's shade to its gouraud colour in place, r6 shadeGouraud; r0
+    .ifdef FINE_COMPACT
+    ! (FINE_COMPACT: r6 the class's steps off - 128, r14 RUN_CONV)
     .macro  SHADE v
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    tst     #0x80, r0
+    bt      1f
+    bra     2f
+    mov.b   @(r0, r6), r0       ! light 15 and darker: the texture's
+1:  add     #3, r0              ! (light rounded as render.cpp's tables)
+    shlr2   r0
+    shlr    r0
+    add     #-18, r0            ! brighter: alike for all
+2:  add     r0, r0
+    mov.w   @(r0, r14), \v
+    .endm
+    .else
+    .macro  SHADE v
+    SHADE_TABLE \v
+    .endm
+    .endif
+! the same by a table of entries, r6
+    .macro  SHADE_TABLE v
     mov.b   @(6, \v), r0
     extu.b  r0, r0
     add     r0, r0
     mov.w   @(r0, r6), \v
+    .endm
+
+    .ifndef FINE_COMPACT
+! r6 the shades of the face's texture (at r4), set at level load (faces.h gRebaseShadeOf); r0
+    .macro  TEXTURE_SHADES
+    mov.l   @(RUN_SHADE_OF, gbr), r0
+    mov     r0, r6
+    mov.l   @r4, r0
+    shll16  r0
+    shll2   r0
+    shlr16  r0                  ! its texture * 4
+    mov.l   @(r0, r6), r6
+    .endm
+    .else
+! r6 the shades of the command's texture (faces.h ShadeRebase: RUN_SHADE_GOURAUD points at
+! it), by its colour table (w1, written); the level's if it has none. r0, r8
+    .macro  TEXTURE_SHADES
+    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
+    mov     r0, r6
+    mov.l   @(4, r9), r0
+    extu.w  r0, r8              ! its colour table / 8
+    mov.l   @r6, r0
+    sub     r0, r8
+    shlr2   r8                  ! its slot (one below the first wraps high)
+    mov.l   @(4, r6), r0
+    cmp/hs  r0, r8
+    bf      2f
+    bra     1f
+    add     #16, r6             ! the level's
+2:  mov.l   @(12, r6), r0
+    mov.b   @(r0, r8), r0
+    extu.b  r0, r0              ! its texture's table
+    .ifdef FINE_LIGHT
+    shll8   r0                  ! 256 bytes a table
+    .ifdef FINE_EIGHTHS
+    shll    r0                  ! ... 512
+    .endif
+    .else
+    shll2   r0
+    shll2   r0
+    shll2   r0
+    .endif
+    .ifdef FINE_COMPACT
+    shlr2   r0                  ! 128 bytes a class
+    mov     r0, r6
+    bra     3f
+    nop
+1:  mov     #0, r6              ! the level's: class 0
+3:  mov.l   @(RUN_COMPACT, gbr), r0
+    add     r0, r6
+    add     #-128, r6
+    mov.l   @(RUN_CONV, gbr), r0
+    mov     r0, r14
+    .else
+    mov.l   @(8, r6), r6
+    add     r0, r6
+1:
+    .endif
+    .endm
+    .endif
+
+! T clear when a corner of r1, r2, r3, r7 takes more than gouraud's 16 steps
+! (SHADE_DEEP); r0
+    .macro  DEEP_TEST
+    mov     r1, r0
+    or      r2, r0
+    or      r3, r0
+    or      r7, r0
+    shlr8   r0
+    tst     #0x80, r0
     .endm
 
 ! the gouraud table of colours r1, r2, r3, r7
@@ -384,6 +585,12 @@
     .macro  WATER v
     mov.b   @(6, \v), r0
     extu.b  r0, r0
+    .ifdef FINE_LIGHT
+    shlr2   r0
+    .ifdef FINE_EIGHTHS
+    shlr    r0
+    .endif
+    .endif
     mov.b   @(r0, r6), r8       ! the level
     mov.w   @(4, \v), r0
     sub     r14, r0             ! z - 1024
@@ -594,7 +801,15 @@
     ! too dark to see? Corner A settles it for most faces
     mov.b   @(13, r14), r0
     extu.b  r0, r0
+    .ifdef FINE_LIGHT
     shlr2   r0
+    shll2   r0                  ! in quarters
+    .ifdef FINE_EIGHTHS
+    add     r0, r0              ! ... eighths
+    .endif
+    .else
+    shlr2   r0
+    .endif
     mov     r0, r8
     mov.b   @(6, r1), r0
     extu.b  r0, r0
@@ -785,13 +1000,29 @@
 .LTailShade\sfx:
     cmp/pz  r13
     bf      .Lwater\sfx
+    TEXTURE_SHADES
+    mov     r13, r0
+    cmp/eq  #SHADING_PLAIN, r0
+    bf      3f
+    .ifdef FINE_COMPACT
+    mov.l   @(RUN_COMPACT, gbr), r0
+    add     #-128, r0
+    .else
     mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov     r0, r6
-    SHADE   r1
+    add     #16, r0
+    .endif
+    mov     r0, r6              ! a plain face: the level's
+3:  SHADE   r1
     SHADE   r2
     SHADE   r3
     SHADE   r7
-    tst     r13, r13
+    DEEP_TEST
+    bt      4f
+    bsr     .LdeepStub
+    nop
+    bra     .Lshaded\sfx
+    nop
+4:  tst     r13, r13
     bf      .LfarOrPlain\sfx
 .LTailOne\sfx:
     cmp/eq  r1, r2              ! near: one shade, perhaps a shaded colour table
@@ -1016,8 +1247,11 @@ _facesRoomAsm:
     tst     r5, r5
     bt      .Ldone
     mov.l   @(ROOM_TRIANGLES, r1), r4
-    bra     .LfaceTri
+    mov.l   .LfaceTriAt, r0
+    jmp     @r0
     nop
+    .align 2
+.LfaceTriAt:    .long   .LfaceTri
 
 .Ldone:
     mov.l   @(RUN_LIST, gbr), r0
@@ -1256,6 +1490,33 @@ _facesRoomAsm:
 .LgreyStep:     .short  1057        ! (1 << 10) | (1 << 5) | 1
     .align 2
 
+    ! corners r1, r2, r3, r7 whose shades take more than gouraud's 16 steps:
+    ! facesmesh.s facesDeep writes the command's colour table and its gouraud
+    ! table. r0, r6 (r1 .. r5, r7 kept)
+.LdeepStub:
+    sts.l   pr, @-r15
+    mov.l   r7, @-r15
+    mov.l   r3, @-r15
+    mov.l   r2, @-r15
+    mov.l   r1, @-r15
+    mov.l   r5, @-r15
+    mov.l   @(RUN_SHADE, gbr), r0
+    mov     r0, r6              ! the cache
+    mov.l   .LfacesDeep, r0
+    jsr     @r0
+    nop
+    mov.l   @r15+, r5
+    mov.l   @r15+, r1
+    mov.l   @r15+, r2
+    mov.l   @r15+, r3
+    mov.l   @r15+, r7
+    lds.l   @r15+, pr
+    rts
+    nop
+
+    .align 2
+.LfacesDeep:    .long   _facesDeep
+
     ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r6, r8,
     ! r14
 .LwaterShade:
@@ -1382,7 +1643,7 @@ _facesRoomAsm:
     mov     #5, r6
     shll8   r6
     add     r6, r6              ! the far plane's bucket, doubled
-    LINK
+    LINK_FIRST
     NEXT
     rts
     nop
@@ -1462,10 +1723,12 @@ _facesRoomAsm:
 
     .align 2
 .LdoneNear:                     ! .Ldone in reach of all three
-    bra     .Ldone
+    mov.l   .LdoneAt, r0
+    jmp     @r0
     nop
     .align 2
-    FACES   Tri, 1, 0, .Ldone
+.LdoneAt:       .long   .Ldone
+    FACES   Tri, 1, 0, .LdoneNear
 
 ! --- near the camera, as the original (faces.cpp, issue 263) --------------------
 
@@ -1481,6 +1744,8 @@ _facesRoomAsm:
 
     .equ    CLIP_HELD,      0x80    ! over 128 px off the frame
     .equ    NEAR_PLANE,     80
+    .equ    DETAIL_TILES,   7       ! types.h DetailVariant's
+    .equ    DETAIL_QUADS_TURNED, 8
 
     .equ    RUN_QUADS,      276
     .equ    RUN_PIECE_W0,   292
@@ -1499,7 +1764,7 @@ _facesRoomAsm:
     .equ    F_C,        16
     .equ    F_D,        20
     .equ    F_CLIP,     24      ! not 0: pieces may lie off the frame
-    .equ    F_LEVEL,    28      ! 0 quadrants, 1 tiles
+    .equ    F_LEVEL,    28      ! 0 quadrants, 1 tiles; 2 quadrants along the quad's other side
     .equ    F_TILES,    32      ! the tiles' character / 8, 0 not looked up, -1 none
     .equ    F_QUARTER,  36      ! the pieces so far
     .equ    F_POINTS,   40      ! AB BC CD DA, centre (8 bytes each)
@@ -1516,6 +1781,49 @@ _facesRoomAsm:
     add     r6, r0
     cmp/hi  r8, r0
     bt      .LnearToC
+    .endm
+
+! corner v copied to the stack at 'at', its shade the steps its texture's table r6 takes off for it,
+! + 16, in quarters (faces.cpp stepCode); r0, r5, r8
+    .macro  STEPS v, at
+    mov     r15, r5
+    add     #\at, r5
+    mov.l   @\v, r0
+    mov.l   r0, @r5
+    mov.l   @(4, \v), r0
+    mov.l   r0, @(4, r5)
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    .ifdef FINE_COMPACT
+    tst     #0x80, r0
+    bt      1f
+    bra     2f
+    mov.b   @(r0, r6), r0
+1:  add     #3, r0              ! (light rounded as render.cpp's tables)
+    shlr2   r0
+    shlr    r0
+    add     #-18, r0
+2:  add     #16, r0
+    shll2   r0
+    cmp/pz  r0
+    bt      3f
+    mov     #0, r0
+3:  mov.b   r0, @(6, r5)
+    .else
+    add     r0, r0
+    mov.w   @(r0, r6), r0
+    mov     r0, r8
+    and     #31, r0
+    shll2   r0
+    cmp/pz  r8
+    bt      1f
+    bra     2f
+    add     #64, r0             ! deep
+1:  neg     r0, r0
+    add     #64, r0
+    add     #64, r0
+2:  mov.b   r0, @(6, r5)
+    .endif
     .endm
 
 ! v's place held near the frame, its last word kept, to the stack at 'at'; r0, r6
@@ -1542,6 +1850,30 @@ _facesRoomAsm:
 4:  mov.w   r0, @(\at + 2, r15)
     mov.l   @(4, \v), r0
     mov.l   r0, @(\at + 4, r15)
+    .endm
+
+! \dst: how many pixels apart vertices p and q lie along the longer axis (faces.cpp span); r0, r6
+    .macro  LINESPAN p, q, dst
+    mov.w   @\p, r0
+    mov.w   @\q, r6
+    sub     r6, r0
+    cmp/pz  r0
+    bt      .Lspan1_\@
+    neg     r0, r0
+.Lspan1_\@:
+    mov     r0, \dst
+    mov.w   @(2, \p), r0
+    mov     r0, r6
+    mov.w   @(2, \q), r0
+    sub     r0, r6
+    cmp/pz  r6
+    bt      .Lspan2_\@
+    neg     r6, r6
+.Lspan2_\@:
+    cmp/gt  \dst, r6
+    bf      .Lspan3_\@
+    mov     r6, \dst
+.Lspan3_\@:
     .endm
 
     .align 2
@@ -1576,13 +1908,15 @@ _facesRoomNear:
     cmp/gt  r6, r0
     bf      3f
     mov     r0, r6              ! the farthest corner's depth
-3:  mov.w   .LnearFastFar, r0
+3:  mov     #16, r0
+    shll8   r0                  ! 4096 (.LnearFastFar)
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 4096: whole with Fast, as DECIDE has it
     mov.l   @(4, r15), r0
     or      #CLIP_NO_FAST, r0
     mov.l   r0, @(4, r15)       ! the face's clip flags, under pr
-    mov.w   .LnearSplitFar, r0
+    mov     #12, r0
+    shll8   r0                  ! 3072 (.LnearSplitFar)
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 3072: whole
     mov     #NEAR_PLANE, r6
@@ -1599,6 +1933,17 @@ _facesRoomNear:
     cmp/gt  r0, r6
     bt      .LnearToC
     MATERIAL
+    .ifdef SPLIT_TOGGLE
+    mov.l   .LnearToggle, r0
+    mov.l   @r0, r0
+    tst     r0, r0
+    bf      .LnearWhole
+    bra     8f
+    nop
+    .align 2
+.LnearToggle:   .long   _gSplitsOff + 0x20000000
+8:
+    .endif
     mov.w   @(8, r14), r0
     cmp/pz  r0
     bf      .LnearWhole         ! a texture the cache can't take
@@ -1668,13 +2013,20 @@ _facesRoomNear:
     mov.l   r0, @(RUN_PIECE_W1, gbr)
     mov     r14, r0
     mov.l   r0, @(RUN_PIECE_MATERIAL, gbr)
+    mov.l   r4, @-r15
+    mov.l   r5, @-r15
+    bsr     .LnearTurn          ! r5 the level: 0, or 2 along the other side with r8 that variant's word 2
+    nop
     mov.w   @(30, r14), r0
     extu.w  r0, r6
     shll16  r6                  ! a quadrant's characters / 8, << 16
-    mov.l   r4, @-r15
-    mov.l   r5, @-r15
+    .ifdef FINE_LIGHT
+    bsr     .LnearFine
+    nop
+    .else
     bsr     .LnearSplit
-    mov     #0, r5
+    nop
+    .endif
     mov.l   @r15+, r5
     mov.l   @r15+, r4
     lds.l   @r15+, pr
@@ -1711,11 +2063,119 @@ _facesRoomNear:
 .LnearNoFast:   .long   0xEFFFFFFF  ! w1 without Fast (PMOD_HSS)
 .LnearQuads:    .short  RUN_QUADS
 .LnearTrust:    .short  1000
-.LnearFastFar:  .short  4096    ! faces.cpp NO_FAST_NEAR
-.LnearSplitFar: .short  3072    ! faces.cpp NEAR_SPLIT
+    .align 2
+
+    ! whether the quad's quadrants go along its other side (corners A D C B, through the transposed texture's
+    ! quadrants, laid out in the order the pieces go: DETAIL_QUADS_TURNED): when that makes an eighth fewer lines
+    ! (VDP1 steps a line for each pixel along a quad's AD and BC sides, each across the quad; along the shorter
+    ! ones they're fewer and longer, and close lines that draw over each other's pixels go), as DECIDE turns a
+    ! whole face; not a triangle, its texture square, the cache having that variant. r5 2 and r8 that variant's
+    ! word 2, else r5 0. r0, r6
+.LnearTurn:
+    cmp/eq  r3, r7
+    bt      .LturnNot           ! a triangle
+    mov.w   @(18, r14), r0
+    mov     r0, r6
+    mov.w   @(20, r14), r0
+    cmp/eq  r6, r0
+    bf      .LturnNot           ! its texture not square: turned, its size isn't its own
+    mov.l   r4, @-r15           ! the face (.LnearFine's TEXTURE_SHADES)
+    mov.l   r8, @-r15
+    LINESPAN r1, r7, r4         ! AD
+    LINESPAN r2, r3, r5         ! BC
+    cmp/gt  r4, r5
+    bf      1f
+    mov     r5, r4              ! along
+1:  LINESPAN r1, r2, r5         ! AB
+    LINESPAN r7, r3, r8         ! DC
+    cmp/gt  r5, r8
+    bf      2f
+    mov     r8, r5              ! across
+2:  mov     r4, r0
+    shlr2   r0
+    shlr    r0
+    sub     r0, r4
+    cmp/gt  r5, r4
+    bf      .LturnKept          ! across not under along less an eighth
+    sts.l   pr, @-r15           ! the variant's character: RoomRun.tiles(run, key, size, variant)
+    mov.l   r1, @-r15
+    mov.l   r2, @-r15
+    mov.l   r3, @-r15
+    mov.l   r7, @-r15
+    mov.w   @(8, r14), r0
+    extu.w  r0, r5
+    mov.w   @(22, r14), r0
+    extu.w  r0, r6              ! a quadrant's size: the texture's half size
+    mov     #DETAIL_QUADS_TURNED, r7
+    stc     gbr, r4
+    mov.l   @(RUN_TILES, gbr), r0
+    jsr     @r0
+    nop
+    mov.l   @r15+, r7
+    mov.l   @r15+, r3
+    mov.l   @r15+, r2
+    mov.l   @r15+, r1
+    lds.l   @r15+, pr
+    tst     r0, r0
+    bt      .LturnKept          ! the cache has no room for it
+    mov     r0, r8
+    shll16  r8
+    mov.w   @(22, r14), r0
+    extu.w  r0, r0
+    or      r0, r8
+    add     #4, r15
+    mov.l   @r15+, r4
+    rts
+    mov     #2, r5
+.LturnKept:
+    mov.l   @r15+, r8
+    mov.l   @r15+, r4
+.LturnNot:
+    rts
+    mov     #0, r5
+
+    .ifdef FINE_LIGHT
+    ! .LnearSplit's first level, the corners copied with the steps they take off for shades
+    ! (faces.cpp gStepShades); as they are under water
+.LnearFine:
+    mov.l   @(RUN_PLAIN, gbr), r0
+    cmp/pz  r0
+    bt      1f
+    bra     .LnearSplit
+    nop
+1:  sts.l   pr, @-r15
+    mov.l   r5, @-r15           ! the level, which STEPS takes for its own
+    mov.l   r6, @-r15
+    mov.l   r8, @-r15
+    add     #-32, r15
+    mov.l   @(RUN_PIECE_W1, gbr), r0
+    mov.l   r0, @(4, r9)
+    TEXTURE_SHADES
+    STEPS   r1, 0
+    STEPS   r2, 8
+    STEPS   r3, 16
+    STEPS   r7, 24
+    mov     r15, r1
+    mov     r15, r2
+    add     #8, r2
+    mov     r15, r3
+    add     #16, r3
+    mov     r15, r7
+    add     #24, r7
+    mov.l   @(32, r15), r8
+    mov.l   @(36, r15), r6
+    mov.l   @(40, r15), r5
+    bsr     .LnearSplit
+    nop
+    add     #44, r15
+    lds.l   @r15+, pr
+    rts
+    nop
+    .align 2
+    .endif
 
     ! a level: corners r1 r2 r3 r7, the first piece's word 2 r8, the step r6,
-    ! off the frame r13, level r5: its pieces, T set when the list is full
+    ! off the frame r13, level r5 (F_LEVEL): its pieces, T set when the list is full
 .LnearSplit:
     sts.l   pr, @-r15
     mov.l   r4, @-r15
@@ -1768,7 +2228,7 @@ _facesRoomNear:
     bsr     .LnearClip
     nop
     mov.l   @(F_LEVEL, r4), r0
-    tst     r0, r0
+    tst     #1, r0
     bf      .LnearWib
 
     ! the quad's own corners, with what's held flagged
@@ -1851,7 +2311,13 @@ _facesRoomNear:
     ! the view's midpoint of r6 and r8 to the point at r13, its clip flags
     ! none, r13 past it; r0, r5, r6, r8, r14
 .LnearMid:
+    .ifdef FINE_LIGHT
+    mov.l   @r6, r0             ! (copies: by their places on the frame)
+    mov.l   @r8, r14
+    cmp/hs  r0, r14
+    .else
     cmp/hs  r6, r8
+    .endif
     bt      1f
     mov     r6, r0
     mov     r8, r6
@@ -2030,7 +2496,7 @@ _facesRoomNear:
     bra     .LnearDraw
     nop
 2:  mov.l   @(F_LEVEL, r4), r0
-    tst     r0, r0
+    tst     #1, r0
     bf      .LnearHeld
 
     ! in tiles, if its texture can have them
@@ -2057,6 +2523,7 @@ _facesRoomNear:
     mov.l   r4, @-r15
     mov.w   @(8, r14), r0
     extu.w  r0, r5
+    mov     #DETAIL_TILES, r7
     stc     gbr, r4
     mov.l   @(RUN_TILES, gbr), r0
     jsr     @r0
@@ -2171,7 +2638,7 @@ _facesRoomNear:
     shll16  r8                  ! w0: (CMD_POLYGON | CMD_JUMP) << 16
     tst     #CLIP_FRAME, r0
     bt      5f
-    mov.l   .LnearMirror, r0
+    mov.l   .LblackMirror, r0
     jsr     @r0
     nop
 5:  BUCKET
@@ -2194,6 +2661,9 @@ _facesRoomNear:
     mov     #0, r0
 9:  rts
     mov     #-1, r0
+
+    .align 2
+.LblackMirror:  .long   .Lmirror
 
     ! the face with corners r1 r2 r3 r7 wholly behind a solid box (faces.h RoomBox): every
     ! corner in the box's rectangle and past its sides that face the camera: T set.
@@ -2261,11 +2731,84 @@ _facesRoomNear:
 7:  bra     5b
     nop
 
-    ! a piece's command: corners r1 r2 r3 r7, word 2 r8, clip flags ored r13;
-    ! T set when the list is full
+    ! a piece's command: corners r1 r2 r3 r7 (A D C B on a level along the quad's
+    ! other side), word 2 r8, clip flags ored r13; T set when the list is full
 .LnearDraw:
     sts.l   pr, @-r15
-    mov.l   r8, @(8, r9)
+    mov.l   @(F_LEVEL, r4), r0
+    tst     #2, r0
+    bt      1f
+    mov     r2, r0
+    mov     r7, r2
+    mov     r0, r7
+    ! seen edge on or a thin strip VDP1 walks dear, as DECIDE tests a whole face, left out (T clear: the list isn't
+    ! full), in a level that leaves them out. Its corners are held near the frame, so the products fit
+1:  mov.l   @(RUN_EDGE_LINES, gbr), r0
+    cmp/eq  #EDGE_LINES, r0
+    bf      9f                  ! a level that keeps every face
+    mov.l   r13, @-r15
+    mov.l   r5, @-r15
+    mov.l   r14, @-r15
+    LINESPAN r1, r7, r13        ! AD
+    LINESPAN r2, r3, r5         ! BC
+    cmp/gt  r13, r5
+    bf      2f
+    mov     r5, r13             ! its lines
+2:  mov     #EDGE_LINES, r0
+    cmp/gt  r0, r13
+    bf      3f
+    LINESPAN r1, r2, r14        ! AB
+    LINESPAN r7, r3, r5         ! DC
+    cmp/gt  r14, r5
+    bf      5f
+    mov     r5, r14             ! the lines' length
+5:  mov.l   @r7, r0
+    mov.l   @r2, r6
+    sub     r6, r0              ! dy - by, in its low word
+    mov.w   @r3, r5
+    mov.w   @r1, r6
+    sub     r6, r5              ! cx - ax
+    muls.w  r5, r0
+    mov.l   @r3, r0
+    mov.l   @r1, r6
+    sub     r6, r0              ! cy - ay
+    mov.w   @r7, r5
+    mov.w   @r2, r6
+    sub     r6, r5              ! dx - bx
+    sts     macl, r6
+    muls.w  r5, r0
+    sts     macl, r0
+    sub     r0, r6              ! twice its area, either way round
+    cmp/pz  r6
+    bt      4f
+    neg     r6, r6
+4:  cmp/hs  r13, r6
+    bf      6f                  ! seen edge on
+    mov     r14, r0
+    cmp/gt  r13, r0
+    bt      7f
+    mov     r13, r0             ! the longest side's span
+7:  shll2   r0
+    cmp/hs  r0, r6
+    bt      3f                  ! 2 pixels thick or more
+    mulu.w  r13, r14            ! the lines times their length
+    mov     r6, r0
+    shll    r0
+    add     r6, r0
+    shll2   r0                  ! 12 x twice its area
+    sts     macl, r5
+    cmp/hi  r0, r5
+    bf      3f
+6:  mov.l   @r15+, r14
+    mov.l   @r15+, r5
+    mov.l   @r15+, r13
+    lds.l   @r15+, pr
+    rts
+    clrt
+3:  mov.l   @r15+, r14
+    mov.l   @r15+, r5
+    mov.l   @r15+, r13
+9:  mov.l   r8, @(8, r9)
     mov.l   @(RUN_PIECE_W1, gbr), r0
     mov.l   r0, @(4, r9)
     mov.l   @(RUN_PIECE_W0, gbr), r0
@@ -2282,13 +2825,27 @@ _facesRoomNear:
     mov.l   @(RUN_PLAIN, gbr), r0
     cmp/pz  r0
     bf      8f
-    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
-    mov     r0, r6
+    .ifdef FINE_LIGHT
+    mov.l   .LnearStepShades, r6
+    SHADE_TABLE r1
+    SHADE_TABLE r2
+    SHADE_TABLE r3
+    SHADE_TABLE r7
+    .else
+    TEXTURE_SHADES
     SHADE   r1
     SHADE   r2
     SHADE   r3
     SHADE   r7
-    cmp/eq  r1, r2
+    .endif
+    DEEP_TEST
+    bt      3f
+    mov.l   .LnearDeep, r0
+    jsr     @r0
+    nop
+    bra     7f
+    nop
+3:  cmp/eq  r1, r2
     bf      6f
     cmp/eq  r1, r3
     bf      6f
@@ -2313,5 +2870,9 @@ _facesRoomNear:
     .align 2
 .LnearMirror:   .long   .Lmirror
 .LnearShaded:   .long   .LshadedCopy
+    .ifdef FINE_LIGHT
+.LnearStepShades: .long _gStepShades
+    .endif
+.LnearDeep:     .long   .LdeepStub
 .LnearWater:    .long   .LwaterShade
 

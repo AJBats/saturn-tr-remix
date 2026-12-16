@@ -33,6 +33,11 @@
 // Once per frame: frees voices whose samples have played out.
 void sndFrame();
 
+// The SCSP's samples (44.1 kHz) since the sound CPU started, as its timers
+// count them (sound.68k's SAMPLES), in steps of 85 or 86: the SCSP's own time,
+// which the retail video player's sound keeps (fmv.cpp).
+uint32_t sndClock();
+
 #ifdef SOUND_BENCH
 // The sound CPU's decoding speed (soundbench.68k), in the boot log: samples
 // a second for each format (PS1, SAT), with 0, 16 and 30 slots playing.
@@ -43,6 +48,12 @@ void sndBench();
 // octave -2, FNS 0 (16384 if the clock and the phase step are as
 // sound.68k takes them) and FNS 0x200 (10923).
 void sndCalibrate();
+#endif
+
+#ifdef TICK_REPLAY
+// testing (saturn/main.cpp REPLAY_SAMPLES): the game's sound effects off while it runs its ticks alone, the
+// voices playing stopped (nothing in the game's logic hears them: the host has none)
+void sndQuiet(bool quiet);
 #endif
 
 #ifdef HW_LOG

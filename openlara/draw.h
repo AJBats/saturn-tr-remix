@@ -56,19 +56,22 @@ void drawLevelFree()
     renderLevelFree();
 }
 
+// The font's glyph widths and the characters' glyphs, retail's (0x06062d6c,
+// 0x06062ddc): its punctuation draws the pad's buttons, as the Controls page
+// shows them.
 const static uint8 char_width[110] = {
     14, 11, 11, 11, 11, 11, 11, 13, 8, 11, 12, 11, 13, 13, 12, 11, 12, 12, 11, 12, 13, 13, 13, 12, 12, 11, // A-Z
     9, 9, 9, 9, 9, 9, 9, 9, 5, 9, 9, 5, 12, 10, 9, 9, 9, 8, 9, 8, 9, 9, 11, 9, 9, 9, // a-z
     12, 8, 10, 10, 10, 10, 10, 9, 10, 10, // 0-9
-    5, 5, 5, 11, 9, 7, 8, 6, 0, 7, 7, 3, 8, 8, 13, 7, 9, 4, 12, 12, 
+    5, 5, 5, 11, 9, 10, 8, 6, 6, 7, 7, 3, 11, 8, 13, 16, 9, 4, 12, 12,
     7, 5, 7, 7, 7, 7, 7, 7, 7, 7, 16, 14, 14, 14, 16, 16, 16, 16, 16, 12, 14, 8, 8, 8, 8, 8, 8, 8
 };
 
 static const uint8 char_map[102] = {
-    0, 64, 66, 78, 77, 74, 78, 79, 69, 70, 92, 72, 63, 71, 62, 68, 52, 53, 54, 55, 56, 57, 58, 59, 
-    60, 61, 73, 73, 66, 74, 75, 65, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 
-    18, 19, 20, 21, 22, 23, 24, 25, 80, 76, 81, 97, 98, 77, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 
-    37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 100, 101, 102, 67, 0, 0, 0, 0, 0, 0, 0
+    0, 64, 66, 76, 77, 74, 78, 79, 108, 109, 92, 75, 63, 71, 62, 68, 52, 53, 54, 55, 56, 57, 58, 59,
+    60, 61, 73, 93, 94, 107, 95, 65, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    18, 19, 20, 21, 22, 23, 24, 25, 80, 96, 81, 97, 98, 99, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+    37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 100, 101, 102, 106, 0, 0, 0, 0, 0, 0, 0
 };
 
 X_INLINE int32 charRemap(char c)
@@ -78,6 +81,28 @@ X_INLINE int32 charRemap(char c)
     if (c < 16)
         return c + 91;
     return char_map[c - 32];
+}
+
+// A count in the font's small digits, after "%5d" if width is 5, and a gun's
+// letter after it (A shotgun, B magnums, C Uzis) if gun isn't 0: retail's
+// MakeAmmoString (06015f34).
+void ammoString(char* buf, int32 value, int32 width, char gun)
+{
+    char num[16];
+    int2str(value, num);
+    char* p = buf;
+    for (int32 pad = width - int32(strlen(num)); pad > 0; pad--) {
+        *p++ = ' ';
+    }
+    for (const char* c = num; *c; c++) {
+        *p++ = char(*c - '0' + 1);
+    }
+    if (gun)
+    {
+        *p++ = ' ';
+        *p++ = char(gun - 'A' + 12);
+    }
+    *p = 0;
 }
 
 int32 getTextWidth(const char* text)
@@ -136,17 +161,30 @@ void drawText(int32 x, int32 y, const char* text, TextAlign align)
     }
 }
 
-// The item's shadow (the renderer's: its size 160), on the floor under it.
-void drawShadow(const ItemObj* item)
+// Retail's shadow sizes by type (its object table's +0x2e, set up in
+// 0602cf08), less 1; 0: none. The mutants copy the winged one's; the mummy,
+// the skateboard, the cutscenes' actors and everything past the sword have none.
+static const uint8 kShadowSize[ITEM_TRAP_SWORD + 1] = {
+    159, 0, 0, 0, 0, 0, 159,                // Lara; the doppelganger
+    127, 127, 127, 84, 84,                  // wolf, bear, bat; crocodiles
+    127, 127, 127, 127, 127, 127,           // lions, puma, gorilla, rats
+    63, 127, 84, 84, 84, 84,                // T-rex, raptor, mutants, centaur
+    0, 0, 0, 127, 127, 0, 127, 127, 127, 127,   // mummy; Larson, Pierre, skater, cowboy, Kold, Natla
+    84, 0, 127, 0, 0, 127, 0, 0, 0,         // Adam; the pendulum; darts
+    255                                     // the Damocles sword
+};
+
+// The item's shadow, on the floor under it.
+void drawShadow(const ItemObj* item, int32 size)
 {
     const Sector* sector = item->room->getSector(item->pos.x, item->pos.z);
     int32 floor = sector->getFloor(item->pos.x, item->pos.y, item->pos.z);
-    renderShadowCall(item, floor);
+    renderShadowCall(item, floor, size);
 }
 
 void drawSprite(const ItemObj* item)
 {
-    renderSprite(item->pos.x, item->pos.y, item->pos.z, item->intensity << 5, level.models[item->type].start + item->frameIndex);
+    renderSprite(item->pos.x, item->pos.y, item->pos.z, item->intensity << 5, level.models[item->type].start + item->frameIndex, false);
 }
 
 // The renderer tests the model's sphere, poses and lights it, and draws its
@@ -154,15 +192,36 @@ void drawSprite(const ItemObj* item)
 void drawModel(const ItemObj* item)
 {
     renderModel(item);
-    if (item->flags & ITEM_FLAG_SHADOW) {
-        drawShadow(item);
+    if (item->type <= ITEM_TRAP_SWORD && kShadowSize[item->type]) {
+        drawShadow(item, kShadowSize[item->type] + 1);
     }
 }
 
-// What stands in a room seen: sprites, static meshes, items.
-void drawRoomObjects(Room* room)
+void renderObjectsRoom(int32 room);     // saturn/render.cpp: the room whose objects are drawn (-1 none), its sprites
+                                        // fading with it
+
+// The items standing in a room.
+static void drawRoomItems(Room* room)
+{
+    ItemObj* item = room->firstItem;
+    while (item)
+    {
+        if ((item->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
+        {
+            traceDetailBegin(TR_ITEM, item->type);
+            item->draw();
+            traceDetailEnd(TR_ITEM, item->type);
+        }
+        item = item->nextItem;
+    }
+}
+
+// What stands in a room seen: sprites, static meshes and, unless a cutscene draws them (drawCinematicRooms),
+// items.
+void drawRoomObjects(Room* room, bool items = true)
 {
     setViewport(room->clip);
+    renderObjectsRoom(room - rooms);
 
     const RoomInfo* info = room->info;
     const RoomData& data = room->data;
@@ -176,7 +235,7 @@ void drawRoomObjects(Room* room)
     for (int32 i = 0; i < info->spritesCount; i++)
     {
         const RoomSprite* sprite = data.sprites + i;
-        renderSprite(sprite->pos.x + rx, sprite->pos.y, sprite->pos.z + rz, sprite->g << 5, sprite->index);
+        renderSprite(sprite->pos.x + rx, sprite->pos.y, sprite->pos.z + rz, sprite->g << 5, sprite->index, true);
     }
 
     rx -= gCameraViewPos.x;
@@ -190,17 +249,10 @@ void drawRoomObjects(Room* room)
         renderStatic(data.meshes + i, rx, ry, rz, room - rooms, i);
     }
 
-    ItemObj* item = room->firstItem;
-    while (item)
-    {
-        if ((item->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
-        {
-            traceDetailBegin(TR_ITEM, item->type);
-            item->draw();
-            traceDetailEnd(TR_ITEM, item->type);
-        }
-        item = item->nextItem;
+    if (items) {
+        drawRoomItems(room);
     }
+    renderObjectsRoom(-1);
 }
 
 void drawRooms(Camera* camera)
@@ -261,6 +313,11 @@ void drawRooms(Camera* camera)
     setViewport(vp);
 }
 
+// A cutscene: the rooms the walk from the camera's sees, and the items of every room (not a flip map's other
+// side) on the whole screen, as retail draws them (DrawPhaseCinematic draws every room's objects); nor does the
+// renderer test them by the portals their rooms were seen by (saturn/render.cpp itemsAnywhere). An actor's
+// room stays the one it starts in as it walks: CUT4's Natla, of room 16, stands in room 15 before a camera
+// there that faces away from the door to 16 (frames 473-781).
 void drawCinematicRooms()
 {
     RectMinMax vp = viewport;
@@ -270,57 +327,120 @@ void drawCinematicRooms()
     while (*visRoom)
     {
         Room* room = *visRoom++;
-        drawRoomObjects(room);
+        drawRoomObjects(room, false);
         room->reset();
     }
+
+    setViewport(vp);
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        Room* room = rooms + i;
+        bool other = false;
+        for (int32 j = 0; j < level.roomsCount && room->firstItem && !other; j++) {
+            other = (rooms[j].alternateRoom == i);
+        }
+        if (!room->firstItem || other)
+            continue;
+        renderObjectsRoom(i);
+        setPaletteIndex(ROOM_FLAG_WATER(room->info->flags) ? 1 : 0);
+        drawRoomItems(room);
+    }
+    renderObjectsRoom(-1);
 
     setCameraWater(false);
     setPaletteIndex(0);
     setViewport(vp);
 }
 
+// Retail's pickups shown (AddDisplayPickup 060161d0, DrawPickups 060160f8):
+// up to three sprites bottom right, 75 ticks each, the first a tenth of the
+// width in from the corner, the next each a third more to the left.
+struct PickupShown
+{
+    int16 timer;
+    int16 sprite;
+};
+
+EWRAM_DATA PickupShown gPickups[3];
+
+void pickupShow(int32 type)
+{
+    for (int32 i = 0; i < 3; i++)
+    {
+        if (gPickups[i].timer <= 0)
+        {
+            gPickups[i].timer = 75;
+            gPickups[i].sprite = level.models[type].start;
+            return;
+        }
+    }
+}
+
+void pickupsClear()
+{
+    memset(gPickups, 0, sizeof(gPickups));
+}
+
+static void drawPickups()
+{
+    // the ticks since the last frame, from the level's clock; none drawn
+    // after a gap (retail's: 1 to 59)
+    static uint32 last;
+    uint32 elapsed = gSaveGame.time - last;
+    last = gSaveGame.time;
+    if (elapsed - 1 >= 59)
+        return;
+
+    const int32 step = FRAME_WIDTH / 10;
+    int32 x = FRAME_WIDTH - step;
+    for (int32 i = 0; i < 3; i++, x -= step * 4 / 3)
+    {
+        PickupShown &p = gPickups[i];
+        p.timer -= int16(elapsed);
+        if (p.timer > 0) {
+            renderScreenSprite(x, FRAME_HEIGHT - step, 0x3000, p.sprite);
+        } else {
+            p.timer = 0;
+        }
+    }
+}
+
+// Retail's bars, top left (DrawAirBar 06015ed8, DrawHealthBar 06015e50): the
+// air's at (32, 16) in water, the health's at (32, 28) below it.
 void drawHUD(Lara* lara)
 {
-    int32 x = (FRAME_WIDTH - (100 + 2 + 2)) - 4;
-    int32 y = 4;
-
-    if (lara->waterState == WATER_STATE_SURFACE || lara->waterState == WATER_STATE_UNDER)
-    {
-        int32 v = (lara->oxygen << 8) / LARA_MAX_OXYGEN;
-        renderBar(x, y, 100, v, BAR_OXYGEN);
-        y += 10;
+    if (lara->waterState == WATER_STATE_SURFACE || lara->waterState == WATER_STATE_UNDER) {
+        renderBar(32, 16, 100, X_CLAMP(lara->oxygen, 0, LARA_MAX_OXYGEN) / 18, BAR_OXYGEN);
     }
 
-    if (lara->extraL->healthTimer || lara->extraL->weaponState == WEAPON_STATE_READY)
+    if (lara->extraL->healthTimer || lara->extraL->weaponState == WEAPON_STATE_READY) {
+        renderBar(32, 28, 100, X_CLAMP(lara->health, 0, LARA_MAX_HEALTH) / 10, BAR_HEALTH);
+    }
+
+    drawPickups();
+
+    // the rounds of the gun drawn, but the pistols', and none in the bonus
+    // game (retail's DrawAmmoInfo, 06015f8c)
+    if (lara->extraL->weaponState == WEAPON_STATE_READY && !gProgress.bonus)
     {
-        int32 v = (lara->health << 8) / LARA_MAX_HEALTH;
-        renderBar(x, y, 100, v, BAR_HEALTH);
+        const ExtraInfoLara* e = lara->extraL;
+        char buf[16];
+        switch (e->weapon)
+        {
+            case WEAPON_SHOTGUN : ammoString(buf, e->ammo[WEAPON_SHOTGUN] / 6, 5, 'A'); break;
+            case WEAPON_MAGNUMS : ammoString(buf, e->ammo[WEAPON_MAGNUMS], 5, 'B'); break;
+            case WEAPON_UZIS    : ammoString(buf, e->ammo[WEAPON_UZIS], 5, 'C'); break;
+            default             : return;
+        }
+        drawText(256, 64, buf, TEXT_ALIGN_LEFT);
     }
 }
 
 void drawFPS()
 {
-#if defined(__SATURN__)
-    osDrawDebug(); // the fps too, over the frame on VDP2
-    return;
+#ifdef HW_LOG
+    osDrawDebug(); // the debug menu, lines and fps, over the frame on VDP2
 #endif
-
-#ifdef __GBA__
-    if (gLevelID == LVL_TR1_TITLE)
-    {
-        if (REG_WSCNT != (WS_ROM0_N2 | WS_ROM0_S1 | WS_PREFETCH))
-        {
-            drawText(0, 15, "! slow cartridge !", TEXT_ALIGN_CENTER);
-        }
-    }
-#endif
-
-    if (!gSettings.video_fps)
-        return;
-
-    char buf[32];
-    int2str(fps, buf);
-    drawText(2, 16, buf, TEXT_ALIGN_LEFT);
 }
 
 #ifdef PROFILING

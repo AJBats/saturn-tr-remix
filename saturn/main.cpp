@@ -13,6 +13,7 @@
 #include "sound.h"
 #include "system.h"
 #include "trace.h"
+#include "overlay.h"
 
 // make START_LEVEL=LVL_TR1_2 ... starts in a level, for testing
 #ifndef START_LEVEL
@@ -21,8 +22,200 @@
 
 int32 fps;
 
+#ifdef TICK_REPLAY
+// make REPLAY=FILE (tools/replay.py): the pad's keys from FILE, a tick at a
+// time, and one tick a frame however long a frame takes, so the game runs as
+// the host's (host/host.cpp) and a run made there plays the same here.
+#include "replay.h"     // REPLAY_LEVEL, REPLAY_NEW_GAME, kReplay[]: ticks, keys ... 0
+
+struct ReplayCursor
+{
+    uint32 at;          // the pair holding tick first..
+    uint32 first;
+};
+ReplayCursor gReplayMaster, gReplaySlave;
+static uint32 gReplayTick;      // the master's: the tick this frame updates
+static uint32 gReplayNext;      // the tick of the slave's update a frame ahead
+ReplayRec gReplayRing[64];      // the game after each tick, at gReplayRing[tick & 63]
+#if defined(HW_LOG) && defined(HW_TRACE_AT)
+bool gReplayTraced;             // debug.h
+#endif
+// A replay with a takeover (tools/replay.py): from tick REPLAY_TAKEOVER the pad plays, at the game's own pace,
+// Lara invincible in a debug build. debug.h: the overlay's chords back then.
+bool gReplayLive;
+
+#ifdef REPLAY_WINDOW
+// A replay too long to compile in: pair p at pair p % REPLAY_WINDOW of
+// kReplay, the pairs from the master's cursor on kept written by the test's
+// driver (tools/replaycheck.py), read uncached.
+static uint32 replayWord(uint32 i)
+{
+    return *(volatile uint16*)uncached(&kReplay[i % (REPLAY_WINDOW * 2)]);
+}
+
+// A driver that starts the run at one of its levels (tools/perfsoak.py) stops
+// here, before the game starts, and writes gReplayCarry (game.h).
+extern "C" void __attribute__((noinline)) replayCarryPoint()
+{
+    asm volatile("");
+}
+#elif defined(REPLAY_COMPACT)
+// Pairs as bytes, the keys by their place in kReplayKeys.
+static uint32 replayWord(uint32 i)
+{
+    const uint32 b = kReplay[i];
+    return (i & 1) ? kReplayKeys[b] : b;
+}
+#else
+static uint32 replayWord(uint32 i)
+{
+    return kReplay[i];
+}
+#endif
+
+// A tick's keys; each CPU asks for ticks in order.
+static uint32 replayKeys(ReplayCursor &c, uint32 tick)
+{
+    uint32 ticks;
+    while ((ticks = replayWord(c.at * 2)) && tick >= c.first + ticks)
+    {
+        c.first += ticks;
+        c.at++;
+    }
+    return ticks ? replayWord(c.at * 2 + 1) : 0;
+}
+
+static LevelID replayLevel()
+{
+    for (int32 i = 0; i < LVL_MAX; i++)
+    {
+        const char* name = (const char*)gLevelInfo[i].data;
+        if (name && !strcmp(name, REPLAY_LEVEL))
+            return LevelID(i);
+    }
+    return LVL_TR1_1;
+}
+
+#ifndef REPLAY_WINDOW
+// Rows of text for the screen, for a run nobody drives (the Saturn).
+static __attribute__((unused)) char* reportText(char* p, const char* text)
+{
+    while (*text) {
+        *p++ = *text++;
+    }
+    *p = 0;
+    return p;
+}
+
+static __attribute__((unused)) char* reportNumber(char* p, const char* name, int32 value)
+{
+    p = reportText(p, name);
+    uint32 v = value < 0 ? uint32(-value) : uint32(value);
+    if (value < 0) {
+        *p++ = '-';
+    }
+    char digits[10];
+    int32 n = 0;
+    do {
+        digits[n++] = char('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (n) {
+        *p++ = digits[--n];
+    }
+    *p = 0;
+    return p;
+}
+#endif
+
+#if !defined(REPLAY_WINDOW) && !defined(REPLAY_SAMPLES)
+// The replay's end, for a run nobody drives (the Saturn): after its last tick the game stops and the screen
+// reads how long it took and where it left the game, to set beside another build's and the host's record
+// of that tick.
+static uint32 gReplayEnd;           // the replay's ticks
+static uint32 gReplayStart;         // the vertical blank its first tick ran in
+static uint32 gReplayLast;          // the vertical blank the last frame began in
+static uint32 gReplayBlanks;        // vertical blanks its ticks took
+static uint32 gReplayFrames[3];     // frames of 2 vertical blanks or under, of 3, of more
+static ReplayRec gReplayFinal;      // the game after its last tick
+
+// The room block's counters (renderer/roomstream.h) over the level the replay ended in.
+static void replayReportMore()
+{
+    uint32 s[6];
+    renderStreamStats(s);
+    char row[64];
+    char* p = reportNumber(row, "rooms most ", int32(s[1]));
+    reportNumber(p, " copied ", int32(s[2]));
+    overlayRow(7, row);
+    p = reportNumber(row, "wait ", int32(s[3]));
+    p = reportNumber(p, " out ", int32(s[4]));
+    reportNumber(p, " gap ", int32(s[5]));
+    overlayRow(8, row);
+}
+
+// After a tick's update: gReplayTick ticks have run.
+static void replayReport()
+{
+    static uint32 first;            // the replay's first tick: a carried level's own
+    if (!gReplayEnd)
+    {
+        first = gReplayTick;
+        gReplayEnd = first - 1;
+        for (uint32 i = 0; replayWord(i * 2); i++) {
+            gReplayEnd += replayWord(i * 2);
+        }
+    }
+    uint32 now = gVblankCount;
+    if (gReplayTick == first) {
+        gReplayStart = now;
+    }
+    else if (gReplayTick <= gReplayEnd)
+    {
+        uint32 took = now - gReplayLast;
+        gReplayFrames[took <= 2 ? 0 : took == 3 ? 1 : 2]++;
+    }
+    gReplayLast = now;
+    if (gReplayTick == gReplayEnd)
+    {
+        gReplayBlanks = now - gReplayStart;
+        gReplayFinal = gReplayRing[(gReplayTick - 1) & 63];
+    }
+    if (gReplayTick < gReplayEnd)
+        return;
+    char row[64];
+    char* p = reportNumber(row, "replay ticks ", int32(gReplayEnd));
+    reportNumber(p, " blanks ", int32(gReplayBlanks));
+    overlayRow(3, row);
+    p = reportNumber(row, "frames of 2: ", int32(gReplayFrames[0]));
+    p = reportNumber(p, " 3: ", int32(gReplayFrames[1]));
+    reportNumber(p, " more: ", int32(gReplayFrames[2]));
+    overlayRow(4, row);
+    p = reportNumber(row, "room ", gReplayFinal.room);
+    p = reportNumber(p, " x ", gReplayFinal.x);
+    p = reportNumber(p, " y ", gReplayFinal.y);
+    reportNumber(p, " z ", gReplayFinal.z);
+    overlayRow(5, row);
+    p = reportNumber(row, "health ", gReplayFinal.health);
+    p = reportNumber(p, " seed ", int32(gReplayFinal.seed >> 16));
+    reportNumber(p, " ", int32(gReplayFinal.seed & 0xFFFF));
+    overlayRow(6, row);
+    replayReportMore();
+    overlayFrame();
+    // held there, over the last frame drawn: the game going on would cover it (a death's passport)
+    crashHold(true);    // no frames from here on, and meant
+    while (1) {
+    }
+}
+#endif
+#endif
+
+#if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
 // The pad as the game's keys: the master's at the frame's top, the slave's
 // before the next frame's update.
+#ifdef SPLIT_TOGGLE
+extern "C" volatile int32 gSplitsOff;
+#endif
 static void updateInput()
 {
     uint16 pad = padButtons();
@@ -42,7 +235,23 @@ static void updateInput()
             keys |= map[i].key;
         }
     }
+#ifdef SPLIT_TOGGLE
+    static uint32 held;     // uncached: either CPU reads the pad
+    const uint32 c = keys & IK_C;
+    if (c && !*(volatile uint32*)uncached(&held)) {
+        *(volatile int32*)uncached(&gSplitsOff) = !*(volatile int32*)uncached(&gSplitsOff);
+    }
+    *(volatile uint32*)uncached(&held) = c;
+    keys &= ~IK_C;
+#endif
+
+    // no pad: START held, so that the game opens the ring once and waits
+    // there (retail's ControlPhase, 0600f66c)
+    if (!padPresent()) {
+        keys = IK_SELECT;
+    }
 }
+#endif
 
 // Frames overlap on the two CPUs in play. Once frame N's draw list is made
 // (what N draws of the game is recorded by then), the slave runs frame N+1's
@@ -56,16 +265,32 @@ static bool gNextHanded;        // the master's: the slave updates the next fram
 static bool gNextDone;          // the master's: this frame's update is the slave's
 static uint32 gNextRan;         // uncached: the slave ran it
 static uint32 gNextTick;        // the tick the last update ran to
+#ifdef REPLAY_SAMPLES
+static bool gNextFast;          // the master's: ticks run alone, no frames drawn
+#endif
 
 static void nextFrame()
 {
     cachePurge();       // the game as the master left it
     traceBegin(TRACE_SLAVE, TR_SLAVE_UPDATE);
-    updateInput();
-    keys = debugGameKeys(keys);
-    uint32 tick = gVblankCount >> 1;
-    int32 delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
-    gNextTick = tick;
+    int32 delta = 1;
+#ifdef TICK_REPLAY
+    keys = replayKeys(gReplaySlave, gReplayNext);
+#ifdef REPLAY_TAKEOVER
+    if (*uncached(&gReplayLive))
+#endif
+#endif
+#if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
+    {
+        updateInput();
+#ifdef HW_LOG
+        keys = debugGameKeys(keys);
+#endif
+        uint32 tick = gVblankCount >> 1;
+        delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
+        gNextTick = tick;
+    }
+#endif
     gameUpdateItems(delta);
     sndFrame();
     traceEnd(TRACE_SLAVE, TR_SLAVE_UPDATE);
@@ -78,6 +303,315 @@ static void nextFrame()
     }
     *uncached(&gNextRan) = 1;
 }
+
+#if defined(REPLAY_SAMPLES) && !defined(PERF_SOAK)
+#error a replay with samples is a PERF_SOAK=1 build
+#endif
+#ifdef PERF_SOAK
+// testing (tools/perfsoak.py): for the level being played, each frame's spare time on the master (its wait for
+// the next tick, in FRT ticks of 128 cycles) counted in half milliseconds; the same with its wait on VDP1 added
+// back (the CPUs' own margin); the vertical blanks from tick to tick; and the 16 tightest frames' ticks. Another
+// level starts the counts again.
+struct PerfSoak
+{
+    uint32 level;
+    uint32 frames;
+    uint32 spare[72];       // by 112 FRT ticks (half a millisecond), the last all past
+    uint32 cpu[72];
+    uint32 vblanks[8];      // 1 .. 7, the last 8 and more
+    uint32 tightSpare[16];
+    uint32 tightTick[16];
+};
+extern PerfSoak gPerfSoak asm("_gPerfSoak");
+PerfSoak gPerfSoak;
+
+static void perfSoakFrame(uint32 spare, uint32 vdp1Wait, uint32 vblanks, uint32 tick)
+{
+    PerfSoak &p = gPerfSoak;
+    if (p.level != uint32(gLevelID))
+    {
+        memset(&p, 0, sizeof(p));
+        memset(p.tightSpare, 0xFF, sizeof(p.tightSpare));
+        p.level = gLevelID;
+    }
+    p.frames++;
+    p.spare[X_MIN(spare / 112, 71u)]++;
+    p.cpu[X_MIN((spare + vdp1Wait) / 112, 71u)]++;
+    p.vblanks[X_MIN(X_MAX(vblanks, 1u), 8u) - 1]++;
+    uint32 loosest = 0;
+    for (uint32 i = 1; i < 16; i++)
+    {
+        if (p.tightSpare[i] > p.tightSpare[loosest])
+            loosest = i;
+    }
+    if (spare < p.tightSpare[loosest])
+    {
+        p.tightSpare[loosest] = spare;
+        p.tightTick[loosest] = tick;
+    }
+}
+
+// Each frame as it ended, in FRT ticks, the last 256 kept for a driver to read (tools/perfsoak.py).
+struct PerfFrame
+{
+    uint32 tick;                // the tick it updated, the vertical blanks from its top to the next in the top byte
+    uint16 span, spare;         // top to top; the master's wait for the next tick
+    uint16 vdp1Wait, slaveWait; // the master's waits on VDP1 and on the slave
+    uint16 vdp1, slave;         // the last list VDP1 drew; the slave's work
+};
+extern PerfFrame gPerfRing[256] asm("_gPerfRing");
+extern uint32 gPerfRingAt asm("_gPerfRingAt");
+PerfFrame gPerfRing[256];
+uint32 gPerfRingAt;             // frames written
+
+#ifdef REPLAY_SAMPLES
+// testing (tools/satsample.py): the replay's samples, REPLAY_SAMPLE_TICKS each from the ticks
+// kReplaySamples gives, measured frame by frame and summed; between them the game runs its ticks alone,
+// nothing drawn, as fast as it can, to REPLAY_SAMPLE_SETTLE ticks before the next. After the last, a page
+// of the sums, on the playback page's colour (debug.cpp) for the tool to read off the Saturn's picture.
+#define REPLAY_SAMPLE_SETTLE    90
+struct ReplaySample
+{
+    uint32 tick, frames, slow, blanks;
+    uint32 master, slave, vdp1, vdp1Wait, slaveWait, spare;    // sums
+    uint32 masterMost, slaveMost, vdp1Most, tight;
+    uint32 seed;            // the logic's seed after its first frame's tick (the replay's record): the same frames on both
+};
+extern ReplaySample gReplaySamples[REPLAY_SAMPLES] asm("_gReplaySamples");
+ReplaySample gReplaySamples[REPLAY_SAMPLES];
+static uint32 gSampleAt;        // the sample measured or next
+static uint32 gFastBlanks;      // vertical blanks run alone
+
+// While the next sample is further than its settling away.
+static bool replayFast()
+{
+    return gSampleAt < REPLAY_SAMPLES && gReplayTick + REPLAY_SAMPLE_SETTLE < kReplaySamples[gSampleAt];
+}
+
+// A level's ticks as minutes and seconds.
+static char* sampleClock(char* p, uint32 ticks)
+{
+    const uint32 secs = ticks / 30;
+    p = reportNumber(p, "", int32(secs / 60));
+    *p++ = ':';
+    *p++ = char('0' + secs % 60 / 10);
+    *p++ = char('0' + secs % 10);
+    *p = 0;
+    return p;
+}
+
+// While the game runs its ticks alone: the picture black, a line saying where it is and where to, its sound
+// effects off.
+static void sampleSkipping(bool fast)
+{
+    static bool was;
+#ifndef HW_LOG
+    static uint32 shown;
+#endif
+    if (fast != was)
+    {
+        was = fast;
+#ifndef HW_LOG
+        shown = 0;
+#endif
+        if (fast && screenCaptured()) {
+            screenRelease(false);   // the loading picture away: it would hold the screen, and the line off it
+        }
+        screenFramesHidden(fast);
+        sndQuiet(fast);
+#ifndef HW_LOG
+        if (!fast) {
+            overlayFrame();     // the line gone
+        }
+#endif
+    }
+    if (!fast)
+        return;
+    crashAlive();           // no frames meanwhile, but the stall screen if the ticks stop
+#ifndef HW_LOG      // the debug overlay's pages own the rows there
+    if (shown++ % 150)
+        return;
+    const uint32 start = gReplayCarry.on ? gReplayCarry.tick : 0;
+    char row[48];
+    char* p = reportText(row, "SKIPPING AHEAD ");
+    p = sampleClock(p, gReplayTick - start);
+    p = reportText(p, " TO ");
+    p = sampleClock(p, kReplaySamples[gSampleAt] - start);
+    p = reportNumber(p, "  SAMPLE ", int32(gSampleAt + 1));
+    reportNumber(p, " OF ", REPLAY_SAMPLES);
+    overlayRow(12, row, OVERLAY_CENTRE);
+    overlayFrame();
+#endif
+}
+
+static void sampleFrame(const PerfFrame &f, uint32 vblanks)
+{
+    const uint32 tick = f.tick & 0xFFFFFF;
+    if (gSampleAt >= REPLAY_SAMPLES || tick < kReplaySamples[gSampleAt])
+        return;
+    ReplaySample &s = gReplaySamples[gSampleAt];
+    const uint32 master = X_MAX(int32(f.span) - f.spare - f.vdp1Wait - f.slaveWait, 0);
+    s.tick = kReplaySamples[gSampleAt];
+    if (!s.frames++) {
+        s.seed = gReplayRing[tick & 63].seed & 0xFFFF;   // as its tick left it (the slave may be a tick on by now)
+    }
+    s.slow += vblanks > 2;
+    s.blanks += vblanks;
+    s.master += master;
+    s.slave += f.slave;
+    s.vdp1 += f.vdp1;
+    s.vdp1Wait += f.vdp1Wait;
+    s.slaveWait += f.slaveWait;
+    s.spare += f.spare;
+    s.masterMost = X_MAX(s.masterMost, master);
+    s.slaveMost = X_MAX(s.slaveMost, uint32(f.slave));
+    s.vdp1Most = X_MAX(s.vdp1Most, uint32(f.vdp1));
+    s.tight += f.spare + f.vdp1Wait < 2 * 224;
+    if (tick + 1 >= kReplaySamples[gSampleAt] + REPLAY_SAMPLE_TICKS) {
+        gSampleAt++;
+    }
+}
+
+// A sum's mean in hundredths of a millisecond (an FRT tick is 128 cycles of 28.636 MHz).
+static uint32 sampleMs(uint32 sum, uint32 frames)
+{
+    return frames ? uint32(uint64_t(sum) * 1280000u / (uint64_t(2863636u) * frames)) : 0;
+}
+
+static char* sampleDigits(char* p, uint32 v, int32 width)
+{
+    for (int32 i = width - 1; i >= 0; i--, v /= 10) {
+        p[i] = char('0' + v % 10);
+    }
+    p[width] = ' ';
+    return p + width + 1;
+}
+
+// A page row: its 41 characters and the check character tools/trace.py reads (row_checked).
+static void sampleRow(int32 row, char* text, char* end)
+{
+    while (end < text + 41) {
+        *end++ = ' ';
+    }
+    uint32 total = 0;
+    for (int32 i = 0; i < 41; i++) {
+        total += uint32(i + 1) * uint8(text[i]);
+    }
+    text[41] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[total % 36];
+    text[42] = 0;
+    overlayRow(row, text);
+}
+
+// Stands in for the end: a driver in Mednafen stops here and reads gReplaySamples.
+extern "C" void __attribute__((noinline)) replaySamplesDone()
+{
+    asm volatile("");
+}
+
+static void __attribute__((unused)) sampleReport()
+{
+    replaySamplesDone();
+    char row[44];
+    char* p = row;
+    *p++ = 'R';
+    *p++ = ' ';
+    p = sampleDigits(p, uint32(gLevelID), 2);
+    p = sampleDigits(p, REPLAY_SAMPLES, 2);
+    p = sampleDigits(p, gFastBlanks, 7);
+    sampleRow(0, row, p);
+    int32 r = 1;
+    for (uint32 i = 0; i < REPLAY_SAMPLES && r + 1 < OVERLAY_ROWS; i++)
+    {
+        const ReplaySample &s = gReplaySamples[i];
+        p = row;
+        *p++ = 'A';
+        p = sampleDigits(p, i % 10, 1);
+        p = sampleDigits(p, s.tick, 7);
+        p = sampleDigits(p, s.frames, 3);
+        p = sampleDigits(p, s.slow, 3);
+        p = sampleDigits(p, s.blanks, 5);
+        p = sampleDigits(p, sampleMs(s.master, s.frames), 4);
+        p = sampleDigits(p, sampleMs(s.slave, s.frames), 4);
+        p = sampleDigits(p, sampleMs(s.vdp1, s.frames), 4);
+        sampleRow(r++, row, p);
+        p = row;
+        *p++ = 'B';
+        p = sampleDigits(p, i % 10, 1);
+        p = sampleDigits(p, sampleMs(s.vdp1Wait, s.frames), 4);
+        p = sampleDigits(p, sampleMs(s.slaveWait, s.frames), 4);
+        p = sampleDigits(p, sampleMs(s.spare, s.frames), 4);
+        p = sampleDigits(p, sampleMs(s.masterMost, 1), 4);
+        p = sampleDigits(p, sampleMs(s.vdp1Most, 1), 4);
+        p = sampleDigits(p, s.tight, 3);
+        p = sampleDigits(p, s.seed, 5);
+        sampleRow(r++, row, p);
+    }
+    while (r < OVERLAY_ROWS)
+    {
+        p = row;
+        *p++ = 'Z';
+        sampleRow(r++, row, p);
+    }
+    screenFramesHidden(true);
+    vdp2SetBackColor(RGB(0, 16, 31));
+    overlayFrame();
+    crashHold(true);    // no frames from here on, and meant
+    while (1) {
+    }
+}
+#endif
+
+// The frame just ended, from the loop's top: kept, and counted in a sample.
+static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 spare, uint32 vdp1Wait, uint32 slaveWait, uint32 vblanks)
+{
+    PerfFrame &f = gPerfRing[gPerfRingAt & 255];
+    f.tick = (tick & 0xFFFFFF) | (X_MIN(vblanks, 255u) << 24);
+    f.span = uint16(X_MIN(span, 0xFFFFu));
+    f.spare = uint16(X_MIN(spare, 0xFFFFu));
+    f.vdp1Wait = uint16(X_MIN(vdp1Wait, 0xFFFFu));
+    f.slaveWait = uint16(X_MIN(slaveWait, 0xFFFFu));
+    f.vdp1 = uint16(gStats.vdp1Ticks);
+    f.slave = uint16(X_MIN(gStats.slaveWorkTicks, 0xFFFFu));
+    gPerfRingAt++;
+#ifdef REPLAY_SAMPLES
+    sampleFrame(f, vblanks);
+#endif
+}
+#endif
+
+#if defined(SAVE_SPOT) || defined(LOAD_SPOT)
+// Testing on the Saturn: a spot to come back to without replaying the way there. SAVE_SPOT=1 with a takeover replay
+// saves the game as the takeover comes, to the system memory's own spot file (os.cpp), never the player's save;
+// LOAD_SPOT=1 (with START_LEVEL, whose level loads first) loads it at boot, as the passport's Load Game would.
+// A red crash screen when it can't.
+static void spotFailed(const char* title)
+{
+    static const char* const labels[] = { "SYSTEM MEMORY" };
+    const uint32_t values[] = { uint32_t(osBackupState(BACKUP_SYSTEM, nullptr)) };
+    crashReport(RGB(12, 0, 0), title, labels, values, 1);
+}
+#endif
+
+#ifdef SAVE_SPOT
+static void spotSave()
+{
+    osBackupUse(BACKUP_SYSTEM);
+    if (!gameSave()) {
+        spotFailed("SPOT NOT SAVED");
+    }
+}
+#endif
+
+#ifdef LOAD_SPOT
+static void spotLoad()
+{
+    osBackupUse(BACKUP_SYSTEM);
+    if (!osCheckSave()) {
+        spotFailed("NO SPOT SAVED");
+    }
+    gNextLevel = LVL_LOAD;
+}
+#endif
 
 // At the frame's top: the slave's update of this frame waited for, if it was
 // given one. Returns the wait, in ticks.
@@ -104,13 +638,29 @@ static void frameUpdate(int32 delta, uint32 tick)
     bool done = gNextDone;
     gNextDone = false;
     levelCommit();
+    uint32 starts = gLevelStarts;
     gameUpdate(delta, !done);
+    if (gLevelStarts != starts) {
+        // a load took seconds: the clock starts again from now, one tick to
+        // the next frame (retail's GameLoop starts with one, and its level
+        // start zeroes the vblank count)
+        tick = gVblankCount >> 1;
+    }
     renderPoll();
     if (!done) {
         sndFrame();
     }
     levelCommit();
+#ifdef TICK_REPLAY
+    replayRecord(gReplayRing[gReplayTick & 63], gReplayTick);
+    gReplayNext = gReplayTick + 1;
+    gReplaySlave = gReplayMaster;   // its tick is past the master's: the pairs a window keeps
+#endif
+#ifdef REPLAY_SAMPLES
+    gNextHanded = gameInPlay() && !gNextFast;
+#else
     gNextHanded = gameInPlay();
+#endif
     if (gNextHanded && !done) {
         gNextTick = tick;
     }
@@ -141,16 +691,42 @@ int main()
     padInit();
 
     gLevelID = START_LEVEL;
+#ifdef TICK_REPLAY
+    gLevelID = replayLevel();
+    gTestNewGame = REPLAY_NEW_GAME;
+#ifdef REPLAY_WINDOW
+    replayCarryPoint();
+    cachePurge();       // what the driver wrote
+#elif defined(REPLAY_CARRY)
+    static_assert(sizeof(kReplayCarry) <= sizeof(gReplayCarry), "replay.h's carry as game.h lays it out");
+    memcpy(&gReplayCarry, kReplayCarry, sizeof(kReplayCarry));
+    gReplayCarry.level = uint32(gLevelID);
+#endif
+#if defined(REPLAY_WINDOW) || defined(REPLAY_CARRY)
+    if (gReplayCarry.on)
+    {
+        gLevelID = LevelID(gReplayCarry.level);
+        gReplayTick = gReplayCarry.tick;
+        gReplayMaster.at = gReplayCarry.at;
+        gReplayMaster.first = gReplayCarry.first;
+        gReplaySlave = gReplayMaster;
+    }
+#endif
+#endif
 
-    // the original's opening: publisher, developer, then the story's start
+    // the original's opening: publisher, developer (not to be skipped),
+    // then the story's start (retail's 06043068 callers)
     if (gLevelID == LVL_TR1_TITLE)
     {
-        fmvPicture("EIDOS224", 320, 60 * 3);
-        fmvPlay("CORELOGO");
+        fmvPicture("EIDOS224", 320, 90);
+        fmvPlay("CORELOGO", false);
         fmvPlay("CAFE");
     }
 
     gameInit();
+#ifdef LOAD_SPOT
+    spotLoad();
+#endif
 
 #ifdef START_YAW
     // testing: Lara's exact heading where LARA_START put her (items keep a
@@ -165,29 +741,110 @@ int main()
     uint32 fpsStart = gVblankCount;
     uint32 fpsFrames = 0;
 
+#ifdef PERF_SOAK
+    uint32 waitedLast = 0;      // the last frame's wait for the slave's update
+#endif
     while (1)
     {
         // Game logic runs in 30 Hz ticks: wait for the next one. The pads
         // are read from an interrupt, so a slow frame doesn't wait for theirs.
         uint32 tick;
+#ifdef REPLAY_SAMPLES
+        const bool fast = replayFast();
+        gNextFast = fast;
+        sampleSkipping(fast);
+#endif
+#ifdef PERF_SOAK
+        const uint32 waitFrom = timerTicks(), vdp1Wait = gStats.waitTicks;
+#endif
         traceBegin(TRACE_MASTER, TR_TICK_WAIT);
-        if (renderTickSlip()) {
-            tickDelay++;
+#ifdef REPLAY_SAMPLES
+        if (fast) {
+            tick = (gVblankCount - tickDelay) >> 1;
         }
-        while ((tick = (gVblankCount - tickDelay) >> 1) == lastTick) {
-            renderPoll();
+        else
+#endif
+        {
+            if (renderTickSlip()) {
+                tickDelay++;
+            }
+            while ((tick = (gVblankCount - tickDelay) >> 1) == lastTick) {
+                renderPoll();
+            }
+            renderTickCame();
         }
 
+#ifdef TICK_REPLAY
+        int32 delta = 1;
+#ifdef REPLAY_TAKEOVER
+        if (gReplayLive) {
+            delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
+        }
+#endif
+#else
         int32 delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
+#endif
+#ifdef PERF_SOAK
+        {
+            static uint32 vblankLast, frameTop;
+            static bool drawn;      // the last time round drew its frame
+#ifndef REPLAY_SAMPLES
+            const bool fast = false;
+#endif
+            const uint32 now = timerTicks();
+            if (!fast)
+            {
+#ifdef TICK_REPLAY
+                perfSoakFrame(now - waitFrom, vdp1Wait, gVblankCount - vblankLast, gReplayTick);
+                if (drawn) {
+                    perfFrame(gReplayTick - 1, (now - frameTop) & 0xFFFF, (now - waitFrom) & 0xFFFF, vdp1Wait,
+                              waitedLast + gStats.slaveWaitTicks, gVblankCount - vblankLast);
+                }
+#else
+                perfSoakFrame(now - waitFrom, vdp1Wait, gVblankCount - vblankLast, tick);
+#endif
+            }
+#ifdef REPLAY_SAMPLES
+            else {
+                gFastBlanks += gVblankCount - vblankLast;
+            }
+#endif
+            vblankLast = gVblankCount;
+            frameTop = now;
+            drawn = !fast;
+        }
+#endif
         lastTick = tick;
 
         uint32 t0 = timerTicks();
         traceEndAt(TRACE_MASTER, t0, TR_TICK_WAIT);
         traceBeginAt(TRACE_MASTER, t0, TR_UPDATE);
         uint32 waited = nextFrameWait();
+#ifdef PERF_SOAK
+        waitedLast = waited;
+#endif
+#ifdef TICK_REPLAY
+        keys = replayKeys(gReplayMaster, gReplayTick);
+#ifdef REPLAY_TAKEOVER
+        if (gReplayTick >= REPLAY_TAKEOVER && !gReplayLive)
+        {
+            gReplayLive = true;     // the pad from here on
+#ifdef SAVE_SPOT
+            spotSave();
+#endif
+#ifdef FLY_TEST
+            gInvincible = true;
+#endif
+        }
+        if (gReplayLive) {
+            updateInput();
+        }
+#endif
+#else
         updateInput();
-        debugUpdate();
+#endif
 #ifdef HW_LOG
+        debugUpdate();
         if (debugHeld())
         {
             debugPlayFrame();
@@ -195,7 +852,49 @@ int main()
         }
 #endif
         renderPoll();
+        uint32 starts = gLevelStarts;
         frameUpdate(delta, tick);
+        if (gLevelStarts != starts) {
+            lastTick = (gVblankCount - tickDelay) >> 1;    // see frameUpdate
+        }
+#ifdef TICK_REPLAY
+        gReplayTick++;
+#ifdef SAMPLE_HEARTBEAT
+        // a hang's place on the Saturn: the row stops where the loop does
+        if (gReplayTick % 10 == 0)
+        {
+            char row[48];
+            char* p = reportNumber(row, "T", int32(gReplayTick));
+            p = reportNumber(p, " F", int32(gStats.frames));
+            p = reportNumber(p, " V", int32(gVblankCount));
+#ifdef REPLAY_SAMPLES
+            p = reportNumber(p, " S", int32(gSampleAt));
+            reportNumber(p, fast ? " FAST" : " DRAW", int32(vdp1DebugState() & 0xFFFF));
+#else
+            reportNumber(p, " DRAW", int32(vdp1DebugState() & 0xFFFF));
+#endif
+            overlayRow(25, row);
+            overlayFrame();
+        }
+#endif
+#ifdef REPLAY_SAMPLES
+#ifdef REPLAY_TAKEOVER
+        if (false) {    // a takeover's sample is only where the skip ends: the game goes on in the player's hands
+#else
+        if (gSampleAt >= REPLAY_SAMPLES) {
+#endif
+#if defined(HW_LOG) && defined(HW_TRACE_AT)
+            gReplayTraced = true;   // the trace's rings hold the last sample's frames: its playback instead
+#else
+            sampleReport();
+#endif
+        }
+        if (fast)
+            continue;
+#elif !defined(REPLAY_WINDOW)
+        replayReport();
+#endif
+#endif
 #ifdef HW_LOG
         if (const ItemObj* lara = (const ItemObj*)(const void*)players[0]) {
             tracePlace(uint32(lara->room - rooms), lara->pos.x, lara->pos.y, lara->pos.z, uint16(lara->angle.y));

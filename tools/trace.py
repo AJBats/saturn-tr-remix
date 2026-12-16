@@ -4,9 +4,10 @@
         boots CUE in a Mednafen of its own (its own automation and home
         directories, so a Mednafen the MCP server runs is left alone), taps
         the player's pad buttons K from frame F, runs to frame N, dumps the
-        trace (build/NAME.bin) and converts it (build/NAME.json). The default
-        keys page the HW_LOG overlay to nothing at all, which holds the bench
-        on Base (Trace is at Detail unless the menu changes it). --fps N
+        trace (build/NAME.bin) and converts it (build/NAME.json). A key
+        K1+K2 is a chord, pressed in that order and let go together (the
+        HW_LOG overlay opens with START+L; it starts closed, which holds the
+        bench on Base; Trace is at Detail unless the menu changes it). --fps N
         first counts the frames the game draws over N vblanks (from the
         frame the keys end) for a frame rate that a trace's few seconds can't
         give: frames take 2 or 3 vblanks, so a short window's rate moves with
@@ -15,12 +16,12 @@
         to the playback and takes a screenshot every 4 vblanks for N
         (build/NAME_play/), which "video" reads as it would a Saturn's;
         --record N takes them without paging (the battery: keys
-        1500:R,R,R,UP,A start it from the menu).
+        1500:START+L,R,R,UP,A start it from the menu).
     trace.py convert DUMP [--out JSON]
         converts a dump of low work RAM (1 MB from 0x00200000)
     trace.py video VIDEO [--out JSON]
-        reads a video of a Saturn's playback page (HW_LOG overlay: R from
-        nothing at all; any recording that shows the whole screen at 30 fps
+        reads a video of a Saturn's playback page (HW_LOG overlay: START+L,
+        then R three times; any recording that shows the whole screen at 30 fps
         or more, the picture anywhere in it), or a directory of its pictures.
         A battery's (menu: A on Battery) gives a trace for each split
         (JSON_c1 ...) and a table of them side by side.
@@ -47,6 +48,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import medguard  # noqa: E402
+
 LWRAM = 0x00200000
 LWRAM_BYTES = 0x100000
 HEADER = 0x002FFF00
@@ -308,8 +312,20 @@ def convert(dump, out_path):
         print(f'  {name:16s} {ticks * 100 / window:6.1f}')
 
 
-# from the bench's table: R past the frame, stages and menu pages to nothing
-DEFAULT_KEYS = '1500:R,R,R,R'
+# the HW_LOG overlay starts closed: no keys
+DEFAULT_KEYS = ''
+
+
+def tap(send, key):
+    """A pad button tapped, or a chord K1+K2 pressed in that order and let go together (saturn/debug.cpp)."""
+    keys = key.split('+')
+    for k in keys:
+        send(f'input {k}', 'ok input', 10)
+        send('frame_advance 4', 'done frame_advance', 30)
+    send('frame_advance 6', 'done frame_advance', 30)
+    for k in reversed(keys):
+        send(f'input_release {k}', 'ok input_release', 10)
+    send('frame_advance 10', 'done frame_advance', 30)
 
 
 def map_symbol(name):
@@ -377,6 +393,8 @@ def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0)
             reply = ack()
             if reply and reply != before and expect in reply:
                 return reply
+            if medguard.ended(proc):
+                sys.exit(f'{cmd}: Mednafen has ended (code {proc.returncode})')
             time.sleep(0.05)
         sys.exit(f'{cmd}: no reply with "{expect}" (last: {ack()})')
 
@@ -385,6 +403,7 @@ def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0)
     with open(stderr_path, 'w') as stderr:
         proc = subprocess.Popen([exe, '--sound', '0', '-cd.image_memcache', '1', '--automation', ipc, cue],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr, env=env)
+    medguard.guard(proc, 'trace')
     try:
         deadline = time.time() + 60
         while 'ready' not in ack():
@@ -399,10 +418,7 @@ def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0)
             at, buttons = keys.split(':')
             send(f'run_to_frame {at}', 'done run_to_frame')
             for b in buttons.split(','):
-                send(f'input {b}', 'ok input', 10)
-                send('frame_advance 10', 'done frame_advance', 30)
-                send(f'input_release {b}', 'ok input_release', 10)
-                send('frame_advance 10', 'done frame_advance', 30)
+                tap(send, b)
         if fps_window:
             def word(address):
                 reply = send(f'dump_mem {address:x} 4', 'mem ', 10)
@@ -456,9 +472,8 @@ def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0)
             for old in os.listdir(folder):
                 os.remove(os.path.join(folder, old))
             if playback:
-                send('input R', 'ok input', 10)
-                send('frame_advance 10', 'done frame_advance', 30)
-                send('input_release R', 'ok input_release', 10)
+                for b in ('START+L', 'R', 'R', 'R'):     # the overlay opened on the frame page, paged on to the playback
+                    tap(send, b)
             for i in range(0, playback or record, 4):
                 send('frame_advance 4', 'done frame_advance', 30)
                 shot = os.path.join(folder, f'{i:05d}.png')
@@ -783,7 +798,7 @@ def page_trace(pages, out_path, title):
                 lanes[2].append(span)
             elif ident < 32:
                 lanes[1].append(span)
-            elif ident < 40 or name in ('SLAVE_SHIMMERS', 'AHEAD'):
+            elif ident < 40 or name in ('SLAVE_SHIMMERS', 'AHEAD', 'SLAVE_HELP'):
                 lanes[3].append(span)
             else:
                 lanes[4].append(span)
@@ -807,14 +822,20 @@ def page_trace(pages, out_path, title):
         return name.lower().replace('_', ' ')
 
     selfs, window = collections.Counter(), sum(e - b for b, e, _, _ in windows)
+
+    def inside(b, e):
+        # a span's time within the frames read: the slave's last ahead runs
+        # on past them while the playback page holds the game
+        return sum(max(0, min(e, hi) - max(b, lo)) for lo, hi, _, _ in windows)
+
     pieces = collections.defaultdict(list)
     for tid, spans in lanes.items():
         nested = nest(spans)
         for b, e, depth, name in nested:
             wait = name in WAITS
             x(tid, b, e, label(name), 'wait' if wait else 'work', 'terrible' if wait else None)
-            inner = sum(s[1] - s[0] for s in nested if s[2] == depth + 1 and b <= s[0] and s[1] <= e)
-            selfs[label(name)] += (e - b) - inner
+            inner = sum(inside(s[0], s[1]) for s in nested if s[2] == depth + 1 and b <= s[0] and s[1] <= e)
+            selfs[label(name)] += inside(b, e) - inner
             if (b, name) not in opened:
                 pieces[label(name)].append(e - b)
         if tid in (1, 3):

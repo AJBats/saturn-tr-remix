@@ -1,0 +1,14 @@
+# tools/hwtest.sh ledge, from boot: the overlay paged away, then Lara turns
+# left on the ledge with the camera swinging round behind her, textures
+# coming into view (lab scene ledge_turn: capture.py --frame 1760 --trace
+# this)
+frame=1500 PRESS R
+frame=1510 RELEASE R
+frame=1520 PRESS R
+frame=1530 RELEASE R
+frame=1540 PRESS R
+frame=1550 RELEASE R
+frame=1560 PRESS R
+frame=1570 RELEASE R
+frame=1700 PRESS LEFT
+frame=1900 RELEASE LEFT

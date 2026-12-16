@@ -1,0 +1,198 @@
+# The Colosseum at 100% (Stella: 26 kills, 14 pickups with the magnums and
+# the key, 3 secrets; the bat by the dark ramp has no trigger and never wakes).
+# tools/levelmap.py draws the level.
+start LEVEL5 newgame
+wait 30
+draw
+# the cave's pool: the crocodile (woken in the passage with the lion beyond
+# the water) shot from the north bank, where it swims within the guns' reach
+shootfrom 2 4 81408 38400 79360 38912 80384 38400
+# across the water: the lions fought from where they can't reach her (one
+# woken at the start, one by the building's right side)
+safe 5
+goto 8 70144 40448
+safe 4
+# the building's left stairs: the lion that charges down them; the ledge
+# round the building (up the rocks at its back), its far side's large medipack
+goto 30 64000 44544
+safe 13
+pickup 6
+# secret 1: along the lower ledge to the low block at the building's back, a
+# jump up from it to grab the upper ledge, round to the front, a running jump
+# over its gap, a standing jump to the flat rock off its end; down the rocks
+# and over to the rectangular cave in the far wall (searched): shells
+goto3 9 60928 -3328 40448
+hop 90.0 0 1 11 61952 40448
+goto3 12 67072 -5120 47616
+leap 12 67072 50688
+goto3 12 67072 -5120 51712
+hop 22.5 2 0 12 68096 52736
+reach 62 79360 49664
+pickup 60
+# back over the rocks to the well-lit cave (searched): the two crocodiles in
+# its pit shot as she comes, the small medipack on the pit's floor
+reach 2 70144 54784
+goto 87 66048 56832
+shoot 82 900
+shoot 83 900
+pickup 84
+# secret 2: out of the pit onto the corner ledge, a jump up to grab the
+# crevice in the wall over it, along it right to the cave's mouth: shells.
+# Back out hanging from the mouth, on along the crevice to its end, dropped
+# to the far side; through the tunnel and down the hole into the building
+# beyond the gate
+goto3 2 67072 -2304 55808
+traverse 2 67072 55420 180 right 62976 55420 grab,up
+pickup 85
+expect secrets 2
+traverse 88 62976 54800 180 right 61600 55397
+goto 32 60928 45568
+# up into the arena's seats: the lion and Pierre woken in the passage;
+# Pierre hunted till he runs off and goes, then the lions on the arena's
+# floor shot from the east seats (both from the same spot: from the bot's own
+# pick, room 83 over the arena's west side, the second may wander out of its
+# sight)
+draw
+goto 15 54784 47616
+hunt 81
+shoot 81 900
+safe 61 79 52736 41472
+safe 69 79 52736 41472
+# the lion woken at the arena's west side, fought as it comes
+goto 65 43520 54784
+fight 8192
+# the lion cages, down the ramp: the lioness at its foot; the lion further
+# in woken from the trigger nearest the ramp's foot and shot from there as it
+# comes; the two switches (the arena corner's gate; the cages' door, letting
+# out three more lionesses), which are shot from the far side of the pit in
+# the arena (healed first if she's hurt, the shotgun at the ramp's foot:
+# the lions bite hard down there)
+use big 800
+goto 25 35328 38400
+weapon shotgun
+fight 8192
+creep 25 35328 39300
+creep 25 35383 38300
+shoot 1 900
+switch 25
+switch 26
+safe 62 0 47616 40448
+safe 63 0 47616 40448
+safe 68 0 47616 40448
+# the room of timed gates, down the slide behind the corner's gate: the pad
+# opens both gates for 19 seconds (a running start from its back edge, the
+# timer runs from her last tick on it); running jumps to the switch in the right
+# hand room (the third gate, in the left hand room, open 10 seconds), a roll,
+# running jumps out, along and in through the other gate and the third to the
+# switch that opens the way out; the small medipack, out by the inner pad
+attempt 23 27648 50688 12
+goto 60 31232 63300 walk 24
+face 0
+wait 10
+rush 60 33536 55552
+rush 36 34304 53248 35331 51700 35331 50300
+wait 6
+keys B 70
+keys R 2
+rush 22 34304 54528 30976 54528 30208 52224
+rush 23 30208 51200 29184 50688 27904 50688
+end
+switch 20
+pickup 18
+goto 22 31232 50688
+wait 30
+goto 60 35328 56832
+# the rock pile's shells: up through the spike pit's tunnel to the rocks over
+# the arena, on by hops
+goto 19 44544 56832
+reach 19 45568 62976
+pickup 16
+# the balcony room by the jumps over the rocks: its two gorillas fought from
+# the balcony; the grey block pulled out twice, the small medipack behind it,
+# the switch (the south-west corner room's door)
+reach 24 36352 50176
+fight 8192
+pull 11 0 2
+pickup 7
+switch 12
+# the south-west corner room: the two bats in its anteroom; on past the
+# boulder (a pad wakes Pierre) to the switch at the top of the ramp (the
+# north-west corner room's door: the hops the search found, played as
+# lines, the search failing from a few units aside); the lion woken on the
+# way, down the dark ramp into the anteroom: the lion fought as it comes,
+# Pierre hunted till he goes
+goto 71 57344 65024
+fight 8192
+goto 42 59904 65024
+hop 0.0 3 2 43 59904 68096
+hop 0.0 0 4 43 59904 74240
+hop 225.0 1 2 44 55808 74240
+hop 135.0 0 0 44 57856 72192
+switch 41
+goto 44 55808 71168
+goto 44 55808 69632
+face 180
+keys UP 30
+wait 60
+fight 8192
+hunt 77
+shoot 77 900
+# the north-west corner room: the two bats in its anteroom
+goto 76 55808 34304
+fight 8192
+# secret 3: a running jump over the pad by the first pillar (it opens the
+# door above for six seconds) onto the low platform, then Jump held: a side
+# flip right, a back flip, a side flip left and a jump forward up the
+# platforms to the door's ledge: the magnums, two large medipacks, uzi clips
+# (a medipack on the clips' spot: one pick-up takes both, as retail's)
+goto 46 58470 23900
+attempt 51 58880 16896 12
+creep 46 58490 24400
+creep 46 58490 23950
+face 180
+keys UP 12
+keys UP+A 6
+keys A 28
+keys RIGHT+A 32
+keys DOWN+A 32
+keys LEFT+A 32
+keys UP+A 32
+goto 51 58880 16896
+end
+pickup 43
+pickup 46
+pickup 45
+expect secrets 3
+# a running jump to the switch's platform (the north-east corner room's
+# door), down by the platforms
+reach 50 55808 20992
+switch 42
+goto 45 56832 25600
+# the north-east corner room: the switch (the balcony room's back door); the
+# pool's passage to the small medipack; the block pushed twice and pulled
+# once from its side: the rusty key (it wakes the gorilla in the arena)
+switch 49
+pickup 52
+push 51 180 2
+pull 51 270 1
+pickup 50
+# back through the pool: the gorilla lured and shot from where it can't reach her
+goto 52 29184 32256
+safe 66
+# the balcony room's back room, its small medipack (two more gorillas in the
+# arena); the key in the gate's lock, the gorillas shot from the east seats
+# (hunted, one leads her down into the flooded passages)
+pickup 53
+usehole 23
+weapon shotgun
+safe 65 79 52736 41472
+safe 64 79 52736 41472
+# down the water behind the gate to the small room over the flooded passage:
+# its switch (the gate at the tunnel's end), the crocodile shot from there
+# as it comes (lured from the water if it hangs back); through the tunnel to
+# the level's end
+switch 38
+safe 33 40 35328 65024
+expect kills 26
+swimto 58 35328 -1000 86528
+endlevel 58 35328 87552

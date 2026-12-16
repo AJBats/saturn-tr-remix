@@ -198,7 +198,7 @@ class App:
                            (48, 44, 40), c["gold"], discbuild.check_saturn, False)
         self.saturn.frame.pack(fill="x")
         self.ps1 = Slot(self, body, "PlayStation disc",
-                        f"{self.known['ps1']['name']}: optional, for its sound effects",
+                        f"{self.known['ps1']['name']}: optional, for its sound effects and colours",
                         (26, 26, 30), "#9aa0a6", discbuild.check_ps1, True)
         self.ps1.frame.pack(fill="x", pady=(10, 0))
 
@@ -267,7 +267,7 @@ class App:
         elif self.ps1.path and not self.ps1.ok:
             text = "Choose another PlayStation rip, or leave it out."
         else:
-            text = "Ready: " + ("with the PlayStation's sound effects." if self.ps1.ok
+            text = "Ready: " + ("with the PlayStation's sound effects and colours." if self.ps1.ok
                                 else "with the Saturn's own sound effects.")
         self.state.configure(text=text, fg=COLOURS["muted"])
 

@@ -18,17 +18,14 @@ rest with a quarter-resolution set (ROOMTQTR), which the blob leaves out but
 for its colour tables. The game rearranges a texture into quadrants for the
 faces it splits. Two mip levels follow the set, for faces drawn small.
 
-Room textures are drawn as tools/texart.py's art has them (as the crunch lab
-measured): each full-res texture's texel-to-texel grain cut
-and its 2-6 texel detail lifted, in a colour table fitted to it; each mip
-level reduced in a colour table of its own instead of dithered into the
-full texture's. A room texture's three tables (full res, half, quarter) lie
-side by side in the blob, so a face drawn with a mip level takes its
-texture's table + 4 or + 8 (in VDP1's 8-byte units).
-
-The rooms the walk reaches are ranked for high work RAM (tools/roomrank.py):
-the game places their faces there in that order while it lasts, the rest in
-low work RAM.
+A room texture's three colour tables (full res, half, quarter) lie side by
+side in the blob, so a face drawn with a mip level takes its texture's
+table + 4 or + 8 (in VDP1's 8-byte units). They are one table three times,
+the mip levels dithered into it, unless CRUNCH_LAB=1 in the environment
+(make's CRUNCH_LAB): then room textures are drawn as tools/texart.py's art
+has them (as the crunch lab measured): each full-res texture's
+texel-to-texel grain cut and its 2-6 texel detail lifted, in a colour table
+fitted to it; each mip level reduced in a colour table of its own.
 
 Sound effects are the PlayStation's samples, its SPU ADPCM as it keeps them,
 which the sound CPU decodes; the original's (16-bit PCM) where the
@@ -36,6 +33,13 @@ PlayStation level has none (tools/sfx.py). They go to a separate file the
 game loads into sound RAM; the PKD holds the sound map, the sound infos and
 each sample's offset in that file with its format, rate and length
 (saturn/sound.h).
+
+The retail Saturn files lost sound data the PlayStation's keep, and the
+level takes it from the PlayStation's (ps1_sounds): the sound sources
+(every one a copy of the first in Lost Valley, Natla's Mines, Atlantis and
+the Great Pyramid), animation sounds (the boulders' rumble, the doors',
+the falling floors' and others), and the sounds those need that the Saturn
+level leaves out of its sound map.
 
 Inventory item textures go to another file, which the game puts in the VRAM
 after the blob (where full-res room textures are cached during play) while
@@ -63,27 +67,44 @@ activates those items, as the level's own triggers do (enemies awake around
 her from the start); her sector must have no floor data of its own. An entry
 flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
+
+Three switches in the environment choose the level's look, each on its own:
+  CRUNCH_LAB=1    the room textures with the crunch lab's rework (above); off unless 1
+  PS1_PALETTE=1   the PlayStation's colours: its pictures and colour tables for the rooms, its
+                  colours for objects, sprites, inventory items and coloured faces (tools/ps1art.py)
+  PS1_LIGHTING=1  the PlayStation's light: the rooms' vertex light its own, to the nearest of the
+                  Saturn's 32 levels, and every colour held as light BASE_LIGHT of 128 leaves it,
+                  for the game's light table that adds nothing at that light (saturn/render.cpp
+                  shadeLevel, PS1_BASE); the floor planes' palettes follow that table
+                  (tools/planepack.py gouraud_add)
+The game's second set of levels (saturn/os.cpp, its Lighting choice) is packed with the last two on.
 OBJECT_ART=1 draws the meshes' textures (Lara, enemies, bridges, statics)
 with the room textures' grain rework too, each in place in its own colour
 table (TextureTable.object_art); they have no mip levels.
 """
 import bisect
+import collections
 import math
 import os
 import re
 import struct
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import lightfix  # noqa: E402
 import sfx  # noqa: E402
 import texart  # noqa: E402
 import trpsx  # noqa: E402
 import meshstore  # noqa: E402
 import planepack  # noqa: E402
-import roomrank  # noqa: E402
+import ps1art  # noqa: E402
 import trsat  # noqa: E402
+import waterline  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -91,9 +112,11 @@ FACE_TYPE_F, FACE_TYPE_FT, FACE_TYPE_FTA = 1, 2, 3
 FACE_TYPE_SHIFT = 14
 TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
+TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
+TEX_ATTR_NO_FAST = facepack.TEX_ATTR_NO_FAST
+TEX_ATTR_HALF = facepack.TEX_ATTR_HALF
 SPARSE_EMPTY = 0.8
 MASK_RING = 1           # sectors round a dip whose plane tiles are masks too
-MASK_DEEP = 256         # a sector more of them for each this much deeper the dip goes
 FACE_TEXTURE_MAX = 0x3FFF
 DETAIL_UNIT = 256   # Texture.reserved: full-res offset / DETAIL_UNIT + 1
 ROOM_TABLES = 3     # a room texture's colour tables: full res, half, quarter (saturn/detail.h)
@@ -115,6 +138,7 @@ def item_types():
 
 
 ITEM = item_types()
+LARA_SPEC_LEVELS = {"GYM", "LEVEL6", "LEVEL3A"}    # the levels that draw Lara's special model (Packer.undrawn_meshes)
 
 
 def vram_tex_base():
@@ -123,6 +147,36 @@ def vram_tex_base():
 
 
 VRAM_TEX_BASE = vram_tex_base()
+
+
+def header_number(path, name):
+    """A #define's number from one of the game's headers (its comment left off)."""
+    src = open(os.path.join(ROOT, path)).read()
+    return int(eval(re.search(rf"#define\s+{name}\s+(.*)", src).group(1).split("//")[0], {}, {}))
+
+
+def vram_check(name, blob, sub, items):
+    """The level's blob must leave VDP1 VRAM what the renderer takes at level load (saturn/detail.cpp
+    detailInit, saturn/render.cpp renderLevelInit): the far pools where the level has mip levels, the
+    full-res pool's floor, the shimmers' slot and the two caches of shaded copies, which the fog's and the
+    dark's deepest steps draw on (issue 435). The game leaves out what doesn't fit without a word, so the
+    pack stops here instead. The inventory's item textures must fit under the floor."""
+    slot = header_number("renderer/types.h", "DETAIL_SLOT_SIZE")
+    floor = header_number("saturn/detail.h", "DETAIL_MIN_FULL_SLOTS")
+    mips = header_number("renderer/types.h", "DETAIL_MIP_SLOTS") * (slot // 4 + slot // 16)
+    shimmers = header_number("renderer/faces.h", "SHIMMER_VRAM_BYTES")
+    copies = 2 * 256 * header_number("renderer/types.h", "SHADE_TABLE_SIZE")
+    full = sub // 21 * 16
+    has_mips = full % DETAIL_UNIT == 0 and full // 16 * 21 == sub
+    have = (0x80000 - ((VRAM_TEX_BASE + blob + 31) & ~31)) // slot
+    want = [("the far pools", mips // slot if has_mips else 0), ("the full-res floor", floor),
+            ("the shimmers", -(-shimmers // slot)), ("the shaded copies", copies // slot)]
+    if have < sum(n for _, n in want):
+        sys.exit(f"{name}: {blob} bytes of textures leave {have} slots of {slot} bytes of VDP1 VRAM, "
+                 f"{sum(n for _, n in want)} needed (" + ", ".join(f"{w} {n}" for w, n in want) + ")")
+    if -(-items // slot) > floor:
+        sys.exit(f"{name}: the inventory's item textures take {-(-items // slot)} slots, past the floor of {floor}")
+    return have - sum(n for _, n in want)
 
 # VDP1 CMDCTRL direction bits, kept in texture attributes
 TEX_ATTR_FLIP_H = 0x10
@@ -149,9 +203,7 @@ HEAD_JOINTS = {
     "PUMA": [(19, NODE_FLAG_ROTY)], "GORILLA": [(13, NODE_FLAG_ROTY)],
     "RAT_LAND": [(1, NODE_FLAG_ROTY)], "RAT_WATER": [(1, NODE_FLAG_ROTY)],
     "REX": [(10, NODE_FLAG_ROTY), (11, NODE_FLAG_ROTY)], "RAPTOR": [(21, NODE_FLAG_ROTY)],
-    "MUTANT_1": [(0, NODE_FLAG_ROTY), (2, NODE_FLAG_ROTY)],
-    "MUTANT_2": [(0, NODE_FLAG_ROTY), (2, NODE_FLAG_ROTY)],
-    "MUTANT_3": [(0, NODE_FLAG_ROTY), (2, NODE_FLAG_ROTY)],
+    "MUTANT_1": [(0, NODE_FLAG_ROTY), (2, NODE_FLAG_ROTY)],     # the other two mutants drawn by its model (level.h)
     "CENTAUR": [(10, NODE_FLAG_ROTX | NODE_FLAG_ROTY)], "MUMMY": [(2, NODE_FLAG_ROTY)],
     "LARSON": [(6, NODE_FLAG_ROTY)], "PIERRE": [(6, NODE_FLAG_ROTY)],
     "SKATER": [(0, NODE_FLAG_ROTY)], "COWBOY": [(0, NODE_FLAG_ROTY)], "MR_T": [(0, NODE_FLAG_ROTY)],
@@ -185,6 +237,26 @@ def s16(v):
 def quadrant(angle):
     """TR yaw (int16) to the packer's 2-bit quadrant, (angle / 0x4000 + 2) as in C."""
     return int(s16(angle & 0xFFFF) / 0x4000) + 2
+
+
+def static_reaches_out(room, m, vbox):
+    """The rooms static placement m's visible box, turned as draws.s .Lstatic turns it, reaches into through its
+    room's portals: what of it lies past its room's window on the frame may be seen through theirs, so while one of
+    them is in view its draw isn't cut to that window (draws.cpp draws, frame.cpp frameWindow)."""
+    x0, x1, y0, y1, z0, z1 = vbox
+    bx, bz = {2: ((x0, x1), (z0, z1)), 3: ((z0, z1), (-x1, -x0)), 1: ((-z1, -z0), (x0, x1)),
+              0: ((-x1, -x0), (-z1, -z0))}[quadrant(m["rotation"])]
+    lo = (m["x"] - room.x + bx[0], m["y"] + y0, m["z"] - room.z + bz[0])
+    hi = (m["x"] - room.x + bx[1], m["y"] + y1, m["z"] - room.z + bz[1])
+    rooms = []
+    for adjoining, normal, verts in room.portals:
+        axis = [abs(c) for c in normal].index(1)
+        plane = verts[0][axis]
+        past = lo[axis] < plane if normal[axis] > 0 else hi[axis] > plane
+        if past and all(min(v[a] for v in verts) < hi[a] and max(v[a] for v in verts) > lo[a]
+                        for a in range(3) if a != axis):
+            rooms.append(adjoining)
+    return rooms
 
 
 def room_quad_facing(packed, quad):
@@ -233,18 +305,16 @@ def texture_average(pixels, colors, transparent, end_codes=False):
     Grey without pixels."""
     if pixels is None:
         return 0x8000 | (16 << 10) | (16 << 5) | 16
-    r = g = b = n = 0
-    for byte in pixels:
-        for idx in (byte >> 4, byte & 15):
-            if (transparent and idx == 0) or (end_codes and idx == 15):
-                continue
-            c = colors[idx]
-            r += c & 31
-            g += (c >> 5) & 31
-            b += (c >> 10) & 31
-            n += 1
+    nibbles = np.frombuffer(bytes(pixels), np.uint8)
+    counts = (np.bincount(nibbles >> 4, minlength=16) + np.bincount(nibbles & 15, minlength=16)).tolist()
+    if transparent:
+        counts[0] = 0
+    if end_codes:
+        counts[15] = 0
+    n = sum(counts)
     if n == 0:
         return 0x8000
+    r, g, b = (sum(k * ((c >> s) & 31) for k, c in zip(counts, colors)) for s in (0, 5, 10))
     return 0x8000 | ((b // n) << 10) | ((g // n) << 5) | (r // n)
 
 
@@ -323,6 +393,425 @@ GAPS = {
 }
 
 
+# Tall walls drawn as one quad, their texture stretched over the whole height, cut into quads one above the
+# other, each with the whole texture: saturn/wall_cuts/<level>.txt, a line "room quad" each by the level's own
+# numbers (a file of its own, so a change repacks that level alone). Only for a texture that is a material (sand,
+# rock) and reads the same repeated. Each piece sorts by its own far corner, so a wall that runs away from the
+# camera no longer goes behind what its near end hides, and warps less.
+WALL_CUT_STEP = 1024
+
+
+def level_lines(folder, name):
+    """The words of each line of saturn/<folder>/<name>.txt, # comments and blank lines left out."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", folder, name + ".txt")
+    if not os.path.exists(path):
+        return []
+    return [f for f in (line.split("#")[0].split() for line in open(path, encoding="utf-8")) if f]
+
+
+def wall_cuts(name):
+    return [(int(room), int(quad)) for room, quad in level_lines("wall_cuts", name)]
+
+
+# Object textures drawn without the fast shrink: saturn/no_fast/<level>.txt, object texture numbers as the level
+# stores them. With it, a face drawn smaller than its texture reads only every other texel along each line, so
+# a texture of lines one texel wide and one texel apart (the Gym harp's strings) shows all lines or none.
+def no_fast(name):
+    return {int(word) for words in level_lines("no_fast", name) for word in words}
+
+
+# An object's panel drawn simpler far off: saturn/mips/<level>.txt. A line
+#     mesh M quad TL TR BR BL textures T ...
+# names a level mesh, the corners of its panel's whole quad (a picture's top left, top right, bottom right,
+# bottom left) and the object textures of the faces that make the panel up; each line after it
+#     BELOW PICTURE[:FLAGS] ...
+# the pictures (saturn/mips/<level>/PICTURE, see-through where their alpha is 0) drawn on the panel in place of
+# those textures while the panel is narrower on screen than BELOW pixels, the narrowest's last. Each picture
+# is drawn through the panel's own faces, each face the piece of it its corners stand at, mirrored on a face
+# that mirrors its texture (the panel's back). FLAGS, by commas: no_fast (drawn without the fast shrink),
+# half (half-transparent).
+MIP_FLAGS = {"no_fast": TEX_ATTR_NO_FAST, "half": TEX_ATTR_HALF}
+
+
+def mip_specs(name):
+    folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", "mips", name)
+    where = f"saturn/mips/{name}.txt"
+    specs = []
+    for words in level_lines("mips", name):
+        if words[0] == "mesh":
+            if len(words) < 9 or words[2] != "quad" or words[7] != "textures":
+                raise ValueError(f"{where}: {' '.join(words)}")
+            specs.append({"mesh": int(words[1]), "quad": [int(w) for w in words[3:7]],
+                          "textures": {int(w) for w in words[8:]}, "levels": []})
+        elif len(words) >= 2 and words[0].isdigit() and specs:
+            pictures = []
+            for word in words[1:]:
+                picture, _, flags = word.partition(":")
+                attr = 0
+                for flag in filter(None, flags.split(",")):
+                    if flag not in MIP_FLAGS:
+                        raise ValueError(f"{where}: {flag}?")
+                    attr |= MIP_FLAGS[flag]
+                pictures.append((os.path.join(folder, picture), attr))
+            specs[-1]["levels"].append((int(words[0]), pictures))
+        else:
+            raise ValueError(f"{where}: {' '.join(words)}")
+    for s in specs:
+        belows = [below for below, _ in s["levels"]]
+        if not belows or belows != sorted(belows, reverse=True) or len(set(belows)) != len(belows):
+            raise ValueError(f"{where}, mesh {s['mesh']}: its levels' widths must fall")
+    return specs
+
+
+def cut_walls(lvl):
+    """The level's wall cuts made: the quad keeps its number as the top piece, the others are added after the
+    room's last, their new corners on the wall's two upright edges with the light between the ends'."""
+    cuts = made = 0
+    for index, number in wall_cuts(lvl.name):
+        room = next(r for r in lvl.rooms if r.index == index)
+        fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
+        quad = room.quads[number]
+        v = [room.vertices[i] for i in quad[:4]]
+        top, bottom = min(c[1] for c in v), max(c[1] for c in v)
+        if sorted(c[1] for c in v) != [top, top, bottom, bottom]:
+            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall")
+        # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
+        levels = [top] + list(range(top + WALL_CUT_STEP, bottom - WALL_CUT_STEP // 4, WALL_CUT_STEP)) + [bottom]
+        new = {}
+
+        def corner(i, y):
+            """The room's vertex on corner i's upright edge at height y."""
+            x, _, z, light = v[i]
+            if y == v[i][1]:
+                return quad[i]
+            other = next(c for c in v if c[0] == x and c[2] == z and c[1] != v[i][1])
+            if y == other[1]:
+                return quad[v.index(other)]
+            if (x, y, z) not in new:
+                t = (y - v[i][1]) / (other[1] - v[i][1])
+                k = round((light & 31) + ((other[3] & 31) - (light & 31)) * t)
+                room.vertices.append((x, y, z, (light & 0x8000) | k << 10 | k << 5 | k))
+                new[x, y, z] = len(room.vertices) - 1
+                if fine is not None:
+                    a, b = (fine.get(c, 31 - shade_from_color16(c[3])) for c in (v[i], other))
+                    fine[room.vertices[-1]] = a + (b - a) * t
+            return new[x, y, z]
+
+        pieces = []
+        for a, b in zip(levels, levels[1:]):
+            pieces.append((*[corner(i, a if v[i][1] == top else b) for i in range(4)], *quad[4:]))
+        room.quads[number] = pieces[0]
+        room.quads.extend(pieces[1:])
+        cuts += 1
+        made += len(pieces) - 1
+    if cuts:
+        print(f"{lvl.name}: {cuts} tall walls cut, {made} quads more")
+
+
+# Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
+# corners in the quad's own order, each x:y:z in world units and one the room already has (a file of its own, so a
+# change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
+# (the PlayStation clears it black, ours would show the last frame through it).
+def fix_walls(lvl):
+    left = {}       # room: the corners fixes took quads off, dropped if no face uses them any more
+    for words in level_lines("wall_fixes", lvl.name):
+        index, number = int(words[0]), int(words[1])
+        room = next(r for r in lvl.rooms if r.index == index)
+        at = []
+        for corner in words[2:6]:
+            x, y, z = (int(v) for v in corner.split(":"))
+            local = (x - room.x, y, z - room.z)
+            found = next((i for i, v in enumerate(room.vertices) if v[:3] == local), None)
+            if found is None:
+                raise ValueError(f"{lvl.name} room {index} quad {number}: no corner of the room at {corner}")
+            at.append(found)
+        left.setdefault(room, set()).update(set(room.quads[number][:4]) - set(at))
+        room.quads[number] = (*at, *room.quads[number][4:])
+        print(f"{lvl.name}: room {index} quad {number} given the corners {words[2:6]}")
+    for room, corners in left.items():
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = corners - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+            print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
+
+
+# The PlayStation's level where it differs from the Saturn's and the user chose it (OPEN_ISSUES.md 402-409, 378,
+# 422; the PC's level files have them too): saturn/ps1_gaps/<level>.txt, written by tools/ps1gaps.py, whose header
+# says what each line does. Numbers, not the PlayStation's files, so a build from the Saturn disc alone plays the
+# same; a file of its own, so a change repacks that level alone.
+def ps1_gaps(lvl, data_dir):
+    made = collections.Counter()
+    dropped = set()     # rooms faces left: their corners no face uses any more go too
+    unplaced = {"model": set(), "static": set()}
+    for words in level_lines("ps1_gaps", lvl.name):
+        kind = words[0]
+        if kind in ("floor", "heights"):
+            room = lvl.rooms[int(words[1])]
+            index = int(words[2]) * room.z_sectors + int(words[3])
+            sector = room.sectors[index]
+            if kind == "floor":
+                data = [int(w, 16) for w in words[4:]]
+                room.sectors[index] = (len(lvl.floors) if data else 0,) + sector[1:]
+                lvl.floors += data
+            else:
+                room.sectors[index] = sector[:3] + (int(words[4]), sector[4], int(words[5]))
+        elif kind in ("links", "sectorbox"):
+            room = lvl.rooms[int(words[1])]
+            index = int(words[2]) * room.z_sectors + int(words[3])
+            s = room.sectors[index]
+            if kind == "links":
+                room.sectors[index] = (s[0], s[1], int(words[4]), s[3], int(words[5]), s[5])
+            else:
+                room.sectors[index] = (s[0], int(words[4])) + s[2:]
+        elif kind == "box":
+            i, place = int(words[1]), tuple(int(v) for v in words[2:7])
+            if i == len(lvl.boxes):     # added: no overlaps and in no zone till its lines say
+                lvl.boxes.append(place + (0xFFFF,))
+                for zone in lvl.zones.values():
+                    zone.append(0xFFFF)
+            else:
+                lvl.boxes[i] = place + (lvl.boxes[i][5],)
+        elif kind == "overlaps":
+            i, flags, boxes = int(words[1]), int(words[2], 16), [int(v) for v in words[3:]]
+            at = 0x3FFF                 # none
+            if boxes:
+                at = len(lvl.overlaps)
+                if at + len(boxes) > 0x3FFF:
+                    raise ValueError(f"{lvl.name}: overlap lists past {0x3FFF}")
+                lvl.overlaps += boxes[:-1] + [boxes[-1] | 0x8000]
+            lvl.boxes[i] = lvl.boxes[i][:5] + (at | flags,)
+        elif kind == "zone":
+            lvl.zones[(words[1], words[2] == "1")][int(words[3])] = int(words[4])
+        elif kind == "item":
+            t, room, x, y, z, yaw, light = (int(v) for v in words[1:8])
+            lvl.items.append(dict(type=t, room=room, x=x, y=y, z=z, rotation=yaw, intensity=light,
+                                  intensity2=light, flags=int(words[8], 16)))
+        elif kind == "flags":
+            lvl.items[int(words[1])]["flags"] = int(words[2], 16)
+        elif kind in ("drop", "face"):
+            room = lvl.rooms[int(words[1])]
+            see = kind == "face" and words[3] == "see"
+            spots = [tuple(int(v) for v in c.split(":")) for c in words[(4 if see else 3) if kind == "face" else 2:]]
+            local = [(x - room.x, y, z - room.z) for x, y, z in spots]
+            if kind == "drop":
+                faces = room.quads if len(local) == 4 else room.triangles
+                found = [k for k, f in enumerate(faces)
+                         if {room.vertices[i][:3] for i in f[:len(local)]} == set(local)]
+                if len(found) != 1:
+                    raise ValueError(f"{lvl.name} room {room.index}: {len(found)} faces at {words[2:]}")
+                del faces[found[0]]
+                dropped.add(room)
+            else:
+                fine = getattr(room, "fine", None)
+                at = []
+                for c in local:
+                    i = next((k for k, v in enumerate(room.vertices) if v[:3] == c), None)
+                    if i is None:
+                        near = min(room.vertices, key=lambda v: sum(abs(a - b) for a, b in zip(v[:3], c)))
+                        room.vertices.append((*c, near[3]))
+                        i = len(room.vertices) - 1
+                        if fine is not None:
+                            fine[room.vertices[i]] = fine.get(near, 31 - shade_from_color16(near[3]))
+                    at.append(i)
+                texture = int(words[2])
+                if len(at) == 4:
+                    room.quads.append((*at, texture, see))
+                else:
+                    room.triangles.append((*at, texture))
+        elif kind == "sprites":
+            borrow_sprites(lvl, int(words[1]), trsat.load(data_dir, words[2]))
+        elif kind == "unplaced":
+            unplaced[words[1]].add(int(words[2]))
+        else:
+            raise ValueError(f"{lvl.name}: ps1_gaps line {' '.join(words)}")
+        made[kind] += 1
+    if unplaced["model"] or unplaced["static"]:
+        drop_objects(lvl, unplaced["model"], unplaced["static"])
+    if made:
+        print(f"{lvl.name}: the PlayStation's level taken, " + ", ".join(f"{n} {k}" for k, n in sorted(made.items())))
+    for room in dropped:
+        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+               {vertex for vertex, _ in room.sprites}
+        gone = set(range(len(room.vertices))) - used
+        if gone:
+            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+
+
+def ps1_lara(lvl):
+    """Lara's animations the PlayStation's where the user chose them (saturn/ps1_gaps/LARA.txt, written by
+    tools/ps1gaps.py; issue 410): in a level whose model holds the animation as the Saturn's levels do, its last
+    frame, its commands and the keyframes that differ, written over the Saturn's in place (the PlayStation's are
+    no more of them). A level with another (a cutscene's Lara) keeps its own."""
+    wanted = collections.defaultdict(list)
+    for words in level_lines("ps1_gaps", "LARA"):
+        wanted[(int(words[1]), int(words[2]))].append(words)
+    frames = list(lvl.frames)
+    commands = {}
+    took = []
+    for (t, n), lines in wanted.items():
+        m = next((m for m in lvl.models if m["type"] == t and m["anim"] != 0xFFFF), None)
+        if m is None or m["anim"] + n >= len(lvl.anims):
+            continue
+        a = lvl.anims[m["anim"] + n]
+        _, _, _, begin, end_saturn, end = next(w for w in lines if w[0] == "anim")
+        if (a["frame_begin"], a["frame_end"]) != (int(begin), int(end_saturn)):
+            continue
+        at = a["frame_offset"] // 2
+        size = 10 + 2 * frames[at + 9]
+        for words in lines:
+            if words[0] == "keyframe":
+                k, values = int(words[3]), [int(w, 16) for w in words[4:]]
+                if len(values) != size or k > (a["frame_end"] - a["frame_begin"]) // a["frame_rate"]:
+                    raise ValueError(f"{lvl.name}: object {t} animation {n} keyframe {k} doesn't fit")
+                frames[at + k * size:at + (k + 1) * size] = values
+            elif words[0] == "commands":
+                commands[m["anim"] + n] = [tuple(int(v) for v in c.split(":")) for c in words[3:]]
+        a["frame_end"] = int(end)
+        took.append(f"object {t} animation {n}")
+    if not took:
+        return
+    lvl.frames = frames
+    out = []
+    for i, a in enumerate(lvl.anims):
+        cmds = commands.get(i, anim_commands(lvl.commands, a))
+        a["commands_start"], a["commands_count"] = (len(out), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            out += c
+    lvl.commands = out
+    print(f"{lvl.name}: the PlayStation's " + ", ".join(took))
+
+
+def borrow_sprites(lvl, seq, donor):
+    """Sprite sequence seq (an object's pictures) copied in from another of the Saturn's levels, its tiles and
+    colour tables after the level's own, each 8-byte aligned."""
+    if any(s[0] == seq for s in lvl.sprite_sequences):
+        raise ValueError(f"{lvl.name}: sprite sequence {seq} is there already")
+    _, count, start = next(s for s in donor.sprite_sequences if s[0] == seq)
+    data = bytearray(lvl.sprite_tex_data)
+    data += bytes(-len(data) % 8)
+    first = len(lvl.sprite_textures)
+    for t in donor.sprite_textures[start:start + count]:
+        tile = donor.sprite_tex_data[t["tile"] * 8:t["tile"] * 8 + t["w"] * t["h"] // 2]     # 4-bit texels
+        clut = donor.sprite_tex_data[t["clut"] * 8:t["clut"] * 8 + 32]
+        at = len(data) // 8
+        data += tile + bytes(-len(tile) % 8)
+        lvl.sprite_textures.append(dict(t, tile=at, clut=len(data) // 8))
+        data += clut
+    lvl.sprite_tex_data = bytes(data)
+    lvl.sprite_sequences.append((seq, count, first))
+
+
+def drop_objects(lvl, types, statics):
+    """Models (by object type) and statics (by id) that nothing in the level places taken out, with the meshes
+    and animations (their frames, state changes, ranges and commands) only they use; every number after them
+    moved down. A model's animations run from its first to the next model's first."""
+    if any(it["type"] in types for it in lvl.items):
+        raise ValueError(f"{lvl.name}: an item is one of the models {sorted(types)}")
+    if any(m["mesh_id"] in statics for room in lvl.rooms for m in room.static_meshes):
+        raise ValueError(f"{lvl.name}: a room places one of the statics {sorted(statics)}")
+    gone_models = [m for m in lvl.models if m["type"] in types]
+    gone_statics = [m for m in lvl.static_meshes if m["id"] in statics]
+    if len(gone_models) != len(types) or len(gone_statics) != len(statics):
+        raise ValueError(f"{lvl.name}: not every model {sorted(types)} and static {sorted(statics)} is there")
+    models = [m for m in lvl.models if m["type"] not in types]
+    statics_kept = [m for m in lvl.static_meshes if m["id"] not in statics]
+
+    def below(gone, i):
+        return bisect.bisect_left(gone, i)
+
+    # meshes
+    kept = {m["start"] + k for m in models for k in range(m["count"])} | {s["mesh"] for s in statics_kept}
+    gone = sorted({m["start"] + k for m in gone_models for k in range(m["count"])} |
+                  {s["mesh"] for s in gone_statics} - kept)
+    gone_set = set(gone)
+    lvl.mesh_offsets = [o for i, o in enumerate(lvl.mesh_offsets) if i not in gone_set]
+    for m in models:
+        m["start"] -= below(gone, m["start"])
+    for s in statics_kept:
+        s["mesh"] -= below(gone, s["mesh"])
+
+    # animations: whole runs, each a dropped model's own
+    starts = sorted({m["anim"] for m in lvl.models if m["anim"] != 0xFFFF}) + [len(lvl.anims)]
+    keep_starts = {m["anim"] for m in models}
+    runs = [(m["anim"], min(x for x in starts if x > m["anim"])) for m in gone_models
+            if m["anim"] != 0xFFFF and m["anim"] not in keep_starts]
+    anim_gone = sorted(i for a, b in runs for i in range(a, b))
+    anim_set = set(anim_gone)
+    keep = [i for i in range(len(lvl.anims)) if i not in anim_set]
+    offsets = [a["frame_offset"] for a in lvl.anims] + [len(lvl.frames) * 2]
+    if any(x > y for x, y in zip(offsets, offsets[1:])):
+        raise ValueError(f"{lvl.name}: animation frames out of order")
+    frame_gone = sorted((offsets[a], offsets[b]) for a, b in runs)     # byte spans
+    for i in keep:
+        a = lvl.anims[i]
+        if a["next_anim"] in anim_set or any(lo <= a["frame_offset"] < hi for lo, hi in frame_gone):
+            raise ValueError(f"{lvl.name}: animation {i} leads into a dropped model's")
+    for i in keep:
+        for k in range(lvl.anims[i]["states_count"]):
+            state = lvl.states[lvl.anims[i]["states_start"] + k]
+            if any(lvl.ranges[state[2] + r][2] in anim_set for r in range(state[1])):
+                raise ValueError(f"{lvl.name}: animation {i}'s state change leads into a dropped model's")
+
+    def frame_at(offset):
+        return offset - sum(hi - lo for lo, hi in frame_gone if hi <= offset)
+
+    frames = []
+    at = 0
+    for lo, hi in frame_gone + [(len(lvl.frames) * 2, len(lvl.frames) * 2)]:
+        frames += lvl.frames[at // 2:lo // 2]
+        at = hi
+    # state changes, their ranges and the commands laid out afresh from the animations kept (a block shared
+    # stays shared)
+    anims, states, ranges, commands = [], [], [], []
+    state_blocks, range_blocks = {}, {}
+    def new_anim(i):     # (one range in the Obelisk names an animation past the last: it keeps its place after it)
+        return i - below(anim_gone, i)
+
+    for i in keep:
+        a = dict(lvl.anims[i])
+        cmds = anim_commands(lvl.commands, a)
+        a["frame_offset"] = frame_at(a["frame_offset"])
+        a["next_anim"] = new_anim(a["next_anim"])
+        if a["states_count"]:
+            key = (a["states_start"], a["states_count"])
+            if key not in state_blocks:
+                state_blocks[key] = len(states)
+                for state, count, start in lvl.states[key[0]:key[0] + key[1]]:
+                    if (start, count) not in range_blocks:
+                        range_blocks[(start, count)] = len(ranges)
+                        ranges += [(lo, hi, new_anim(na), nf) for lo, hi, na, nf in lvl.ranges[start:start + count]]
+                    states.append((state, count, range_blocks[(start, count)]))
+            a["states_start"] = state_blocks[key]
+        else:
+            a["states_start"] = 0
+        a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            commands += c
+        anims.append(a)
+    for m in models:
+        if m["anim"] != 0xFFFF:
+            m["anim"] = new_anim(m["anim"])
+        m["frame"] = frame_at(m["frame"])
+    sizes = (len(lvl.mesh_offsets) + len(gone), len(lvl.anims), len(lvl.frames), len(lvl.states), len(lvl.ranges),
+             len(lvl.commands))
+    lvl.models, lvl.static_meshes = models, statics_kept
+    lvl.anims, lvl.frames, lvl.states, lvl.ranges, lvl.commands = anims, frames, states, ranges, commands
+    print(f"{lvl.name}: models {sorted(types)} and statics {sorted(statics)} that nothing places left out: "
+          f"meshes {sizes[0]} -> {len(lvl.mesh_offsets)}, animations {sizes[1]} -> {len(anims)}, frame words "
+          f"{sizes[2]} -> {len(frames)}, state changes {sizes[3]} -> {len(states)}, ranges {sizes[4]} -> "
+          f"{len(ranges)}, command words {sizes[5]} -> {len(commands)}")
+
+
 def close_gaps(lvl):
     for index, corners, texture in GAPS.get(lvl.name, ()):
         room = lvl.rooms[index]
@@ -336,6 +825,37 @@ def close_gaps(lvl):
                 room.vertices.append((*local, nearest[3]))
             at.append(found)
         room.triangles.append((*at, texture))
+
+
+# Retail data bugs in the levels' triggers, fixed as TRX's injections fix them: room, sector (x, z), the action,
+# its parameter in the data and the right one.
+TRIGGER_FIXES = {
+    "LEVEL10C": [(64, 2, 1, 10, 0, 2)],     # secret 3's trigger names the first secret (TRX pyramid_fd.bin)
+}
+
+
+def fix_triggers(lvl):
+    for index, x, z, action, old, new in TRIGGER_FIXES.get(lvl.name, ()):
+        room = lvl.rooms[index]
+        at = room.sectors[x * room.z_sectors + z][0]
+        place = None
+        while at and place is None:
+            func = lvl.floors[at]
+            kind = func & 0x1F
+            at += 2 if kind in (1, 2, 3, 4) else 1     # portal, slants: one word; a trigger: its timer word
+            while kind == 4:
+                cmd = lvl.floors[at]
+                if cmd >> 10 & 0x1F == action and cmd & 0x3FF == old:
+                    place = at
+                    break
+                at += 2 if cmd >> 10 & 0x1F == 1 else 1     # a camera takes a second word
+                if lvl.floors[at - 1] & 0x8000:
+                    break
+            if func & 0x8000:
+                at = 0
+        if place is None:
+            raise ValueError(f"{lvl.name}: room {index} sector {x},{z} has no action {action} ({old}) to fix")
+        lvl.floors[place] = lvl.floors[place] & ~0x3FF | new
 
 
 def take_water(lvl):
@@ -406,7 +926,7 @@ def take_water(lvl):
 RIM_MOST = 16           # sectors: past it, not a dip but ground of its own
 
 
-def take_masks(lvl, heights):
+def take_masks(lvl, heights, rims=0):
     """In a room with part of its floor on the plane, faces wholly at or under the floor, some of them under
     it, are a dip; with part of its ceiling on the plane, faces wholly at or over the ceiling, some over it,
     are a dip upward. VDP1 is always in front of VDP2, so a dip paints over the plane's tiles beside it, where
@@ -414,8 +934,17 @@ def take_masks(lvl, heights):
     the rooms as quads too, at the ends of their lists, room.masks of them, and draw as colour 0 where the
     dip's faces were drawn (faces.cpp facesFloorMasks), which shows the plane through: a floor or ceiling
     face's place in the draw order, VDP2's pixels. The dip's faces go before them: room.dip_quads,
-    dip_triangles. heights: the plane's {'floor': y, 'ceiling': y}, either None."""
+    dip_triangles. The dip's faces are kept to its mouth on the frame as a room under the floor is to its
+    opening (faces.cpp facesFloorDipRoom): lvl.plane_dips, each room's (room, ceiling, mouth x0 z0 x1 z1),
+    the mouth a dip's sectors across all the rooms it lies in. So a ring of masks round it is enough, for the
+    mouth's edges between its rows on the frame and what's drawn whole there. heights: the plane's
+    {'floor': y, 'ceiling': y}, either None.
+
+    rims (planes.txt): so many sectors of the floor's tiles round each opening into a room under it, and each
+    doorway into one that goes on under it (take_floor_rooms, before this), are masks too. faces.cpp keeps such a
+    room to its openings by boxes on the frame, which reach past their edges, and draws its items whole."""
     wanted = {}     # (set, sector x, sector z) -> (room, texture, corners)
+    lvl.plane_dips = []
     for kind in ("floor", "ceiling"):
         height = heights.get(kind)
         if height is None:
@@ -429,6 +958,7 @@ def take_masks(lvl, heights):
                     zs = [c[2] + room.z for c in corners]
                     tiles[(min(xs) >> 10, min(zs) >> 10)] = (room, tex, corners)
         rooms = {id(t[0]): t[0] for t in tiles.values()}
+        mouths = []     # (room, box) of this set
         for room in rooms.values():
             boxes = []
             dips = {4: [], 3: []}
@@ -458,10 +988,10 @@ def take_masks(lvl, heights):
                 continue
             room.dip_quads = getattr(room, "dip_quads", []) + dips[4]
             room.dip_triangles = getattr(room, "dip_triangles", []) + dips[3]
-            # the tiles a sight line to the dip can cross: further off the deeper it goes
             deep = max([abs(room.vertices[i][1] - height) for f in dips[4] for i in f[:4]] +
                        [abs(room.vertices[i][1] - height) for f in dips[3] for i in f[:3]] + [0])
-            ring = MASK_RING + (deep + MASK_DEEP - 1) // MASK_DEEP - 1
+            ring = MASK_RING
+            mouths += [(room, b) for b in boxes]
             for x0, z0, x1, z1 in boxes:
                 print(f"{lvl.name}: room {room.index}: a dip {'down' if under else 'up'} at sectors "
                       f"x {x0 >> 10}-{(x1 - 1) >> 10} z {z0 >> 10}-{(z1 - 1) >> 10}, {deep} deep")
@@ -469,6 +999,42 @@ def take_masks(lvl, heights):
                     for sz in range((z0 >> 10) - ring, ((z1 - 1) >> 10) + ring + 1):
                         if (sx, sz) in tiles:
                             wanted[(kind, sx, sz)] = tiles[(sx, sz)]
+        # a dip's mouth: its boxes and those they meet in other rooms, as one
+        for room, box in mouths:
+            mouth = list(box)
+            grown = True
+            while grown:
+                grown = False
+                for _, q in mouths:
+                    if mouth[0] <= q[2] and q[0] <= mouth[2] and mouth[1] <= q[3] and q[1] <= mouth[3] and \
+                            [min(mouth[0], q[0]), min(mouth[1], q[1]), max(mouth[2], q[2]), max(mouth[3], q[3])] != mouth:
+                        mouth = [min(mouth[0], q[0]), min(mouth[1], q[1]), max(mouth[2], q[2]), max(mouth[3], q[3])]
+                        grown = True
+            lvl.plane_dips.append((room.index, not under, *mouth))
+            print(f"{lvl.name}: room {room.index}: the dip's faces kept to its mouth, x {mouth[0]}-{mouth[2]} "
+                  f"z {mouth[1]}-{mouth[3]}")
+        if not under or not rims:
+            continue
+        # an opening into a room under the floor, a portal at its height; a doorway with its foot at it
+        for room in lvl.rooms:
+            if room.y_top >= height - 2:
+                continue
+            for to, normal, verts in room.portals:
+                opening = normal[1] != 0 and abs(verts[0][1] - height) <= 2 and lvl.rooms[to].y_top >= height - 2
+                doorway = normal[1] == 0 and abs(max(v[1] for v in verts) - height) <= 2 and \
+                    getattr(lvl.rooms[to], "doorway", False)
+                if not opening and not doorway:
+                    continue
+                xs, zs = [v[0] + room.x for v in verts], [v[2] + room.z for v in verts]
+                x0, x1, z0, z1 = min(xs) >> 10, (max(xs) - 1) >> 10, min(zs) >> 10, (max(zs) - 1) >> 10
+                taken = 0
+                for sx in range(x0 - rims, x1 + rims + 1):
+                    for sz in range(z0 - rims, z1 + rims + 1):
+                        if (sx, sz) in tiles and (kind, sx, sz) not in wanted:
+                            wanted[(kind, sx, sz)] = tiles[(sx, sz)]
+                            taken += 1
+                print(f"{lvl.name}: room {room.index}: {'an opening' if opening else 'a doorway'} into room {to} at "
+                      f"sectors x {x0}-{x1} z {z0}-{z1}, {taken} more of the plane's tiles masks")
     for key in sorted(wanted):
         room, tex, corners = wanted[key]
         order = []
@@ -482,9 +1048,43 @@ def take_masks(lvl, heights):
         print(f"{lvl.name}: {len(wanted)} of the plane's tiles also masks")
 
 
+ROOM_DOORWAY = 2        # a room's flags (types.h ROOM_DOORWAY, ROOM_UNDER)
+ROOM_UNDER = 4
+
+
+def take_floor_rooms(lvl, heights):
+    """A doorway with its foot at the floor's height out of a room with the plane's tiles, into a room that goes on
+    under the floor: a tunnel's mouth, a ramp down beyond it. Its faces past the doorway reach under the floor on
+    the frame, drawn whole, and VDP2 there is in front of nothing; so the room is kept to the doorway on the frame,
+    as one under the floor is to its opening (faces.cpp underRoom), and those past it too: room.doorway, its flags'
+    ROOM_DOORWAY. A room wholly under the floor, room.under, ROOM_UNDER: the walk enters it through any window,
+    however small (rooms.s), for only the floor would show in its stead. heights: the plane's
+    {'floor': y, 'ceiling': y}, either None."""
+    height = heights.get("floor")
+    if height is None:
+        return
+    for room in lvl.rooms:
+        room.under = min((v[1] for v in room.vertices), default=room.y_top) >= height - 2
+    for room in lvl.rooms:
+        if room.y_top >= height - 2 or max((v[1] for v in room.vertices), default=height) <= height + 2 or \
+                getattr(room, "plane_faces", None):
+            continue        # not across the floor's height, or on the plane itself: a dip in it, its masks round it
+        for to, normal, verts in room.portals:
+            other = lvl.rooms[to]
+            if normal[1] == 0 and abs(max(v[1] for v in verts) - height) <= 2 and other.y_top < height - 2 and \
+                    getattr(other, "plane_faces", None):
+                room.doorway = True
+                print(f"{lvl.name}: room {room.index}: a doorway from room {to} at the floor's height, under it beyond")
+
+
 def empty_share(pixels):
     """The share of 4-bit pixels that are colour 0."""
     return sum((byte >> 4 == 0) + (byte & 15 == 0) for byte in pixels) / (2 * len(pixels))
+
+
+def crunch_lab():
+    """Whether the room textures take the crunch lab's rework (CRUNCH_LAB=1, read at the call)."""
+    return os.environ.get("CRUNCH_LAB") == "1"
 
 
 class TextureTable:
@@ -563,6 +1163,23 @@ class TextureTable:
             self.entries[tex][3] |= TEX_ATTR_AKILL
         return tex
 
+    def share_see_through(self, ranges):
+        """Every texture of an animated range see-through if any is: the game
+        turns a range's entries round, attribute and all, so a face drawn
+        see-through shows each in turn, and one not marked drew its
+        see-through texels in colour 0 (issue 401: Natla's Mines' waterfall
+        striped green). Faces mark only the textures they draw. Call after
+        the rooms are packed. Returns the ranges changed, as "first-last"."""
+        changed = []
+        for first, last in ranges:
+            members = range(first, last + 1)
+            marks = [self.entries[t][3] & TEX_ATTR_AKILL for t in members]
+            if any(marks) and not all(marks):
+                for t in members:
+                    self.entries[t][3] |= TEX_ATTR_AKILL
+                changed.append(f"{first}-{last}")
+        return changed
+
     @staticmethod
     def turnable(t):
         return t["w"] and t["h"] >= 2 * t["w"] and t["h"] % 8 == 0
@@ -638,6 +1255,35 @@ class TextureTable:
         self.entries.append([(base + 32) >> 3, base >> 3, ((w // 8) << 8) | h, attr, 0])
         return len(self.entries) - 1
 
+    def mirrored(self, index):
+        """Entry index's texels drawn mirrored left to right: an entry of its own, once."""
+        key = ("mirrored", index)
+        if key not in self.index:
+            self.index[key] = len(self.entries)
+            entry = list(self.entries[index])
+            entry[3] ^= TEX_ATTR_FLIP_H
+            self.entries.append(entry)
+            self.sources.append(self.sources[index])
+        return self.index[key]
+
+    def dynamic(self, colors, w, h, count, attr):
+        """count textures the game fills as it plays (saturn/render.cpp
+        crystalShine): one colour table, then their texels side by side, none
+        yet, in a segment of their own before the cache. Their entries."""
+        if any(k[0] == "item" for k in self.index):
+            raise ValueError("dynamic textures go in before the inventory's")
+        n = w * h // 2
+        seg = self.add_segment(struct.pack(">16H", *colors) + bytes(n * count))
+        self.cache_off = (len(self.blob) + 31) & ~31
+        if self.cache_off + len(self.lvl.item_tex_data) > 0x80000 - VRAM_TEX_BASE:
+            raise ValueError(f"textures need {self.cache_off + len(self.lvl.item_tex_data)} bytes of VDP1 VRAM")
+        base = VRAM_TEX_BASE + seg
+        first = len(self.entries)
+        for k in range(count):
+            self.sources.append((bytes(n), list(colors), seg, False))
+            self.entries.append([(base + 32 + k * n) >> 3, base >> 3, ((w // 8) << 8) | h, attr, 0])
+        return list(range(first, first + count))
+
     def item(self, tex, attr):
         """Inventory item textures, in VRAM after the blob while the inventory is open."""
         key = ("item", tex, attr)
@@ -646,6 +1292,46 @@ class TextureTable:
             self.index[key] = len(self.entries)
             self.entries.append(self.entry(self.lvl.item_tex_data, self.cache_off, t, t["tile"], attr))
         return self.index[key]
+
+    def ps1_art(self, psx):
+        """The room textures' texels and colours from the PlayStation's
+        (tools/ps1art.py), where it has the same picture (PS1_PALETTE; psx
+        None: the Saturn's own), and their colours at the base light
+        (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
+        see-through) and before room_art."""
+        ps1 = ps1art.textures_of(psx) if psx else None
+        groups = {}
+        for i, t in enumerate(self.lvl.room_textures):
+            groups.setdefault(t["sub"][0] * 8, []).append(i)
+        kept, diffs = [], []
+        for offset, members in groups.items():
+            t = self.lvl.room_textures[members[0]]
+            w, h = t["w"] * 2, t["h"] * 2
+            transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
+            texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
+            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 else None
+            if found is None:       # the Saturn's own texels, its colours at the baseline all the same
+                kept += members
+                colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
+                for i in members:
+                    colr = self.sources[i][2]
+                    self.sources[i] = (self.sources[i][0], tuple(colors), colr, False)
+                    for level in range(ROOM_TABLES):
+                        struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *colors)
+                continue
+            texels, colors, d = found
+            diffs.append(d)
+            colors = [ps1art.lit(c, BASE_LIGHT) for c in colors]
+            pixels = texart.pack_texels(texels)
+            self.sub[offset:offset + len(pixels)] = pixels
+            for i in members:
+                colr = self.sources[i][2]
+                self.sources[i] = (pixels, tuple(colors), colr, False)
+                for level in range(ROOM_TABLES):
+                    struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *colors)
+        if ps1:
+            print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
+                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
 
     def room_art(self):
         """The room textures as tools/texart.py draws them:
@@ -730,8 +1416,23 @@ class TextureTable:
         down: the level's data holds them all as one block, among them those
         only the meshes the diet replaced read. A colour table stays 32-byte
         aligned and texels 8-byte. Call when the faces are packed and the art
-        done, before pack."""
+        done, before pack. Texel blocks and colour tables alike are read
+        once: an entry whose block or table repeats one before it reads that
+        one (the level's data stores some pictures several times, Lara's
+        skin among her weapon models for one)."""
         end = len(self.lvl.object_tex_data)
+        first_block, first_table = {}, {}
+        for i, e in enumerate(self.entries):
+            srca, colr, size = e[:3]
+            pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
+            if srca and 0 <= pix < end:
+                n = (size >> 8) * 8 * (size & 0xFF) // 2
+                e[0] = (VRAM_TEX_BASE + first_block.setdefault(bytes(self.blob[pix:pix + n]), pix)) >> 3
+            if 0 <= lut < end:
+                at = first_table.setdefault(bytes(self.blob[lut:lut + TABLE_BYTES]), lut)
+                e[1] = (VRAM_TEX_BASE + at) >> 3
+                pixels, colors, was, ends = self.sources[i]
+                self.sources[i] = (pixels, colors, at if was == lut else was, ends)
         spans = []
         for srca, colr, size, *_ in self.entries:
             pix, lut = (srca << 3) - VRAM_TEX_BASE, (colr << 3) - VRAM_TEX_BASE
@@ -800,6 +1501,12 @@ class TextureTable:
         full += bytes(-len(full) % DETAIL_UNIT)
         mip1 = bytearray(len(full) // 4)
         mip2 = bytearray(len(full) // 16)
+        see_through = set()     # the offsets of textures a face draws see-through
+        for e, u in zip(self.entries, self.lvl.room_textures):
+            if e[3] & TEX_ATTR_AKILL:
+                see_through.add(u["sub"][0] * 8)
+        levels = []             # (offset, factor), in the order they go in
+        jobs, job_of = [], {}   # mip_textures' jobs, and each one's (offset, factor)
         done = set()
         for i, t in enumerate(self.lvl.room_textures):
             offset = t["sub"][0] * 8
@@ -807,20 +1514,24 @@ class TextureTable:
                 continue
             done.add(offset)
             w, h = t["w"] * 2, t["h"] * 2
-            pixels = self.sub[offset:offset + w * h // 2]
-            colors = self.sources[i][1]
-            transparent = any(e[3] & TEX_ATTR_AKILL for e, u in zip(self.entries, self.lvl.room_textures)
-                              if u["sub"][0] * 8 == offset)
-            for factor, out, scale in ((2, mip1, 4), (4, mip2, 16)):
+            for factor in (2, 4):
                 if w % (factor * 2) or h % factor:
                     continue
-                data = self.mips.get((offset, factor)) or mip_texture(pixels, w, h, colors, transparent, factor)
-                out[offset // scale:offset // scale + len(data)] = data
+                levels.append((offset, factor))
+                if not self.mips.get((offset, factor)):
+                    job_of[(offset, factor)] = len(jobs)
+                    jobs.append((self.sub[offset:offset + w * h // 2], self.sources[i][1], offset in see_through, w, h, factor))
+        reduced = mip_textures(jobs)
+        for offset, factor in levels:
+            data = self.mips.get((offset, factor)) or reduced[job_of[(offset, factor)]]
+            out, scale = (mip1, 4) if factor == 2 else (mip2, 16)
+            out[offset // scale:offset // scale + len(data)] = data
         return bytes(full + mip1 + mip2)
 
 
-# Textured mesh triangles, after the original's handlers (0x0603E6D0, one per
-# code in the top 3 bits of the face flags): each is drawn as the
+# Textured mesh triangles of kinds 8 and 16, after the original's handlers
+# (0x0603ED00, one per code in the top 3 bits of the face flags; kind 2's,
+# 0x0603EAD8, draws the quad v0 v1 v2 v2 with the whole texture): each is drawn as the
 # parallelogram v0, v1, v1 + v2 - v0, with a texture variant whose end codes
 # stop every line at the triangle's far edge. Per code: the variant
 # (n = sub[n - 1]) and the corner arrangement packed with the indices,
@@ -828,6 +1539,13 @@ class TextureTable:
 TRIANGLE_VARIANT = {0: 1, 10: 1, 2: 2, 8: 2, 4: 3, 14: 3, 6: 4, 12: 4}
 TRIANGLE_ARRANGEMENT = {0: 0, 4: 0, 10: 2, 14: 2, 2: 1, 6: 1, 8: 3, 12: 3}
 TRIANGLE_PLAIN = 0x80   # a textured triangle drawn without the parallelogram
+CRYSTAL_FACE = 16       # the crystal's face textures' texels a side (renderer/types.h CrystalArt)
+CRYSTAL_FACES_MAX = 8   # ... and the most faces it may have (saturn/render.cpp CRYSTAL_FACES_MAX)
+# Levels whose crystals' rings go in the mesh store (high work RAM), not after the level's file:
+# their low work RAM is the pool of changeable sectors, and the bot's 100% run of Tihocan
+# changes 1217 rooms' sectors where its 5 rings would leave the pool 844.
+CRYSTAL_RINGS_HIGH = {"LEVEL7B"}
+CRYSTAL_RINGS_IN_STORE = 0x80000000     # renderer/types.h CrystalArt.rings
 
 # Mesh.hasNormals: what follows a mesh's vertices
 MESH_LIGHT_NORMALS = 1  # an 8-bit normal (and a pad byte) per vertex
@@ -850,17 +1568,61 @@ def flush_doors(lvl, meshes):
                 mesh.vertices = [(x, y, max(z, 0)) for x, y, z in mesh.vertices]
 
 
+def box_inside(mesh):
+    """The faces of a box drawn from both sides that show its inside: every face lies on a side of the mesh's
+    bounding box and has one twin on its corners wound the other way. (Atlantis' push block, the wooden door of
+    Natla's Mines, Midas' grate, Khamoon's and Vilcabamba's gates.) At a slant the far side's inside sorts over
+    the near side; without them a see-through texel of the near side shows what is behind the box, not the back
+    of its far side."""
+    lo = [min(v[i] for v in mesh.vertices) for i in range(3)]
+    hi = [max(v[i] for v in mesh.vertices) for i in range(3)]
+    if not mesh.faces or min(h - l for h, l in zip(hi, lo)) == 0:
+        return []
+    twins, inside = {}, []
+    for k, (ftype, idx, flags) in enumerate(mesh.faces):
+        corners = [mesh.vertices[i] for i in idx]
+        side = [(axis, corners[0][axis] == hi[axis]) for axis in range(3)
+                if len({c[axis] for c in corners}) == 1 and corners[0][axis] in (lo[axis], hi[axis])]
+        if len(side) != 1:
+            return []
+        axis, top = side[0]
+        u = [corners[1][i] - corners[0][i] for i in range(3)]
+        v = [corners[2][i] - corners[0][i] for i in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])[axis]
+        if n == 0:
+            return []
+        looks_in = (n > 0) == top       # the level's faces wind so that this cross product points away from the viewer
+        twins.setdefault(frozenset(corners), []).append(looks_in)
+        if looks_in:
+            inside.append(k)
+    if any(sorted(pair) != [False, True] for pair in twins.values()):
+        return []
+    return inside
+
+
+def solid_boxes(meshes, skip):
+    for index, mesh in enumerate(meshes):
+        if index not in skip:
+            inside = set(box_inside(mesh))
+            mesh.faces = [f for k, f in enumerate(mesh.faces) if k not in inside]
+
+
 class Packer:
-    def __init__(self, lvl, sounds, object_art=False):
+    def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
+        self.plants = []            # mesh_records': the plants drawn small
+        self.reach = []             # write_rooms': (room << 8 | index, the room beyond) of each static reaching through a portal
         self.sounds = sounds
         self.object_art = object_art
+        self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
+        self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
             diet.vine_merge_plan(lvl, self.meshes)
         self.palette = []           # RGB555 colours of coloured faces
         self.textures = TextureTable(lvl)
+        self.no_fast = no_fast(lvl.name)
         self.item_tex_index = {t["index"]: i for i, t in enumerate(lvl.item_textures)}
         self.inventory_meshes = set()
         self.diet_textures = {}
@@ -868,8 +1630,32 @@ class Packer:
             name = next((n for n, v in ITEM.items() if v == m["type"]), "")
             if name.startswith("INV_") and lvl.item_textures:
                 self.inventory_meshes.update(range(m["start"], m["start"] + m["count"]))
+        entered = {k for m in lvl.models if m["type"] == ITEM["CABIN"]      # Natla's Mines' hut: Lara walks into it
+                   for k in range(m["start"], m["start"] + m["count"])}
+        solid_boxes(self.meshes, self.inventory_meshes | entered)
+        self.undrawn = self.undrawn_meshes()
+
+    def undrawn_meshes(self):
+        """The meshes the game never draws in this level, packed without faces so that their textures
+        leave the blob: Lara's special model outside the levels that swap it onto her (openlara/lara.h
+        meshSwap: the Gym's tracksuit, Midas's gold, Lost Valley's T-rex kill; its animations are still
+        played elsewhere). A mesh whose data another mesh shares stays as it is. Cutscenes keep theirs."""
+        lvl = self.lvl
+        if lvl.name in LARA_SPEC_LEVELS or lvl.name.startswith("CUT"):
+            return set()
+        spec = {k for m in lvl.models if m["type"] == ITEM["LARA_SPEC"]
+                for k in range(m["start"], m["start"] + m["count"])}
+        offsets = {lvl.mesh_offsets[k] for k in range(len(lvl.mesh_offsets)) if k not in spec}
+        return {k for k in spec if k < len(lvl.mesh_offsets) and lvl.mesh_offsets[k] not in offsets}
 
     def color_index(self, color):
+        if self.ps1_art or BASE_LIGHT is not None:
+            if color not in self.face_colour:
+                if self.ps1_art and not hasattr(self, "ps1_flat"):
+                    self.ps1_flat = ps1art.flat_colours(self.ps1_art)
+                c = ps1art.flat(self.ps1_flat, color) if self.ps1_art else color
+                self.face_colour[color] = ps1art.lit(c | 0x8000, BASE_LIGHT) & 0x7FFF | (color & 0x8000)
+            color = self.face_colour[color]
         if color not in self.palette:
             if len(self.palette) == 256:
                 raise ValueError("more than 256 face colours")
@@ -880,6 +1666,7 @@ class Packer:
 
     def write_rooms(self, out):
         lvl = self.lvl
+        vboxes = {s["id"]: s["vbox"] for s in lvl.static_meshes}
         base = out.align4()
         out.raw(bytes(ROOM_INFO_SIZE * len(lvl.rooms)))
         infos = []
@@ -913,11 +1700,16 @@ class Packer:
                          v0 * VERTEX_SIZE, v1 * VERTEX_SIZE, v2 * VERTEX_SIZE, 0)
 
             vertices = out.align4()
+            fine = getattr(room, "fine", {})
             for x, y, z, color in room.vertices:
                 px, py, pz = x >> 8, (y - y_top) >> 8, z >> 8
                 if not (0 <= px < 256 and 0 <= py < 256 and 0 <= pz < 256):
                     raise ValueError(f"room {room.index}: vertex {x},{y},{z} out of packed range")
-                out.pack("4B", px, py, pz, shade_from_color16(color))
+                shade = shade_from_color16(color)
+                if os.environ.get("FINE_LIGHT") == "1":     # in quarters or eighths (cornerfit.STEPS_A_LEVEL)
+                    q = int(os.environ.get("FINE_STEPS", "4"))
+                    shade = max(0, min(31 * q, round((31 - fine.get((x, y, z, color), 31 - shade)) * q)))
+                out.pack("4B", px, py, pz, shade)
 
             sprites = out.align4()
             for vertex, tex in room.sprites:
@@ -965,20 +1757,23 @@ class Packer:
                          min(255, l["radius"] >> 8), min(255, max(0, l["intensity"]) >> 5))
 
             meshes = out.align4()
-            for m in room.static_meshes:
+            for i, m in enumerate(room.static_meshes):
                 if m["mesh_id"] > 63:
                     raise ValueError(f"room {room.index}: static mesh id {m['mesh_id']} > 63")
+                for beyond in static_reaches_out(room, m, vboxes[m["mesh_id"]]):
+                    self.reach.append(((room.index << 8) | i, beyond))
                 flags = (quadrant(m["rotation"]) << 6) | m["mesh_id"]
                 xy = (((m["x"] - room.x) & 0xFFFF) << 16) | (m["y"] & 0xFFFF)
                 zf = (((m["z"] - room.z) & 0xFFFF) << 16) | (min(255, m["intensity"] >> 5) << 8) | flags
                 out.pack("2I", xy, zf)
 
-            water = room.flags & 1
+            flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0) | \
+                (ROOM_UNDER if getattr(room, "under", False) else 0)
             infos.append(struct.pack(">4h4H4B4B6H8I",
                 room.x // 256, room.z // 256, y_bottom, y_top,
                 len(room.quads), len(room.triangles), len(room.vertices), len(room.sprites),
                 len(room.portals), len(room.lights), len(room.static_meshes), min(255, room.ambient >> 5),
-                room.x_sectors, room.z_sectors, room.alternate & 0xFF, water,
+                room.x_sectors, room.z_sectors, room.alternate & 0xFF, flags,
                 *facing,
                 quads, triangles, vertices, sprites, portals, sectors, lights, meshes))
 
@@ -994,7 +1789,9 @@ class Packer:
 
         transp = ftype in (trsat.MESH_T_TEX_TRANSP, trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP)
         attr = TEX_ATTR_AKILL if transp else 0
-        if ftype in trsat.MESH_TRIANGLES:
+        if ftype == trsat.MESH_T_TEX_WHOLE:
+            tex, variant = flags & 0x1FFF, 0
+        elif ftype in trsat.MESH_TRIANGLES:
             tex, variant = flags & 0x0FFF, TRIANGLE_VARIANT[flags >> 12]
         else:
             tex, variant = flags >> 4, 0
@@ -1006,6 +1803,8 @@ class Packer:
         else:
             if tex >= len(lvl.object_textures):
                 raise ValueError(f"mesh {mesh_index}: texture {tex} out of range")
+            if tex in self.no_fast:
+                attr |= TEX_ATTR_NO_FAST
             index = self.textures.object(tex, variant, attr)
         if index > FACE_TEXTURE_MAX:
             raise ValueError("texture index does not fit the face flags")
@@ -1020,7 +1819,8 @@ class Packer:
                 tex not in self.textures.turned):
             return self.mesh_face_flags(index, ftype, flags), idx
         transp = ftype == trsat.MESH_R_TRANSP
-        entry = self.textures.turned_entry(tex, TEX_ATTR_AKILL if transp else 0)
+        entry = self.textures.turned_entry(tex, (TEX_ATTR_AKILL if transp else 0) |
+                                           (TEX_ATTR_NO_FAST if tex in self.no_fast else 0))
         if entry > FACE_TEXTURE_MAX:
             raise ValueError("texture index does not fit the face flags")
         return ((FACE_TYPE_FTA if transp else FACE_TYPE_FT) << FACE_TYPE_SHIFT) | entry, (idx[3], idx[0], idx[1], idx[2])
@@ -1029,15 +1829,16 @@ class Packer:
         """A triangle of mesh index: its face flags, corners and arrangement."""
         if ftype == trsat.MESH_T_COLOR:
             arrangement = 0
-        elif index in self.inventory_meshes:
-            arrangement = TRIANGLE_PLAIN    # item textures have no triangle variants
+        elif index in self.inventory_meshes or ftype == trsat.MESH_T_TEX_WHOLE:
+            arrangement = TRIANGLE_PLAIN    # no triangle variants: item textures, and this kind's
         else:
             arrangement = TRIANGLE_ARRANGEMENT[flags >> 12]
         return self.mesh_face_flags(index, ftype, flags), idx, arrangement
 
     def mesh_record(self, index, mesh):
-        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 4]
-        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in mesh.faces if len(idx) == 3]
+        faces = [] if index in self.undrawn else mesh.faces
+        quads = [self.mesh_quad(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 4]
+        tris = [self.mesh_triangle(index, ftype, flags, idx) for ftype, idx, flags in faces if len(idx) == 3]
         out = Out()
         write_mesh_record(out, f"mesh {index}", mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
                           mesh.intensities or None, quads, tris)
@@ -1052,7 +1853,7 @@ class Packer:
         for i, (src_offset, mesh) in enumerate(zip(lvl.mesh_offsets, self.meshes)):
             if i in simplified:
                 faces = [f[:3] for f in simplified[i].faces if not isinstance(f, dict)]
-            elif src_offset in seen or i in self.inventory_meshes:
+            elif src_offset in seen or i in self.inventory_meshes or i in self.undrawn:
                 continue
             else:
                 seen.add(src_offset)
@@ -1069,14 +1870,231 @@ class Packer:
         """Each level mesh's record for the store: the diet's (made first, its
         textures going in before the inventory's), or its original's, once
         for the indices sharing it."""
+        self.crystal = self.crystal_art()
         diet_records = {i: self.diet_mesh(dm) for i, dm in simplified.items()}
+        # trees (diet.tree_diet): their level mesh, the record drawn small (half its texels across, diet.plant_far),
+        # the radius on the screen it's drawn small below, the planes' normals and runs
+        self.plants = [(i, self.diet_mesh(dm.plant["far"]), dm.plant["px"], dm.plant["planes"], dm.plant["runs"])
+                       for i, dm in simplified.items() if dm.plant]
+        self.mips = self.mip_records(simplified)
         originals = {}
+        if self.crystal:
+            mi = self.crystal["mesh"]
+            originals[self.lvl.mesh_offsets[mi]] = self.crystal_record(self.meshes[mi])
         records = []
         for i, (src_offset, mesh) in enumerate(zip(self.lvl.mesh_offsets, self.meshes)):
             if i not in diet_records and src_offset not in originals:
                 originals[src_offset] = self.mesh_record(i, mesh)
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
         return records
+
+    # --- panels drawn simpler far off (saturn/mips) -------------------------
+
+    def mip_records(self, simplified):
+        """Each panel of saturn/mips/<level>.txt: (its level mesh, its panel's side points (the middles of its
+        quad's left and right edges, in the world as its static places them), [(a record, the width on screen it
+        is drawn below)], the mesh's own first (None: its record as the level has it)). The mesh must stand in
+        one placed static alone: the game picks its record for the frame."""
+        lvl, out = self.lvl, []
+        for spec in mip_specs(lvl.name):
+            i = spec["mesh"]
+            where = f"saturn/mips/{lvl.name}.txt, mesh {i}"
+            statics = [s["id"] for s in lvl.static_meshes if s["mesh"] == i]
+            placed = [s for room in lvl.rooms for s in room.static_meshes if s["mesh_id"] in statics]
+            if (i >= len(self.meshes) or i in simplified or i in self.inventory_meshes or i in self.undrawn or
+                    len(placed) != 1 or any(m["start"] <= i < m["start"] + m["count"] for m in lvl.models)):
+                raise ValueError(f"{where}: not one placed static's mesh alone")
+            mesh = self.meshes[i]
+            panel = [f for f in mesh.faces if len(f[1]) == 4 and f[0] in trsat.MESH_QUADS and
+                     f[0] != trsat.MESH_R_COLOR and f[2] >> 4 in spec["textures"]]
+            transp = {f[0] in (trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP) for f in panel}
+            if not panel or len(transp) != 1 or {f[2] >> 4 for f in panel} != spec["textures"]:
+                raise ValueError(f"{where}: its panel's faces aren't the quads of those textures")
+            transp = transp.pop()
+            pieces = [(idx, *self.panel_piece(mesh, spec["quad"], idx, where)) for _, idx, _ in panel]
+            tl, tr, br, bl = (mesh.vertices[c] for c in spec["quad"])
+            at = placed[0]
+            if at["rotation"] & 0x3FFF:
+                raise ValueError(f"{where}: its static isn't turned by quarters")
+            cos, sin = ((1, 0), (0, 1), (-1, 0), (0, -1))[at["rotation"] >> 14]
+            sides = []
+            for p, q in ((tl, bl), (tr, br)):
+                x, y, z = ((a + b) // 2 for a, b in zip(p, q))
+                sides += [at["x"] + x * cos + z * sin, at["y"] + y, at["z"] + z * cos - x * sin]
+            kept = [f for f in mesh.faces if f not in panel]
+            levels = [(None, 0)]
+            for below, pictures in spec["levels"]:
+                quads = [self.mesh_quad(i, ftype, flags, idx) for ftype, idx, flags in kept if len(idx) == 4]
+                for picture, attr in pictures:
+                    quads += self.panel_quads(picture, attr, transp, pieces, where)
+                tris = [self.mesh_triangle(i, ftype, flags, idx) for ftype, idx, flags in kept if len(idx) == 3]
+                rec = Out()
+                write_mesh_record(rec, f"mesh {i}'s {' '.join(os.path.basename(p) for p, _ in pictures)}",
+                                  mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
+                                  mesh.intensities or None, quads, tris)
+                levels.append((bytes(rec.b), below))
+            out.append((i, sides, levels))
+        return out
+
+    @staticmethod
+    def panel_piece(mesh, quad, idx, where):
+        """The piece of a picture panel face idx draws: (left, top, right, bottom) as fractions of the picture,
+        and whether it draws it mirrored. Its corners lie on the panel's quad, each at a corner of the piece."""
+        tl, tr, br, bl = (np.array(mesh.vertices[c], float) for c in quad)
+        at = []
+        for c in idx:
+            p = np.array(mesh.vertices[c], float)
+            u = v = 0.5
+            for _ in range(20):     # the quad's u, v at p (as VDP1 lays a texture: rows between the side edges)
+                left, right = tl + (bl - tl) * v, tr + (br - tr) * v
+                q = left + (right - left) * u
+                step = np.linalg.lstsq(np.stack([right - left, (bl - tl) + ((br - tr) - (bl - tl)) * u], 1),
+                                       p - q, rcond=None)[0]
+                u, v = u + step[0], v + step[1]
+            left, right = tl + (bl - tl) * v, tr + (br - tr) * v
+            if np.linalg.norm(left + (right - left) * u - p) > 1:
+                raise ValueError(f"{where}: corner {c} isn't on the panel's quad")
+            at.append((u, v))
+        u0, u1 = min(u for u, _ in at), max(u for u, _ in at)
+        v0, v1 = min(v for _, v in at), max(v for _, v in at)
+        mirrored = at[0][0] > at[1][0]
+        a, b = (u1, u0) if mirrored else (u0, u1)
+        if any(abs(x - y) > 0.01 for p, q in zip(at, [(a, v0), (b, v0), (b, v1), (a, v1)]) for x, y in zip(p, q)):
+            raise ValueError(f"{where}: face {idx} doesn't draw an upright piece of the panel")
+        return (u0, v0, u1, v1), mirrored
+
+    def panel_quads(self, path, attr, transparent, pieces, where):
+        """A panel picture's quads: each piece's of it on its face, through a texture of that piece (none
+        where the piece is wholly see-through)."""
+        from PIL import Image   # only here: a level without mips needs no Pillow
+        image = Image.open(path).convert("RGBA")
+        w, h = image.size
+        quads = []
+        for idx, frac, mirrored in pieces:
+            box = [frac[0] * w, frac[1] * h, frac[2] * w, frac[3] * h]
+            if any(abs(x - round(x)) > 0.05 for x in box):
+                raise ValueError(f"{where}: {os.path.basename(path)} doesn't split into the panel's faces' pieces")
+            box = [round(x) for x in box]
+            piece = image.crop(box)
+            if piece.getchannel("A").getbbox() is None:
+                continue
+            pw, ph = piece.size
+            pixels, colors = diet.quantize(pw, ph, piece.tobytes())
+            flags = self.diet_texture(pixels, colors, pw, ph, transparent, attr)
+            if mirrored:
+                entry = self.textures.mirrored(flags & FACE_TEXTURE_MAX)
+                if entry > FACE_TEXTURE_MAX:
+                    raise ValueError("texture index does not fit the face flags")
+                flags = (flags & ~FACE_TEXTURE_MAX) | entry
+            quads.append((flags, idx))
+        return quads
+
+    # --- distant dead bodies (tools/diet.py far_body) -----------------------
+
+    def far_bodies(self):
+        """Each placed animal's death poses' distant versions (diet.ANIMALS "far"), as [(the animation a body
+        rests in, its record, the distance it is drawn from in units)]: for each of the model's animations whose
+        end makes its item inactive (ANIM_KILL), the one it goes on to and its frame there. DIET=0: none."""
+        lvl, out = self.lvl, []
+        if os.environ.get("DIET") == "0":
+            return out
+        placed = {it["type"] for it in lvl.items}
+        names = {v: k for k, v in ITEM.items()}
+        for m in lvl.models:
+            spec = diet.ANIMALS.get(names.get(m["type"], ""), {}).get("far")
+            if not spec or m["type"] not in placed:
+                continue
+            rests = []
+            for ai in diet.model_anims(lvl, m):
+                a = lvl.anims[ai]
+                if any(c[0] == ANIM_KILL for c in anim_commands(lvl.commands, a)) and \
+                        (a["next_anim"], a["next_frame"]) not in rests:
+                    rests.append((a["next_anim"], a["next_frame"]))
+            for anim, frame in rests:
+                body = diet.far_body(lvl, m, self.meshes, spec, anim, frame)
+                quads = [self.mesh_quad(mi, ftype, flags, tuple(c)) for mi, ftype, flags, c in body["quads"]]
+                vs = body["vertices"]
+                centre = [(min(v[q] for v in vs) + max(v[q] for v in vs)) // 2 for q in range(3)]
+                radius = int(max(math.dist(v, centre) for v in vs)) + 1
+                rec = Out()
+                write_mesh_record(rec, f"model {m['type']}'s distant body {anim}", centre, radius, vs,
+                                  body["normals"], None, quads, [])
+                out.append((anim, bytes(rec.b), spec["from"] * 1024))
+        return out
+
+    # --- the save crystal (tools/crystalart.py) ---------------------------
+
+    def crystal_art(self):
+        """The crystal's picture, and a texture for each of its triangles that
+        the game fills from it as it plays; None for a level without one, or
+        with CRYSTAL_ART=0 in the environment."""
+        lvl = self.lvl
+        model = next((m for m in lvl.models if m["type"] == ITEM["CRYSTAL"]), None)
+        if model is None or os.environ.get("CRYSTAL_ART") == "0":
+            return None
+        mesh = self.meshes[model["start"]]
+        tris = [idx for _, idx, _ in mesh.faces if len(idx) == 3]
+        if not mesh.normals or len(tris) != len(mesh.faces) or len(tris) > CRYSTAL_FACES_MAX:
+            raise ValueError(f"the crystal's mesh: {len(mesh.faces)} faces, {len(tris)} triangles, "
+                             f"{'with' if mesh.normals else 'no'} normals")
+        art = crystalart.bake(lvl, self.textures.sources, os.environ.get("CRYSTAL_PNG"))
+        if art is None:
+            return None
+        textures = self.textures.dynamic(art[0][2], CRYSTAL_FACE, CRYSTAL_FACE, len(tris), TEX_ATTR_UNLIT)
+        return {"mesh": model["start"], "textures": textures, "triangles": tris, "rings": art,
+                "normals": [[max(-127, min(127, c >> 7)) for c in n] for n in mesh.normals]}
+
+    def crystal_record(self, mesh):
+        """The crystal's mesh with each triangle on its own texture, drawn as a
+        quad v0 v1 v2 v2 (TRIANGLE_PLAIN: its edges the triangle's own, where
+        the mesh triangles' parallelogram would stop rows in steps a texel
+        wide), as crystalShine fills it."""
+        tris = [((FACE_TYPE_FT << FACE_TYPE_SHIFT) | tex, idx, TRIANGLE_PLAIN)
+                for tex, idx in zip(self.crystal["textures"], self.crystal["triangles"])]
+        out = Out()
+        write_mesh_record(out, "the crystal", mesh.center, mesh.radius, mesh.vertices, mesh.normals, None, [], tris)
+        return bytes(out.b)
+
+    def crystal_rings(self, data):
+        """The packed level with each crystal's ring after it, two texels a
+        byte (the game keeps them in low work RAM with the level, and unpacks
+        the nearest crystal's: saturn/render.cpp crystalNearest); in
+        CRYSTAL_RINGS_HIGH's levels they go after the crystal's section
+        instead."""
+        c = self.crystal
+        if not c:
+            return data
+        c["packed"] = b"".join(bytes((texels[k] << 4) | texels[k + 1] for k in range(0, len(texels), 2))
+                               for _, texels, _ in c["rings"])
+        if self.lvl.name in CRYSTAL_RINGS_HIGH:
+            return data
+        data += bytes(-len(data) % 16)
+        c["rings_at"] = len(data)
+        return data + c["packed"]
+
+    def crystal_section(self, index, data):
+        """What the game reads of the crystal (renderer/types.h CrystalArt),
+        from the packed level's texture entries (where drop_unread left them);
+        index: each level mesh's record. Empty without one."""
+        c = self.crystal
+        if not c:
+            return b""
+        counts = struct.unpack_from(">I14H", data, 0)[1:]
+        offsets = struct.unpack_from(">35I", data, 32)
+        srca = [struct.unpack_from(">H", data, offsets[15] + 16 * t)[0] << 3 for t in c["textures"]]
+        face = CRYSTAL_FACE * CRYSTAL_FACE // 2
+        if max(c["textures"]) >= counts[8] or any(a != srca[0] + k * face for k, a in enumerate(srca)):
+            raise ValueError("the crystal's textures aren't side by side")
+        out = b"".join(struct.pack(">4B", *t, 0) for t in c["triangles"])
+        out += b"".join(struct.pack(">4b", *n, 0) for n in c["normals"])
+        for item, _, colours in c["rings"]:
+            out += struct.pack(">3i16H", item["x"], item["y"], item["z"], *colours)
+        rings = c.get("rings_at")
+        if rings is None:       # in the store, from the section's start
+            rings = CRYSTAL_RINGS_IN_STORE | (16 + len(out))
+            out += c["packed"]
+        return struct.pack(">H6BII", index[c["mesh"]], len(c["triangles"]), len(c["normals"]), CRYSTAL_FACE,
+                           len(c["rings"]), crystalart.WIDTH, crystalart.HEIGHT, srca[0], rings) + out
 
     # --- the diet (tools/diet.py) -----------------------------------------
 
@@ -1113,7 +2131,7 @@ class Packer:
         from PIL import Image   # only here: packing a level without the diet's quads needs no Pillow
         w, h, rgba = face["image"]
         corners = tuple(face["c"])
-        if h >= 2 * w and h % 8 == 0:
+        if (h >= 2 * w or face.get("turn")) and h % 8 == 0:
             image = Image.frombytes("RGBA", (w, h), rgba).transpose(Image.TRANSPOSE)
             w, h, rgba = h, w, image.tobytes()
             corners = (corners[3], corners[0], corners[1], corners[2])
@@ -1234,19 +2252,27 @@ class Packer:
     def pack(self):
         lvl = self.lvl
         out = Out()
-        out.raw(bytes(176))     # header, written last
+        out.raw(bytes(172))     # header, written last
 
         water_art = out.align4()
         out.raw(getattr(lvl, "water_art", bytes(4)))
 
         rooms = self.write_rooms(out)
+        shared = self.textures.share_see_through(lvl.anim_ranges)
+        if shared:
+            print(f"{lvl.name}: animated room textures {', '.join(shared)} see-through in every frame")
 
+        # and a word of no type after the last: a floor tilt ending a sector's
+        # data is followed by a look at the word after it for a ceiling tilt
+        # (retail's GetCeiling, 060109d4, as the PC's); past the level's last
+        # entry retail's memory holds a pointer's top half, never a tilt
         floors = out.align4()
-        out.pack(f"{len(lvl.floors)}H", *lvl.floors)
+        out.pack(f"{len(lvl.floors) + 1}H", *lvl.floors, 0)
 
         simplified = self.diet()
         self.turn_textures(simplified)
         self.records = self.mesh_records(simplified)
+        self.far = self.far_bodies()
 
         # the game's own table: each mesh's collision sphere (common.h Mesh's
         # first fields), once for the indices sharing it
@@ -1305,7 +2331,10 @@ class Packer:
             out.pack("6h", *s["cbox"])
 
         textures = out.align4()
-        self.textures.room_art()
+        if self.ps1_art or BASE_LIGHT is not None:
+            self.textures.ps1_art(self.ps1_art)
+        if crunch_lab():
+            self.textures.room_art()
         if self.object_art:
             self.textures.object_art()
         self.textures.drop_unread()
@@ -1381,23 +2410,17 @@ class Packer:
         self.sfx, offsets = self.sounds.build()
         out.pack(f"{len(offsets)}I", *offsets)
 
-        # the rooms in the order their faces take high work RAM, a byte each,
-        # NO_ROOM after the last ranked (alternates are placed with theirs)
-        rooms_high = out.align4()
-        order = roomrank.room_order(lvl)
-        out.raw(bytes(order) + bytes([0xFF]) * (len(lvl.rooms) - len(order)))
-
         header = struct.pack(">I14H", 0x53415431,     # 'SAT1'
             0, len(lvl.rooms), len(lvl.models), len(lvl.mesh_offsets), len(lvl.static_meshes),
             len(lvl.sprite_sequences), len(lvl.sound_sources), len(lvl.boxes), textures_count,
             len(lvl.sprite_textures), len(lvl.items), len(lvl.cameras), len(lvl.camera_frames), len(offsets) // 2)
-        header += struct.pack(">36I",
+        header += struct.pack(">35I",
             palette, 0, water_art, rooms, floors, mesh_base, mesh_offsets_pos, anims, states, ranges,
             commands, nodes, frames, models, static_meshes, textures, sprites, sprite_sequences,
             cameras, sound_sources, boxes, overlaps, *zones, anim_tex, items,
-            camera_frames, sound_map, sound_infos, 0, sound_offsets, rooms_high)
-        assert len(header) == 176
-        out.b[0:176] = header
+            camera_frames, sound_map, sound_infos, 0, sound_offsets)
+        assert len(header) == 172
+        out.b[0:172] = header
         return bytes(out.b)
 
 
@@ -1422,33 +2445,88 @@ def mip_texture(pixels, w, h, colors, transparent, factor):
     serpentine), so the reduced texture keeps the full one's tones. With
     'transparent', colour 0 is see-through: a texel is when most of its block
     is, and no other texel takes colour 0."""
-    def texel(x, y):
-        b = pixels[(y * w + x) >> 1]
-        return b >> 4 if x % 2 == 0 else b & 15
+    return mip_textures([(pixels, colors, transparent, w, h, factor)])[0]
 
-    rgb = [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors]
-    choices = range(1, 16) if transparent else range(16)
-    ow, oh = w // factor, h // factor
-    err = [[[0.0] * 3 for _ in range(ow + 2)] for _ in range(oh + 1)]
-    out = [[0] * ow for _ in range(oh)]
-    for y in range(oh):
-        xs = range(ow) if y % 2 == 0 else range(ow - 1, -1, -1)
-        step = 1 if y % 2 == 0 else -1
-        for x in xs:
-            block = [texel(x * factor + i, y * factor + j) for j in range(factor) for i in range(factor)]
-            opaque = [t for t in block if not (transparent and t == 0)]
-            if len(opaque) * 2 < len(block):
-                continue    # see-through; its error goes nowhere
-            want = [sum(rgb[t][k] for t in opaque) / len(opaque) + err[y][x + 1][k] for k in range(3)]
-            best = min(choices, key=lambda i: 3 * (rgb[i][0] - want[0]) ** 2 + 4 * (rgb[i][1] - want[1]) ** 2 +
-                       2 * (rgb[i][2] - want[2]) ** 2)
-            out[y][x] = best
-            e = [(want[k] - rgb[best][k]) * MIP_DIFFUSION for k in range(3)]
-            for dx, dy, wgt in ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1)):
-                cell = err[y + dy][x + 1 + dx]
-                for k in range(3):
-                    cell[k] += e[k] * wgt / 16
-    return bytes((out[y][x] << 4) | out[y][x + 1] for y in range(oh) for x in range(0, ow, 2))
+
+def mip_textures(jobs):
+    """mip_texture for many textures at once, (pixels, colours, transparent, w, h, factor) each: the
+    texels of each taken in the same order, its arithmetic the same to the bit (the squares by the C
+    library's pow(), as Python's ** takes them; the nearest colour the first of equals). The order a
+    texture's texels are taken in rests on its reduced width alone, so those as wide go together."""
+    out = [None] * len(jobs)
+    for ow in sorted({w // factor for _, _, _, w, _, factor in jobs}):
+        group = [i for i, (_, _, _, w, _, factor) in enumerate(jobs) if w // factor == ow]
+        oh = max(jobs[i][4] // jobs[i][5] for i in group)
+        n = len(group)
+        mean = np.zeros((n, oh, ow, 3))
+        drawn = np.zeros((n, oh, ow), bool)     # else see-through, or past the texture's last line
+        for (w, h, factor), members in _by_size([(k, jobs[i]) for k, i in enumerate(group)]).items():
+            pixels = [jobs[group[k]][0] for k in members]
+            texels = np.empty((len(members), h, w), np.int64)
+            for j, px in enumerate(pixels):
+                b = np.frombuffer(bytes(px[:w * h // 2]), np.uint8).reshape(h, w // 2)
+                texels[j, :, 0::2] = b >> 4
+                texels[j, :, 1::2] = b & 15
+            rgb = np.array([_rgb_channels(jobs[group[k]][1]) for k in members], np.int64)
+            see = np.array([bool(jobs[group[k]][2]) for k in members])
+            blocks = texels.reshape(len(members), h // factor, factor, ow, factor).transpose(0, 1, 3, 2, 4)
+            blocks = blocks.reshape(len(members), h // factor, ow, factor * factor)
+            opaque = ~(see[:, None, None, None] & (blocks == 0))
+            count = opaque.sum(axis=3)
+            sums = np.where(opaque[..., None], rgb[np.arange(len(members))[:, None, None, None], blocks], 0).sum(axis=3)
+            mean[members, :h // factor] = sums / np.maximum(count, 1)[..., None]
+            drawn[members, :h // factor] = count * 2 >= factor * factor
+        shades = np.array([_rgb_channels(jobs[i][1]) for i in group], np.float64)     # n x 16 x 3
+        see = np.array([bool(jobs[i][2]) for i in group])
+        closed = np.where(np.arange(16)[None, :] == 0, see[:, None], False)           # colour 0 not a choice
+        two = np.full((n, 16), 2.0)
+        err = np.zeros((n, oh + 1, ow + 2, 3))
+        picked = np.zeros((n, oh, ow), np.int64)
+        every = np.arange(n)
+        for y in range(oh):
+            xs = range(ow) if y % 2 == 0 else range(ow - 1, -1, -1)
+            step = 1 if y % 2 == 0 else -1
+            spread = ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1))
+            for x in xs:
+                on = drawn[:, y, x]
+                if not on.any():
+                    continue
+                want = mean[:, y, x] + err[:, y, x + 1]
+                d = shades - want[:, None, :]
+                # The squares as x * x, 8 times quicker than pow(), and a few units in the last place off
+                # it at most: they pick the colour pow()'s would unless the nearest two are within that,
+                # and those few textures are weighed again by pow().
+                far = np.where(closed, np.inf, (3 * (d[..., 0] * d[..., 0]) + 4 * (d[..., 1] * d[..., 1])) +
+                               2 * (d[..., 2] * d[..., 2]))
+                best = far.argmin(axis=1)
+                least = far[every, best][:, None]
+                close = np.flatnonzero((far - least <= 1e-12 * (least + 1)).sum(axis=1) > 1)
+                if len(close):
+                    dc, tc = d[close], two[close]
+                    exact = (3 * np.power(dc[..., 0], tc) + 4 * np.power(dc[..., 1], tc)) + 2 * np.power(dc[..., 2], tc)
+                    best[close] = np.where(closed[close], np.inf, exact).argmin(axis=1)
+                picked[:, y, x] = np.where(on, best, 0)
+                # the error on to the neighbours, none from a texel not drawn (adding 0.0 to what it
+                # adds to changes nothing but a zero's sign, and that is only ever added to a mean)
+                e = np.where(on[:, None], (want - shades[every, best]) * MIP_DIFFUSION, 0.0)
+                for dx, dy, wgt in spread:
+                    err[:, y + dy, x + 1 + dx] += e * wgt / 16
+        packed = (picked[:, :, 0::2] << 4) | picked[:, :, 1::2]
+        for k, i in enumerate(group):
+            out[i] = bytes(packed[k, :jobs[i][4] // jobs[i][5]].astype(np.uint8).ravel())
+    return out
+
+
+def _by_size(jobs):
+    """(w, h, factor) -> the places in jobs ((place, job) each) of the jobs of that size."""
+    out = {}
+    for k, (_, _, _, w, h, factor) in jobs:
+        out.setdefault((w, h, factor), []).append(k)
+    return out
+
+
+def _rgb_channels(colors):
+    return [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors]
 
 
 def whole_textures(lvl):
@@ -1557,6 +2635,169 @@ def start_trigger(lvl, items, flips, at=None, end=False):
     lvl.floors += words
 
 
+# With PS1_LIGHTING=1 every colour is held as the PlayStation draws it under a vertex colour of
+# BASE_LIGHT (128: unchanged): 8 x the game's PS1_BASE, the light that adds nothing there
+BASE_LIGHT = 104 if os.environ.get("PS1_LIGHTING") == "1" else None
+
+
+def ps1_light(lvl, psx):
+    """PS1_LIGHTING=1: the rooms' vertex light from the PlayStation's level, which holds it in 256
+    levels: the Saturn's 32 are those with their low 3 bits cut off, and take the nearest instead."""
+    changed = total = other = 0
+    for room, theirs in zip(lvl.rooms, psx.rooms):
+        if len(room.vertices) != len(theirs.vertices) or any(a[:3] != b[:3] for a, b in zip(room.vertices, theirs.vertices)):
+            other += len(room.vertices)     # a room built otherwise on the Saturn: its own light stays
+            continue
+        for i, (v, t) in enumerate(zip(room.vertices, theirs.vertices)):
+            if v[3] & 31 != t[3] >> 3:     # lit otherwise on the Saturn: its own stays
+                other += 1
+                continue
+            k = min(31, (t[3] + 4) >> 3)
+            changed += k != v[3] & 31
+            total += 1
+            room.vertices[i] = (*v[:3], (v[3] & 0x8000) | k << 10 | k << 5 | k)
+    print(f"{lvl.name}: {changed} of {total} room vertices a level brighter by the PlayStation's light; "
+          f"{other} lit otherwise on the Saturn keep theirs")
+
+
+def ps1_objects(lvl, psx):
+    """The objects', sprites' and inventory items' colour tables the PlayStation's (tools/ps1art.py;
+    psx None: the Saturn's own), and at the base light."""
+    ps1 = ps1art.textures_of(psx) if psx else None
+    groups = []
+    for t in lvl.object_textures:
+        tiles = [t["tile"]] * (t["tile"] != 1) + [v for v in t["sub"] if v != 1]
+        groups.append([(tile * 8, t["w"], t["h"], ((t["clut"] + tile) & 0xFFFF) * 8, k > 0 or t["tile"] == 1)
+                       for k, tile in enumerate(tiles)])
+    if ps1:
+        lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
+    object_groups = groups
+    groups = [[(t["tile"] * 8, t["w"], t["h"], ((t["clut"] + t["tile"]) & 0xFFFF) * 8, False)] for t in lvl.item_textures]
+    if ps1:
+        lvl.item_tex_data, items = ps1art.recolour(ps1, lvl.item_tex_data, groups)
+    item_groups = groups
+    groups = [[(t["tile"] * 8, t["w"], t["h"], t["clut"] * 8, False)] for t in lvl.sprite_textures]
+    if ps1:
+        lvl.sprite_tex_data, sprites = ps1art.recolour(ps1, lvl.sprite_tex_data, groups)
+    lvl.object_tex_data = ps1art.lit_tables(lvl.object_tex_data, [tile[3] for g in object_groups for tile in g], BASE_LIGHT)
+    lvl.item_tex_data = ps1art.lit_tables(lvl.item_tex_data, [tile[3] for g in item_groups for tile in g], BASE_LIGHT)
+    lvl.sprite_tex_data = ps1art.lit_tables(lvl.sprite_tex_data, [tile[3] for g in groups for tile in g], BASE_LIGHT)
+    if ps1:
+        print(f"{lvl.name}: colour tables the PlayStation's by picture: objects {objects[0]} of {objects[1]} tiles, "
+              f"inventory items {items[0]} of {items[1]}, sprites {sprites[0]} of {sprites[1]}; the rest by colour")
+
+
+ANIM_ARGS = {1: 3, 2: 2, 5: 2, 6: 2}     # an animation command's arguments by its op
+ANIM_KILL = 4                           # the command that makes the item inactive at its animation's end
+ANIM_SOUND = 5
+
+
+def anim_commands(commands, anim):
+    """An animation's commands, each (op, args...)."""
+    out, k = [], anim["commands_start"]
+    for _ in range(anim["commands_count"]):
+        op = commands[k]
+        n = ANIM_ARGS.get(op, 0)
+        out.append((op,) + tuple(commands[k + 1:k + 1 + n]))
+        k += 1 + n
+    return out
+
+
+def model_anims(lvl):
+    """{object type: its animations' indices}"""
+    starts = sorted({m["anim"] for m in lvl.models if m["anim"] != 0xFFFF}) + [len(lvl.anims)]
+    return {m["type"]: range(m["anim"], min(x for x in starts if x > m["anim"]))
+            for m in lvl.models if m["anim"] != 0xFFFF}
+
+
+def ps1_sounds(lvl, ps1):
+    """The sound data the retail Saturn level lost, the PlayStation level's:
+    its sound sources where they differ; each animation's sounds the
+    Saturn's lacks (by object and the animation's place among its own,
+    the frame counted from the animation's first, a sound the Saturn's
+    animation plays already left as it has it); and the sounds the
+    PlayStation's sound map has and the Saturn's doesn't, with their infos,
+    their samples the PlayStation's (tools/sfx.py takes them by sound and
+    variant). Prints what it took."""
+    took = []
+    if [tuple(s) for s in lvl.sound_sources] != [tuple(s) for s in ps1.sound_sources]:
+        took.append(f"{len(ps1.sound_sources)} sound sources ({len(set(lvl.sound_sources))} distinct before)")
+        lvl.sound_sources = [tuple(s) for s in ps1.sound_sources]
+
+    added = {}
+    ours, theirs = model_anims(lvl), model_anims(ps1)
+    for t in sorted(set(ours) & set(theirs)):
+        for i, j in zip(ours[t], theirs[t]):
+            a, b = lvl.anims[i], ps1.anims[j]
+            have = {c[2] & 0x3FFF for c in anim_commands(lvl.commands, a) if c[0] == ANIM_SOUND}
+            new = [(ANIM_SOUND, c[1] - b["frame_begin"] + a["frame_begin"], c[2])
+                   for c in anim_commands(ps1.commands, b) if c[0] == ANIM_SOUND and c[2] & 0x3FFF not in have]
+            new = [c for c in new if c[1] <= a["frame_end"]]
+            if new:
+                added[i] = new
+                for c in new:
+                    took.append(f"object {t} animation {i - ours[t][0]} sound {c[2] & 0x3FFF}")
+    if added:
+        commands = []
+        for i, a in enumerate(lvl.anims):
+            cmds = anim_commands(lvl.commands, a) + added.get(i, [])
+            a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+            for c in cmds:
+                commands += c
+        lvl.commands = commands
+
+    for sid, m in enumerate(ps1.sound_map):
+        if m < 0 or (sid < len(lvl.sound_map) and lvl.sound_map[sid] >= 0):
+            continue
+        first, volume, chance, flags = ps1.sound_infos[m]
+        if any(first + k >= len(ps1.samples) or len(ps1.samples[first + k]) < sfx.ADPCM_BLOCK
+               for k in range((flags >> 2) & 15)):
+            continue    # the PlayStation's has no sample for it either
+        lvl.sound_map[sid] = len(lvl.sound_infos)
+        lvl.sound_infos.append((len(lvl.samples), volume, chance, flags))
+        for _ in range((flags >> 2) & 15):
+            lvl.samples[len(lvl.samples)] = b""
+        took.append(f"sound {sid}")
+    if took:
+        print(f"{lvl.name}: the PlayStation's " + ", ".join(took))
+
+
+def switch_sounds(lvl):
+    """A wall switch's animations play no sound of their own: Lara's switch
+    animations play it (38 down, 57 up). Natla's Mines' switch is the only
+    one with sounds; with them each pull plays twice, 22 and 14 frames apart
+    on the Saturn's data, 2 and 3 on the PlayStation's (issue 400). Prints
+    what it dropped."""
+    switch = set(model_anims(lvl).get(ITEM["SWITCH"], ()))
+    gone = [c[2] & 0x3FFF for i in sorted(switch) for c in anim_commands(lvl.commands, lvl.anims[i])
+            if c[0] == ANIM_SOUND]
+    if not gone:
+        return
+    commands = []
+    for i, a in enumerate(lvl.anims):
+        cmds = [c for c in anim_commands(lvl.commands, a) if not (i in switch and c[0] == ANIM_SOUND)]
+        a["commands_start"], a["commands_count"] = (len(commands), len(cmds)) if cmds else (0, 0)
+        for c in cmds:
+            commands += c
+    lvl.commands = commands
+    print(f"{lvl.name}: the switch's own sounds {gone} dropped, Lara's play them")
+
+
+# Sounds that restart as they play again, the PlayStation's and the PC's setting where the Saturn's waits
+# for the last to play out (issue 411, the user's call): the Uzis' fire, whose shots come faster than its
+# sound ends, so that on the Saturn's a burst was heard as a shot now and then.
+RESTART_SOUNDS = (43,)
+
+
+def restart_sounds(lvl):
+    """The sounds of RESTART_SOUNDS the level has: their mode (an info's flags' low two bits) restart."""
+    for sid in RESTART_SOUNDS:
+        m = lvl.sound_map[sid] if sid < len(lvl.sound_map) else -1
+        if m >= 0:
+            first, volume, chance, flags = lvl.sound_infos[m]
+            lvl.sound_infos[m] = (first, volume, chance, (flags & ~3) | 1)
+
+
 def load_ps1(psx_dir, name):
     """The PlayStation level, if there is one with sound samples."""
     if psx_dir is None or not os.path.exists(os.path.join(psx_dir, name + ".PSX")):
@@ -1578,17 +2819,45 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records):
+def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
-    one once, with the level's mesh indices to them."""
+    one once, with the level's mesh indices to them; crystal: what makes the
+    save crystal's section from those indices (Packer.crystal_section); far:
+    the distant dead bodies' records (Packer.far_bodies), after the level's,
+    and their table (renderer/bodies.h BodyFar: a count, then each one's rest
+    animation, record and distance); dry: Lara's points above the water while
+    she treads (waterline.py), by level mesh index; mips: the panels drawn
+    simpler far off (Packer.mip_records), their records after the level's, and
+    their table (renderer/types.h MeshMip: a count and a pad, then each
+    one's); plants: the trees (Packer.plants), their records after the level's, and their table (renderer/types.h
+    MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
+    (Packer.reach: room << 8 | index and the room beyond, a count first)."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
     index = [place.setdefault(record, len(place)) for record in records]
     textures = [struct.unpack_from(">5H", data, offsets[15] + 16 * i) for i in range(counts[8])]
     palette = struct.unpack_from(">256H", data, offsets[0])
-    return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD)
+    table = [(anim, place.setdefault(record, len(place)), at) for anim, record, at in far]
+    bodies = struct.pack(f">H{3 * len(table)}H", len(table), *[x for row in table for x in row]) if table else b""
+    by_record = {}
+    for i, words in (dry or {}).items():
+        if by_record.setdefault(index[i], words) != words:
+            raise ValueError(f"mesh record {index[i]}: two waterlines")
+    panels = b""
+    for mesh, sides, levels in mips:
+        rows = [(index[mesh] if record is None else place.setdefault(record, len(place)), below)
+                for record, below in levels]
+        panels += struct.pack(">2H6i", mesh, len(rows), *sides) + b"".join(struct.pack(">2H", *r) for r in rows)
+    panels = struct.pack(">2H", len(mips), 0) + panels if mips else b""
+    small = b"".join(struct.pack(">4H6h12B", mesh, px, index[mesh], place.setdefault(far, len(place)),
+                                 *[c for n in planes for c in n], *[c for r in runs for c in r])
+                     for mesh, far, px, planes, runs in plants)
+    small = struct.pack(">2H", len(plants), 0) + small if plants else b""
+    out = struct.pack(">2H", len(reach), 0) + b"".join(struct.pack(">2H", *r) for r in sorted(reach)) if reach else b""
+    return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
+                           crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -1641,14 +2910,35 @@ def write_mesh_record(out, name, center, radius, vertices, normals, intensities,
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
+    if os.environ.get("PS1_LIGHTING") == "1":
+        if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+            sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
+        psx = trpsx.load(sys.argv[4], name)
+        ps1_light(lvl, psx)
+        rooms = lightfix.load_rooms(name)      # the rooms' own lights as changed in the curve tool (saturn/lights/)
+        darkened = set()
+        touched = lightfix.relight_rooms(lvl, psx, rooms, darkened)   # their change on the rooms' corners
+        lightfix.apply_rooms(lvl, rooms)                          # and the lists, for Lara and the objects
+        if os.environ.get("FINE_LIGHT") == "1":
+            import cornerfit
+            # the curve tool's option 3 keeps every changed corner; a darkened room's always stay
+            keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
+            for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
+                room.fine = lights
+    fix_triggers(lvl)
+    ps1_gaps(lvl, data_dir)
+    ps1_lara(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)
     spec = os.environ.get("LARA_START")
     if spec and "@" in spec:
+        # room@x:y:z[:yaw], the yaw in hex as the overlay's scene page shows it (bf2f), to the nearest quarter turn
         room, pos = spec.split("@")
-        x, y, z = (int(v) for v in pos.split(":"))
+        x, y, z, *yaw = pos.split(":")
         lara = next(it for it in lvl.items if it["type"] == ITEM["LARA"])
-        lara.update(room=int(room), x=x, y=y, z=z)
+        lara.update(room=int(room), x=int(x), y=int(y), z=int(z))
+        if yaw:
+            lara["rotation"] = (round(int(yaw[0], 16) / 0x4000) * 0x4000) & 0xFFFF
     elif spec:
         start = [int(v) for v in spec.split(":")]
         move_lara(lvl, start[0], tuple(start[1:3]) if len(start) >= 3 else None)
@@ -1667,15 +2957,30 @@ def main():
                       tuple(int(v) for v in os.environ["TRIGGER_AT"].split(":")) if os.environ.get("TRIGGER_AT") else None,
                       "end" in triggered)
     close_gaps(lvl)
+    fix_walls(lvl)
+    cut_walls(lvl)
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
     if os.environ.get("SHIMMERS") != "0":
         take_water(lvl)
     if plan and os.environ.get("PLANES") != "0":
-        take_masks(lvl, plan.heights)
-    sounds = sfx.Sfx(lvl, load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name))
-    packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1")
-    data = packer.pack()
+        take_floor_rooms(lvl, plan.heights)
+        take_masks(lvl, plan.heights, plan.rims)
+    ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
+    if ps1:
+        ps1_sounds(lvl, ps1)
+    switch_sounds(lvl)
+    restart_sounds(lvl)
+    sounds = sfx.Sfx(lvl, ps1)
+    ps1_art = None
+    if os.environ.get("PS1_PALETTE") == "1":
+        if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+            sys.exit("PS1_PALETTE=1 needs the PlayStation's level")
+        ps1_art = trpsx.load(sys.argv[4], name)
+    if ps1_art or BASE_LIGHT is not None:
+        ps1_objects(lvl, ps1_art)
+    packer = Packer(lvl, sounds, os.environ.get("OBJECT_ART") == "1", ps1_art)
+    data = packer.crystal_rings(packer.pack())
     planepack.write_art(os.path.splitext(out_path)[0], lvl, packer.textures, plane_tiles)
     report_sounds(name, sounds, len(packer.sfx))
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -1685,19 +2990,26 @@ def main():
     with open(tex_path, "wb") as f:
         f.write(packer.textures.blob)
     sub_path = os.path.splitext(out_path)[0] + ".SUB"
+    detail = packer.textures.detail_set()
     with open(sub_path, "wb") as f:
-        f.write(packer.textures.detail_set())
+        f.write(detail)
+    spare = vram_check(name, len(packer.textures.blob), len(detail), len(lvl.item_tex_data))
     sfx_path = os.path.splitext(out_path)[0] + ".SFX"
     with open(sfx_path, "wb") as f:
         f.write(packer.sfx)
     with open(os.path.splitext(out_path)[0] + ".ITX", "wb") as f:
         f.write(lvl.item_tex_data)
-    store = mesh_store(data, packer.records)
+    report = [] if os.environ.get("WATERLINE_REPORT") else None
+    dry = waterline.masks(lvl, packer.records, ITEM, report)
+    for row in report or ():
+        print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
+    store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
+                       packer.reach)
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
           f"{len(lvl.room_tex_sub)} bytes -> {sub_path}, {len(packer.sfx)} bytes -> {sfx_path}, "
-          f"{len(packer.textures.entries)} textures, "
+          f"{len(packer.textures.entries)} textures ({spare} slots of VDP1 VRAM spare), "
           f"{len(store)} bytes of meshes for the renderer")
 
 

@@ -20,6 +20,7 @@ namespace render {
 #define MAX_DRAW_SHADOWS    32
 #define MAX_DRAW_FACES      256
 #define MAX_DRAW_FLASHES    4
+#define MAX_DRAW_MESHES     48      // render.cpp MAX_GIVEN
 
 struct DrawsContext
 {
@@ -72,6 +73,18 @@ struct DrawsContext
     uint32_t flashMax;          // +224
     const uint32_t* modelDrawn; // +228 each model's joints drawn (drawsJointsDrawn)
     int32_t meshFar;            // +232 a sphere wholly past it isn't drawn: VIEW_MAX_F
+    PoseMesh* given;            // +236 the meshes drawn under a matrix given
+    uint32_t givenCount;        // +240
+    uint32_t givenMax;          // +244
+    const uint16_t* divNear;    // +248 sprites' d nearer than VIEW_EXACT (vertices.h gDivNear)
+    const int16_t* divScaled;   // +252 ... and from there (gDivScaled)
+    uint32_t bare;              // +256 draws.s's own: the model out of sight, posed for its shadow alone
+    uint32_t actors;            // +260 a cutscene's level (DrawsLevel.actors)
+    const uint8_t* fades;       // +264 the frame's fades by room (rooms.h roomsFades), or none
+    uint32_t windowed;          // +268 draws.s's own: the last sphere tested reaches past the viewport
+    const uint16_t* plants;     // +272 the trees (types.h MeshPlant: a count and a pad, then each), or none
+    const uint16_t* reach;      // +276 the statics reaching through a portal of their room (types.h MeshStore.reach;
+                                // REACH_SEEN on each room beyond in the frame's walk), or none
 };
 
 extern "C" void drawsAsm(DrawsContext* ctx);
@@ -81,7 +94,9 @@ extern "C" void drawsAsm(DrawsContext* ctx);
 // index in the mesh store and each model's nodes' offset in nodes and
 // joints drawn (drawsJointsDrawn), the static meshes, each room's ambient
 // and lights, the rooms as the walk reads them, the mesh store, the sprites,
-// the muzzle flash's mesh in the store (NO_MESH: none).
+// the muzzle flash's mesh in the store (NO_MESH: none); actors: a cutscene's
+// level, whose models stand far from their items' place, so each one's sphere
+// is turned as its item is, not by its quarter.
 struct DrawsLevel
 {
     const GameAnim* anims;
@@ -98,6 +113,9 @@ struct DrawsLevel
     const uint8_t* meshGeometry;
     const Sprite* sprites;
     uint16_t flashMesh;
+    uint16_t actors;
+    const uint16_t* plants;     // the mesh store's trees (types.h MeshPlant), or none
+    const uint16_t* reach;      // ... its statics reaching through a portal of their room, or none
 };
 void drawsInit(const DrawsLevel &level);
 
@@ -116,11 +134,14 @@ void drawsHints(const uint32_t masks[2]);
 // frameFar).
 void drawsFar(int32_t far);
 
+// The projection's tables for sprites, the level's (vertices.h gDivNear, gDivScaled).
+void drawsDivide(const uint16_t* divNear, const int16_t* divScaled);
+
 // The frame's calls after the walk (a model's and a shadow's index its
 // item's, in items) into the draw list, after the walk's fills (their
-// vertices first). The calls must fit the list: drawsFitting, those that do.
+// vertices first). What the list has no room for is left out, counted only
+// once it is shown: out of sight, a thing takes none (draws.s ROOM).
 void draws(const CallRecord* calls, uint32_t count, ItemRecord* items, int32_t fills);
-uint32_t drawsFitting(const CallRecord* calls, uint32_t count, const ItemRecord* items);
 const DrawList& drawsList();
 
 // draws.s on a context's calls into a list (its arrays put in the context

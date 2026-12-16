@@ -1,0 +1,19 @@
+{
+ "level": "LEVEL8A",
+ "rooms": {
+  "55": {
+   "ambient": 8191,
+   "lights": [
+    {
+     "x": 54784,
+     "y": 5632,
+     "z": 33280,
+     "intensity": 1023,
+     "radius": 2327,
+     "orig": 0
+    }
+   ],
+   "darken": 0.5
+  }
+ }
+}

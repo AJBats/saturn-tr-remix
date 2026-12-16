@@ -1,7 +1,9 @@
 // Pose (pose.h): the items through pose.s.
 #include "pose.h"
+#include "bodies.h"
 #include "draws.h"
 #include "platform.h"
+#include "rooms.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -24,6 +26,10 @@ static_assert(sizeof(PoseItem) == 104 && offsetof(PoseItem, extraCount) == 46 &&
               offsetof(PoseItem, weapon) == 68 && offsetof(PoseItem, matrix) == 69 &&
               offsetof(PoseItem, arms) == 72 && sizeof(PoseArm) == 16,
               "pose.s's PoseItem");
+static_assert(offsetof(PoseContext, fades) == 200 && offsetof(PoseContext, eased) == 204 &&
+              offsetof(PoseContext, tick) == 208 && offsetof(PoseItem, item) == 70 &&
+              offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 && sizeof(PoseEased) == 8,
+              "pose.s's fades and eased light");
 
 // The plan's prices, cycles at the ledge (Mednafen): an item's light, a drawn
 // matrix.
@@ -45,6 +51,8 @@ static const PoseShadow* gShadows;
 static uint32_t gShadowCount;
 static const PoseFlash* gFlashes;
 static uint32_t gFlashCount;
+static const PoseMesh* gGivenMeshes;
+static uint32_t gGivenMeshCount;
 static const PoseLit* gGivenLights;
 
 int32_t poseDrawn(const PoseItem &item)
@@ -82,6 +90,12 @@ void poseInit(const PoseLevel &level)
     // the slave's: its own stack and scratch
     gSlaveCtx = gCtx;
     gSlaveCtx.stack = gSlaveStack;
+    // no light eased yet in the level; cache-through, as either CPU poses an item
+    gCtx.eased = uncached(level.eased);
+    for (uint32_t i = 0; i < POSE_EASED_ITEMS; i++) {
+        gCtx.eased[i].w[0] = POSE_EASED_NONE;
+    }
+    gSlaveCtx.eased = gCtx.eased;
 }
 
 void poseMatrices(const PoseMatrix* matrices, const PoseLit* lights)
@@ -113,6 +127,8 @@ void poseSet(const PoseItem* items, uint32_t count, const PoseLight* rooms, cons
     gShadowCount = shadowCount;
     gFlashes = nullptr;
     gFlashCount = 0;
+    gGivenMeshes = nullptr;
+    gGivenMeshCount = 0;
     PoseContext* const contexts[2] = { &gCtx, &gSlaveCtx };
     for (PoseContext* ctx : contexts)
     {
@@ -128,6 +144,10 @@ void poseUse(const DrawList &list)
             nullptr);
     gFlashes = list.flashes;
     gFlashCount = list.flashCount;
+    gGivenMeshes = list.meshes;
+    gGivenMeshCount = list.meshCount;
+    gCtx.fades = gSlaveCtx.fades = roomsFades();
+    gCtx.tick = gSlaveCtx.tick = int32_t(roomsTick());
 }
 
 // common.cpp's arithmetic: mul16 multiplies the low halves (MULS.W), sar is
@@ -306,9 +326,48 @@ void poseStatics()
     poseStaticsAsm(gStatics, gStaticCount, &gCtx);
 }
 
+void poseGiven()
+{
+    for (uint32_t i = 0; i < gGivenMeshCount; i++)
+    {
+        const PoseMesh &mesh = gGivenMeshes[i];
+        DrawXform &out = gOut[mesh.draw];
+        const PoseLit &lit = gGivenLights[mesh.given];
+        for (int32_t k = 0; k < 12; k++) {
+            out.m[k] = gCtx.matrices[mesh.given].m[k];
+        }
+        out.ambient = lit.ambient;
+        out.range = lit.range;
+        for (int32_t k = 0; k < 3; k++) {
+            out.light[k] = lit.view[k];
+        }
+    }
+}
+
 void poseShadows()
 {
     poseShadowsAsm(gShadows, gShadowCount, &gCtx);
+}
+
+BODY_COLD void poseBodySpace(const PoseItem &item, DrawXform* out)
+{
+    PoseContext ctx __attribute__((aligned(16))) = gCtx;
+    PoseMatrix stack[POSE_STACK] __attribute__((aligned(16)));
+    PoseLit lit = {};
+    memset(stack, 0, sizeof(stack));
+    stack[0].m[0] = stack[0].m[5] = stack[0].m[10] = 1 << 14;
+    ctx.stack = stack;
+    ctx.out = out;
+    ctx.frames = nullptr;
+    ctx.lit = &lit;
+    PoseItem it = item;
+    it.firstDraw = 0;
+    it.matrix = 0;
+    it.angle[0] = it.angle[1] = it.angle[2] = 0;
+    for (int32_t i = 0; i < 3; i++) {
+        ctx.camera[i] = item.pos[i];
+    }
+    poseAsm(&it, 1, &ctx);
 }
 
 PoseContext& poseContext(int32_t cpu)

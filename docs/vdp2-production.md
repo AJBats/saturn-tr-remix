@@ -42,7 +42,11 @@ What's known:
 - `tools/occmodel` `planes` mode, 4,000 views, px painted over a view / views past 400 px / real pixels lost a view: hall today 219 / 301 / 0, kept to the openings 0.7 / 0 / 0, worst 260 px; valley 77 / 259 / 0 -> 25 / 63 / 2.
 - Against four named planes round the rim: 4 sectors wide, any overlap 3.3 / 8 / 64, 174 views losing 400+ px of pool wall once the camera can see over the ledge.
 
-What it doesn't do: items and creatures under the floor still paint over it. A room with a dip and no opening (Lost Valley's 56 and 51, 256 deep, most of the valley's 25 px) has nothing to go by: its worst 10 floor faces back on VDP1 with `tools/floor_paint.py` would take 96% of that for 2.6% of the plane's pixels, not done. Only the floor: nothing has been seen to need the same for the ceiling.
+**Which rooms, since 2026-12-10** (`renderer/rooms.cpp` underOnly): a room wholly under the floor is kept to the openings only if this frame's walk reached it only through them. After each walk, from a camera above the floor, the walk's entries (each portal a room was seen through, and from which room) are followed from the camera's room; a way that passes an opening (a portal at the floor's height from a room over it into one under it) stops there. A room under the floor reached some other way, down through the air of a room the floor's height crosses, draws whole. The first rule took every room wholly under the floor's height, anywhere in the level: in the Colosseum, whose floor is the arena's, that took the start yard's water rooms (3 and 5, under the pool's surface at 256) and the rooms off room 60, all seen through no opening, and would have left every face of theirs out whenever the camera stood higher than the arena floor (Mednafen, the pool at the start yard: the camera at -954 with rooms 3 and 5 in the walk). Lost Valley's rooms 23, 28, 48, 68 and 90, and the Cistern's rooms seen down its water shaft (room 44), were open to the same. A walk that kept too few entries to tell (more than 128) keeps no room to the openings.
+
+**Things under the floor, by hand (issue 283, main bcd43e9):** an item named `under` in `saturn/depth_hints.txt` isn't drawn at all when the floor hides it. `tools/depth_hints.py` finds the ways into the rooms wholly under the floor joined to its room, from the level as it starts: the portals from them to a room that isn't, each a rectangle on a plane. Each frame, from a camera over the floor, render.cpp `underThing` projects the item's box onto those planes; missing them all, the item is left out before it's posed. Otherwise it's drawn whole, and a part of it past a rim is left to the rims. The Colosseum's four spikes in room 27 are hinted. Saturn, at the spike spot: 0.64 ms of master work saved where two spikes are hidden, 0.19 ms spent where all four show (the judging).
+
+What it doesn't do: things not hinted, in a dip, or poking above the floor still paint over it. A room with a dip and no opening (Lost Valley's 56 and 51, 256 deep, most of the valley's 25 px) has nothing to go by: its worst 10 floor faces back on VDP1 with `tools/floor_paint.py` would take 96% of that for 2.6% of the plane's pixels, not done. Only the floor: nothing has been seen to need the same for the ceiling.
 
 What else we could reach for, in order of work:
 
@@ -124,7 +128,9 @@ One switch (room 9) flips 36 rooms. What changes, by the level's data:
 
 So the flood splits in two: under water it's the lightest the hall gets, and from above the water it's the heaviest, because of the surface. With the plane, the wet floor gone from under the surface: above the water VDP1 33.0 -> 24.0 ms, 22-23 -> 30 fps; under water VDP1 10.5 ms (Mednafen).
 
-**Colour.** The game tints a face for water if its room is wet or the camera is under water, with red fading by distance. So a flooded floor is tinted from above the water too, and the dry ceiling over it only with the camera under. Two sets of line colours sit in CRAM, wet and dry, the table's 7-bit index the depth in steps of 256, and a word for each line picks a set: the floor's lines one, the ceiling's another, the horizon between them. A frame rewrites only the words between the last horizon and this one.
+**Colour.** The game tints a face for water if its room is wet or the camera is under water, with red fading by distance. So a flooded floor is tinted from above the water too, and the dry ceiling over it only with the camera under.
+
+**Fog, since 2026-12-11.** Without roll each line of the plane is one depth, so the fog (and under water the red's fade) darkens it line by line: colour offset A, which only RBG0 takes, set again at each line where it changes, from SCU timer 0's interrupt (`system.cpp` atLines, before the pads' read on the same timer). The frame works out those lines from each set's coefficient reads (`plane.cpp` fogLines) and keeps them at least 3 apart (fogThin: near the horizon, where the fog changes on every line, the middle line's value). Before, a line colour screen added the fog back and a constant offset took 14 off: VDP2 cuts each channel at 31 in the add, so any colour past 17 of 31 lost its top, 87% of the Colosseum's sand red pinned. Saturn, Cistern spot: 29.9 fps as before, the CPUs about 1.0 ms more a frame (the same code with the fog lines off is within 0.2 ms of main). Mednafen shows the offsets a line early against its own coefficients, a step of 8 off on the fog's lines.
 
 ## In the game
 
@@ -163,7 +169,6 @@ A works in Mednafen first time. B is the fallback if the Saturn disagrees.
 - **Light per 16 x 16 tile**, not gouraud per pixel. You couldn't tell in the Cistern. The valley's steps are every second level.
 - **No caustics on plane floors.**
 - **Far fog stops at 14 steps:** past 15,872 units a tile takes no more off, where a polygon goes on down to level 0 (`renderer/roomproject.s`: light and fog together stop at shade 31). A brightly lit far tile is a few steps brighter than its polygon was, a dim one a little darker.
-- **Bright colours clip:** 2.4% of the valley's floor colours lose some brightness near the camera (1.8% of the Cistern's ceiling).
 - **What's below can show through**, above. **Items in pits aren't hidden by the rim.**
 - **Black becomes dim floor in rare spots**, where the game draws no face at all. In the hall, 420 to 477 pixels at about 10 of 255. More in the open: the valley's holes need looking at, and there it can be a false tile.
 - **No camera roll.** TR's camera has none.
@@ -182,7 +187,7 @@ Filed as OPEN_ISSUES 273-279, "Production code", for later: timer reads, 16 KB o
 
 1. **The late buffer change under the erase.** The lab's vanishing came from a late change with slow work before FBCR. Main writes FBCR first, and the lab's cure also held off the vblank's last lines, which main doesn't. Not seen on the Saturn in the first runs of either level. If it vanishes, that margin is the next thing, by libyaul's rule.
 2. **NBG0's bitmap with the plane on**, for the inventory and test discs' overlay: the overlay and the first Saturn runs show nothing wrong.
-3. **The CPU reading bank B under the plane**, for the item textures: the same.
+3. **The CPU reading bank B under the plane**, for the item textures: the same. Saturn 2026-11-20: the Caves ring (compass, pistols) draws right with the plane on and off (issue 331, build/hw_ringA_*, build/hw_ringB_*).
 
 ## The test
 

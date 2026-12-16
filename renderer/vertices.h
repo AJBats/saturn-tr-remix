@@ -27,7 +27,7 @@ struct RoomProject
 {
     const RoomVertex* points;   // +0  the room's, for their shades
     int32_t x0, y0, x1, y1;     // +4  its portal window
-    const int16_t* divScaled;   // +20 divTable << 4 where that fits, from z 1024 (VERTICES_DIV_SCALED_FROM)
+    const int16_t* divScaled;   // +20 0x1000000 / z by z >> 4 where that fits, from z 1024
     int32_t zMin, zMax;         // +24 near and far planes << 8
     const int8_t* wibble;       // +32 ripple offsets (32, twice over), or none
     int32_t phase;              // +36 the ripple's
@@ -75,7 +75,7 @@ inline void roomProjectReady(RoomProject &rp)
 
 // How a mesh is shaded: by the DSP (by its normals or one shade for all),
 // by each vertex's own shade (meshShadesAsm), or by its normals here, when
-// the light could take a shade out of 0 .. 31 on the DSP's arithmetic
+// the light could take a shade out of 0 .. 127 on the DSP's arithmetic
 // (never in TR1's levels so far).
 enum MeshShading { MESH_SHADED, MESH_SHADES, MESH_NORMALS };
 
@@ -83,13 +83,15 @@ enum MeshShading { MESH_SHADED, MESH_SHADES, MESH_NORMALS };
 // in place.
 struct MeshProject
 {
-    const uint16_t* divTable;   // +0
+    const uint16_t* nearTable;  // +0 0x100000 / z by z, nearer than z 1024
     int32_t inside;             // +4 every vertex lands inside the frame and between the planes
     void (*exact)(MeshProject* mp, int32_t index, Vertex* v);  // +8 a vertex z >> 14 can't place
                                 // against the near plane, worked out from the mesh
     const struct MeshJob* job;  // +12 for exact
     int32_t farScaled;          // +16 verticesFarScaled's
-    const int16_t* divScaled;   // +20 divTable << 4 from z 1024
+    const int16_t* divScaled;   // +20 0x1000000 / z by z >> 4 from z 1024
+    const int8_t* wobble;       // +24 a mesh inside the frame wobbled as it's projected by this
+                                // table (verticesWobblePhase's), or none
 };
 
 // A vertex past the far plane takes its depth there (and the plane's clip
@@ -105,6 +107,11 @@ void verticesRoomReach(uint32_t room, const RoomVertex* points, int32_t count);
 // The rooms' far plane, in world units (frame.h frameFar); the meshes keep
 // the game's.
 void verticesFar(int32_t far);
+
+// The projection's tables, this level's: 0x100000 / z by z up to VIEW_EXACT, and 0x1000000 / z by
+// z >> 4 from z 1024 (indexed by z >> 4 itself).
+extern uint16_t* gDivNear;
+extern int16_t* gDivScaled;
 
 extern "C" void meshProjectAsm(Vertex* v, int32_t count, MeshProject* mp);
 extern "C" void meshShadesAsm(Vertex* v, int32_t count, const uint8_t* shades, int32_t ambient);
@@ -123,11 +130,20 @@ const char* verticesInit(const VerticesLevel &level);
 // their chunks (the order the DSP turns them in stays the plan's).
 void verticesRoomsSet(const FaceRoom* rooms, uint32_t count);
 
-// A frame's draws (a draw list's) and their transforms: each mesh's and
-// shadow's job; after feeding, whether a draw's mesh lies wholly inside the
-// frame (meshxform.s's test, MESH_INSIDE).
-void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms);
+// A frame's draws (a draw list's) and their transforms, and the level's face
+// sets (FaceSet.back): each mesh's and shadow's job, each body's at rest
+// (bodies.h) one for all its pieces; after feeding, whether a draw's mesh lies
+// wholly inside the frame (meshxform.s's test, MESH_INSIDE).
+struct BodyRun;
+void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* xforms, const uint8_t* sets,
+                      const BodyRun* bodies = nullptr, int32_t bodyCount = 0);
+
+// A level mesh's: whether its vertices are lit by their normals; its bounding sphere (bodies.h).
+bool verticesMeshLit(uint32_t mesh);
+void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius);
 int32_t verticesInsideOf(uint32_t draw);
+// A draw's vertices (its mesh's, or its shadow's): 0 for a draw left out.
+int32_t verticesCountOf(uint32_t draw);
 
 // What a draw's cards' shades take for the side of their segments the camera
 // sees: a box's visible side's normals lean to the camera by 0.36 of a whole
@@ -194,7 +210,25 @@ void verticesAhead(const volatile uint32_t* stop, uint32_t &rooms, int32_t &from
 void verticesMeshesFeed(int32_t from = 0, int32_t to = -1);
 bool verticesMeshesTryStart();
 void verticesMeshesStart(uint32_t &wait);
+// Draw draw's vertices projected, once the DSP has its job's: by this CPU (the master), or by the slave if it claimed
+// the job first (verticesHelp), waited for then (the cycles waiting added to wait).
 const Vertex* verticesDraw(uint32_t draw, uint32_t &wait);
+// The slave's share of the draws' projection, once they're fed and the DSP started on them: the first count draws'
+// jobs from the last back, each it claims before the master's verticesDraw comes to it, waited for on the DSP and
+// projected as the master would; it stops at the first the master has. A draw that wobbles or has a waterline
+// (FACE_WOBBLE, FACE_WATERLINE) is the master's.
+void verticesHelp(uint32_t count, uint32_t &wait);
+
+// A draw's flags (DrawScene.flags, render.cpp's call's). FACE_WOBBLE: its
+// mesh lies across the water's surface from the camera, and wobbles as the
+// rooms' ripple, by the phase given for the frame. FACE_WATERLINE: Lara
+// treading water, her mesh split by its record's waterline (MeshWaterline):
+// the points under the surface wobble with FACE_WOBBLE (the camera above
+// it), those above it without (the camera under it); a mesh with none, whole
+// by FACE_WOBBLE.
+#define FACE_WATERLINE  (1u << 31)
+#define FACE_WOBBLE     (1u << 29)
+void verticesWobblePhase(uint32_t phase);
 void verticesEnd(const volatile uint32_t* nextRooms = nullptr);
 
 // The work the plan's counts predict, in cycles: the master's (the draws)
@@ -207,6 +241,9 @@ void verticesPredicted(int32_t &master, int32_t &slave);
 int32_t verticesSlaveIdle();
 int32_t verticesJobOfDraw(uint32_t draw);
 int32_t verticesJobs();
+
+// A draw's vertices as projected this frame (once frameRun is done), or none.
+const Vertex* verticesOfDraw(uint32_t draw);
 
 }
 

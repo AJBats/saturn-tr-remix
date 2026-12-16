@@ -5,8 +5,8 @@
 // chained into its depth bucket: its command's link (VDP1's jump) is the
 // command added to that bucket before it, the order the game's ordering table
 // gives. No face record is kept, and nothing is read again. Once both CPUs are
-// done, facesJoin links the buckets far to near (in each, the rooms' chain
-// before the meshes'), and the list is ready for VDP1 as it stands.
+// done, facesJoin links the buckets far to near (inside each by the faces'
+// own depths, to a unit), and the list is ready for VDP1 as it stands.
 //
 // What a face's command takes from the level is made ready by the packer
 // (tools/facepack.py): its corners as byte offsets into its mesh's vertices,
@@ -35,6 +35,72 @@ struct Material
 #define MAT_SHADEABLE   1   // a shaded copy of its colour table may stand in for gouraud
 #define MAT_SHADOW      0   // the shadows' material
 
+// Room faces' shades by texture (OPEN_ISSUES 398, render.cpp rebaseInit): each texture's
+// shade 0 .. 31 as its own gouraud entry, made so that below the light that leaves its colour
+// table as it is, its texels' mean brightness falls in a straight line to black at light 0
+// (the PlayStation's multiply, on average). An entry is a gouraud colour (a grey), or
+// SHADE_DEEP | the steps to take off when that is more than gouraud's 16: such a face draws
+// on a copy of its colour table darkened k steps, gouraud doing the rest (rebaseDeep). A
+// face's texture goes by its colour table: slot (table / 8 - base8) / 4, a texture's three
+// tables (full res and two mip levels) side by side. slots 0 turns it off: every face then
+// takes global, the level's shades as they were.
+#define SHADE_DEEP          0x8000
+#define SHADE_PLAIN         128     // CommandList.shadeGouraud's plain colours, after the objects' quarter levels
+#define REBASE_SLOTS        864     // frame.h MAX_ROOM_TEXTURES x 3
+#define REBASE_TEXTURES     288     // frame.h MAX_ROOM_TEXTURES
+#ifdef FINE_LIGHT
+#ifdef FINE_EIGHTHS
+#define ROOM_SHADES         256     // a room corner's shade is in eighths of a level
+#define SHADE_FINE          3
+#else
+#define ROOM_SHADES         128     // ... in quarters
+#define SHADE_FINE          2
+#endif
+#define REBASE_CLASSES      192     // each level's tables in high work RAM, as many as it has
+#else
+#define ROOM_SHADES         32
+#define SHADE_FINE          0
+#define REBASE_CLASSES      192
+#endif
+
+struct ShadeRebase
+{
+    uint32_t base8;             // +0  the first room colour table / 8
+    uint32_t slots;             // +4  slots in classOf; 0 off
+    const uint16_t* classes;    // +8  the shades' tables, 32 entries each
+    const uint8_t* classOf;     // +12 each slot's table
+    uint16_t global[ROOM_SHADES];        // +16 the level's shades (CommandList.shadeGouraud)
+};
+
+extern ShadeRebase gShadeRebase asm("_gShadeRebase");            // facesmesh.s reads it
+#ifndef FINE_LIGHT
+extern uint16_t gRebaseClasses[REBASE_CLASSES][ROOM_SHADES];
+#endif
+#if defined(FINE_COMPACT) && !defined(FINE_EIGHTHS)
+#error FINE_COMPACT needs FINE_EIGHTHS
+#endif
+#ifdef FINE_COMPACT
+// The face stage's room shades: by class, a byte of steps off for each shade from 128 (light 15 and
+// darker, in eighths); a brighter shade s takes (s >> 3) - 18, the same for every texture. Class 0 the
+// level's (CommandList.shadeGouraud).
+extern int8_t gRebaseCompact[REBASE_CLASSES][128];
+void facesCompactInit(int32_t classes);
+#endif
+extern uint8_t gRebaseClassOf[REBASE_SLOTS];
+// Each room texture's shades by its material, as facesroom.s reads them: its class's table when its
+// colour table has a slot, else global. Set at level load (render.cpp rebaseInit).
+extern const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
+// The steps a face's table takes when its darkest corner is hi = 17 .. 31 steps down
+// and its lightest more than 16 above that, by class; the gouraud brightens the lightest corner again.
+#define REBASE_PICKS        15
+extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
+
+// A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
+// its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
+// the rest (facesroom.s .LdeepStub).
+extern "C" void rebaseDeep(uint32_t* cmd, uint32_t* grd, const uint32_t* e, ShadeCache* cache);
+extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* steps, ShadeCache* cache);
+
 // A mesh's faces: its quads, then its triangles, as the game adds them. The
 // last 'cards' of its quads are cards (tools/diet.py): a quad down the line on
 // the screen from one end to the other, half wide either side of it at each
@@ -62,13 +128,16 @@ struct FaceSet
 // the screen whichever way the line between them points at the camera.
 #define CARD_HALF(half)     ((half) & 0xFF)
 #define CARD_LENGTH(half)   ((half) >> 8)
+#define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
+#define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
+#define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
 
 struct FaceQuad
 {
     uint16_t corners[4];    // byte offsets from the mesh's vertices (FaceSet.back)
     uint16_t material;
     uint16_t half;          // a card's half width, in model units (1 .. 255), and
-                            // CARD_LENGTH; 0 else
+                            // CARD_LENGTH; else QUAD_UPRIGHT or 0
 };
 
 // Drawn as the parallelogram v0, x, x + y - v0, y (x, y: v1, v2, or v2, v1
@@ -107,13 +176,26 @@ struct CommandList
     uint16_t* heads;        // +20 each bucket's last command added (link), 0 for none
     uint16_t* tails;        // +24 ... and its first, whose link the join sets
     const Material* materials;      // +28
-    const uint16_t* shadeGouraud;   // +32 shade 0 .. 31 to its gouraud colour
+    const uint16_t* shadeGouraud;   // +32 shade to its entry: 128 for meshes and sprites, by quarter levels, which
+                                    // may be SHADE_DEEP (gouraud colours or past them), then from SHADE_PLAIN 32
+                                    // plain gouraud colours by whole levels
     ShadeCache* shade;      // +36 the CPU's shaded colour tables, or none
     const uint8_t* shadeLevel;      // +40 shade 0 .. 31 to its gouraud level, for water
     const Sprite* sprites;  // +44 the level's, for a sprite's face
     int32_t voidX0, voidY0, voidX1, voidY1; // +48 the box round this frame's fills so far, x0 > x1 none
     int32_t voidArea;       // +64 ... and their areas added up
+    uint32_t byDepth;       // +68 the meshes' list: the join orders a bucket's commands by their places in it
+#ifdef DEPTH_STUDY
+    uintptr_t study;        // +72 a command at address a has its corners' depths at study + (a >> 1)
+#endif
 };
+
+#ifdef DEPTH_STUDY
+// For tools/depthstudy.py: beside each room or mesh face's command, its corners A B C D as the command has
+// them, each the vertex's z, shade and clip flags (its second longword); 0 for a command that isn't such a
+// face. Cleared once a list is sent, so as frameUpload begins it holds that list's alone.
+extern uint32_t gDepthStudy[MAX_CMDS][4];
+#endif
 
 // A command's place, as VDP1 links to it.
 inline uint32_t facesLink(int32_t slot)
@@ -165,15 +247,27 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 
 // A mesh's faces, with its vertices; mode MESH_INSIDE: none of them is off
 // the frame or past a plane, so no face is culled for that; MESH_WATER: under
-// water, its shades fading to teal with distance.
+// water, its shades fading to teal with distance; MESH_ON_TOP: its faces sorted
+// MESH_ON_TOP_BUCKETS nearer than they lie (frame.cpp frameMesh), the compass's needle
+// over its dial; MESH_GRID: a push block's, the sides in
+// MESH_HIDDEN (a bit each, QUAD_SIDE's - 1; MESH_HIDDEN_TOP: its quads that don't stand upright; from
+// MESH_HIDDEN_LOW a bit each side: its QUAD_LOW quads) not drawn. mode's high half: a run of its quads left out,
+// its first << 8 | its count (a tree's plane most nearly edge on, frame.cpp frameMeshNearCut), 0 for none.
 #define MESH_INSIDE     1
 #define MESH_WATER      2
+#define MESH_ON_TOP     4
+#define MESH_ON_TOP_BUCKETS 1
+#define MESH_GRID       8
+#define MESH_HIDDEN_SHIFT   4
+#define MESH_HIDDEN_TOP     16
+#define MESH_HIDDEN_LOW     5
+#define MESH_HIDDEN_BITS    9
 extern "C" void facesMeshAsm(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list);
 
 // A mesh's cards' corners placed in its projected vertices: each corner its
 // end moved across the line between the ends by the card's half width at
 // that end's depth (half * divTable[z >> 4] / 4096 pixels), the end's depth
-// and shade kept but for shade added to each (within 0 .. 31: the side of the
+// and shade kept but for shade added to each (within 0 .. 127: the side of the
 // segment the camera sees, verticesCardShade). Off the frame, the corners are
 // flagged and clamped as the projection does a vertex (unless the mesh lies
 // inside the frame: MESH_INSIDE, whose bound takes its cards in). A card with
@@ -231,6 +325,13 @@ struct RoomMaterial
 
 // The room texture cache as the frame finds it, and what room faces take
 // from the level besides their own data.
+// A room face seen edge on, over EDGE_LINES lines and under half a pixel of area for each, is left out in the levels
+// that ask (frame.h FrameLevel.edges): VDP1 walks a row of pixels over and over for it, and what lies either side
+// covers where it lies. So is a thin strip VDP1 walks dear: under 2 pixels thick, its lines times their length over
+// 24 times its area. EDGE_NONE elsewhere: no face has so many lines, every face is drawn.
+#define EDGE_LINES      8
+#define EDGE_NONE       0x7FFFFFFF
+
 struct RoomTextures
 {
     const Texture* textures;
@@ -241,6 +342,7 @@ struct RoomTextures
     uint32_t frame;             // the frame's: a slot drawn is marked with it
     int32_t lod;                // 4 x the texels a pixel along a face's lines past which it
                                 // takes the next mip level; 0, full res only
+    int32_t edgeLines;          // EDGE_LINES in a level whose faces seen edge on are left out, else EDGE_NONE
     uint32_t pmod;              // textured faces' draw mode
     uint32_t pools[3];          // each level's pool in VDP1 VRAM: full res, half, quarter
     int32_t (*miss)(uint32_t key, uint32_t size, uint32_t variant);  // a texture the cache
@@ -259,6 +361,7 @@ struct RoomSplit
     int32_t top, bottom;
 #endif
     const uint16_t* divTable;
+    const int16_t* divScaled;   // vertices.h gDivScaled
 };
 
 struct RoomRun;
@@ -286,10 +389,12 @@ void facesRoom(const FaceRoom &room, RoomRun &run);
 
 // A floor on VDP2 and what lies under it. VDP1 paints in front of VDP2, so a face past the floor
 // would paint over it where a polygon floor used to hide it. From above the floor, a room wholly
-// under it shows only through the openings at the floor's height. facesFloorRoom notes such a room's
-// commands as its faces are made; facesUnderFloor, the buckets joined, finds the openings on the
-// frame, as the rows they cover in each of its columns, and keeps those commands to them: a face
-// that misses them is left out, one partly in them is drawn clipped to those rows.
+// under it shows only through the openings at the floor's height, a room past a doorway with its foot
+// at that height only through the doorway, and a dip in it only through its mouth. facesFloorRoom and
+// facesFloorDipRoom note those commands as they're made; facesUnderFloor, the buckets joined, finds the
+// openings, doorways and mouths each was seen through on the frame, as the rows they cover in each of
+// its columns, and keeps those commands to them: a face that misses them is left out, one partly in
+// them is drawn clipped to those rows.
 #define FACES_NO_FLOOR  0x7FFFFFFF
 
 // Water's sparkle as a few flat shimmers. The level has no quads for it: a room's table (RoomGeometry.water)
@@ -340,20 +445,34 @@ extern "C" int32_t facesShimmersBornAsm(ShimmerSheet* sheet, const uint8_t* sect
 extern "C" int32_t facesShimmersDrawAsm(ShimmerSheet* sheet, const void* lives, const uint8_t* runs, const uint32_t* w1);
 // Before either CPU comes to them; then, each CPU as its faces are done: this frame's new shimmers, and all that
 // are alive into its list, a generation at a time, what the other hasn't taken. The master's draw after the rooms'
-// faces in a bucket as the slave's do. Returns the commands this CPU made.
+// faces in a bucket as the slave's do. None are born in a room fading (fades, by room: rooms.h roomsFadesOf), so
+// its water goes still as it darkens. Returns the commands this CPU made.
 void facesShimmersReset();
 int32_t facesShimmersFrame(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const RoomGeometry* geometry,
-                           CommandList &list, uint32_t frame);
+                           const uint8_t* fades, CommandList &list, uint32_t frame);
 void facesFloorSet(int32_t y);          // the level's floor, or FACES_NO_FLOOR
-void facesFloorBegin();
-void facesFloorRoom(const FaceRoom &room, const RoomLevel* level, int32_t first, int32_t end);
-// A dip's commands; then, if there were any this frame, the masks': they're drawn as colour 0 inside the box
+// Its dips' mouths (saturn/plane.h PlaneDip), the ceiling's height or FACES_NO_FLOOR.
+struct FloorDip
+{
+    uint8_t room, ceiling;
+    int16_t box[4];     // world x0 z0 x1 z1 / 8
+};
+void facesFloorDips(const FloorDip* dips, int32_t count, int32_t ceilingY);
+void facesFloorBegin(const UnderOnly* under);    // rooms.h roomsUnderOnly's
+void facesFloorRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end);
+// A room's dip's commands, first to end: kept to its mouth, and the masks round it drawn there.
+void facesFloorDipRoom(const FaceRoom &room, const Command* cmds, int32_t first, int32_t end);
+// A dip's commands (and a room's under the floor, facesFloorRoom); then, if there were any this frame, the masks': they're drawn as colour 0 inside the box
 // round the dips' (facesUnderFloor, when the buckets are joined).
 void facesFloorDip(const Command* cmds, int32_t first, int32_t end);
 bool facesFloorDipDrawn();
+// A room's masks, its count of them from masks on, into the list as flat polygons where they fall in the dips'
+// box this frame (none outside it, never split); then their commands, first to end, noted for masksDraw.
+void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, int32_t count, CommandList &list);
 void facesFloorMasks(int32_t first, int32_t end);
-void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, const void* portals, CommandList &list,
-                     Command* cmds);
+// unionClip: the list's own user clip (frame.cpp frameUnionClip), x0 y0 x1 y1, set again after each of these; null, none.
+void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* level, CommandList &list, Command* cmds,
+                     const int32_t* unionClip);
 
 // A face's shading in facesroom.s.
 enum RoomShading { SHADING_WATER = -1, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };
@@ -406,8 +525,9 @@ struct RoomRun
     const int8_t* wibble;       // +304 the room's ripple offsets (32), or none
     int32_t phase;              // +308 ... their phase
     int32_t window[4];          // +312 the room's portal window: x0 y0 x1 y1
-    int32_t (*tiles)(RoomRun* run, uint32_t key, uint32_t size);    // +328 the texture's tiles'
-                                // character / 8, 0 when the cache can't have them
+    int32_t (*tiles)(RoomRun* run, uint32_t key, uint32_t size, uint32_t variant);  // +328 the texture's
+                                // tiles' (DETAIL_TILES) or turned quadrants' (DETAIL_QUADS_TURNED) character / 8,
+                                // 0 when the cache can't have them
     void (*near)();             // +332 facesRoomNear; the lab has none
     int32_t voidWay;            // +336 gFacesVoidWay, for the run
     int32_t boxNear;            // +340 a face with corner A nearer isn't behind any of the room's boxes
@@ -415,6 +535,15 @@ struct RoomRun
     const RoomBox* boxes;       // +348 ... roomBoxes
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
+    const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
+    int32_t edgeLines;          // +364 RoomTextures'
+#ifdef FINE_COMPACT
+    const int8_t* compact;      // +368 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +372 a gouraud entry by steps off (-18 .. 47), at 0
+#endif
+#ifdef DEPTH_STUDY
+    uintptr_t study;            // +368 the list's (+376 with FINE_COMPACT)
+#endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;
     RoomBox roomBoxes[BOXES_SEEN];
@@ -436,9 +565,11 @@ extern "C" void facesRoomNear();    // facesroom.s's, as it calls it
 // bucket depth (facesother.s).
 extern "C" void facesOtherAsm(const Face* face, const Vertex* half, int32_t depth, CommandList* list);
 
-// The same for the rooms' list and the meshes' (facesjoin.s), a range of
+// The rooms' list's buckets and the meshes' joined far to near (facesjoin.s), a range of
 // their buckets' pairs (nearest << 16 | farthest) from the link field field
-// on: the link field the next chain goes into. linkBase: where the link
+// on: the link field the next chain goes into. Inside a bucket the commands go by their places
+// within it (the low bits of their last words: faces.cpp depthKey), the farthest first; of one
+// place, the rooms' before the meshes', each list's as made, the last made on top. linkBase: where the link
 // field of the command VDP1 would link to as 0 lies.
 #define JOIN_PAIRS  ((OT_SIZE + 1) / 2)
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,

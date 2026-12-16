@@ -6,17 +6,23 @@ video skipped) and, once one is playing (the game counting frames again),
 reads what os.cpp took for it:
 
   high work RAM: the level's arena, from the program's bss to the master's
-  stack (MASTER_STACK of it kept): its mesh store, its rooms' vertices, the
-  renderer's tables, then the rooms' faces as they fit (osPlaceRoomFaces:
-  a room's faces are where its RoomData points); the rest stay in low work
-  RAM, where the slave reads them slower;
+  stack (MASTER_STACK of it kept): its mesh store, the renderer's tables and
+  the block the rooms in view are copied to (renderer/roomstream.h,
+  render.cpp ROOM_STREAM_BYTES); what is left is free;
   low work RAM: the level's file, its room texture set, the colour tables'
-  other versions and the inventory's item textures (osLoadLevel).
+  other versions and the inventory's item textures (osLoadLevel), then
+  the creatures' path cells and, with all the rest, the pool of changeable
+  sectors (gameLoadLevel): what that pool leaves unused is the level's
+  spare low work RAM.
 
 Before that, the program's own high work RAM from its ELF: code and data,
 bss (its biggest buffers), the arena and the stack.
 
-    ramaudit.py [--build build/ramaudit] [--top 12] [LEVEL ...]
+    ramaudit.py [--build build/ramaudit] [--top 12] [--ps1] [LEVEL ...]
+
+--ps1 loads each level with the Lighting choice at Remix (the disc's second
+set of level files); without it at Original (gPs1ColoursWanted set before
+the loads either way).
 
 The build is made first (make BUILD=... START_LEVEL=LVL_TR1_GYM disc).
 LEVEL names as in the Makefile (GYM, LEVEL1, ..., CUT1, TITLE); all of them
@@ -32,12 +38,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SIZE = os.path.join(ROOT, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
+MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+SIZE = os.path.join(MAIN, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
 KB = 1024
 HWRAM_TOP = 0x06100000
-LWRAM, LWRAM_BYTES = 0x00200000, 1024 * KB
+SECTOR_SIZE = 8             # openlara Sector
 MASTER_STACK = 8 * KB       # os.cpp
-ROOM_SIZE, ROOM_QUADS = 64, 12  # openlara Room, its data.quads
 
 # openlara LevelID: each level's id, by the name its files have
 LEVEL_IDS = {name: i for i, name in enumerate(
@@ -74,27 +80,22 @@ def program(elf, syms, top):
     return arena_start, arena
 
 
-def rooms_placed(med, rooms, name):
-    """The level's rooms (its packed file's count) and how many have their
-    faces in high work RAM."""
-    with open(os.path.join(ROOT, 'build', 'data', name + '.PKD'), 'rb') as f:
-        count = struct.unpack('>6xH', f.read(8))[0]     # pack_level's header: 'SAT1', 0, rooms
-    data = med.read(rooms, ROOM_SIZE * count)
-    placed = sum(struct.unpack_from('>I', data, ROOM_SIZE * i + ROOM_QUADS)[0] >> 24 == 0x06 for i in range(count))
-    return placed, count
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--build', default='build/ramaudit')
     ap.add_argument('--top', type=int, default=12)
+    ap.add_argument('--ps1', action='store_true', help="the levels in the PlayStation's colours")
     ap.add_argument('levels', nargs='*', default=LEVELS)
     args = ap.parse_args()
     for name in args.levels:
         if name not in LEVEL_IDS:
             sys.exit(f'{name}: not a level ({", ".join(LEVELS)})')
 
-    made = subprocess.run(['make', f'BUILD={args.build}', 'START_LEVEL=LVL_TR1_GYM', 'disc', '-j8'], cwd=ROOT,
+    # (in a worktree, the main checkout's toolchain and discs: worktree builds take them by name)
+    there = [] if MAIN == ROOT else [f'ER={MAIN}/external_resources'.replace(os.sep, '/'),
+                                     f'TOOLCHAIN={MAIN}/toolchain/gcc-14.2.0'.replace(os.sep, '/'),
+                                     f'M68K_PREFIX={MAIN}/toolchain/m68k/m68k-apple-macos-'.replace(os.sep, '/')]
+    made = subprocess.run(['make', f'BUILD={args.build}', 'START_LEVEL=LVL_TR1_GYM', 'disc', '-j8'] + there, cwd=ROOT,
                           stdout=subprocess.DEVNULL)
     if made.returncode:
         sys.exit(f'make: exit {made.returncode}')
@@ -103,23 +104,25 @@ def main():
     arena_start, arena = program(elf, syms, args.top)
 
     high_free = capture.symbol(syms, '__ZL9gHighFree')
-    low_free = capture.symbol(syms, '__ZL8gLowFree')
-    rooms = capture.symbol(syms, '_rooms')
+    dyn_count = capture.symbol(syms, '_dynSectorsCount')
+    dyn_max = capture.symbol(syms, '_dynSectorsMax')
     next_level = capture.symbol(syms, '_gNextLevel')
     level_id = capture.symbol(syms, '_gLevelID')
     skip = capture.symbol(syms, '__ZL10gSkipVideo')
     frames = capture.symbol(syms, '_gStats') + 24     # gStats.frames: the game's frames drawn
 
     print()
-    print('Each level (KB):          arena used  left   rooms\' faces placed   low work RAM used  left')
+    print('Each level (KB):          arena used  left   changeable sectors  low work RAM spare')
     med = capture.Mednafen(os.path.join(ROOT, args.build, 'disc', 'tomb.cue'), name='ramaudit')
     try:
         med.send('deterministic', 'deterministic', 10)
         frame = 1800
         med.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
+        med.send(f"poke {capture.symbol(syms, '_gPs1ColoursWanted'):08X} {int(args.ps1):02X}", 'ok poke', 10)
+        boot_set = med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0]     # the set the Gym came up in
         for name in args.levels:
             lid = LEVEL_IDS[name]
-            if name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
+            if boot_set != int(args.ps1) or name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
                 med.send(f'poke {skip:08X} 01', 'ok poke', 10)
                 med.send(f'poke {next_level:08X} 00 00 00 {lid:02X}', 'ok poke', 10)
                 drawn = None
@@ -137,13 +140,14 @@ def main():
                     continue
             frame += 240
             med.send(f'run_to_frame {frame}', 'done run_to_frame', 900)
+            if med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0] != int(args.ps1):
+                print(f"  {name:8s} loaded in the other set of levels: the disc has no second set?", flush=True)
+                continue
             high = struct.unpack('>I', med.read(high_free, 4))[0] - arena_start
-            low = struct.unpack('>I', med.read(low_free, 4))[0] - LWRAM
-            placed, count = rooms_placed(med, rooms, name)
-            faces = f'{placed:3d} of {count:3d}'
-            note = '' if placed == count else '  some in low work RAM'
-            print(f'  {name:8s} (id {lid:2d})        {high / KB:6.1f} {(arena - high) / KB:6.1f}   {faces:>16s}   '
-                  f'       {low / KB:6.1f} {(LWRAM_BYTES - low) / KB:6.1f}{note}', flush=True)
+            used = struct.unpack('>i', med.read(dyn_count, 4))[0]
+            pool = struct.unpack('>i', med.read(dyn_max, 4))[0]
+            print(f'  {name:8s} (id {lid:2d})        {high / KB:6.1f} {(arena - high) / KB:6.1f}   '
+                  f'   {used:5d} of {pool:5d}   {(pool - used) * SECTOR_SIZE / KB:6.1f}', flush=True)
     finally:
         med.quit()
 

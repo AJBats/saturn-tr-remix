@@ -174,6 +174,29 @@ REX_CARDS = [("armLower", "Forearms as cards", [15, 18]),
              ("tailEnd", "End of the tail as cards", [23, 24])]
 REX_TAIL_JOINTS = [20, 21, 22, 23, 24]
 
+# The big cats: the lion, the lioness (the Colosseum's) and the puma (Khamoon's) have the same joints; the lion's neck
+# carries the mane. The game turns the head towards Lara (pack_level NODE_FLAG_ROTY on node 19). What the viewer
+# offers: the user's call; what the join starts with (the jaw apart) lives here until the user chooses.
+CAT_JOINTS = ["body", "upper foreleg R", "lower foreleg R", "fore paw R", "upper foreleg L", "lower foreleg L", "fore paw L",
+              "haunch", "thigh R", "shin R", "hock R", "hind paw R", "thigh L", "shin L", "hock L", "hind paw L",
+              "tail 1", "tail 2", "tail 3", "neck", "head", "jaw", "ear L", "ear R"]
+CAT_STATES = "NONE STOP WALK RUN POUNCE DEATH ROAR BITE".split()   # retail's lion.h: ATTACK1, WARNING, ATTACK2
+CAT_FUSES = [("ears", "Ears into the head", [22, 23]),
+             ("jaw", "Jaw into the head (it opens to roar and bite)", [21]),
+             ("paws", "Paws into the lower legs", [3, 6, 11, 15]),
+             ("hocks", "Hind paws and hocks into the shins", [10, 11, 14, 15]),
+             ("head", "Head into the neck (the game turns it towards Lara; it would stop)", [20])]
+CAT_TAIL = ("tail", [("Tail: 3 pieces, as it is", []),
+                     ("Tail: 2 pieces (tail 3 fused)", [18]),
+                     ("Tail: 1 piece", [17, 18])])
+CAT_CARDS = [("lower", "Lower legs and paws as cards", [2, 3, 5, 6, 9, 10, 11, 13, 14, 15]),
+             ("upper", "Upper legs as cards", [1, 4, 8, 12]),
+             ("tailCards", "Tail as cards", [16, 17, 18]),
+             ("earCards", "Ears as cards", [22, 23])]
+CAT_EAR_CARDS = [22, 23]       # each ear's mesh runs out from the head along x, thin along z: its card runs along x
+CAT_TAIL_JOINTS = [16, 17, 18]
+CAT_SPEC = {"apart": [21]}
+
 ANIMAL_FOOT ="Counts of what each side gives the renderer; for milliseconds, run it in the game."
 
 # The Caves' hanging vines: static 8 a square tube of four curtains, static 6 one curtain; every curtain's tiles
@@ -236,6 +259,9 @@ def mesh_json(mesh, atlas):
             f["t"] = atlas.object(flags >> 4, 0, transp, False)
             if ftype in FLIP_TYPES:
                 f["fh"] = 1
+        elif ftype == trsat.MESH_T_TEX_WHOLE:
+            f["c"] = [idx[0], idx[1], idx[2], idx[2]]
+            f["t"] = atlas.object(flags & 0x1FFF, 0, transp, False)
         else:
             code = flags >> 12
             v0, v1, v2 = idx
@@ -320,10 +346,12 @@ def end_normal(normals):
 
 
 def animal_json(lvl, meshes, atlas, type_, title, states, names, fuses, choices, card_groups, flat_cards, tail,
-                chosen=([], []), foot=ANIMAL_FOOT):
+                chosen=([], []), foot=ANIMAL_FOOT, spec=None, flat_axis=1):
     """model_json with what the viewer offers for an animal; tail: its joints,
     which may be drawn as one ribbon; chosen: the fuses and card groups on to
-    begin with."""
+    begin with; spec: its diet.ANIMALS entry, for one not in the game's diet yet;
+    flat_axis: the axis a flat card (an ear) runs along in its mesh, None for
+    the mesh's longest."""
     out = model_json(lvl, meshes, atlas, ITEM[type_], states)
     model = next(m for m in lvl.models if m["type"] == ITEM[type_])
     start = model["start"]
@@ -338,11 +366,11 @@ def animal_json(lvl, meshes, atlas, type_, title, states, names, fuses, choices,
                       for k, options in choices]
     out["cardGroups"] = [{"key": k, "label": label, "joints": joints} for k, label, joints in card_groups]
     out["cards"] = {}
-    spec = diet.ANIMALS[type_]
+    spec = diet.ANIMALS[type_] if spec is None else spec
     for _, _, joints in card_groups:
         for j in joints:
             if j in flat_cards:
-                card = diet.card_of(meshes[start + j], atlas, axis=1, view=2)
+                card = diet.card_of(meshes[start + j], atlas, axis=flat_axis, view=2)
             else:
                 card = diet.pin_card(diet.card_of(meshes[start + j], atlas), out["parents"], out["offsets"], j)
             out["cards"][str(j)] = card_json(card, atlas)
@@ -505,6 +533,18 @@ def main():
                          [RAPTOR_TAIL], RAPTOR_CARDS, [], RAPTOR_TAIL_JOINTS, RAPTOR_CHOSEN)
     rex = animal_json(valley, valley_meshes, atlas, "REX", "T-rex", REX_STATES, REX_JOINTS, REX_FUSES,
                       [REX_TAIL], REX_CARDS, [], REX_TAIL_JOINTS, REX_CHOSEN)
+    colosseum = trsat.load(data_dir, "LEVEL5")
+    colosseum_meshes = trsat.meshes(colosseum)
+    atlas.level(colosseum)
+    lion = animal_json(colosseum, colosseum_meshes, atlas, "LION_MALE", "lion", CAT_STATES, CAT_JOINTS, CAT_FUSES, [CAT_TAIL],
+                       CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC, flat_axis=None)
+    lioness = animal_json(colosseum, colosseum_meshes, atlas, "LION_FEMALE", "lioness", CAT_STATES, CAT_JOINTS, CAT_FUSES,
+                          [CAT_TAIL], CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC, flat_axis=None)
+    khamoon = trsat.load(data_dir, "LEVEL8A")
+    khamoon_meshes = trsat.meshes(khamoon)
+    atlas.level(khamoon)
+    puma = animal_json(khamoon, khamoon_meshes, atlas, "PUMA", "puma", CAT_STATES, CAT_JOINTS, CAT_FUSES, [CAT_TAIL],
+                       CAT_CARDS, CAT_EAR_CARDS, CAT_TAIL_JOINTS, spec=CAT_SPEC, flat_axis=None)
     atlas.level(lvl)
 
     # the bridges: plank items with their model's first frame, rope statics
@@ -568,6 +608,7 @@ def main():
               "rot": [6455, 0, 15059, 2710, 16116, -1162, -14813, 2949, 6349]}
     data = {"atlas": {"png": png, "w": aw, "h": ah, "rects": rects},
             "wolf": wolf, "rat": rat, "croc": croc, "gorilla": gorilla, "bear": bear, "raptor": raptor, "rex": rex,
+            "lion": lion, "lioness": lioness, "puma": puma,
             "bridge": {"planks": planks, "meshes": plank_out, "simple": plank_simple, "statics": statics,
                        "staticMeshes": static_out, "ropes": ropes, "rooms": rooms, "camera": camera},
             "vines": {"meshes": vine_meshes, "objects": vine_objects, "places": vine_places, "widths": VINE_WIDTHS}}
@@ -578,7 +619,8 @@ def main():
     print(f"{out_path}: {os.path.getsize(out_path) // 1024} KB, atlas {aw}x{ah}, {len(atlas.images)} images, "
           f"{len(planks)} planks, {len(statics)} statics; anims: wolf {len(wolf['anims'])}, rat {len(rat['anims'])}, "
           f"crocodile {len(croc['anims'])}, gorilla {len(gorilla['anims'])}, bear {len(bear['anims'])}, "
-          f"raptor {len(raptor['anims'])}, T-rex {len(rex['anims'])}")
+          f"raptor {len(raptor['anims'])}, T-rex {len(rex['anims'])}, lion {len(lion['anims'])}, "
+          f"lioness {len(lioness['anims'])}, puma {len(puma['anims'])}")
 
 
 def quadrant_yaw(rotation):

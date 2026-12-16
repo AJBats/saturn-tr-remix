@@ -8,10 +8,25 @@ EWRAM_DATA Sphere gSpheres[2][MAX_SPHERES]; // EWRAM 1k
 
 EWRAM_DATA TargetInfo tinfo;
 
-EWRAM_DATA Settings gSettings;
+EWRAM_DATA int32 gGamma;
+EWRAM_DATA int32 gControlMethod;
+#ifndef START_LIGHTING
+#define START_LIGHTING 1    // Remix, where the disc has it; a test's build may start at Original (0)
+#endif
+EWRAM_DATA uint8 gPs1ColoursWanted = START_LIGHTING;    // till a saved game's is loaded
+EWRAM_DATA uint8 gPs1Colours;
+EWRAM_DATA uint8 gShadowsOriginal;
+EWRAM_DATA uint8 gGraphicsChanged;
 EWRAM_DATA SaveFile gSaveFile;
 
 EWRAM_DATA int32 gCurTrack;
+EWRAM_DATA int32 gLevelTrack = -1;
+
+void musicPlay(int32 track)
+{
+    gLevelTrack = track;
+    sndPlayTrack(track);
+}
 EWRAM_DATA int32 gAnimTexFrame;
 
 int16 gViewRotation[9];
@@ -37,16 +52,17 @@ EWRAM_DATA ExtraInfoLara playersExtra[MAX_PLAYERS];
 #endif
 
 EWRAM_DATA LevelID gLevelID = LVL_TR1_TITLE;
+int32 gLevelItemsCount;
 
 const LevelInfo gLevelInfo[LVL_MAX] = {
 // TR1
     LEVEL_INFO( TITLE     , STR_EMPTY         , TRACK_TR1_TITLE     , 0 ),
     LEVEL_INFO( GYM       , STR_TR1_GYM       , TRACK_NONE          , 0 ),
-    LEVEL_INFO( LEVEL1    , STR_TR1_LEVEL1    , TRACK_TR1_CAVES     , 3 ),
-    LEVEL_INFO( LEVEL2    , STR_TR1_LEVEL2    , TRACK_TR1_CAVES     , 3 ),
+    LEVEL_INFO( LEVEL1    , STR_TR1_LEVEL1    , TRACK_NONE          , 3 ),
+    LEVEL_INFO( LEVEL2    , STR_TR1_LEVEL2    , TRACK_NONE          , 3 ),
 #if defined(__SATURN__)
-    LEVEL_INFO( LEVEL3A   , STR_TR1_LEVEL3A   , TRACK_TR1_CAVES     , 5 ),
-    LEVEL_INFO( LEVEL3B   , STR_TR1_LEVEL3B   , TRACK_TR1_CAVES     , 3 ),
+    LEVEL_INFO( LEVEL3A   , STR_TR1_LEVEL3A   , TRACK_NONE          , 5 ),
+    LEVEL_INFO( LEVEL3B   , STR_TR1_LEVEL3B   , TRACK_NONE          , 3 ),
     LEVEL_INFO( CUT1      , STR_EMPTY         , TRACK_TR1_CUT_1     , 0 ),
     LEVEL_INFO( LEVEL4    , STR_TR1_LEVEL4    , TRACK_TR1_WIND      , 4 ),
     LEVEL_INFO( LEVEL5    , STR_TR1_LEVEL5    , TRACK_TR1_WIND      , 3 ),
@@ -90,19 +106,35 @@ const LevelInfo gLevelInfo[LVL_MAX] = {
     uint32 gCounters[CNT_MAX];
 #endif
 
-int32 gRandSeedLogic;
-int32 gRandSeedDraw;
+// both seeded once at power-on, carried across levels and not saved
+// (retail's Random_GetControl 060168f8, Random_GetDraw 06016940)
+int32 gRandSeedLogic = int32(0xD371F947);
+int32 gRandSeedDraw = int32(0xD371F947);
+// the drawing's own: retail's drawing takes the draw numbers too (the gun
+// flash's turn, the lightning's jags), so how often it draws moves what the
+// bubbles and splashes take, and with them whether the 100th effect is made;
+// kept apart, the effects take the same numbers at any frame rate and the
+// host stays the Saturn's
+int32 gRandSeedView = int32(0xD371F947);
 
 #define X_RAND(seed) (((seed = 0x3039 + seed * 0x41C64E6D) >> 10) & 0x7FFF);
 
 int32 rand_logic()
 {
+#ifdef TRS_HOST
+    hostRandLogic(__builtin_return_address(0));
+#endif
     return X_RAND(gRandSeedLogic);
 }
 
 int32 rand_draw()
 {
     return X_RAND(gRandSeedDraw);
+}
+
+int32 rand_view()
+{
+    return X_RAND(gRandSeedView);
 }
 
 #ifdef USE_DIV_TABLE
@@ -1064,10 +1096,22 @@ uint32 phd_sqrt(uint32 x)
     return y;
 }
 
+// retail's phd_GetVectorAngles (0603c9ec): the yaw, then the vector shifted
+// down until each part fits 16 bits, the pitch from it signed against y
 void anglesFromVector(int32 x, int32 y, int32 z, int16 &angleX, int16 &angleY)
 {
     angleY = phd_atan(z, x);
-    angleX = phd_atan(phd_sqrt(x * x + z * z), -y);
+    while (int16(x) != x || int16(y) != y || int16(z) != z)
+    {
+        x >>= 2;
+        y >>= 2;
+        z >>= 2;
+    }
+    int16 pitch = phd_atan(phd_sqrt(x * x + z * z), y);
+    if ((y > 0 && pitch > 0) || (y < 0 && pitch < 0)) {
+        pitch = -pitch;
+    }
+    angleX = pitch;
 }
 
 bool boxIntersect(const AABBi &a, const AABBi &b)
@@ -1400,6 +1444,23 @@ void matrixSetView(const vec3i &pos, int32 angleX, int32 angleY)
     gFocalScale = 1 << 14;
 }
 
+// A world direction (1 << 14 long) into the view for a mesh's light: a mesh's
+// matrix carries the view's focal scale on its x and y rows (viewScaled),
+// which its normals dotted with its columns would put on the light twice, so
+// each row times it over the row's length squared (pose.s's light, exactly)
+vec3i lightToView(int32 x, int32 y, int32 z)
+{
+    int32 out[3];
+    for (int32 k = 0; k < 3; k++)
+    {
+        const int16* r = gViewRotation + k * 3;
+        int32 num = r[0] * x + r[1] * y + r[2] * z;
+        uint32 den = uint32(X_SQR(r[0] >> 2) + X_SQR(r[1] >> 2) + X_SQR(r[2] >> 2)) >> 10;
+        out[k] = X_CLAMP(num / int32(den), -32767, 32767);
+    }
+    return _vec3i(out[0], out[1], out[2]);
+}
+
 void CollisionInfo::setSide(CollisionInfo::SideType st, int32 floor, int32 ceiling)
 {
     SlantType slantType;
@@ -1417,9 +1478,9 @@ void CollisionInfo::setSide(CollisionInfo::SideType st, int32 floor, int32 ceili
             floor = -0x7FFF;
         } else if (stopOnSlant && floor > 0 && slantType == SLANT_HIGH) {
             floor = 512;
-        }/* TODO lava else if (stopOnLava && floor > 0 && trigger && FloorData(*(uint16*)trigger).cmd.func == FloorData::LAVA) {
-            floor = 512;
-        }*/
+                } else if (stopOnLava && floor > 0 && gLastFloorData && FD_FLOOR_TYPE(*gLastFloorData) == FLOOR_TYPE_LAVA) {
+            floor = 512;    // lava below is a drop to a careful walk (retail's lava_is_pit)
+        }
     }
 
     Side *s = &m + st;

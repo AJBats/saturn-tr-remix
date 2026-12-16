@@ -30,8 +30,11 @@ and cards, which the packer turns into its records and the viewer into its
 page.
 """
 import copy
+import itertools
 import math
 import struct
+
+import numpy as np
 
 import trsat
 
@@ -99,13 +102,22 @@ ANIMALS = {
     "RAT_WATER": _RAT,
     "CROCODILE_LAND": {"apart": [9]},
     "CROCODILE_WATER": {"apart": [9]},
-    "GORILLA": {"apart": [15], "wide": {14: 50}},
+    "GORILLA": {"apart": [15], "wide": {14: 50}, "far": {"out": [15], "from": 6}},
     "BEAR": {"apart": [17], "wide": {3: 25, 6: 25, 9: 25, 12: 25, 14: 36}},
     "RAPTOR": {"held": RAPTOR_CLAWS, "cards": RAPTOR_CLAWS + [9, 10, 11, 15, 16, 17], "apart": [23, 2, 3, 4, 6, 7, 8],
                "wide": {21: 20, 22: 40}, "only": {22: [1, 5, 13, 14]}, "stay": {22: [16, 17, 18]},
                "attach": {21: {23: 17}}},
     "REX": {"held": [16, 19], "plates": {16: [1, 3], 19: [1, 3]}, "apart": [13, 2, 3, 6, 7, 15, 18], "wide": {9: 25}},
+    # the user's choices, 2026-12-13 (the viewer's Lion and Lioness tabs): the tail's three pieces as cards, the
+    # jaw apart (it opens); the lion's ears held (the lioness's move too much to hold)
+    "LION_MALE": {"held": [22, 23], "cards": [16, 17, 18], "apart": [21],
+                  "far": {"out": [1, 8, 12, 16, 17, 18, 22, 23], "from": 6}},
+    "LION_FEMALE": {"cards": [16, 17, 18], "apart": [21],
+                    "far": {"out": [11, 15, 16, 17, 18, 22, 23], "from": 6}},
 }
+# "far" (the user's choices in the viewer's distant dead body, 2026-12-13: lion, lioness, gorilla): a dead body this
+# many blocks off and
+# more is drawn as one mesh in its death pose, each of its pieces but those "out" a box (far_body).
 
 CARD_UNITS = 5      # model units a texel along a card, about the wolf's own textures
 # A card end's normal, as long as this: a box's corner normals lean out as
@@ -140,6 +152,18 @@ VINE_GAP = 12       # rows
 VINE_MERGE = 64
 VINE_LOSE = 1.0     # a strip goes when its leaves on the other's outnumber those seen once this many times
 VINE_NEAR_QUADS = 96    # renderer/faces.h FACE_NEAR_QUADS: the most quads a near cut mesh may have
+# Palace Midas's small trees (static 24): three upright planes through the trunk, 60 degrees apart, each a canopy half
+# and a trunk half either side of the trunk, each with a copy for its other side, and a flat disc in the canopy. The
+# user's rebuild (2026-12-15, tree_diet): the trunk one upright card that turns to face the camera, in bands each as
+# narrow as its filled texels (trunk_bands); each canopy half trimmed to its filled rows (vine_strips a half wide);
+# each placement draws only the two planes most face on to the camera, the third's corners and quads left out as it's
+# drawn (draws.s .Lplant). A quad with a corner near the camera is left out, as the vines' are (FACE_NEAR_CUT). The
+# canopy in strips 16 across cost the Saturn's master 1.3 to 1.9 ms and saved VDP1 nothing (OPEN_ISSUES 437): a half
+# is one face, and the dome is 64% filled. By level, static id: (the canopy's pieces' width in texels, the trunk's
+# bands, the radius on the screen in pixels its sphere is drawn below at half its texels across (plant_far)).
+TREE_STATICS = {"LEVEL6": {24: (64, 3, 64)}}
+TREE_PLANES = 3         # renderer/types.h PLANT_PLANES
+TRUNK_LOST = 20         # a trunk card's filled texel left out for its width costs as much as this many more drawn
 STATIC_IDS = 50         # openlara/common.h MAX_STATIC_MESHES
 
 
@@ -218,25 +242,21 @@ def quantize(w, h, rgba, colours=15):
     """An RGBA image as 4-bit texels and a 16-colour table: colour 0 for
     see-through texels, the image's colours in the rest (the most used, each
     texel then the nearest), as VDP1 draws a texture with SPD off."""
-    counts = {}
-    for i in range(0, len(rgba), 4):
-        if rgba[i + 3]:
-            c = rgb555(rgba[i:i + 3])
-            counts[c] = counts.get(c, 0) + 1
-    table = sorted(counts, key=lambda c: -counts[c])[:colours]
-    chans = [((c & 31), (c >> 5) & 31, (c >> 10) & 31) for c in table]
-    texels = []
-    for i in range(0, len(rgba), 4):
-        if not rgba[i + 3]:
-            texels.append(0)
-            continue
-        c = rgb555(rgba[i:i + 3])
-        if c in table:
-            texels.append(1 + table.index(c))
-            continue
-        q = ((c & 31), (c >> 5) & 31, (c >> 10) & 31)
-        texels.append(1 + min(range(len(chans)), key=lambda k: sum((a - b) ** 2 for a, b in zip(q, chans[k]))))
-    pixels = bytes((texels[i] << 4) | texels[i + 1] for i in range(0, len(texels), 2))
+    px = np.frombuffer(bytes(rgba), np.uint8).reshape(-1, 4).astype(np.int64)
+    shown = px[:, 3] != 0
+    # rgb555 of every texel: each channel's round(v * 31 / 255), halves to even as round() takes them
+    chan = np.rint(px[:, :3] * 31 / 255).astype(np.int64)
+    c = 0x8000 | (chan[:, 2] << 10) | (chan[:, 1] << 5) | chan[:, 0]
+    # the most used colours, of equals the first seen
+    values, first, counts = np.unique(c[shown], return_index=True, return_counts=True)
+    table = values[np.lexsort((first, -counts))][:colours].tolist()
+    chans = np.array([((v & 31), (v >> 5) & 31, (v >> 10) & 31) for v in table], np.int64).reshape(-1, 3)
+    # each texel the table's colour it is, or else the nearest, of equals the first
+    q = np.stack([c & 31, (c >> 5) & 31, (c >> 10) & 31], 1)
+    texels = np.zeros(len(c), np.int64)
+    if len(table):
+        texels[shown] = 1 + ((q[shown, None, :] - chans[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+    pixels = bytes(((texels[0::2] << 4) | texels[1::2]).astype(np.uint8))
     return pixels, [0] + table + [0] * (colours - len(table))
 
 
@@ -688,6 +708,7 @@ class DietMesh:
         self.back = 0       # the vertices from its parent's job's first to its own (a seam's)
         self.seam_reach = 0     # how far a corner on its parent's can lie from its centre
         self.near_cut = False   # a quad with a corner near the camera is left out (frame.cpp)
+        self.plant = None       # a tree's: drawn small, its planes and their runs (tree_diet)
 
     def vertex_count(self):
         """As the packer writes it: its cards' four each, one for none."""
@@ -859,6 +880,106 @@ def pin_card(card, parents, offsets, j):
     return card
 
 
+def piece_box(mesh):
+    """A mesh's box in its own space (the viewer's meshBox): its vertices' middle and a standard deviation each
+    way, within their extent."""
+    n = len(mesh.vertices)
+    lo = [min(v[q] for v in mesh.vertices) for q in range(3)]
+    hi = [max(v[q] for v in mesh.vertices) for q in range(3)]
+    mean = [sum(v[q] for v in mesh.vertices) / n for q in range(3)]
+    sd = [math.sqrt(max(0.0, sum(v[q] * v[q] for v in mesh.vertices) / n - mean[q] ** 2)) for q in range(3)]
+    return [max(lo[q], mean[q] - sd[q]) for q in range(3)], [min(hi[q], mean[q] + sd[q]) for q in range(3)]
+
+
+def far_body(lvl, model, meshes, spec, anim, frame):
+    """A dead body's distant version (ANIMALS "far"), in the pose of animation anim at frame (where a body rests
+    after its death animation): each piece but those out its box (piece_box), in the root's space, as the renderer
+    draws it under the root's matrix. A box face turned to the floor (y down), or lying wholly in another box, is
+    left out; each takes the texture of its piece's quad facing most its way by area, its corners from the one
+    nearest the quad's first. {"vertices", "normals" (each corner's from its box's middle), "quads": [(piece's mesh
+    index, face type, flags, corners)]}."""
+    start, count = model["start"], model["count"]
+    parents, offsets = skeleton(lvl, model)
+    a = lvl.anims[anim]
+    keys = keyframes(lvl, model, anim)
+    kf = keys[min(len(keys) - 1, max(0, (frame - a["frame_begin"]) // a["frame_rate"]))]
+    r = kf["r"]
+    M = []
+    for j in range(count):
+        R = rot(r[3 * j], r[3 * j + 1], r[3 * j + 2])
+        if j == 0:
+            M.append((R, list(kf["p"])))
+        else:
+            PR, Pt = M[parents[j]]
+            M.append((matmul(PR, R), apply(M[parents[j]], offsets[j])))
+    R0, t0 = M[0]
+    root = lambda p: [sum(R0[k][i] * (p[k] - t0[k]) for k in range(3)) for i in range(3)]   # R0^T (p - t0)
+    out = set(spec["out"])
+    boxes = [(j, piece_box(meshes[start + j])) for j in range(count) if j not in out and meshes[start + j].vertices]
+
+    def inside(p, other):
+        j, (lo, hi) = other
+        R, t = M[j]
+        q = [sum(R[k][i] * (p[k] - t[k]) for k in range(3)) for i in range(3)]
+        return all(lo[i] + 1 < q[i] < hi[i] - 1 for i in range(3))
+
+    vertices, normals, quads, at = [], [], [], {}
+    for o in boxes:
+        j, (lo, hi) = o
+        mesh = meshes[start + j]
+        mid = [(lo[q] + hi[q]) / 2 for q in range(3)]
+        for axis in range(3):
+            for sign in (-1, 1):
+                b, c = (axis + 1) % 3, (axis + 2) % 3
+
+                def corner(u, v):
+                    p = [0.0, 0.0, 0.0]
+                    p[axis] = lo[axis] if sign < 0 else hi[axis]
+                    p[b] = hi[b] if u else lo[b]
+                    p[c] = hi[c] if v else lo[c]
+                    return p
+                local = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)]
+                nl = [0, 0, 0]
+                nl[axis] = sign
+                n = rotate(M[j], nl)
+                if n[1] > 0.7:
+                    continue
+                placed = [apply(M[j], p) for p in local]
+                if any(other is not o and all(inside(p, other) for p in placed) for other in boxes):
+                    continue
+                if dot(cross(sub(placed[1], placed[0]), sub(placed[2], placed[0])), n) > 0:
+                    local.reverse()
+                    placed.reverse()
+                # the texture: the piece's quad facing most this way by area
+                best, best_score = None, 0.0
+                for ftype, idx, flags in mesh.faces:
+                    if len(idx) != 4:
+                        continue
+                    vs = [mesh.vertices[i] for i in idx]
+                    f = [-x for x in cross(sub(vs[1], vs[0]), sub(vs[2], vs[0]))]
+                    length = norm(f)
+                    score = dot(f, nl) * face_area(mesh, idx) / length if length else 0.0
+                    if score > best_score:
+                        best, best_score = (ftype, idx, flags), score
+                if best is None:
+                    continue
+                ftype, idx, flags = best
+                first = mesh.vertices[idx[0]]
+                k = min(range(4), key=lambda q: norm(sub(local[q], first)))
+                local, placed = local[k:] + local[:k], placed[k:] + placed[:k]
+                corners = []
+                for p, l in zip(placed, local):
+                    key = (j, tuple(round(x, 3) for x in l))
+                    if key not in at:
+                        at[key] = len(vertices)
+                        vertices.append([int(round(x)) for x in root(p)])
+                        d = unit([l[q] - mid[q] for q in range(3)])
+                        normals.append([int(round(x * 16383)) for x in root([t0[q] + x for q, x in enumerate(rotate(M[j], d))])])
+                    corners.append(at[key])
+                quads.append((start + j, ftype, flags, corners))
+    return {"vertices": vertices, "normals": normals, "quads": quads}
+
+
 def animal_diet(lvl, model, meshes, atlas, spec):
     """An animal's simplified meshes by joint (ANIMALS), and the joints held
     still. The joints between a seam's two segments are known here, so each
@@ -979,6 +1100,12 @@ def level_diet(lvl, meshes, model_name):
     for st in lvl.static_meshes:
         if st["id"] in VINE_STATICS.get(lvl.name, ()):
             out[st["mesh"]] = vine_diet(meshes[st["mesh"]], st["mesh"], atlas)
+    trees = TREE_STATICS.get(lvl.name, {})
+    for st in lvl.static_meshes:
+        if st["id"] in trees:
+            if st["mesh"] in out:
+                raise ValueError(f"mesh {st['mesh']} simplified twice")
+            out[st["mesh"]] = tree_diet(meshes[st["mesh"]], st["mesh"], atlas, *trees[st["id"]])
     if getattr(lvl, "vine_merges", None):
         out.update(vine_merge_meshes(lvl.vine_merges, meshes, atlas))
     # a seam's corners lie in the job its model's draws put before the mesh's:
@@ -993,10 +1120,11 @@ def level_diet(lvl, meshes, model_name):
     return out, still
 
 
-def strip_rects(m, width):
+def strip_rects(m, width, trim=False):
     """The strips of a curtain's side, its tiles pasted together (m, merge_tiles), width texels across: each column's
     run of filled rows, (x0, y0, tall) in m's image, on the 8 texel steps VDP1's size wants. Rows empty for VINE_GAP
-    or more split a run."""
+    or more split a run. trim: each strip's empty columns either side left out too, to 8 texel steps:
+    (x0, y0, tall, wide)."""
     w, h, rgba = m["image"]
     filled = [[rgba[4 * (y * w + x) + 3] != 0 for x in range(w)] for y in range(h)]
     rects = []
@@ -1011,13 +1139,19 @@ def strip_rects(m, width):
         for y0, y1 in runs:
             tall = (y1 - y0 + 8) & ~7
             y1 = min(h, y0 + tall)
-            rects.append((x0, y1 - tall, tall))
+            if not trim:
+                rects.append((x0, y1 - tall, tall))
+                continue
+            cols = [x for x in range(x0, min(w, x0 + width)) if any(filled[y][x] for y in range(y0, y1))]
+            a, b = cols[0] & ~7, min(w, (cols[-1] + 8) & ~7)
+            rects.append((a, y1 - tall, tall, b - a))
     return rects
 
 
-def vine_strips(out, mesh, index, fis, m, width, side, skip=()):
+def vine_strips(out, mesh, index, fis, m, width, side, skip=(), trim=False):
     """A side of a curtain as tall strips hanging down (strip_rects), each a quad of its own with its own texture,
-    but those whose (x0, y0) skip holds. Corners are shared across a mesh, as a strip's are with its neighbours'."""
+    but those whose (x0, y0) skip holds. Corners are shared across a mesh, as a strip's are with its neighbours'.
+    trim: each strip as narrow as its filled columns (strip_rects)."""
     w, h, rgba = m["image"]
     corners = [list(mesh.vertices[i]) for i in m["c"]]
     light = [mesh.intensities[i] for i in m["c"]] if out.intensities is not None else None
@@ -1038,18 +1172,20 @@ def vine_strips(out, mesh, index, fis, m, width, side, skip=()):
                 out.normals.append([round(mix([n[k] for n in normals], u, v)) for k in range(3)])
         return shared[at]
 
-    for x0, y0, tall in strip_rects(m, width):
+    for rect in strip_rects(m, width, trim):
+        x0, y0, tall = rect[:3]
+        wide = rect[3] if trim else width
         if (x0, y0) in skip:
             continue
         y1 = y0 + tall
         image = bytearray()
         for y in range(y0, y1):
             start = 4 * (y * w + x0)
-            image += rgba[start:start + 4 * width]
-        u0, u1, v0, v1 = x0 / w, (x0 + width) / w, y0 / h, y1 / h
+            image += rgba[start:start + 4 * wide]
+        u0, u1, v0, v1 = x0 / w, (x0 + wide) / w, y0 / h, y1 / h
         out.faces.append({"merged": True, "c": [vertex(u0, v0), vertex(u1, v0), vertex(u1, v1), vertex(u0, v1)],
-                          "image": (width, tall, bytes(image)), "transp": m["transp"], "src": index, "from": fis,
-                          "side": side, "rect": (x0, y0, width, tall), "mosaic": m["image"]})
+                          "image": (wide, tall, bytes(image)), "transp": m["transp"], "src": index, "from": fis,
+                          "side": side, "rect": (x0, y0, wide, tall), "mosaic": m["image"]})
 
 
 def vine_side_faces(mesh):
@@ -1075,6 +1211,137 @@ def vine_diet(mesh, index, atlas, width=None, skips=None):
     if quads > VINE_NEAR_QUADS:
         raise ValueError(f"vine mesh {index}: {quads} strips, the renderer's near cut takes {VINE_NEAR_QUADS}")
     return out
+
+
+def tree_planes(mesh):
+    """A tree's upright faces by the plane they lie on (each its two halves either side of the trunk, each with its copy
+    for the other side): [{"n": its unit normal (x, z), "canopy": faces above the trunk, "trunk": the trunk's}], and
+    the rest (the canopy's disc) by index."""
+    planes, rest = {}, []
+    ys = [v[1] for v in mesh.vertices]
+    middle = (min(ys) + max(ys)) / 2
+    for fi, (ftype, idx, flags) in enumerate(mesh.faces):
+        v = [mesh.vertices[i] for i in idx]
+        n = unit(cross(sub(v[1], v[0]), sub(v[3], v[0])))
+        if len(idx) != 4 or abs(n[1]) >= 0.5:
+            rest.append(fi)
+            continue
+        key = round(math.degrees(math.atan2(n[2], n[0])) % 180 / 10) % 18
+        plane = planes.setdefault(key, {"n": (n[0], n[2]), "canopy": [], "trunk": []})
+        plane["canopy" if sum(c[1] for c in v) / 4 < middle else "trunk"].append(fi)
+    if len(planes) != TREE_PLANES or any(len(p["canopy"]) != 4 or len(p["trunk"]) != 4 for p in planes.values()):
+        raise ValueError("not a tree of three planes, each two halves above and below drawn both ways")
+    return list(planes.values()), rest
+
+
+def trunk_bands(alpha, count, texel, axis):
+    """A trunk picture's bands for cards (diet cards: each centred on the trunk, its texture running along it): count
+    bands of rows, each a multiple of 8 tall (a card's texture runs along it, and VDP1 takes widths in 8s), all
+    centred on one column within 12 texels of axis, each as narrow either side as its filled texels need but no wider
+    than a card takes (CARD_HALF_MAX units, texel units a texel), the filled texels past that left out: the fewest
+    texels, each filled one left out counting as TRUNK_LOST. [(first row, rows, first column, columns)], the filled
+    texels left out."""
+    h = alpha.shape[0]
+    best = None
+    for centre2 in range(2 * round(axis) - 24, 2 * round(axis) + 25):
+        centre = centre2 / 2
+        widest = math.floor(CARD_HALF_MAX / texel - centre % 1) + centre % 1
+        for cuts in itertools.combinations(range(8, h, 8), count - 1):
+            rows = (0,) + cuts + (h,)
+            bands, lost = [], 0
+            for r0, r1 in zip(rows, rows[1:]):
+                cols = np.where(alpha[r0:r1].any(axis=0))[0]
+                if len(cols) == 0:
+                    continue
+                half = min(max(centre - cols[0], cols[-1] + 1 - centre), widest)
+                c0, c1 = max(0, round(centre - half)), round(centre + half)
+                lost += int(alpha[r0:r1].sum() - alpha[r0:r1, c0:c1].sum())
+                bands.append((r0, r1 - r0, c0, c1 - c0))
+            score = sum(b[1] * b[3] for b in bands) + TRUNK_LOST * lost
+            if best is None or score < best[0]:
+                best = (score, bands, lost)
+    return best[1], best[2]
+
+
+def tree_diet(mesh, index, atlas, width, bands, far_px):
+    """A tree static (TREE_STATICS) as one record: the canopy's disc as it is; each plane's canopy halves in pieces
+    width texels across round what's filled (vine_strips), a plane's corners and quads each a run of their own; the
+    trunk as cards (trunk_bands), last. Its plant: the same drawn small (plant_far: the same corners, so the store
+    keeps them once), the radius it's drawn small below, the planes' normals (16384 = 1) and runs (first corner,
+    corners, first quad, quads): each placement leaves out the run of the plane most nearly edge on to the camera
+    (draws.s .Lplant)."""
+    planes, rest = tree_planes(mesh)
+    # the trunk's picture: one plane's two halves from the side its normal faces, side by side
+    plane = planes[0]
+    front = [fi for fi in plane["trunk"]
+             if dot(unit(cross(sub(mesh.vertices[mesh.faces[fi][1][1]], mesh.vertices[mesh.faces[fi][1][0]]),
+                               sub(mesh.vertices[mesh.faces[fi][1][3]], mesh.vertices[mesh.faces[fi][1][0]]))),
+                    (plane["n"][0], 0, plane["n"][1])) > 0]
+    m = merge_tiles(mesh, front, atlas)
+    w, h, rgba = m["image"]
+    picture = np.frombuffer(rgba, np.uint8).reshape(h, w, 4)
+    A, B, _, D = [mesh.vertices[i] for i in m["c"]]
+    # the trunk's axis: where the planes cross, seen from above (least squares of their lines)
+    nn = np.zeros((2, 2)); nd = np.zeros(2)
+    for p in planes:
+        n = np.array(p["n"])
+        v0 = mesh.vertices[mesh.faces[p["trunk"][0]][1][0]]
+        nn += np.outer(n, n); nd += n * (n[0] * v0[0] + n[1] * v0[2])
+    ax, az = np.linalg.solve(nn, nd)
+    ab = (B[0] - A[0], B[2] - A[2])
+    along = ((ax - A[0]) * ab[0] + (az - A[2]) * ab[1]) / (ab[0] ** 2 + ab[1] ** 2)
+    texel = math.hypot(*ab) / w
+    cut, lost = trunk_bands(picture[..., 3] > 0, bands, texel, along * w)
+    trunk_light = [mesh.intensities[i] for fi in front for i in mesh.faces[fi][1]] if mesh.intensities else None
+    light = ("intensities", *[round(sum(trunk_light) / len(trunk_light))] * 2) if trunk_light else ("normals", None, None)
+    out = DietMesh(mesh)
+    out.near_cut = True
+    out.add_mesh(mesh, index, skip=set(range(len(mesh.faces))) - set(rest))
+    runs = []
+    for p in planes:
+        first, quads = len(out.vertices), len(out.faces)
+        out.shared = {}     # a plane's corners its own (vine_strips shares those at one place): the runs apart
+        for fi in p["canopy"]:
+            vine_strips(out, mesh, index, [fi], merge_tiles(mesh, [fi], atlas), width, fi)
+        runs.append((first, len(out.vertices) - first, quads, len(out.faces) - quads))
+    # upright, drawn along their sides (Packer.diet_quad turns them): VDP1 draws a line for each pixel of AD and BC
+    out.faces = [dict(f, turn=True) if isinstance(f, dict) else f for f in out.faces]
+    for r0, rows, c0, cols in cut:
+        y0, y1 = (A[1] + (D[1] - A[1]) * r / h for r in (r0, r0 + rows))
+        crop = np.ascontiguousarray(picture[r0:r0 + rows, c0:c0 + cols].transpose(1, 0, 2))
+        out.cards.append({"e0": (round(ax), round(y0), round(az)), "e1": (round(ax), round(y1), round(az)),
+                          "half": min(CARD_HALF_MAX, cols / 2 * texel),
+                          "texture": ("image", (rows, cols, crop.tobytes()), True), "light": light})
+    if len(out.faces) + len(out.cards) > VINE_NEAR_QUADS or any(not isinstance(f, dict) and len(f[1]) != 4
+                                                                for f in out.faces):
+        raise ValueError(f"tree mesh {index}: the renderer's near cut takes {VINE_NEAR_QUADS} quads alone")
+    if len(out.vertices) + 4 * len(out.cards) > 255:
+        raise ValueError(f"tree mesh {index}: {len(out.vertices)} vertices and {len(out.cards)} cards, a mesh takes 255")
+    out.plant = {"far": plant_far(out, mesh, index, atlas), "px": far_px, "runs": runs, "trunk": (cut, lost),
+                 "planes": [(round(16384 * p["n"][0]), round(16384 * p["n"][1])) for p in planes]}
+    return out
+
+
+def plant_far(dm, mesh, index, atlas):
+    """A tree diet's record (tree_diet) drawn small: each see-through face with half its texels across, the even
+    columns (as VDP1's Fast shrink reads a texture), where that keeps a width VDP1 takes (a multiple of 8)."""
+    far = copy.copy(dm)
+    far.faces = []
+    for f in dm.faces:
+        if not isinstance(f, dict):
+            ftype, idx, flags, src, fi = f
+            if len(idx) != 4 or ftype not in TRANSP_TYPES:
+                far.faces.append(f)
+                continue
+            m = merge_tiles(mesh, [fi], atlas)
+            f = {"merged": True, "c": list(idx), "image": m["image"], "transp": True, "src": index, "from": [fi]}
+        w, h, rgba = f["image"]
+        if w % 16:
+            far.faces.append(f)
+            continue
+        px = np.frombuffer(rgba, np.uint8).reshape(h, w, 4)[:, ::2]
+        far.faces.append(dict(f, image=(w // 2, h, px.tobytes())))
+    return far
 
 
 def placed(st, p):
@@ -1137,13 +1404,26 @@ def vine_merge_plan(lvl, meshes):
             side.update(w=w, h=h, leaf=bytearray(rgba[3::4]), corners=[placed(st, mesh.vertices[i]) for i in m["c"]],
                         strips=strip_rects(m, VINE_STRIP), lost=set())
 
-    def at(c, u, v):
-        return [(1 - u) * (1 - v) * c[0][k] + u * (1 - v) * c[1][k] + u * v * c[2][k] + (1 - u) * v * c[3][k]
-                for k in range(3)]
-
-    def uv(c, p):
-        e1, e2, d = sub(c[1], c[0]), sub(c[3], c[0]), sub(p, c[0])
-        return dot(d, e1) / dot(e1, e1), dot(d, e2) / dot(e2, e2)
+    def on_other(side, other, x0, y0, tall):
+        """Of a strip's leaves (x0, y0, VINE_STRIP x tall of side's), how many lie on the other's leaves and how
+        many don't: each leaf's centre placed on side's quad (its corners weighed bilinearly) and then on the
+        other's (along its two edges from corner 0), all the strip's leaves at once."""
+        ys, xs = np.mgrid[y0:y0 + tall, x0:x0 + VINE_STRIP]
+        leaf = np.frombuffer(bytes(side["leaf"]), np.uint8).reshape(-1, side["w"])[y0:y0 + tall, x0:x0 + VINE_STRIP] != 0
+        xs, ys = xs[leaf], ys[leaf]
+        u, v = (xs + 0.5) / side["w"], (ys + 0.5) / side["h"]
+        c = side["corners"]
+        p = [(1 - u) * (1 - v) * c[0][k] + u * (1 - v) * c[1][k] + u * v * c[2][k] + (1 - u) * v * c[3][k] for k in range(3)]
+        c = other["corners"]
+        e1, e2 = sub(c[1], c[0]), sub(c[3], c[0])
+        d = [p[k] - c[0][k] for k in range(3)]
+        u = (0 + d[0] * e1[0] + d[1] * e1[1] + d[2] * e1[2]) / dot(e1, e1)
+        v = (0 + d[0] * e2[0] + d[1] * e2[1] + d[2] * e2[2]) / dot(e2, e2)
+        inside = (0 <= u) & (u < 1) & (0 <= v) & (v < 1)
+        theirs = np.frombuffer(bytes(other["leaf"]), np.uint8)
+        at_ = (v[inside] * other["h"]).astype(np.int64) * other["w"] + (u[inside] * other["w"]).astype(np.int64)
+        fight = int((theirs[at_] != 0).sum())
+        return fight, len(xs) - fight
 
     def judged(loser, keeper):
         """The loser's strips with more leaves on the keeper's than not: [(strip, on the keeper's, seen once)]."""
@@ -1151,16 +1431,7 @@ def vine_merge_plan(lvl, meshes):
         for x0, y0, tall in loser["strips"]:
             if (x0, y0) in loser["lost"]:
                 continue
-            fight = once = 0
-            for y in range(y0, y0 + tall):
-                for x in range(x0, x0 + VINE_STRIP):
-                    if not loser["leaf"][y * loser["w"] + x]:
-                        continue
-                    u, v = uv(keeper["corners"], at(loser["corners"], (x + 0.5) / loser["w"], (y + 0.5) / loser["h"]))
-                    if 0 <= u < 1 and 0 <= v < 1 and keeper["leaf"][int(v * keeper["h"]) * keeper["w"] + int(u * keeper["w"])]:
-                        fight += 1
-                    else:
-                        once += 1
+            fight, once = on_other(loser, keeper, x0, y0, tall)
             if fight > VINE_LOSE * once:
                 out.append(((x0, y0, tall), fight, once))
         return out
@@ -1181,11 +1452,7 @@ def vine_merge_plan(lvl, meshes):
     for a, sa, b, sb in ops:
         A, B = sides[a][sa], sides[b][sb]
         for x0, y0, tall in B["strips"]:
-            for y in range(y0, y0 + tall):
-                for x in range(x0, x0 + VINE_STRIP):
-                    if B["leaf"][y * B["w"] + x]:
-                        u, v = uv(A["corners"], at(B["corners"], (x + 0.5) / B["w"], (y + 0.5) / B["h"]))
-                        left += 0 <= u < 1 and 0 <= v < 1 and A["leaf"][int(v * A["h"]) * A["w"] + int(u * A["w"])] != 0
+            left += on_other(B, A, x0, y0, tall)[0]
     free = [i for i in range(STATIC_IDS) if i not in statics]
     merged = {}
     gone = 0

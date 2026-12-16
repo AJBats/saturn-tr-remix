@@ -1,19 +1,28 @@
+// One player to a build (the Makefile's FMV_PS1). A disc built with the
+// PlayStation's videos (FMV/INDEX.BIN and its Form 2 track, tools/fmvpack.py)
+// has fmvplay.cpp play them, this file its host. Otherwise the retail disc's
+// own play:
+//
 // A Sega FILM file is a header (FDSC: the formats, STAB: a table of chunks,
 // each with its offset, size and time) followed by the chunks: Cinepak frames
 // and blocks of 16-bit audio, the left channel's samples then the right's.
 //
 // The file streams from the CD into a ring in low work RAM. Audio chunks go
-// to two looping SCSP slots, one per channel, ahead of where they play; the
-// sound's play position is the clock. Once its time comes each frame is decoded
-// over the last in work RAM (Cinepak keeps blocks from frame to frame) and
-// copied to the VDP2 bitmap whole, while the beam is elsewhere.
+// to two looping SCSP slots, one per channel, as far ahead of where they play
+// as the slots' rings allow, whatever the pictures are doing; the sound's play
+// position, from the sound CPU's count of the SCSP's own samples, is the clock.
+// Each frame is decoded over the last in high work RAM (Cinepak keeps blocks
+// from frame to frame), sent to the hidden one of two pictures in the VDP2
+// bitmap, and shown from the vertical blank its time comes in. A frame decoded
+// when the next is already due isn't shown, so the pictures catch up.
 
 #include "fmv.h"
+#include "common.h"
+#include "fmvplay.h"
+#include "crash.h"
+#include "slave.h"
 #include "render.h"
 #include "cd.h"
-#ifdef HW_LOG
-#include "font.h"
-#endif
 #include "hw.h"
 #include "input.h"
 #include "screen.h"
@@ -25,17 +34,20 @@
 
 void sndStop(); // OpenLara's (sound.cpp)
 
+#define SCSP_REG(x)     (*(volatile uint16_t*)(0x25B00000 + (x)))
+
+#ifndef FMV_PS1
+
 // low work RAM, free between levels
 #define RING            ((uint8_t*)0x00200000)
 #define RING_SIZE       (768 * 1024)
-#define PICTURE         ((uint32_t*)0x002C0000)     // 128 KB: the largest video's 320 x 200
-#define HEADER          ((uint8_t*)0x002E0000)
+#define HEADER          ((uint8_t*)0x002C0000)
 #define HEADER_MAX      (64 * 1024)
-#define SCRATCH         ((uint8_t*)0x002F0000)  // a chunk that wraps the ring
+#define SCRATCH         ((uint8_t*)0x002D0000)  // a chunk that wraps the ring
 #define SCRATCH_MAX     (64 * 1024)
+static_assert(0x002D0000 + SCRATCH_MAX <= LOW_LEVEL_TOP, "the video runs into the save area");
 #define PREROLL         (128 * 1024)    // in the ring before the sound starts
 
-#define SCSP_REG(x)     (*(volatile uint16_t*)(0x25B00000 + (x)))
 #define SCSP_SLOT(slot, reg) SCSP_REG((slot) * 0x20 + (reg) * 2)
 #define KYONEX          0x1000
 #define KYONB           0x0800
@@ -44,13 +56,14 @@ void sndStop(); // OpenLara's (sound.cpp)
 // A channel's ring of samples in sound RAM, played by a looping slot at
 // 22265 Hz (octave -1 + 10/1024), as near as the SCSP gets to the files' 22254;
 // the left's slot and the right's after it, clear of the sound CPU's voices
-// (sound.68k) and the CD audio's.
+// (sound.68k) and the CD audio's. The slot steps (1024 + FNS) / 2048 samples
+// for each of the SCSP's own.
 #define AUDIO_SLOT      24
 #define AUDIO_RING      32768
 #define AUDIO_LEFT      0x10000
 #define AUDIO_RIGHT     0x20000
-#define AUDIO_PITCH     ((0xF << 11) | 10)
-#define SAMPLES_PER_100_VBL 37146 // at 59.94 vblanks a second
+#define AUDIO_FNS       10
+#define AUDIO_PITCH     ((0xF << 11) | AUDIO_FNS)
 #define AUDIO_MARGIN    2048    // samples kept clear of the play position
 #define FILE_RATE       22254
 #define TIME_BASE       30      // chunk times are in 1/30 s
@@ -267,6 +280,8 @@ static void decodeFrame(const uint8_t* data, uint32_t size, uint32_t* dst, int32
     }
 }
 
+#endif
+
 // --- Playback -------------------------------------------------------------
 
 static uint16_t gPad;
@@ -274,11 +289,15 @@ static uint16_t gPad;
 static uint32_t gSkipAt;    // testing: the vertical blank a START is made up at, 0 none
 #endif
 
-// START newly pressed
+static bool gSkippable;     // the video playing may be skipped
+
+// START newly pressed, where it skips
 static bool skipPressed()
 {
     uint16_t old = gPad;
     gPad = padButtons();
+    if (!gSkippable)
+        return false;
 #ifdef FMV_SKIP_AT
     if (gSkipAt && int32_t(gVblankCount - gSkipAt) >= 0)
     {
@@ -288,6 +307,55 @@ static bool skipPressed()
 #endif
     return (gPad & PAD_START) && !(old & PAD_START);
 }
+
+// --- Crash screens ----------------------------------------------------------
+
+// A video whose picture hasn't moved for 4 s (a frame lasts 4 vertical blanks,
+// the wait before the first about a second) stops on a crash screen of the
+// player's, the CD block's and the sound's state, for the player to report.
+#define VIDEO_STILL_BLANKS  240
+#define CD_HIRQ_REG         0x25890008
+#define SCSP_MASTER         SCSP_REG(0x400)
+
+static const char* gVideoName;
+static int32_t gStillShown;
+static uint32_t gStillSince;
+
+// high work RAM past the program (the level's, free between levels) holds the
+// picture as it's decoded
+#define MASTER_STACK        (8 * 1024)      // as os.cpp keeps
+extern "C" uint8_t _fmvbss_end[], _stack_top[];  // saturn.ld's __fmvbss_end, __stack_top
+
+// A video that can't play: the disc lacks it, high work RAM can't hold it, the
+// drive failed at its start or the file isn't one. A crash screen, as for a
+// video that stands still.
+static void videoFailed(const char* name, uint32_t why)
+{
+    static const char* const labels[] = { "WHY", "VBLANK" };
+    const uint32_t values[] = { why, gVblankCount };
+    static char title[44] = "A video wouldn't play: ";
+    strncpy(title + 23, name, 20);
+    crashReport(RGB(0, 12, 0), title, labels, values, 2);
+}
+
+#define WHY_NOT_ON_DISC     1
+#define WHY_NO_ROOM         2
+#define WHY_NOT_STARTED     3
+#define WHY_BAD_FILE        4
+
+// A depth study build (tools/depthstudy.py) keeps tables in high work RAM that leave the longer videos no
+// room: it goes on without them, the game after a video being the same.
+#ifdef DEPTH_STUDY
+#define NO_ROOM(name)   return
+#else
+#define NO_ROOM(name)   videoFailed(name, WHY_NO_ROOM)
+#endif
+
+#ifndef FMV_PS1
+// --- The retail videos: sound -----------------------------------------------
+
+static volatile bool gAudioOn;      // the slots keyed on
+static uint32_t gClock0;            // the sound CPU's clock then
 
 static void audioStart()
 {
@@ -312,12 +380,21 @@ static void audioStart()
     }
     SCSP_SLOT(AUDIO_SLOT, 0) = SCSP_SLOT(AUDIO_SLOT, 0) | KYONB;
     SCSP_SLOT(AUDIO_SLOT + 1, 0) = SCSP_SLOT(AUDIO_SLOT + 1, 0) | KYONB | KYONEX;
+    gClock0 = sndClock();
+    gAudioOn = true;
 }
 
 static void audioStop()
 {
     SCSP_SLOT(AUDIO_SLOT, 0) = SCSP_SLOT(AUDIO_SLOT, 0) & ~(KYONB | KYONEX);
     SCSP_SLOT(AUDIO_SLOT + 1, 0) = (SCSP_SLOT(AUDIO_SLOT + 1, 0) & ~KYONB) | KYONEX;
+    gAudioOn = false;
+}
+
+// The samples a channel the slots have played since they were keyed on
+static uint32_t audioPlayed()
+{
+    return uint32_t((uint64_t(sndClock() - gClock0) * (1024 + AUDIO_FNS)) >> 11);
 }
 
 // copies count samples of one channel into its ring from sample pos
@@ -331,225 +408,248 @@ static void audioWrite(uint32_t ring, uint32_t pos, const uint8_t* src, uint32_t
     }
 }
 
-// The picture to the bitmap, begun as the beam passes below it: copied before
-// the beam comes round to it again.
-static void showPicture(volatile uint32_t* dst, int32_t width, int32_t height, int32_t top)
+// --- The retail videos: pictures ----------------------------------------------
+
+// A 512 x 512 15-bit bitmap holding two pictures, at lines 0 (banks A0, A1) and
+// 256 (B0, B1). The shown one's banks have their lower slots reading for the
+// bitmap; the hidden one's banks are all the CPU's (and the SCU DMA's), and the
+// next frame goes there, to show from the vertical blank it's due in.
+#define BITMAP_PITCH    512             // pixels a bitmap line
+#define HALF_LINES      256             // the second picture's first line
+#define CHCTLA_N0_512   0x0004          // NBG0's bitmap 512 x 512
+
+#define SCU_D1R         REG32(0x25FE0020)
+#define SCU_D1W         REG32(0x25FE0024)
+#define SCU_D1C         REG32(0x25FE0028)
+#define SCU_D1AD        REG32(0x25FE002C)
+#define SCU_D1EN        REG32(0x25FE0030)
+#define SCU_D1MD        REG32(0x25FE0034)
+#define DSTA_D1_BUSY    0x00020300  // level 1 waiting, moving, or put aside for level 0
+
+static const uint16_t kSlotsBitmap = (CYCP_N0CG << 12) | (CYCP_N0CG << 8) | (CYCP_N0CG << 4) | CYCP_N0CG;
+static const uint16_t kSlotsCpu = (CYCP_CPU << 12) | (CYCP_CPU << 8) | (CYCP_CPU << 4) | CYCP_CPU;
+
+static int32_t gTop;                    // the picture's first screen line
+static volatile int32_t gShownHalf;     // the picture on screen: 0 the first, 1 the second
+static volatile bool gReady;            // the hidden picture holds the next frame,
+static volatile uint32_t gReadyDue;     // due once the sound has played this many samples
+static volatile int32_t gShown;         // frames shown
+
+static void showHalf(int32_t half)
 {
-    const int32_t below = top + height;
-    const uint32_t start = gVblankCount;
-    for (;;)
+    VDP2_CYCA0L = VDP2_CYCA1L = half ? kSlotsCpu : kSlotsBitmap;
+    VDP2_CYCB0L = VDP2_CYCB1L = half ? kSlotsBitmap : kSlotsCpu;
+    VDP2_SCYIN0 = (half * HALF_LINES - gTop) & (2 * HALF_LINES - 1);
+    gShownHalf = half;
+}
+
+// Both pictures black, the first on screen, width x height centred
+static void pictureStart(int32_t width, int32_t height)
+{
+    gTop = (SCREEN_HEIGHT - height) / 2;
+    gReady = false;
+    gShown = 0;
+    volatile uint32_t* bitmap = (volatile uint32_t*)VDP2_VRAM;
+    for (int32_t i = 0; i < BITMAP_PITCH * HALF_LINES; i++) {
+        bitmap[i] = 0x80008000;
+    }
+    VDP2_CYCA0U = VDP2_CYCA1U = VDP2_CYCB0U = VDP2_CYCB1U = kSlotsCpu;
+    VDP2_CHCTLA = CHCTLA_N0_32K | CHCTLA_N0_512 | CHCTLA_N0BMEN;
+    VDP2_SCXIN0 = (BITMAP_PITCH - (SCREEN_WIDTH - width) / 2) & (BITMAP_PITCH - 1);
+    showHalf(0);
+}
+
+// The decoded picture into the hidden one, a line at a time by SCU level 1 DMA
+// (at most 4 KB a move; level 0 is system.cpp's)
+static void pictureSend(const uint32_t* picture, int32_t width, int32_t height)
+{
+    volatile uint32_t* dst = (volatile uint32_t*)VDP2_VRAM + (gShownHalf ^ 1) * HALF_LINES * (BITMAP_PITCH / 2);
+    for (int32_t y = 0; y < height; y++)
     {
-        int32_t line = VDP2_VCNT & 0x1FF;
-        if ((line >= below && line < below + 8) || gVblankCount - start > 1)
-            break;
+        while (SCU_DSTA & DSTA_D1_BUSY);
+        SCU_D1R = uintptr_t(picture + y * (width / 2));
+        SCU_D1W = uintptr_t(dst + y * (BITMAP_PITCH / 2));
+        SCU_D1C = width * 2;
+        SCU_D1AD = 0x101;
+        SCU_D1MD = 0x07;
+        SCU_D1EN = 0x101;
     }
-    const uint32_t* src = PICTURE;
-    const int32_t pairs = width / 2;
-    for (int32_t y = 0; y < height; y++, dst += 256, src += pairs)
+    while (SCU_DSTA & DSTA_D1_BUSY);
+}
+
+// --- The retail videos: playing -------------------------------------------------
+
+static const uint8_t* gTable;   // the chunk table: offset, size, time, and a word not used here
+static uint32_t gCount;
+
+// what the crash screen of a video that stands still shows
+static struct
+{
+    uint32_t audioAt, videoAt;  // the next chunks the sound and the pictures take
+    uint32_t received;          // bytes come into the ring since the first chunk's sector
+    uint32_t sectorsLeft;       // still to come
+    uint32_t written;           // samples a channel sent to the slots' rings
+    uint32_t late;              // samples come too late to play (dropped, so what follows plays on time)
+    uint32_t dropped;           // frames decoded too late to show
+} gFilm;
+
+
+static void filmStood()
+{
+    SCSP_MASTER = 1 << 9;       // silent: the slots loop what's left in their rings
+    static const char* const labels[] = {
+        "SHOWN", "VIDEO AT", "AUDIO AT", "RECEIVED", "SECTORS LEFT", "WRITTEN", "PLAYED", "LATE",
+        "DROPPED", "READY", "HIRQ", "CR1", "CR2", "CR3", "CR4", "VBLANK",
+    };
+    const uint32_t values[] = {
+        uint32_t(gShown), gFilm.videoAt, gFilm.audioAt, gFilm.received, gFilm.sectorsLeft, gFilm.written,
+        gAudioOn ? audioPlayed() : 0, gFilm.late, gFilm.dropped, gReady, REG16(CD_HIRQ_REG),
+        REG16(CD_HIRQ_REG + 0x10), REG16(CD_HIRQ_REG + 0x14), REG16(CD_HIRQ_REG + 0x18), REG16(CD_HIRQ_REG + 0x1C),
+        gVblankCount,
+    };
+    static_assert(sizeof(labels) / sizeof(labels[0]) == sizeof(values) / sizeof(values[0]), "a label each");
+    static char title[44] = "The video stopped: ";
+    strncpy(title + 19, gVideoName, 20);
+    crashReport(RGB(0, 12, 0), title, labels, values, int32_t(sizeof(values) / sizeof(values[0])));
+}
+
+// The vertical blank: the hidden picture shown once its frame is due.
+static void filmVblank()
+{
+    if (gAudioOn && gReady && int32_t(audioPlayed() - gReadyDue) >= 0)
     {
-        for (int32_t x = 0; x < pairs; x++) {
-            dst[x] = src[x];
-        }
+        showHalf(gShownHalf ^ 1);
+        gReady = false;
+        gShown++;
     }
-}
-
-#ifdef HW_LOG
-
-// Every sector of a video summed as it arrives (kept in VDP2's second bank, which
-// nothing else uses between levels), again as a frame is decoded from it, and
-// again read a second time when the video ends: what the boxes in frames on the
-// Saturn come from. The counts show over the picture.
-#define SUMS            ((volatile uint32_t*)VDP2_BANK_B)
-#define SUMS_MAX        (0x3FF00 / 4)
-
-static uint32_t gArrived;       // sectors summed
-static uint32_t gChanged, gChangedAt;   // differing when decoded; the first
-static uint32_t gMisread, gMisreadAt;   // differing when read again; the first
-
-static uint32_t sectorSum(const uint8_t* sector)
-{
-    const uint32_t* p = (const uint32_t*)sector;
-    uint32_t sum = 0;
-    for (int32_t i = 0; i < CD_SECTOR_SIZE / 4; i++) {
-        sum = (sum << 1) + (sum >> 31) + p[i];
-    }
-    return sum;
-}
-
-static void checkArrived(const uint8_t* sectors, int32_t count)
-{
-    for (int32_t i = 0; i < count && gArrived < SUMS_MAX; i++) {
-        SUMS[gArrived++] = sectorSum(sectors + i * CD_SECTOR_SIZE);
-    }
-}
-
-// The chunk at ring offset .. offset + size, sectors counted from the ring's first.
-static void checkDecoded(uint32_t offset, uint32_t size)
-{
-    for (uint32_t k = offset / CD_SECTOR_SIZE; k <= (offset + size - 1) / CD_SECTOR_SIZE && k < gArrived; k++)
+    if (gShown != gStillShown)
     {
-        if (sectorSum(RING + (k * CD_SECTOR_SIZE) % RING_SIZE) != SUMS[k])
-        {
-            if (!gChanged++) {
-                gChangedAt = k;
-            }
-        }
+        gStillShown = gShown;
+        gStillSince = gVblankCount;
     }
-}
-
-static void checkText(volatile uint16_t* bitmap, int32_t x, int32_t y, const char* text)
-{
-    for (; *text; text++, x += 8)
+    else if (gVblankCount - gStillSince >= VIDEO_STILL_BLANKS)
     {
-        const uint8_t* glyph = gFont8[*text - FONT8_FIRST];
-        for (int32_t r = 0; r < 8; r++)
-        {
-            for (int32_t c = 0; c < 8; c++) {
-                bitmap[(y + r) * 512 + x + c] = (glyph[r] >> c) & 1 ? 0xFFFF : 0x8000;
-            }
-        }
+        filmStood();
     }
 }
 
-static void checkNumber(char* at, uint32_t value)
+// the next chunk from index on that holds sound (or a frame); the count if none
+static uint32_t nextChunk(uint32_t index, bool sound)
 {
-    for (int32_t i = 5; i >= 0; i--, value /= 10) {
-        at[i] = '0' + value % 10;
+    while (index < gCount && (be32(gTable + index * 16 + 8) == AUDIO_CHUNK) != sound) {
+        index++;
     }
+    return index;
 }
 
-// Reads what arrived again, and shows the counts: until START if anything differed.
-static void checkEnd(volatile uint16_t* bitmap, uint32_t lba)
+// the sound sample a frame is due at
+static uint32_t frameDue(uint32_t index)
 {
-    static char changed[] = "CHANGED IN RAM 000000 AT 000000";
-    static char misread[] = "MISREAD ON CD  000000 AT 000000";
-    static char checked[] = "CHECKED        000000";
-    gMisread = 0;
-    gPad = 0xFFFF;
-    checkText(bitmap, 16, 8, "CHECKING... START SKIPS");
-    uint32_t k = 0;
-    while (k < gArrived && !skipPressed())
+    return (be32(gTable + index * 16 + 8) & 0x7FFFFFFF) * FILE_RATE / TIME_BASE;
+}
+
+// A chunk whole: in the ring, or put together in SCRATCH if it wraps the ring's end
+static const uint8_t* chunkAt(uint32_t offset, uint32_t size)
+{
+    const uint8_t* data = RING + offset % RING_SIZE;
+    if (offset % RING_SIZE + size > RING_SIZE)
     {
-        uint32_t n = gArrived - k < 64 ? gArrived - k : 64;
-        if (cdRead(lba + k, n * CD_SECTOR_SIZE, RING) != 0)
-            break;
-        for (uint32_t i = 0; i < n; i++)
-        {
-            if (sectorSum(RING + i * CD_SECTOR_SIZE) != SUMS[k + i])
-            {
-                if (!gMisread++) {
-                    gMisreadAt = k + i;
-                }
-            }
-        }
-        k += n;
+        uint32_t first = RING_SIZE - offset % RING_SIZE;
+        memcpy(SCRATCH, data, first);
+        memcpy(SCRATCH + first, RING, size - first);
+        data = SCRATCH;
     }
-    checkNumber(changed + 15, gChanged);
-    checkNumber(changed + 25, gChangedAt);
-    checkNumber(misread + 15, gMisread);
-    checkNumber(misread + 25, gMisreadAt);
-    checkNumber(checked + 15, k);
-    checkText(bitmap, 16, 8, changed);
-    checkText(bitmap, 16, 16, misread);
-    checkText(bitmap, 16, 24, checked);
-    gPad = 0xFFFF;
-    const uint32_t start = gVblankCount;
-    while (!skipPressed() && ((gChanged || gMisread) || gVblankCount - start < 180));
+    return data;
 }
-#endif
 
-void fmvPlay(const char* name)
+// FMV/name.CPK from the disc
+static void playFilm(const char* name)
 {
-    gBooks = (Codebooks*)renderScratch(sizeof(Codebooks) * MAX_STRIPS);
     char path[32] = "FMV/";
     strcat(path, name);
     strcat(path, ".CPK");
-
     uint32_t lba, fileSize;
     if (cdFind(path, &lba, &fileSize) != 0)
-        return;
-
-    gBooks = (Codebooks*)renderScratch(sizeof(Codebooks) * MAX_STRIPS);
-
-    // the header
-    if (cdRead(lba, CD_SECTOR_SIZE, HEADER) != 0 || memcmp(HEADER, "FILM", 4) != 0)
-        return;
-    uint32_t headerSize = be32(HEADER + 4);
-    if (headerSize > HEADER_MAX || cdRead(lba, headerSize, HEADER) != 0)
-        return;
+        videoFailed(name, WHY_NOT_ON_DISC);
+    if (cdRead(lba, CD_SECTOR_SIZE, HEADER) != 0)
+        videoFailed(name, WHY_NOT_STARTED);
+    const uint32_t headerSize = be32(HEADER + 4);
+    if (memcmp(HEADER, "FILM", 4) != 0 || headerSize > HEADER_MAX)
+        videoFailed(name, WHY_BAD_FILE);
+    if (cdRead(lba, headerSize, HEADER) != 0)
+        videoFailed(name, WHY_NOT_STARTED);
 
     const uint8_t* fdsc = HEADER + 16;
-    if (memcmp(fdsc, "FDSC", 4) != 0 || memcmp(fdsc + 8, "cvid", 4) != 0)
-        return;
-    int32_t height = be32(fdsc + 12);
-    int32_t width = be32(fdsc + 16);
-
     const uint8_t* stab = fdsc + be32(fdsc + 4);
-    if (memcmp(stab, "STAB", 4) != 0)
-        return;
-    uint32_t count = be32(stab + 12);
-    const uint8_t* table = stab + 16;
+    const int32_t height = be32(fdsc + 12);
+    const int32_t width = be32(fdsc + 16);
+    if (memcmp(fdsc, "FDSC", 4) != 0 || memcmp(fdsc + 8, "cvid", 4) != 0 || memcmp(stab, "STAB", 4) != 0 ||
+        width > SCREEN_WIDTH || height > SCREEN_HEIGHT)
+        videoFailed(name, WHY_BAD_FILE);
+    gTable = stab + 16;
+    gCount = be32(stab + 12);
 
-    // the picture area, centred
-    volatile uint16_t* bitmap = screenBlank();
-    const int32_t pictureTop = (SCREEN_HEIGHT - height) / 2;
-    volatile uint32_t* frameDst = (volatile uint32_t*)bitmap + pictureTop * 256 + ((SCREEN_WIDTH - width) / 2) / 2;
-    memset(PICTURE, 0, width * height * 2);
+    uint32_t* picture = (uint32_t*)((uintptr_t(_fmvbss_end) + 15) & ~15u);
+    if (uintptr_t(picture) + width * height * 2 > uintptr_t(_stack_top) - MASTER_STACK)
+        NO_ROOM(name);
+    memset(picture, 0, width * height * 2);
+    gBooks = (Codebooks*)renderScratch(sizeof(Codebooks) * MAX_STRIPS);
 
-    // sound
+    gVideoName = name;
+    crashLog(name, 0);
+    screenBlank();
     sndStop();
     for (uint32_t i = 0; i < AUDIO_RING; i++)
     {
         ((volatile uint16_t*)(SOUND_RAM + AUDIO_LEFT))[i] = 0;
         ((volatile uint16_t*)(SOUND_RAM + AUDIO_RIGHT))[i] = 0;
     }
+    pictureStart(width, height);
 
-    // stream from the sector holding the first chunk; ring offsets count
-    // from that sector's start
-    uint32_t firstSector = headerSize / CD_SECTOR_SIZE;
-    uint32_t sectorsLeft = (fileSize + CD_SECTOR_SIZE - 1) / CD_SECTOR_SIZE - firstSector;
-    uint32_t base = firstSector * CD_SECTOR_SIZE;
-    if (cdStreamStart(lba + firstSector, sectorsLeft) != 0)
-        return;
+    // streamed from the sector holding the first chunk; ring offsets count from its start
+    const uint32_t firstSector = headerSize / CD_SECTOR_SIZE;
+    const uint32_t base = firstSector * CD_SECTOR_SIZE;
+    const uint32_t fileEnd = fileSize - base;
+    gFilm = {};
+    gFilm.sectorsLeft = (fileSize + CD_SECTOR_SIZE - 1) / CD_SECTOR_SIZE - firstSector;
+    if (cdStreamStart(lba + firstSector, gFilm.sectorsLeft) != 0)
+        videoFailed(name, WHY_NOT_STARTED);
+    auto offsetOf = [&](uint32_t index) { return index < gCount ? headerSize + be32(gTable + index * 16) - base : fileEnd; };
 
-    uint32_t received = 0;      // bytes in the ring since base
-    uint32_t written = 0;       // samples per channel sent to the sound rings
-    uint32_t audioStartVbl = 0;
-    bool audioOn = false;
+    gAudioOn = false;
+    gStillShown = gShown;
+    gStillSince = gVblankCount;
+    onVblank(filmVblank);
+
+    gFilm.audioAt = nextChunk(0, true);
+    gFilm.videoAt = nextChunk(0, false);
+    bool decoded = false;       // the picture holds a frame not yet sent
+    uint32_t decodedDue = 0;    // its time
+    uint32_t nextDue = 0;       // the frame after's
     bool started = false;
-
-    gPad = 0xFFFF; // a START still held from before doesn't skip
-#ifdef FMV_SKIP_AT
-    gSkipAt = gVblankCount + FMV_SKIP_AT;
-#endif
-#ifdef HW_LOG
-    gArrived = gChanged = gMisread = 0;
-#endif
-
     bool skipped = false;
-    for (uint32_t index = 0; index < count; )
+    for (;;)
     {
         if (skipPressed())
         {
             skipped = true;
             break;
         }
+        if (gFilm.audioAt == gCount && gFilm.videoAt == gCount && !decoded && !gReady)
+            break;
 
-        const uint8_t* entry = table + index * 16;
-        uint32_t offset = headerSize + be32(entry) - base;
-        uint32_t size = be32(entry + 4);
-        uint32_t time = be32(entry + 8);
-
-        // keep the ring filled, up to the chunk we're on
-        uint32_t keep = offset & ~(CD_SECTOR_SIZE - 1);
-        while (sectorsLeft > 0)
+        // the ring kept filled, from the first chunk still wanted
+        const uint32_t audioOffset = offsetOf(gFilm.audioAt);
+        const uint32_t videoOffset = offsetOf(gFilm.videoAt);
+        const uint32_t keep = (audioOffset < videoOffset ? audioOffset : videoOffset) & ~(CD_SECTOR_SIZE - 1);
+        while (gFilm.sectorsLeft > 0)
         {
-            uint32_t pos = received % RING_SIZE;
-            uint32_t space = (RING_SIZE - (received - keep)) / CD_SECTOR_SIZE;
+            uint32_t pos = gFilm.received % RING_SIZE;
+            uint32_t space = (RING_SIZE - (gFilm.received - keep)) / CD_SECTOR_SIZE;
             uint32_t untilEnd = (RING_SIZE - pos) / CD_SECTOR_SIZE;
             uint32_t want = space < untilEnd ? space : untilEnd;
-            if (want > sectorsLeft) {
-                want = sectorsLeft;
+            if (want > gFilm.sectorsLeft) {
+                want = gFilm.sectorsLeft;
             }
             if (!want)
                 break;
@@ -557,93 +657,232 @@ void fmvPlay(const char* name)
             int32_t got = cdStreamRead(RING + pos, want);
             if (got <= 0)
                 break;
-#ifdef HW_LOG
-            checkArrived(RING + pos, got);
-#endif
-            received += got * CD_SECTOR_SIZE;
-            sectorsLeft -= got;
+            gFilm.received += got * CD_SECTOR_SIZE;
+            gFilm.sectorsLeft -= got;
         }
 
         // a start the sound won't outrun
-        if (!started && received < PREROLL && sectorsLeft > 0)
+        if (!started && gFilm.received < PREROLL && gFilm.sectorsLeft > 0)
             continue;
         started = true;
 
-        if (offset + size > received)
+        // the sound: every chunk that has come, as far ahead as the slots' rings take
+        const uint32_t played = gAudioOn ? audioPlayed() : 0;
+        while (gFilm.audioAt < gCount)
         {
-            if (sectorsLeft == 0)
-                break; // the file ended short
-            continue;
-        }
-
-        const uint8_t* data = RING + offset % RING_SIZE;
-        if (offset % RING_SIZE + size > RING_SIZE)
-        {
-            if (size > SCRATCH_MAX)
+            const uint32_t offset = offsetOf(gFilm.audioAt);
+            const uint32_t size = be32(gTable + gFilm.audioAt * 16 + 4);
+            const uint32_t samples = size / 4;
+            if (offset + size > gFilm.received || gFilm.written + samples > played + AUDIO_RING - AUDIO_MARGIN)
                 break;
-            uint32_t first = RING_SIZE - offset % RING_SIZE;
-            memcpy(SCRATCH, data, first);
-            memcpy(SCRATCH + first, RING, size - first);
-            data = SCRATCH;
+            if (size > SCRATCH_MAX)
+                videoFailed(name, WHY_BAD_FILE);
+            const uint8_t* data = chunkAt(offset, size);
+            uint32_t late = played > gFilm.written ? played - gFilm.written : 0;
+            if (late > samples) {
+                late = samples;
+            }
+            audioWrite(AUDIO_LEFT, gFilm.written + late, data + late * 2, samples - late);
+            audioWrite(AUDIO_RIGHT, gFilm.written + late, data + (samples + late) * 2, samples - late);
+            gFilm.written += samples;
+            gFilm.late += late;
+            gFilm.audioAt = nextChunk(gFilm.audioAt + 1, true);
         }
 
-        uint32_t played = audioOn ? (gVblankCount - audioStartVbl) * SAMPLES_PER_100_VBL / 100 : 0;
-
-        if (time == AUDIO_CHUNK)
+        // the pictures: the next frame decoded once it has come, then sent to the
+        // hidden picture once that's free, unless the frame after is due by then
+        // (decoded only, as the next builds on it)
+        if (!decoded && gFilm.videoAt < gCount)
         {
-            uint32_t samples = size / 4;
-            if (audioOn && written + samples > played + AUDIO_RING - AUDIO_MARGIN)
-                continue; // no room yet
-
-            audioWrite(AUDIO_LEFT, written, data, samples);
-            audioWrite(AUDIO_RIGHT, written, data + samples * 2, samples);
-            written += samples;
-
-            if (!audioOn)
+            const uint32_t offset = offsetOf(gFilm.videoAt);
+            const uint32_t size = be32(gTable + gFilm.videoAt * 16 + 4);
+            if (offset + size <= gFilm.received)
             {
-                audioStart();
-                audioStartVbl = gVblankCount;
-                audioOn = true;
+                if (size > SCRATCH_MAX)
+                    videoFailed(name, WHY_BAD_FILE);
+                decodeFrame(chunkAt(offset, size), size, picture, width / 2);
+                decodedDue = frameDue(gFilm.videoAt);
+                gFilm.videoAt = nextChunk(gFilm.videoAt + 1, false);
+                nextDue = gFilm.videoAt < gCount ? frameDue(gFilm.videoAt) : 0xFFFFFFFF;
+                decoded = true;
             }
         }
-        else
+        if (decoded && !gReady)
         {
-            // a frame shows once the sound reaches its time
-            uint32_t due = (time & 0x7FFFFFFF) * FILE_RATE / TIME_BASE;
-            if (audioOn && played < due)
-                continue;
-#ifdef HW_LOG
-            checkDecoded(offset, size);
-#endif
-            decodeFrame(data, size, PICTURE, width / 2);
-            showPicture(frameDst, width, height, pictureTop);
+            if (gAudioOn && audioPlayed() >= nextDue)
+            {
+                gFilm.dropped++;
+            }
+            else
+            {
+                pictureSend(picture, width, height);
+                gReadyDue = decodedDue;
+                gReady = true;
+            }
+            decoded = false;
         }
 
-        index++;
+        // the sound started with the first picture ready
+        if (!gAudioOn && gReady) {
+            audioStart();
+        }
     }
 
-    // let the sound play out, unless skipped
-    while (audioOn && !skipped && !skipPressed())
-    {
-        uint32_t played = (gVblankCount - audioStartVbl) * SAMPLES_PER_100_VBL / 100;
-        if (played >= written)
-            break;
-    }
+    // the sound played out, unless skipped
+    while (gAudioOn && !skipped && audioPlayed() < gFilm.written && !skipPressed());
+    onVblank(nullptr);
 
-    if (audioOn) {
+    if (gAudioOn) {
         audioStop();
     }
     cdStreamStop();
-#ifdef HW_LOG
-    checkEnd(bitmap, lba + firstSector);
+    screenAfterVideo();     // the last picture to black (retail's 0603a480), VDP2 back
+}
+#endif
+
+#ifdef FMV_PS1
+// --- The PlayStation's videos (fmvplay.cpp) ---------------------------------
+
+// low work RAM, free between levels: the ring of the drive's sectors (filled by
+// the SH-2's DMA controller) and the frame buffer (the largest frame is 50 KB)
+#define STREAM_LOW          0x00200000
+#define STREAM_RING_BYTES   (256 * 2336)
+#define STREAM_FRAME_BYTES  (128 * 1024)
+static_assert(STREAM_LOW + STREAM_RING_BYTES + STREAM_FRAME_BYTES <= LOW_LEVEL_TOP, "the stream runs into the save area");
+// high work RAM past the program (the level's, free between levels): the
+// picture, CORELOGO's 320 x 208 in 24-bit; the CPUs' codebooks go in the
+// frame's command buffer (renderScratch), idle while a video plays
+#define STREAM_PICTURE_BYTES (320 * 208 * 4)
+#ifndef HW_LOG
+// A game build's link checks the picture fits past the program (saturn.ld);
+// a debug build's bigger program may leave it none (WHY_NO_ROOM).
+asm(".global __fmv_picture_bytes\n.set __fmv_picture_bytes, 320 * 208 * 4");
+#endif
+
+#define SMPC_SNDON          0x06
+#define SMPC_SNDOFF         0x07
+#define SOUND_SHARED        0x25A0F000      // fmvsound.68k's shared words
+
+uint32_t fmvHostVblanks() { return gVblankCount; }
+void fmvHostSlaveRun(void (*fn)(void*), void* arg) { slaveRun(fn, arg); }
+void fmvHostSlaveWait() { slaveWait(); }
+void fmvHostSoundCpu(bool run) { smpcCommand(run ? SMPC_SNDON : SMPC_SNDOFF); }
+bool fmvHostSkip() { return skipPressed(); }
+uint32_t fmvHostCycles() { return timerTicks() * 128; }
+
+// CORELOGO's picture goes in a half at a time behind the beam, from the line
+// interrupt the pads otherwise read in (it can't be skipped)
+void fmvHostOnLine(void (*fn)(), int32_t line)
+{
+    if (fn) {
+        onLine(uint32_t(line - 1), fn);     // onLine counts from the display's first line
+    } else {
+        padInit();
+    }
+}
+
+static void (*volatile gVideoVblank)();
+
+static void videoStood()
+{
+    SCSP_MASTER = 1 << 9;       // silent: the slots loop what's left in their rings
+    const volatile FmvLive* l = (const volatile FmvLive*)(uintptr_t(fmvLive()) | 0x20000000);
+    const volatile uint32_t* shared = (const volatile uint32_t*)SOUND_SHARED;
+    static const char* const labels[] = {
+        "FRAME", "WHERE", "SECTORS IN", "PARSE AT", "DONE TO", "QUEUE HEAD", "QUEUE TAIL", "SOUND WR",
+        "CD READY", "CD RETURN", "CD REFUSED", "HIRQ", "CR1", "CR2", "CR3",
+        "CR4", "68K STATE", "68K RD", "68K WR", "68K PLAY", "68K DECODED", "68K LOW", "SLAVE IN",
+        "SLAVE OUT", "BAD SECTORS", "FIRST BAD", "LAST BAD", "VBLANK",
+    };
+    const uint32_t values[] = {
+        uint32_t(l->shown), l->where, l->arrived, l->parse, l->doneTo, l->queueHead, l->queueTail, l->soundWr,
+        l->lastReady, uint32_t(l->lastRet), l->cdFailed, REG16(CD_HIRQ_REG), REG16(CD_HIRQ_REG + 0x10),
+        REG16(CD_HIRQ_REG + 0x14), REG16(CD_HIRQ_REG + 0x18),
+        REG16(CD_HIRQ_REG + 0x1C), *(volatile uint16_t*)(SOUND_SHARED + 0x06), shared[0x0C / 4], shared[0x10 / 4],
+        shared[0x14 / 4], shared[0x18 / 4], shared[0x1C / 4], l->slaveIn,
+        l->slaveOut, l->edcBad, l->edcFirst, l->edcLast, gVblankCount,
+    };
+    static_assert(sizeof(labels) / sizeof(labels[0]) == sizeof(values) / sizeof(values[0]), "a label each");
+    static char title[44] = "The video stopped: ";
+    strncpy(title + 19, gVideoName, 20);
+    crashReport(RGB(0, 12, 0), title, labels, values, int32_t(sizeof(values) / sizeof(values[0])));
+}
+
+static void videoVblank()
+{
+    gVideoVblank();
+    const int32_t shown = fmvLive()->shown;
+    if (shown != gStillShown)
+    {
+        gStillShown = shown;
+        gStillSince = gVblankCount;
+    }
+    else if (gVblankCount - gStillSince >= VIDEO_STILL_BLANKS)
+    {
+        videoStood();
+    }
+}
+
+void fmvHostOnVblank(void (*fn)())
+{
+    gVideoVblank = fn;
+    gStillShown = -2;
+    gStillSince = gVblankCount;
+    onVblank(fn ? videoVblank : nullptr);
+}
+
+// The PlayStation's video name, from its Form 2 track. Its tables (saturn.ld's
+// .fmvbss) and then the picture take the high work RAM past the program, which
+// the level that comes next takes again; the codebooks the frame's commands'.
+static void playStream(const char* name)
+{
+    if (!fmvHas(name))
+        videoFailed(name, WHY_NOT_ON_DISC);
+    uint8_t* high = (uint8_t*)((uintptr_t(_fmvbss_end) + 15) & ~15u);
+    FmvMemory mem;
+    mem.ring = (uint8_t*)STREAM_LOW;
+    mem.ringBytes = STREAM_RING_BYTES;
+    mem.frame = (uint8_t*)(STREAM_LOW + STREAM_RING_BYTES);
+    mem.frameBytes = STREAM_FRAME_BYTES;
+    mem.picture = (uint32_t*)high;
+    mem.books = renderScratch(2 * FMV_BOOK_BYTES);
+    if (uintptr_t(high) + STREAM_PICTURE_BYTES > uintptr_t(_stack_top) - MASTER_STACK)
+        NO_ROOM(name);
+
+    gVideoName = name;
+    crashLog(name, 0);
+    screenBlank();
+    sndStop();
+    FmvStats stats;
+    if (!fmvPlayStream(name, mem, gSkippable, FMV_TALL_24, &stats))
+        videoFailed(name, WHY_NOT_STARTED);
+    screenAfterVideo();     // the last picture to black (retail's 0603a480), VDP2 back
+    sndInit();              // the game's sound program back on the sound CPU
+}
+#endif
+
+void fmvPlay(const char* name, bool skippable)
+{
+    gSkippable = skippable;
+    gPad = 0xFFFF;  // a START still held from before doesn't skip
+#ifdef FMV_SKIP_AT
+    gSkipAt = gVblankCount + FMV_SKIP_AT;
+#endif
+#ifdef FMV_PS1
+    playStream(name);
+#else
+    playFilm(name);
 #endif
 }
 
 void fmvPicture(const char* name, int width, int frames)
 {
+    gSkippable = true;
     screenShow(name, width);
+
 
     gPad = 0xFFFF;
     uint32_t start = gVblankCount;
     while (int32_t(gVblankCount - start) < frames && !skipPressed());
+    screenFadeOut();
 }

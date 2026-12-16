@@ -16,6 +16,14 @@
 #                               (from its first), as the renderer draws it:
 #                               for a mesh the diet simplifies (tools/diet.py),
 #                               the diet's
+#   under                       (an item, anywhere) it lies wholly under the
+#                               floor on VDP2 (saturn/planes.txt), which can't
+#                               hide it as a floor of polygons did. Seen from a
+#                               camera over the floor, it isn't drawn where it
+#                               falls outside every way into the rooms under the
+#                               floor joined to its room (the pit's openings),
+#                               and is kept to the openings where it falls partly
+#                               in (render.cpp underThing)
 #
 # The old renderer's polygon hunt (debug menu, before step 8) read these off:
 # Lara's room and block, the face drawn "over" and the one "under" it.
@@ -35,3 +43,32 @@ LVL_TR1_1     *              item 20        m0 q5  behind room 13 q92
 # the icicle hanging in room 14 under room 13's floor blocks 30,48 and 29,48
 # (hunt: from blocks 29,48 29,47 28,47)
 LVL_TR1_1     *              static 14:0    behind room 13 q111 q106
+
+# Atlantis: the slamming doors. Each stands in the thickness of the wall beside its doorway, 114 to 352
+# behind the two wall faces either side of the opening, open or shut (it slides along the wall, never
+# through it): from the room's side those faces always hide it, and only the opening shows it.
+LVL_TR1_10B   *              item 84        behind room 40 q48 q49
+LVL_TR1_10B   *              item 176       behind room 93 q3 q4
+LVL_TR1_10B   *              item 7         behind room 2 q3 q7
+LVL_TR1_10B   *              item 4         behind room 1 q43 q47
+
+# The Tomb of Tihocan: the door from the long corridor to the side passage (item 25). It hangs in the
+# plane of the corridor's wall and opens into the passage, never to the corridor's side of that wall:
+# the wall's two faces next to the opening hide it open, and shut it lies beside them. Room 10 is room
+# 35's other state.
+LVL_TR1_7B    *              item 25        behind room 35 q1 q2
+LVL_TR1_7B    *              item 25        behind room 10 q1 q2
+
+# The Colosseum: the four spikes on the bottom of the pit in room 27, seen through the floor on VDP2 past the
+# pit's rim from room 66 looking down (issue 283, tools/hwtest.sh colosseum-spikes).
+LVL_TR1_5     *              item 28        under
+LVL_TR1_5     *              item 29        under
+LVL_TR1_5     *              item 30        under
+LVL_TR1_5     *              item 31        under
+
+# Palace Midas: the two small trees (static 24) either side of the garden's doorway, room 69's 19 and 20, stand
+# beyond the passage's side walls at its last step (room 68's retail q30 and q38, as drawn q38 and q34), their
+# leaves reaching about 90 units past those walls' planes. Seen from the passage looking down, the sort drew the
+# leaves over the walls (the user's, 2026-12-15, spot midas-look-down); the walls hide them.
+LVL_TR1_6     *              static 69:19   behind room 68 q38
+LVL_TR1_6     *              static 69:20   behind room 68 q34

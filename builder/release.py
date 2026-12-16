@@ -50,7 +50,7 @@ VENV = os.path.join(TREE, "build", "builder_venv")
 PY = os.path.join(VENV, "Scripts", "python.exe")
 NAME = "Tomb Raider Saturn Builder"
 ER = os.path.join(TREE, "external_resources")
-TOOLS = ("pack_level texart diet trsat trpsx sfx meshstore facepack roomrank planepack mkdisc").split()
+TOOLS = ("pack_level texart diet trsat trpsx sfx meshstore facepack roomrank planepack ps1art mkdisc").split()
 DATA = ["openlara/common.h", "saturn/vram.h", "saturn/sound.h", "saturn/planes.txt"]
 
 # Linux

@@ -38,7 +38,11 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NM = os.path.join(ROOT, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import medguard  # noqa: E402
+# (a worktree has no toolchain of its own: the main checkout's beside it)
+TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+NM = os.path.join(TOOLS, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
 LWRAM = 0x00200000
 HWRAM = 0x06000000
 RAM_BYTES = 0x100000
@@ -61,7 +65,7 @@ TYPES = {1: 'room', 2: 'object', 3: 'mesh', 4: 'static', 5: 'shadow', 6: 'sprite
          7: 'viewport', 8: 'model', 9: 'static call', 10: 'shadow call', 11: 'rect'}
 MESH = struct.Struct('>3hhHBBhhhh')             # Mesh (common.h), 20 bytes
 SPRITE_BYTES = 16                               # Sprite (common.h)
-DEFAULT_KEYS = '1500:R,R,R,R'                   # trace.py's: the HW_LOG overlay paged away
+DEFAULT_KEYS = ''                               # trace.py's: the HW_LOG overlay starts closed
 
 # meshxform.s
 VIEW_MIN_F = 0x00100000
@@ -97,14 +101,23 @@ def symbol(syms, name, array=False):
 
 class Mednafen:
     """A Mednafen of our own, driven through its automation files in
-    build/NAME_ipc, its settings in build/NAME_home."""
+    build/NAME_ipc, its settings in build/NAME_home. It ends with the script
+    and is stopped after life seconds (medguard.py): pass a longer life for a
+    run known to take more than medguard.LIFE, and life=None for a window
+    left open for a person after the script ends (window())."""
 
-    def __init__(self, cue, name='capture'):
+    def __init__(self, cue, name='capture', sound=None, fast=False, life=medguard.LIFE):
+        # sound: a WAV file the game's sound is recorded to, from boot on, at
+        # full level (the speakers get none); fast: no wait for real time
+        # (without sound only)
+        self.name = name
         exe = None
-        for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
-            path = os.path.join(ROOT, 'tools/mednafen', rel)
-            if not exe and os.path.exists(path):
-                exe = path
+        # (a worktree has no Mednafen of its own: the main checkout's beside it)
+        for root in (ROOT, os.path.join(ROOT, '..', 'TombRaiderSaturn')):
+            for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
+                path = os.path.join(root, 'tools/mednafen', rel)
+                if not exe and os.path.exists(path):
+                    exe = path
         if not exe:
             sys.exit('no Mednafen in tools/mednafen')
         self.ipc = os.path.join(ROOT, f'build/{name}_ipc')
@@ -133,9 +146,13 @@ class Mednafen:
         env = dict(os.environ, MEDNAFEN_HOME=home)
         stderr_path = os.path.join(ROOT, f'build/{name}_stderr.txt')
         with open(stderr_path, 'w') as stderr:
-            self.proc = subprocess.Popen([exe, '--sound', '0', '-cd.image_memcache', '1', '--automation', self.ipc, cue],
+            audio = ['--sound', '1', '--sound.volume', '0', '--soundrecord', sound] if sound else ['--sound', '0']
+            if fast and not sound:
+                audio += ['-nothrottle', '1']
+            self.proc = subprocess.Popen([exe] + audio + ['-cd.image_memcache', '1', '--automation', self.ipc, cue],
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=stderr, env=env)
+        medguard.guard(self.proc, name, life)
         deadline = time.time() + 60
         while 'ready' not in self.ack():
             exited = self.proc.poll() is not None
@@ -172,8 +189,25 @@ class Mednafen:
             reply = self.ack()
             if reply and reply != before and expect in reply:
                 return reply
-            time.sleep(0.05)
+            if medguard.ended(self.proc):
+                sys.exit(f'{cmd}: Mednafen {self.name} has ended (code {self.proc.returncode})')
+            time.sleep(0.005)
         sys.exit(f'{cmd}: no reply with "{expect}" (last: {self.ack()})')
+
+    def post(self, cmd):
+        """cmd given without waiting for its reply (run has none until it stops)."""
+        self.seq += 1
+        tmp = self.action + '.tmp'
+        with open(tmp, 'w', newline='\n') as f:
+            f.write(f'# capture {self.seq}{"." * (self.seq % 16)}\n{cmd}\n')
+        os.replace(tmp, self.action)
+        time.sleep(1.0)     # read before the next is written
+
+    def window(self):
+        """Its window shown and the game running in it, for a person to play
+        (made with life=None, it stays open after the script ends)."""
+        self.post('show_window')
+        self.post('run')
 
     def read(self, address, size):
         part = os.path.join(self.ipc, 'part.bin')
@@ -183,10 +217,10 @@ class Mednafen:
             if os.path.exists(part):
                 os.remove(part)
             self.send(f'dump_mem_bin {at:x} {n:x} {part.replace(os.sep, "/")}', 'dump_mem_bin', 30)
-            for _ in range(50):
+            for _ in range(500):
                 if os.path.exists(part) and os.path.getsize(part) == n:
                     break
-                time.sleep(0.05)
+                time.sleep(0.005)
             with open(part, 'rb') as f:
                 data += f.read()
         return data
@@ -240,9 +274,12 @@ def capture(cue, elf, frame, keys, trace, folder, wait=30):
             at, buttons = keys.split(':')
             med.send(f'run_to_frame {at}', 'done run_to_frame')
             for b in buttons.split(','):
-                med.send(f'input {b}', 'ok input', 10)
-                med.send('frame_advance 10', 'done frame_advance', 30)
-                med.send(f'input_release {b}', 'ok input_release', 10)
+                for k in b.split('+'):      # a chord K1+K2 pressed in that order, let go together
+                    med.send(f'input {k}', 'ok input', 10)
+                    med.send('frame_advance 4', 'done frame_advance', 30)
+                med.send('frame_advance 6', 'done frame_advance', 30)
+                for k in reversed(b.split('+')):
+                    med.send(f'input_release {k}', 'ok input_release', 10)
                 med.send('frame_advance 10', 'done frame_advance', 30)
         med.send(f'run_to_frame {frame}', 'done run_to_frame')
         med.send(f'poke {request:08X} 00 00 00 {CAPTURE_ARM:02X}', 'ok poke', 10)

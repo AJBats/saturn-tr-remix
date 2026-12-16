@@ -74,8 +74,20 @@
     .equ    D_FLASH_COUNT,  220
     .equ    D_FLASH_MAX,    224
     .equ    D_MODEL_DRAWN,  228     ! each model's joints drawn (bit j)
+    .equ    D_GIVEN,        236     ! PoseMesh: draw, matrix given; 4 bytes
+    .equ    D_GIVEN_COUNT,  240
+    .equ    D_GIVEN_MAX,    244
+    .equ    D_DIV_NEAR,     248     ! 0x100000 / z by z, up to VIEW_EXACT
+    .equ    D_DIV_SCALED,   252     ! 0x1000000 / z by z >> 4
+    .equ    D_BARE,         256     ! the model out of sight, posed for its shadow alone
+    .equ    D_ACTORS,       260     ! a cutscene's level: a model's sphere turned as its item is
+    .equ    D_FADES,        264     ! the frame's fades by room (rooms.h roomsFades), or none
+    .equ    D_WINDOWED,     268     ! a static's sphere reaches past the viewport (.Lsphere, .Lstatic, .Ldraw)
+    .equ    D_PLANTS,       272     ! the trees (types.h MeshPlant), or none (.Lplant)
+    .equ    D_REACH,        276     ! the statics reaching through a portal of their room, or none (.Lreach)
 
     .equ    CALL_BYTES,     32      ! CallRecord
+    .equ    C_ROOM,         1       ! a room's sprite
     .equ    C_INDEX,        2
     .equ    C_FLAGS,        4
     .equ    C_ARGS,         8
@@ -86,6 +98,8 @@
     .equ    CALL_SPRITE,    5
     .equ    CALL_RECT,      6
     .equ    CALL_GLYPH,     7
+    .equ    CALL_MESH,      8
+    .equ    CALL_QUAD,      9
     .equ    IT_POS,         8       ! ItemRecord: the item (GameItem), its room and index
     .equ    IT_ANGLE,       20
     .equ    IT_ANIM,        32
@@ -116,6 +130,12 @@
     .equ    DRAW_MESH,      1
     .equ    DRAW_SHADOW,    2
     .equ    DRAW_COPY,      3
+    ! the list's arrays (draws.h, types.h; draws.cpp asserts them)
+    .equ    MAX_DRAWS,          256
+    .equ    MAX_DRAW_ITEMS,     64
+    .equ    MAX_DRAW_STATICS,   128
+    .equ    MAX_DRAW_SHADOWS,   32
+    .equ    MAX_DRAW_FACES,     256
 
     .text
     .align  2
@@ -124,6 +144,28 @@
     .macro  SAR v, k
     dmuls.l \v, \k
     sts     mach, \v
+    .endm
+
+! a handler's return, before it saves PR, when the count at off has reached
+! max: the list has no room for what it would add. Things are counted as they
+! are added, after the tests that leave them out, so what is out of sight
+! takes no room; r0 r1
+    .macro  ROOM off, max
+    mov.l   @(\off,gbr), r0
+    .if \max == 256
+    mov     #1, r1
+    shll8   r1
+    .elseif \max == 128
+    mov     #64, r1
+    shll    r1
+    .else
+    mov     #\max, r1
+    .endif
+    cmp/hs  r1, r0
+    bf      77f
+    rts
+    nop
+77:
     .endm
 
 ! a row of the view (at r3, from its entry at off) times r4 r5 r6 into r;
@@ -198,7 +240,10 @@
     .endm
 
 ! a draw at r12: type r4, mesh r5, faces' flags r6, its vertices r7 (the
-! next draw's first after); r0
+! next draw's first after), the window it's seen through (the viewport: its
+! room's) as first x0 << 16 | x1, count y0 << 16 | y1, which a mesh's draw
+! has no other use for (frame.cpp frameWindow), when the last sphere tested
+! reaches past it (D_WINDOWED), else none (0); r0
 .Ldraw:
     mov     r4, r0
     mov.b   r0, @r12
@@ -208,9 +253,28 @@
     mov.w   r0, @(2,r12)
     mov.l   r6, @(4,r12)
     mov.l   r11, @(8,r12)
-    mov     #0, r0
+    mov.l   @(D_WINDOWED,gbr), r0
+    tst     r0, r0
+    bt      1f                      ! wholly inside it: none
+    mov.l   r1, @-r15
+    mov.l   @(D_VIEWPORT+8,gbr), r0
+    extu.w  r0, r1
+    mov.l   @(D_VIEWPORT,gbr), r0
+    shll16  r0
+    or      r1, r0
     mov.l   r0, @(12,r12)
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    extu.w  r0, r1
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    shll16  r0
+    or      r1, r0
     mov.l   r0, @(16,r12)
+    bra     2f
+    mov.l   @r15+, r1
+1:  mov.l   r0, @(12,r12)
+    mov.l   r0, @(16,r12)
+2:
+    mov     #0, r0
     mov.l   r0, @(20,r12)
     add     r7, r11
     add     #DRAW_BYTES, r12
@@ -296,8 +360,8 @@
     neg     r0, r0
 1:  cmp/gt  r0, r7
     bf      2f
-    rts
-    sett
+    bra     .LsphereWide
+    nop
 2:  mov.l   @(D_VIEW,gbr), r0
     mov     r0, r3
     ROW     32, r2, r1              ! z
@@ -370,6 +434,32 @@
     mov.l   @(D_VIEWPORT+4,gbr), r0
     cmp/gt  r2, r0
     bt      5f
+    ! seen: whether the box reaches past the viewport, for its draws (.Ldraw)
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    cmp/gt  r0, r2
+    bt      .LsphereWide            ! past its bottom
+    mov     r4, r2
+    sub     r7, r2                  ! rMinY
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    cmp/gt  r2, r0
+    bt      .LsphereWide
+    mov     r1, r2
+    add     r7, r2                  ! rMaxX
+    mov.l   @(D_VIEWPORT+8,gbr), r0
+    cmp/gt  r0, r2
+    bt      .LsphereWide
+    mov     r1, r2
+    sub     r7, r2                  ! rMinX
+    mov.l   @(D_VIEWPORT,gbr), r0
+    cmp/gt  r2, r0
+    bt      .LsphereWide
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)
+    rts
+    sett
+.LsphereWide:
+    mov     #1, r0
+    mov.l   r0, @(D_WINDOWED,gbr)
     rts
     sett
 5:  rts
@@ -458,15 +548,11 @@
     mov     r0, r5
     mov.w   @(A_END,r2), r0         ! frameEnd again (r6 the divide's)
     extu.w  r0, r6
-5:  ! r1 indexA, r5 delta, r6 frameEnd, r7 rate, r4 the anim's first frame
+5:  ! r1 indexA, r5 delta, r6 frameEnd, r7 rate, r4 the anim's first frame;
+    ! always toward the next keyframe (retail's GetFrames, 06014dc4)
     mov     r1, r2
     add     #1, r2                  ! indexB
-    mul.l   r7, r2
-    sts     macl, r0
-    cmp/ge  r6, r0
-    bf      6f
-    mov     r1, r2                  ! indexB = indexA
-6:  mov.l   @(D_FRAME_SIZE,gbr), r0
+    mov.l   @(D_FRAME_SIZE,gbr), r0
     mul.l   r0, r1
     sts     macl, r3
     add     r4, r3                  ! frameA
@@ -474,9 +560,7 @@
     sts     macl, r0
     add     r4, r0                  ! frameB
     mov.l   r0, @(D_FRAME_B,gbr)
-    cmp/eq  r0, r3
     mov     r3, r0
-    bt/s    7f                      ! frameA == frameB: no lerp
     mov.l   r0, @(D_FRAME_A,gbr)
     tst     r5, r5
     bt      7f
@@ -485,8 +569,16 @@
     cmp/gt  r6, r2
     bf      8f
     sub     r6, r2
-    bra     8f
-    sub     r2, r7
+    sub     r2, r7                  ! the rate cut short past the end
+    ! the delta as long as that (an animation held at its end): retail's lerp
+    ! (06014a60) lands on frame B, unless it halves for a rate of 2
+    cmp/eq  r5, r7
+    bf      8f
+    mov     r7, r0
+    cmp/eq  #2, r0
+    bt      8f
+    mov.l   @(D_FRAME_B,gbr), r0
+    mov.l   r0, @(D_FRAME_A,gbr)
 7:  mov     #0, r5
 8:  mov     r5, r0
     mov.l   r0, @(D_DELTA,gbr)
@@ -519,7 +611,10 @@
     tst     r0, r0
     bf      .Lshown                 ! under a matrix given (drawNodesLerp's): no sphere
 
-    ! the sphere about frame A's box, turned by the item's quarter
+    ! the sphere about frame A's box, turned by the item's quarter; in a
+    ! cutscene as the item is about its upright: its actors stand thousands of
+    ! units from their items' place, where a quarter puts the sphere far from
+    ! the body
     mov.l   @(D_FRAME_A,gbr), r0
     mov     r0, r3
     mov.w   @r3, r1                 ! minX
@@ -554,6 +649,9 @@
     shar    r7
     shar    r7
     add     r0, r7                  ! (sr >> 1) + (sr >> 2)
+    mov.l   @(D_ACTORS,gbr), r0
+    tst     r0, r0
+    bf      7f
     mov.w   @(IT_ANGLE+2,r10), r0
     mov     #32, r1
     shll8   r1                      ! ANGLE_45
@@ -578,7 +676,34 @@
     bf      6f
     mov     r4, r1
     neg     r6, r4
+    bra     6f
     mov     r1, r6
+7:  mov.w   @(IT_ANGLE+2,r10), r0
+    extu.w  r0, r0
+    shlr2   r0
+    shlr2   r0
+    shll2   r0
+    mov.l   .LsinCos, r1
+    mov.l   @(r0,r1), r1            ! the turn's sine << 16 | cosine, 2^14 one
+    exts.w  r1, r2                  ! cos
+    swap.w  r1, r1
+    exts.w  r1, r1                  ! sin
+    muls.w  r4, r2
+    sts     macl, r0
+    muls.w  r6, r1
+    sts     macl, r3
+    add     r3, r0                  ! sx cos + sz sin
+    muls.w  r6, r2
+    sts     macl, r3
+    muls.w  r4, r1
+    sts     macl, r1
+    sub     r1, r3                  ! sz cos - sx sin
+    shll2   r0
+    swap.w  r0, r0
+    exts.w  r0, r4
+    shll2   r3
+    swap.w  r3, r3
+    exts.w  r3, r6
 6:  mov.l   @(IT_POS,r10), r0
     add     r0, r4
     mov.l   @(D_CAMERA,gbr), r0
@@ -592,7 +717,7 @@
     mov.l   @(D_CAMERA+8,gbr), r0
     bsr     .Lsphere
     sub     r0, r6
-    bf      .Lhidden
+    bf      .Lculled
     ! a model of more than one node, not Lara's: seen through the portals
     ! the walk saw its room by too (rooms.h roomsItemSeen)
     mov.b   @(1,r9), r0
@@ -614,10 +739,73 @@
     lds.l   @r15+, pr
     rts
     nop
+
+    ! out of the view, but not its shadow if its call is next and the floor
+    ! under it is in view: retail's DrawAnimatingItem and DrawLara draw the
+    ! shadow before the bounds test. Posed bare then, its root alone and no
+    ! mesh
+.Lculled:
+    mov     #1, r0
+    cmp/hi  r0, r13                 ! a call after this one
+    bf      .Lhidden
+    mov     r14, r1
+    add     #CALL_BYTES, r1
+    mov.b   @r1, r0
+    cmp/eq  #CALL_SHADOW, r0
+    bf      .Lhidden
+    mov.w   @(C_INDEX,r1), r0
+    mov     r0, r2
+    mov.w   @(C_INDEX,r14), r0
+    cmp/eq  r0, r2
+    bf      .Lhidden
+    mov.l   @(IT_POS,r10), r4
+    mov.l   @(D_CAMERA,gbr), r0
+    sub     r0, r4
+    mov.l   @(C_ARGS,r1), r5        ! the floor under it
+    mov.l   @(D_CAMERA+4,gbr), r0
+    sub     r0, r5
+    mov.l   @(IT_POS+8,r10), r6
+    mov.l   @(D_CAMERA+8,gbr), r0
+    sub     r0, r6
+    mov.w   .LshadowReach, r7       ! past any shadow's half size
+    bsr     .Lsphere
+    nop
+    bf      .Lhidden
+    mov     #1, r0
+    bra     .Lshown
+    mov.l   r0, @(D_BARE,gbr)
+    .align  1
+.LshadowReach: .word 768
     .align  2
 .LitemSeen: .long   _roomsItemSeen
+.LsinCos:   .long   _gSinCosTable
+
+    ! no room in the list for it: a pose, and a draw for each node and two
+    ! flashes (Lara's)
+.Lnoroom:
+    mov     #0, r0
+    bra     .Lhidden
+    mov.l   r0, @(D_BARE,gbr)
 
 .Lshown:
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)   ! drawn whole: a model can reach out of its room (a door swung open)
+    mov.l   @(D_ITEM_COUNT,gbr), r0
+    mov     #MAX_DRAW_ITEMS, r1
+    cmp/hs  r1, r0
+    bt      .Lnoroom
+    mov.b   @(1,r9), r0             ! its nodes
+    cmp/pz  r0
+    bt      1f
+    mov     #0, r0
+1:  add     #2, r0
+    mov     r0, r2
+    mov.l   @(D_DRAW_COUNT,gbr), r0
+    add     r2, r0
+    mov     #1, r1
+    shll8   r1                      ! MAX_DRAWS
+    cmp/hi  r1, r0
+    bt      .Lnoroom
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r0
     mov.l   r0, @(D_SHOWN,gbr)
@@ -689,6 +877,11 @@
     add     #69, r2
     mov.l   @(C_ARGS+4,r14), r0
     mov.b   r0, @r2                 ! the matrix it is drawn under, + 1
+    mov     r10, r0
+    add     #IT_INDEX, r0
+    mov.w   @r0, r0
+    add     #1, r2
+    mov.w   r0, @r2                 ! the item's index in the level
     mov     r10, r4
     add     #IT_EXTRA, r4
     mov.l   @r4, r4                 ! the extra
@@ -811,7 +1004,8 @@
     mov     r10, r0
     add     #IT_ROOM, r0
     mov.w   @r0, r0
-    extu.w  r0, r4                  ! its room
+    mov.b   r0, @(7,r2)             ! its room
+    extu.w  r0, r4
     mov     r4, r5
     shll2   r5
     shll2   r5
@@ -833,11 +1027,28 @@
     mov.b   r0, @(5,r2)
     mov.b   @(1,r4), r0
     mov.b   r0, @(6,r2)
-    mov     #0, r0
-    mov.b   r0, @(7,r2)
     mov.l   @(4,r4), r0
     mov.l   r0, @(8,r2)
 
+    ! posed bare: not Lara's way, no node past the root, nothing shown
+    mov.l   @(D_BARE,gbr), r0
+    tst     r0, r0
+    bt      1f
+    mov     #0, r0
+    mov.l   r0, @(D_BARE,gbr)
+    mov.l   @(D_ITEM_COUNT,gbr), r0
+    add     #-1, r0
+    mov     #POSE_BYTES, r1
+    mulu.w  r0, r1
+    mov.l   @(D_POSES,gbr), r0
+    sts     macl, r1
+    add     r0, r1                  ! its PoseItem
+    mov     #0, r0
+    mov.b   r0, @r1                 ! lara
+    mov.b   r0, @(1,r1)             ! count
+    bra     .Lmodeled
+    mov.l   r0, @(24,r1)            ! visible mask
+1:
     ! a draw a mesh: Lara's from her joints' table, every one; another's,
     ! each its visible mask shows but those held still
     mov.l   @(C_FLAGS,r14), r6
@@ -953,8 +1164,8 @@
     rts
     nop
 
-! drawShadow, the floor given: the call at r14, after its item's model's,
-! if that was shown
+! drawShadow, the floor and size given: the call at r14, after its item's
+! model's, if that was shown
 .Lshadow:
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r1
@@ -963,7 +1174,9 @@
     bt      0f
     rts
     nop
-0:  mov.l   @(C_ARGS,r14), r1       ! the floor
+0:  ROOM    D_SHADOW_COUNT, MAX_DRAW_SHADOWS
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
+    mov.l   @(C_ARGS,r14), r1       ! the floor, after ROOM (it takes r0 r1)
     mov     #-127, r0
     shll8   r0                      ! WALL
     cmp/eq  r0, r1
@@ -984,7 +1197,10 @@
     mov.l   @(D_ITEM_COUNT,gbr), r0
     add     #-1, r0
     mov.w   r0, @(2,r2)
-    mov.l   r1, @(4,r2)
+    mov     r1, r0
+    mov.w   r0, @(4,r2)
+    mov.l   @(C_ARGS+4,r14), r0     ! the size
+    mov.w   r0, @(6,r2)
     mov     #DRAW_SHADOW, r4
     mov     #0, r5
     mov.l   @(C_FLAGS,r14), r6
@@ -996,6 +1212,8 @@
 
 ! drawRoomStatic: the call at r14 (its RoomMesh, place from the camera)
 .Lstatic:
+    ROOM    D_STATIC_COUNT, MAX_DRAW_STATICS
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.l   @(C_ARGS+4,r14), r1     ! zf
     mov     r1, r0
@@ -1078,8 +1296,8 @@
     shlr2   r0
     and     #3, r0
     mov.b   r0, @(2,r3)
-    mov     #0, r0
-    mov.b   r0, @(3,r3)
+    mov.w   @(C_INDEX,r14), r0
+    mov.b   r0, @(3,r3)             ! its room
     mov     r1, r0
     shlr8   r0
     extu.b  r0, r0
@@ -1103,13 +1321,72 @@
     mov.l   @(D_STATICS,gbr), r0
     sts     macl, r2
     add     r0, r2
-    mov.w   @(2,r2), r0             ! its mesh in level.meshes
+    mov.l   @(D_WINDOWED,gbr), r0
+    tst     r0, r0
+    bt      6f
+    mov.l   @(D_REACH,gbr), r0
+    tst     r0, r0
+    bt      6f
+    bsr     .Lreach                 ! one reaching through a portal of its room: drawn whole
+    nop
+6:  mov.w   @(2,r2), r0             ! its mesh in level.meshes
     extu.w  r0, r0
+    mov     r0, r3
     add     r0, r0
     mov     r0, r5
     mov.l   @(D_MESH_INDEX,gbr), r0
     mov.w   @(r0,r5), r5
     extu.w  r5, r5
+    mov     #0, r9                  ! no run left out
+    mov.l   @(D_PLANTS,gbr), r0
+    tst     r0, r0
+    bt      1f
+    bsr     .Lplant                 ! a tree: its small record far off, its plane most nearly edge on left out
+    nop
+1:  bsr     .Lmesh
+    mov.l   @(C_FLAGS,r14), r6
+    mov     r12, r0
+    add     #-4, r0
+    mov.l   r9, @r0                 ! the draw's bucket (DrawScene.bucket, the last field)
+    mov     #0, r0
+    mov.l   r0, @(D_WINDOWED,gbr)   ! for the static alone
+    lds.l   @r15+, pr
+    rts
+    nop
+
+! renderMesh: the call at r14 (its mesh in level.meshes, the matrix given
+! by its index): its draw, placed by pose.cpp poseGiven; none for a mesh
+! not in the store (a joint held still) or past the list's room
+.Lgiven:
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
+    mov.l   @(C_ARGS,r14), r0
+    add     r0, r0
+    mov     r0, r5
+    mov.l   @(D_MESH_INDEX,gbr), r0
+    mov.w   @(r0,r5), r5
+    extu.w  r5, r5
+    mov     #-1, r0
+    extu.w  r0, r0
+    cmp/eq  r0, r5
+    bt      9f
+    mov.l   @(D_GIVEN_COUNT,gbr), r0
+    mov     r0, r1
+    mov.l   @(D_GIVEN_MAX,gbr), r0
+    cmp/hs  r0, r1
+    bf      1f
+9:  rts
+    nop
+1:  sts.l   pr, @-r15
+    mov     r1, r0
+    add     #1, r0
+    mov.l   r0, @(D_GIVEN_COUNT,gbr)
+    shll2   r1
+    mov.l   @(D_GIVEN,gbr), r0
+    add     r0, r1                  ! its PoseMesh
+    mov.l   @(D_DRAW_COUNT,gbr), r0
+    mov.w   r0, @r1
+    mov.w   @(C_INDEX,r14), r0
+    mov.w   r0, @(2,r1)
     bsr     .Lmesh
     mov.l   @(C_FLAGS,r14), r6
     lds.l   @r15+, pr
@@ -1118,6 +1395,8 @@
 
 ! renderSprite: the call at r14 (its place, shade, sprite)
 .Lsprite:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.l   @(C_ARGS,r14), r4
     mov.l   @(D_CAMERA,gbr), r0
@@ -1145,6 +1424,16 @@
     SAR     r1, r0
     SAR     r7, r0
     SAR     r2, r0
+    ! a room's sprite none within 640, as retail's (0603feda: z <= near << 3)
+    mov.b   @(C_ROOM,r14), r0
+    tst     r0, r0
+    bt      3f
+    mov.w   .Lsprite_near, r0
+    cmp/gt  r0, r2
+    bt      3f
+    bra     .Lsprited
+    nop
+3:
     ! its corners about it (the sprite's l t r b, by the view's scale)
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r0
@@ -1183,22 +1472,31 @@
     shlr16  r0
     exts.w  r0, r0
     add     r0, r7                  ! b
-    ! PERSPECTIVE on both: d = divTable[z >> 4], each * d >> 12
+    ! PERSPECTIVE on both: each * d >> 12, d by z nearer than VIEW_EXACT;
+    ! from there each * (d << 4 by z >> 4) >> 16, as the vertices are
+    mov.w   .Lsprite_exact, r0
+    cmp/ge  r0, r2
+    bt      1f
+    mov.l   @(D_DIV_NEAR,gbr), r0
     mov     r2, r1
-    shar    r1
-    shar    r1
-    shar    r1
-    shar    r1
-    mov.w   .Ldiv_last2, r0
-    cmp/gt  r0, r1
-    bf      1f
-    mov     r0, r1
-1:  shll    r1
-    mov.l   @(D_DIV,gbr), r0
+    shll    r1
     mov.w   @(r0,r1), r1
     extu.w  r1, r1                  ! d
+    bra     3f
     mov.l   @(D_K20,gbr), r0
-    mov     r0, r3
+1:  mov     r2, r1
+    shlr2   r1
+    shlr2   r1
+    mov.w   .Ldiv_last2, r0
+    cmp/gt  r0, r1
+    bf      2f
+    mov     r0, r1
+2:  shll    r1
+    mov.l   @(D_DIV_SCALED,gbr), r0
+    mov.w   @(r0,r1), r1            ! d << 4
+    mov     #1, r0
+    shll16  r0                      ! 2^16: >> 16
+3:  mov     r0, r3
     .irp    v, r4, r5, r6, r7
     mul.l   r1, \v
     sts     macl, \v
@@ -1211,7 +1509,11 @@
     mov     #120, r0
     add     r0, r5
     add     r0, r7
-    ! off the viewport, or empty
+    ! off its room's viewport, an item's or effect's off the frame (retail's
+    ! S_DrawSprite tests the screen alone), or empty
+    mov.b   @(C_ROOM,r14), r0
+    tst     r0, r0
+    bt      4f
     mov.l   @(D_VIEWPORT+8,gbr), r0
     cmp/ge  r0, r4
     bt      .Lsprited
@@ -1224,12 +1526,28 @@
     mov.l   @(D_VIEWPORT+4,gbr), r0
     cmp/gt  r7, r0
     bt      .Lsprited
-    cmp/eq  r4, r6
+    bra     5f
+    nop
+4:  mov.w   .Lsprite_w, r0
+    cmp/ge  r0, r4
+    bt      .Lsprited
+    cmp/pz  r6
+    bf      .Lsprited
+    mov.w   .Lsprite_h, r0
+    cmp/ge  r0, r5
+    bt      .Lsprited
+    cmp/pz  r7
+    bf      .Lsprited
+5:  cmp/eq  r4, r6
     bt      .Lsprited
     cmp/eq  r5, r7
     bt      .Lsprited
-    ! the shade, fogged past FOG_MIN
+    ! the shade, a room's fogged past FOG_MIN; an item's or effect's as
+    ! given (retail's S_DrawSprite, 06038aac: no depth in it)
     mov.l   @(C_ARGS+12,r14), r1
+    mov.b   @(C_ROOM,r14), r0
+    tst     r0, r0
+    bt      2f
     mov     #3, r0
     shll8   r0
     shll2   r0
@@ -1245,7 +1563,12 @@
     cmp/gt  r0, r1
     bf      2f
     mov     r0, r1
-2:  VDP1COORD r4
+    ! darkened as its room fades (rooms.h roomsFades): .LspriteFade
+2:  mov.l   @(D_FADES,gbr), r0
+    tst     r0, r0
+    bf      .LspriteFade
+.LspriteLit:
+    VDP1COORD r4
     VDP1COORD r5
     VDP1COORD r6
     VDP1COORD r7
@@ -1254,8 +1577,12 @@
     mov     r6, r10
     mov.l   r7, @-r15               ! b
     mov.l   r1, @-r15               ! the shade
-    ! drawn in front of the geometry it stands on: max(0, z - 128) >> 4
+    ! a room's drawn in front of the geometry it stands on, max(0, z - 128)
+    ! >> 4; an item's or effect's at its own depth
     mov     r2, r6
+    mov.b   @(C_ROOM,r14), r0
+    tst     r0, r0
+    bt      3f
     mov     #-128, r0
     add     r0, r6
     cmp/pz  r6
@@ -1281,8 +1608,10 @@
     mov     r9, r0
     mov.w   r0, @(2,r7)
     mov     r1, r0
-    shlr8   r0
-    mov.b   r0, @(6,r7)             ! the shade >> 8
+    shlr2   r0
+    shlr2   r0
+    shlr2   r0
+    mov.b   r0, @(6,r7)             ! the shade >> 6: quarter levels
     mov     r10, r0
     mov.w   r0, @(8,r7)
     mov     r2, r0
@@ -1292,13 +1621,42 @@
     rts
     nop
 
+    ! the shade r1 its fade (by the fades at r0) of ROOM_FADE_DARK of the way to 8191: the call's
+    ! args[4] its room + 1 (0 none); r0 r3
+.LspriteFade:
+    mov     r0, r3
+    mov.l   @(C_ARGS+16,r14), r0
+    tst     r0, r0
+    bt      .LspriteLit
+    add     #-1, r3
+    mov.b   @(r0,r3), r0
+    tst     r0, r0
+    bt      .LspriteLit
+    mov     r0, r3
+    mov     #32, r0
+    shll8   r0
+    add     #-1, r0
+    sub     r1, r0
+    mulu.w  r0, r3
+    sts     macl, r0
+    shlr2   r0
+    shlr    r0
+    bra     .LspriteLit
+    add     r0, r1
+
     .align  1
 .Ldiv_last2: .word  1280
+.Lsprite_exact: .word  2048         ! VIEW_EXACT
+.Lsprite_near:  .word  640
+.Lsprite_w:     .word  352          ! FRAME_WIDTH
+.Lsprite_h:     .word  224          ! FRAME_HEIGHT
     .align  2
 .LfocalScale: .long _gFocalScale
 
 ! renderRect: the call at r14 (x y width height, colour, bucket; its type)
 .Lrect:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r5
@@ -1322,9 +1680,47 @@
     rts
     nop
 
+! renderBolt: the call at r14 (four corners on the frame, x << 16 | y each;
+! its colour, its bucket): a copy's face, FACE_TYPE_QUAD, its four corners
+! in its two vertices' room, its colour in the face's second longword
+.Lquad:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
+    sts.l   pr, @-r15
+    mov     #12, r5
+    shll8   r5
+    shll2   r5
+    shll2   r5
+    shll2   r5                      ! FACE_TYPE_QUAD << FACE_TYPE_SHIFT
+    bsr     .Lcopy
+    mov.l   @(C_ARGS+20,r14), r6
+    mov.l   @(C_ARGS,r14), r0
+    mov.l   r0, @r7
+    mov.l   @(C_ARGS+4,r14), r0
+    mov.l   r0, @(4,r7)
+    mov.l   @(C_ARGS+8,r14), r0
+    mov.l   r0, @(8,r7)
+    mov.l   @(C_ARGS+12,r14), r0
+    mov.l   r0, @(12,r7)
+    mov.l   @(D_FACE_COUNT,gbr), r0
+    add     #-1, r0
+    shll2   r0
+    shll2   r0
+    mov     r0, r1
+    mov.l   @(D_FACES,gbr), r0
+    add     r0, r1                  ! its face, the last made
+    mov.w   @(C_INDEX,r14), r0
+    extu.w  r0, r0
+    mov.l   r0, @(4,r1)
+    lds.l   @r15+, pr
+    rts
+    nop
+
 ! renderGlyph: the call at r14 (left top right bottom on the frame; its
 ! sprite), in the nearest bucket, its colours as they are (gouraud 16)
 .Lglyph:
+    ROOM    D_FACE_COUNT, MAX_DRAW_FACES
+    ROOM    D_DRAW_COUNT, MAX_DRAWS
     sts.l   pr, @-r15
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r5
@@ -1336,8 +1732,8 @@
     mov.w   r0, @r7
     mov.l   @(C_ARGS+4,r14), r0
     mov.w   r0, @(2,r7)
-    mov     #15, r0
-    mov.b   r0, @(6,r7)             ! its shade: VDP1's gouraud 16
+    mov     #62, r0
+    mov.b   r0, @(6,r7)             ! its shade: quarter level 62, the middle of level 15
     mov.l   @(C_ARGS+8,r14), r0
     mov.w   r0, @(8,r7)
     mov.l   @(C_ARGS+12,r14), r0
@@ -1348,6 +1744,114 @@
 
     .align  2
 .Lglyph_type: .long  6 << 14
+
+! A tree (types.h MeshPlant): the table at r0, the static's level mesh r3, its
+! sphere's radius on the frame r7 (.Lsphere's), its place in the world r8 (x)
+! and r10 (z), the call at r14 (its quarter turns): when listed, r5 its
+! record, the small one while the radius is under its px, and r9 the run of the
+! plane most nearly edge on to the camera (the least |normal . the way to the
+! camera|), left out of its draw (DrawScene.bucket); r0 r1 r2 r3 r4 r6
+    .equ    PLANT_PLANES,   3       ! types.h's
+    .equ    PLANT_BYTES,    32
+    .equ    PLANT_RECORD,   4
+    .equ    PLANT_SMALL,    6
+    .equ    PLANT_NORMALS,  8
+    .equ    PLANT_RUNS,     20
+.Lplant:
+    mov     r0, r4
+    mov.w   @r4, r1
+    extu.w  r1, r1
+    add     #4, r4
+1:  mov.w   @r4, r0
+    extu.w  r0, r0
+    cmp/eq  r3, r0
+    bt      2f
+    dt      r1
+    bf/s    1b
+    add     #PLANT_BYTES, r4
+    rts
+    nop
+2:  mov.l   @(D_CAMERA,gbr), r0
+    sub     r8, r0
+    shar    r0
+    shar    r0
+    mov     r0, r1                  ! x to the camera / 4: within 16 bits
+    mov.l   @(D_CAMERA+8,gbr), r0
+    sub     r10, r0
+    shar    r0
+    shar    r0
+    mov     r0, r2                  ! z to the camera / 4
+    mov.l   @(C_ARGS+4,r14), r0     ! zf
+    tst     #0x40, r0
+    bt      3f                      ! an even number of quarter turns: a plane's normal lies as in the mesh, or reversed
+    mov     r1, r0
+    neg     r2, r1
+    mov     r0, r2                  ! an odd number: the way to the camera turned a quarter back
+3:  mov     #-1, r6
+    shlr    r6                      ! the least so far: none
+    mov     #0, r3                  ! plane k's normal, 4k bytes on
+4:  mov     r4, r5
+    add     r3, r5
+    add     #PLANT_NORMALS, r5
+    mov.w   @r5+, r0
+    muls.w  r0, r1
+    mov.w   @r5, r0
+    sts     macl, r5
+    muls.w  r0, r2
+    sts     macl, r0
+    add     r5, r0
+    cmp/pz  r0
+    bt      5f
+    neg     r0, r0
+5:  cmp/hs  r6, r0
+    bt      6f
+    mov     r0, r6
+    mov     r3, r9                  ! the plane left out so far
+6:  add     #4, r3
+    mov     r3, r0
+    cmp/eq  #4 * PLANT_PLANES, r0
+    bf      4b
+    mov     r4, r0
+    add     #PLANT_RUNS, r0
+    mov.l   @(r0,r9), r9            ! its run
+    mov.w   @(2,r4), r0
+    extu.w  r0, r0
+    cmp/ge  r0, r7
+    bt/s    7f                      ! not small: its own
+    mov.w   @(PLANT_RECORD,r4), r0
+    mov.w   @(PLANT_SMALL,r4), r0
+7:  rts
+    extu.w  r0, r5
+
+! A static reaching through a portal of its room (types.h MeshStore.reach): the
+! table at r0, the call at r14 (its room, its index there): when listed with a
+! room beyond in the frame's walk (REACH_SEEN, draws.cpp), its draw isn't cut
+! to its room's window (D_WINDOWED 0); r0 r1 r4 r6
+.Lreach:
+    mov     r0, r4
+    mov.w   @(C_INDEX,r14), r0
+    shll8   r0
+    mov     r0, r6
+    mov.l   @(C_ARGS+20,r14), r0
+    or      r0, r6                  ! room << 8 | index
+    mov.w   @r4, r1
+    extu.w  r1, r1
+    add     #4, r4
+1:  mov.w   @r4, r0
+    extu.w  r0, r0
+    cmp/eq  r6, r0
+    bf      2f
+    mov.w   @(2,r4), r0
+    cmp/pz  r0
+    bf      3f                      ! a room beyond in view
+2:  dt      r1
+    bf/s    1b
+    add     #4, r4
+    rts
+    nop
+3:  mov     #0, r0
+    rts
+    mov.l   r0, @(D_WINDOWED,gbr)
 
 ! setViewport: the call at r14
 .Lviewport:
@@ -1472,6 +1976,7 @@ _drawsAsm:
     mov.l   r0, @(D_HINTED_COUNT,gbr)
     mov.l   r0, @(D_HINT_OPEN,gbr)
     mov.l   r0, @(D_FLASH_COUNT,gbr)
+    mov.l   r0, @(D_GIVEN_COUNT,gbr)
     mov     #-1, r0
     mov.l   r0, @(D_SHOWN,gbr)
     tst     r13, r13
@@ -1517,8 +2022,20 @@ _drawsAsm:
     bra     .Lnext
     nop
 6:  cmp/eq  #CALL_GLYPH, r0
-    bf      .Lnext
+    bf      7f
     bsr     .Lglyph
+    nop
+    bra     .Lnext
+    nop
+7:  cmp/eq  #CALL_MESH, r0
+    bf      8f
+    bsr     .Lgiven
+    nop
+    bra     .Lnext
+    nop
+8:  cmp/eq  #CALL_QUAD, r0
+    bf      .Lnext
+    bsr     .Lquad
     nop
 .Lnext:
     mov.l   @(D_HINT_OPEN,gbr), r0

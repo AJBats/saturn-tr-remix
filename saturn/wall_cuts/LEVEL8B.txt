@@ -1,0 +1,12 @@
+# The Obelisk of Khamoon: the sand wall under the ledge Lara hangs from, 4352 high, five quads along;
+# room 64 is room 37's other state and holds the same wall
+37 84
+37 90
+37 93
+37 96
+37 99
+64 79
+64 85
+64 88
+64 91
+64 94

@@ -11,9 +11,187 @@
 #include "inventory.h"
 
 EWRAM_DATA LevelID gNextLevel = LVL_MAX;
+EWRAM_DATA uint32 gLevelStarts;     // levels, saves and cutscenes started: the clock restarts after each
+EWRAM_DATA Nav::Cell* gLaraNavCells;  // the players' path searches' cells, a level's boxes each (gameLoadLevel)
+static bool gSavePromptDue;     // the level's end asks "Save Game?" before the next loads
+static bool gStatsDue;          // and before that shows the finished level's statistics
+EWRAM_DATA LevelStats gLevelStats;
+#ifdef FLY_TEST
+bool gFly;                      // common.h: swim mode, debug builds' START+R
+#ifdef TEST_FLY
+bool gInvincible = true;        // common.h: Makefile FLY=1 from the start
+#else
+bool gInvincible;
+#endif
+#endif
+
+// Attract demos (retail's StartDemo 06011d48, ProcessDemoInput 06011f48, and
+// ControlPhase 0600f66c's demo checks). Left idle, Press START plays the next
+// level with a demo after the last level started (Vilcabamba, then Lost
+// Valley): Lara with that level's start but her pistols holstered, both
+// random seeds as at power-on, and DEMODATA's pad input, a word each tick in
+// place of the pad's. Any button (the PlayStation's rule; retail Saturn's
+// only START, whose words it keeps), the input's end, or her death (10 s, or
+// 2 s at any input) goes back to the title, and the level's start is put back.
+EWRAM_DATA bool gDemo;
+EWRAM_DATA uint16 gDemoInput;
+static const int32* gDemoWords;
+static int32 gDemoAt;                   // the next word's
+static uint32 gDemoTicks;               // the master's, for the flashing line
+static LevelID gDemoLevel;
+static StartInfo gDemoKept;             // the level's start, put back after
+static LevelID gLastLevel = LVL_TR1_1;  // retail's 06060c28: 1 at boot, then the last level started
+
+#define DEMO_HEADER 7       // Lara's x, y, z, her angles x, y, z, her room
+#define DEMO_WORDS  9000    // retail reads no further
+
+void gameStartDemo()
+{
+    gDemoLevel = (gLastLevel == LVL_TR1_2) ? LVL_TR1_3A : LVL_TR1_2;
+    gDemoKept = gProgress.starts[gDemoLevel];
+    StartInfo &s = gProgress.starts[gDemoLevel];
+    s.ammo[WEAPON_PISTOLS] = 1000;
+    s.guns |= 1 << WEAPON_PISTOLS;
+    s.gun = WEAPON_PISTOLS;
+    s.ready = 0;
+    s.available = 1;
+    gDemo = true;
+    gDemoTicks = 0;
+    sndStopTrack();
+    gNextLevel = gDemoLevel;
+    // the seeds as at power-on before the level is set up, not only after (demoBegin, as retail's StartDemo): its
+    // creatures take a random heading as they're made (Enemy, retail's InitialiseCreature), and with the seeds
+    // the last demo left each play turned them differently
+    gRandSeedLogic = gRandSeedDraw = int32(0xD371F947);
+}
+
+void gameDemoEnd()
+{
+    if (gNextLevel == LVL_MAX) {
+        gNextLevel = LVL_TR1_TITLE;
+    }
+}
+
+// The level loaded: Lara where the demo starts her, its input from the
+// first word, the seeds as at power-on.
+static void demoBegin()
+{
+    gDemoWords = osLoadDemo(gLevelID);
+    gDemoAt = DEMO_HEADER;
+    Lara* lara = players[0];
+    if (!gDemoWords || !lara)
+    {
+        gameDemoEnd();
+        return;
+    }
+
+    const int32* h = gDemoWords;
+    lara->pos = _vec3i(h[0], h[1], h[2]);
+    lara->angle = _vec3s(int16(h[3]), int16(h[4]), int16(h[5]));
+    if (lara->room != rooms + h[6])
+    {
+        lara->room->remove(lara);
+        rooms[h[6]].add(lara);
+    }
+
+    gRandSeedLogic = gRandSeedDraw = int32(0xD371F947);
+}
+
+// Retail's input bits (S_UpdateInput, 060374b4) as ours; OPTION (0x100) is
+// the pad's, never in the data.
+static uint16 demoInput(int32 word)
+{
+    static const uint16 kBits[13] = {
+        IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT, IN_JUMP, IN_WEAPON, IN_ACTION, IN_WALK,
+        0, IN_LOOK, IN_STEP_LEFT, IN_STEP_RIGHT, IN_ROLL
+    };
+    uint16 in = 0;
+    for (int32 b = 0; b < 13; b++)
+    {
+        if (word & (1 << b)) {
+            in |= kBits[b];
+        }
+    }
+    return in;
+}
+
+// A tick's input; false when the demo is over.
+static bool demoTick()
+{
+    if (gNextLevel != LVL_MAX)
+        return false;
+    int32 word = (gDemoAt < DEMO_WORDS) ? gDemoWords[gDemoAt] : -1;
+    if (keys || word == -1)
+    {
+        gameDemoEnd();
+        return false;
+    }
+    gDemoAt++;
+    gDemoInput = demoInput(word);
+    return true;
+}
+
+// A level Lara plays: not the title, nor a cutscene.
+static bool isPlayLevel(LevelID id)
+{
+    return (id != LVL_TR1_TITLE) && (id < LVL_LOAD) && (id != LVL_TR1_CUT_1) && (id != LVL_TR1_CUT_2) &&
+           (id != LVL_TR1_CUT_3) && (id != LVL_TR1_CUT_4);
+}
+
+// A play level whose statistics and "Save Game?" come before the cutscene
+// after it: Natla's Mines, so that CUT3 runs on into Atlantis's video (the
+// PlayStation's order, 80028090, and the PC's; retail Saturn's 060163d8 shows
+// them after CUT3). Qualopec, Tihocan and Atlantis show theirs after the
+// cutscene on every version.
+static bool statsBeforeCutscene(LevelID id)
+{
+    return id == LVL_TR1_10A;
+}
 
 void nextLevel(LevelID next)
 {
+    // a level's end: what she takes into the next level she plays (retail's
+    // CreateStartInfo, past the cutscene between), which is reached now; her
+    // position saved before is behind her (retail clears start[21]). Coming
+    // into a level from the one before, or its cutscene, "Save Game?" first
+    // (the Mines: before its cutscene).
+    // the finished play level's statistics, shown on the way to the next
+    // play level past any cutscene between (retail's level-complete
+    // sequencer, 060163d8), or after the Pyramid before the ending; the
+    // Mines' before its cutscene (statsBeforeCutscene)
+    if (next > gLevelID && isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM)
+    {
+        gLevelStats.time = gSaveGame.time;
+        gLevelStats.kills = gSaveGame.kills;
+        gLevelStats.pickups = gSaveGame.pickups;
+        gLevelStats.secrets = gSaveGame.secrets;
+        gLevelStats.level = uint8(gLevelID);
+        gStatsDue = true;
+    }
+
+    // the Pyramid finished: the bonus game from now, offered to save
+    // (retail's stats screen sets the flag, then the save prompt)
+    if (gLevelID == LVL_TR1_10C && next > gLevelID && next < LVL_LOAD)
+    {
+        gProgress.bonus = 1;
+        gProgress.position = 0;
+        gSavePromptDue = true;
+    }
+
+    if (next > gLevelID && next <= LVL_TR1_10C)
+    {
+        if (isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM && players[0])
+        {
+            startInfoCreate(isPlayLevel(next) ? next : LevelID(next + 1), players[0]->extraL);
+            gProgress.position = 0;
+        }
+        bool fromPlay = isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM;
+        bool fromFilm = isCutsceneLevel() && !statsBeforeCutscene(LevelID(gLevelID - 1));    // its level's offered before it
+        if ((isPlayLevel(next) && (fromPlay || fromFilm)) || statsBeforeCutscene(gLevelID)) {
+            gSavePromptDue = true;
+        }
+    }
+
 #if defined(__SATURN__) // the Saturn has every level, and the ending
     if (next > LVL_TR1_10C && next < LVL_LOAD)
     {
@@ -30,19 +208,84 @@ void nextLevel(LevelID next)
     gNextLevel = next;
 }
 
+// A level started afresh from what she reached it with (the passport's
+// Restart Level, Start Game, or a level from its Load Game list).
+void gameStartLevel(LevelID id)
+{
+    gSavePromptDue = false;
+    gStatsDue = false;
+    gNextLevel = id;
+}
+
+// The progress alone, at a level's end: the levels reached, no position.
+bool gameSaveProgress()
+{
+    gProgress.position = 0;
+    gSaveGame.dataSize = 0;
+    return osSaveGame();
+}
+
+#ifndef NO_LEVEL_STARTS
+// A level started as the playtest bot reached it in its 100% run (DATA/STARTS.DAT, tools/levelstarts.py): what it
+// carried in and the game's seeds then; the Graphics choices stay the player's. For trying any level from the
+// title while the game is made: NO_LEVEL_STARTS=1 builds leave it out. False if the file hasn't the level.
+static uint32 startWord(const uint8* p)
+{
+    return (uint32(p[0]) << 24) | (uint32(p[1]) << 16) | (uint32(p[2]) << 8) | p[3];
+}
+
+bool levelStartTake(LevelID id)
+{
+    int32 size;
+    const uint8* file = (const uint8*)osLoadStarts(size);
+    if (!file || size < 12 || memcmp(file, "TRST", 4) || startWord(file + 4) != sizeof(Progress))
+        return false;
+    const uint32 count = startWord(file + 8);
+    const uint8* e = file + 12;
+    for (uint32 i = 0; i < count && e + 12 + sizeof(Progress) <= file + size; i++, e += 12 + sizeof(Progress))
+    {
+        if (startWord(e) != uint32(id))
+            continue;
+        const uint8 ps1Colours = gProgress.ps1Colours, shadows = gProgress.shadows;
+        memcpy(&gProgress, e + 12, sizeof(Progress));
+        gProgress.position = 0;
+        gProgress.ps1Colours = ps1Colours;
+        gProgress.shadows = shadows;
+        gRandSeedLogic = int32(startWord(e + 4));
+        gRandSeedDraw = int32(startWord(e + 8));
+        return true;
+    }
+    return false;
+}
+#endif
+
+// The saved game's progress and level, for the passport's list; the game
+// played stays as it is (the file is read whole over the save buffer, whose
+// item data is only ever a save's or a load's).
+bool readSaveProgress(Progress &progress, uint8 &level)
+{
+    SaveGame game = gSaveGame;
+    Progress keep = gProgress;
+    bool ok = osReadSave();
+    progress = gProgress;
+    level = gSaveGame.level;
+    gSaveGame = game;
+    gProgress = keep;
+    return ok;
+}
+
 bool gameSave()
 {
+    gProgress.position = 1;
     gSaveGame.level = gLevelID;
     gSaveGame.track = gCurTrack;
-    gSaveGame.randSeedLogic = gRandSeedLogic;
-    gSaveGame.randSeedDraw = gRandSeedDraw;
 
     memset(gSaveGame.invSlots, 0, sizeof(gSaveGame.invSlots));
     memcpy(gSaveGame.invSlots, inventory.counts, sizeof(inventory.counts));
 
     uint8* ptr = gSaveData;
     ItemObj* item = items;
-    for (int32 i = 0; i < level.itemsCount; i++, item++)
+    for (int32 i = 0; i < gLevelItemsCount; i++, item++)
     {
         ptr = item->save(ptr);
     }
@@ -54,10 +297,7 @@ bool gameSave()
 bool gameLoad()
 {
     if (!osLoadGame())
-    {
-        if (gSaveGame.dataSize == 0)
-            return false;
-    }
+        return false;
 
     SaveGame tmp = gSaveGame;
     gLevelID = (LevelID)gSaveGame.level;
@@ -72,30 +312,99 @@ bool gameLoad()
     }
 
     inventory.setSlots(gSaveGame.invSlots);
+    inventory.replaceGuns();
 
     ItemObj::sFirstActive = NULL;
-    ItemObj::sFirstFree = items + level.itemsCount;
+    ItemObj::sFirstFree = items + gLevelItemsCount;
+    ItemObj::sFreeCount = MAX_ITEMS - gLevelItemsCount;
+    gEffectsCount = 0;
 
     uint8* ptr = gSaveData;
     ItemObj* item = items;
-    for (int32 i = 0; i < level.itemsCount; i++, item++)
+    for (int32 i = 0; i < gLevelItemsCount; i++, item++)
     {
         ptr = item->load(ptr);
 
+        // the saved flags say it was on the active list; the list is empty
+        // now, and activate() skips an item whose flag says it's on it
         if (item->flags & ITEM_FLAG_ACTIVE) {
+            item->flags &= ~ITEM_FLAG_ACTIVE;
             item->activate();
         }
     }
 
-    if (gSaveGame.track != -1) {
-        sndPlayTrack(gSaveGame.track);
-    }
-
-    gRandSeedLogic = gSaveGame.randSeedLogic;
-    gRandSeedDraw = gSaveGame.randSeedDraw;
-
     return true;
 }
+
+#if defined(START_LEVEL) || defined(TRS_HOST) || defined(TICK_REPLAY)
+bool gTestNewGame;
+#endif
+
+#if defined(TICK_REPLAY) || defined(TRS_HOST)
+// A tick replay's check (make REPLAY, host/host.cpp REPLAY): the game after a
+// tick, Lara and a sum over the active items (but the effects that only look),
+// alike on the host and the Saturn while the two run alike
+// (tools/replaycheck.py sets them side by side).
+struct ReplayRec
+{
+    uint32 tick;
+    uint16 level, room;
+    int32 x, y, z;
+    uint16 yaw, anim, frame;
+    int16 health;
+    uint32 seed, items;
+};
+
+void replayRecord(ReplayRec &r, uint32 tick)
+{
+    memset(&r, 0, sizeof(r));
+    r.tick = tick;
+    r.level = uint16(gLevelID);
+    if (const ItemObj* lara = players[0])
+    {
+        r.room = uint16(lara->room - rooms);
+        r.x = lara->pos.x;
+        r.y = lara->pos.y;
+        r.z = lara->pos.z;
+        r.yaw = uint16(lara->angle.y);
+        r.anim = lara->animIndex;
+        r.frame = lara->frameIndex;
+        r.health = lara->health;
+    }
+    // (the effects too, and the draw numbers they take: the 100th effect
+    // decides whether the next is made, so they must run as the host's)
+    uint32 sum = uint32(gRandSeedDraw);
+    for (const ItemObj* item = ItemObj::sFirstActive; item; item = item->nextActive)
+    {
+        sum = sum * 31 + uint32(item->pos.x) + uint32(item->pos.y) * 7 + uint32(item->pos.z) * 13 +
+              uint32(item->animIndex) * 17 + item->frameIndex + uint32(item->health) * 19;
+    }
+    r.items = sum;
+    r.seed = uint32(gRandSeedLogic);
+}
+
+// A replay that starts at a level of a chained run (tools/perfsoak.py): what
+// the run had as that level loaded, from the host's CARRY=1 (host/host.cpp):
+// the progress, Lara's start in it, and both random seeds; the run's tick
+// after the load's own and, for the Saturn's window, its pair and the tick
+// that pair starts at. The Saturn's driver writes it at replayCarryPoint
+// (saturn/main.cpp).
+struct ReplayCarry
+{
+    uint32 on;              // +0
+    uint32 level;           // +4
+    uint32 tick;            // +8
+    uint32 at, first;       // +12
+    int32 seedLogic;        // +20
+    int32 seedDraw;         // +24
+    Progress progress;      // +28
+};
+ReplayCarry gReplayCarry asm("_gReplayCarry");
+#ifdef TRS_HOST
+ReplayCarry gReplayCarryTaken;      // a level's as it loaded in this run
+#endif
+void gameUpdate(int32 frames, bool items);
+#endif
 
 void gameInit()
 {
@@ -103,18 +412,43 @@ void gameInit()
 
     gSaveGame.dataSize = 0;
 
-    gSettings.controls_vibration = 1;
-    gSettings.controls_swap = 0;
-    gSettings.audio_sfx = 1;
-    gSettings.audio_music = 1;
-    gSettings.video_gamma = 0;
-    gSettings.video_fps = 1;
-    gSettings.video_vsync = 0;
-    osLoadSettings();
-
     inventory.init();
 
+#if defined(START_LEVEL) || defined(TRS_HOST) || defined(TICK_REPLAY)
+    // a level started straight from boot (make START_LEVEL) is a test's:
+    // every gun, or as a new game starts it (gTestNewGame)
+    if (gLevelID != LVL_TR1_TITLE)
+    {
+#if defined(TICK_REPLAY) || defined(TRS_HOST)
+        if (gReplayCarry.on)
+        {
+            gProgress = gReplayCarry.progress;
+            gRandSeedLogic = gReplayCarry.seedLogic;
+            gRandSeedDraw = gReplayCarry.seedDraw;
+        }
+        else
+#endif
+        if (gTestNewGame) {
+            startInfoNewGame();
+        } else {
+            startInfoTestingKit(gLevelID);
+        }
+    }
+#endif
+
     startLevel(gLevelID);
+
+#if defined(TICK_REPLAY) || defined(TRS_HOST)
+    if (gReplayCarry.on)
+    {
+        // the load's own tick, as gameUpdate's level change runs it
+        gLevelStarts++;
+        uint32 held = keys;
+        keys = 0;
+        gameUpdate(1, true);
+        keys = held;
+    }
+#endif
 }
 
 void gameFree()
@@ -146,6 +480,10 @@ void gameLoadLevel(const void* data)
 
     memset(&gSaveGame, 0, sizeof(gSaveGame));
     memset(enemiesExtra, 0, ENEMIES_EXTRA_BYTES);
+    // every item slot as at power-on: a field an item's constructor doesn't set (Lara's turn speed, a creature's
+    // mood, ...) would keep what the last level's item in that slot left, and the attract demos played out
+    // differently each time round
+    memset((void*)items, 0, sizeof(items));
 
     ItemObj::sFirstActive = NULL;
     ItemObj::sFirstFree = NULL;
@@ -153,7 +491,29 @@ void gameLoadLevel(const void* data)
     gCurTrack = -1;
 
     readLevel((uint8*)data);
+    pickupsClear();
+
+    // from the low work RAM the level leaves: the creatures' and Lara's path
+    // searches (hers follows water currents), a cell a box each, then all the
+    // rest for the rooms' changeable sectors
+    Nav::Cell* cells = (Nav::Cell*)osLowAlloc((MAX_ENEMIES + MAX_PLAYERS) * level.boxesCount * sizeof(Nav::Cell));
+    for (int32 i = 0; i < MAX_ENEMIES; i++) {
+        enemiesExtra[i].nav.cells = cells + i * level.boxesCount;
+    }
+    gLaraNavCells = cells + MAX_ENEMIES * level.boxesCount;
+    void renderLevelLow();      // saturn/render.cpp: the renderer's own, the items' eased light
+    renderLevelLow();
+    dynSectorsCount = 0;
+    dynSectorsMax = int32(osLowLeft() / sizeof(Sector));
+    dynSectors = (Sector*)osLowAlloc(dynSectorsMax * sizeof(Sector));
+
     setEffect(FX_NONE, NULL);
+    soundLoopsStop();
+    soundSlotsClear();
+
+    // a level she plays starts from what she reached it with (her
+    // constructor takes her guns from it, the ring is filled from it below)
+    bool play = isPlayLevel(gLevelID);
 
     // prepare rooms
     for (int32 i = 0; i < level.roomsCount; i++)
@@ -167,7 +527,10 @@ void gameLoadLevel(const void* data)
     {
         items[i].nextItem = items + i + 1;
     }
-    ItemObj::sFirstFree = items + level.itemsCount;
+        ItemObj::sFirstFree = items + level.itemsCount;
+    ItemObj::sFreeCount = MAX_ITEMS - level.itemsCount;
+    gEffectsCount = 0;
+    gLevelItemsCount = level.itemsCount;
 
     for (int32 i = 0; i < MAX_PLAYERS; i++)
     {
@@ -178,7 +541,7 @@ void gameLoadLevel(const void* data)
         // init dummy Lara for updateInput()
         items->extraL = playersExtra;
         items->extraL->camera.mode = CAMERA_MODE_FOLLOW;
-        inventory.open(items, INV_PAGE_TITLE);
+        inventory.open(items, INV_PAGE_PRESS_START);
     } else {
         inventory.page = INV_PAGE_MAIN;
 
@@ -203,6 +566,10 @@ void gameLoadLevel(const void* data)
             }
 
             item->init(rooms + info->roomIndex);
+        }
+
+        if (play) {
+            inventory.startLevel();
         }
 
         if (isCutsceneLevel())
@@ -243,8 +610,7 @@ void gameLoadLevel(const void* data)
 
 void startLevel(LevelID id)
 {
-    gRandSeedLogic = osGetSystemTimeMS() * 3;
-    gRandSeedDraw = osGetSystemTimeMS() * 7;
+    gLevelTrack = -1;
 
     sndStop();
     sndFreeSamples();
@@ -252,18 +618,52 @@ void startLevel(LevelID id)
     const void* data = osLoadLevel(id);
     gameLoadLevel(data);
 
+    if (id == LVL_TR1_TITLE)
+    {
+        if (gDemo)
+        {
+            gProgress.starts[gDemoLevel] = gDemoKept;
+            gDemo = false;
+        }
+    }
+    else
+    {
+        gLastLevel = id;
+        if (gDemo) {
+            demoBegin();
+        }
+    }
+
     sndInitSamples();
-    sndPlayTrack(getAmbientTrack());
+    if (inventory.page != INV_PAGE_BACKUP) {    // the title's backup pages are silent, as retail's: its track starts with Press START
+        sndPlayTrack(getAmbientTrack());
+    }
+    if (isCutsceneLevel()) {
+        sndWaitTrack();     // its pictures keep time with the track (retail's StartSyncedAudio, 0603c794)
+    }
 }
 
+static bool isEffect(const ItemObj* item)
+{
+    return isEffectType(item->type);
+}
+
+// Retail's ControlPhase: every item's control, then every effect's, newest
+// first, so an effect an item makes this tick (a creature's gun flash) runs
+// this tick too
 void updateItems()
 {
-    ItemObj* item = ItemObj::sFirstActive;
-    while (item)
+    for (int32 pass = 0; pass < 2; pass++)
     {
-        ItemObj* next = item->nextActive;
-        item->update();
-        item = next;
+        ItemObj* item = ItemObj::sFirstActive;
+        while (item)
+        {
+            ItemObj* next = item->nextActive;
+            if (isEffect(item) == (pass == 1)) {
+                item->update();
+            }
+            item = next;
+        }
     }
 
     if (isCutsceneLevel())
@@ -291,13 +691,52 @@ bool gameInPlay()
 
 // The items' and the level's update for frames ticks: gameUpdate's in play,
 // and on the Saturn the slave's for the next frame (saturn/main.cpp).
+// The level's sound sources, every tick: those of the rooms as they are,
+// unflipped (0x80) or flipped (0x40) (retail's SoundEffects, 06014fbc).
+void soundSources()
+{
+    uint16 mask = gSaveGame.flipped ? 0x40 : 0x80;
+    for (int32 i = 0; i < level.soundSourcesCount; i++)
+    {
+        const SoundSource &s = level.soundSources[i];
+        if (s.flags & mask) {
+            soundPlay(s.id, &s.pos);
+        }
+    }
+}
+
+#ifdef HW_LOOK
+uint32_t debugLookTick(uint32_t pressed);     // saturn/debug.cpp: a tick's keys, a test disc looking by itself
+#endif
 void gameUpdateItems(int32 frames)
 {
     for (int32 i = 0; i < frames; i++)
     {
+        if (gDemo && !demoTick())
+            break;
+#ifdef HW_LOOK
+        keys = debugLookTick(keys);
+#endif
         updateItems();
+        updateEffect();
+        soundSources();
     }
+    gSaveGame.time += frames;   // the level's time taken (retail's ControlPhase counts each tick)
     updateLevel(frames);
+    soundLoopsEnd();
+    soundSlotsUpdate();
+}
+
+// What the menus read the pad through: Lara, or with none (a cutscene's end)
+// a stand-in holding only her input.
+ItemObj* menuLara()
+{
+    if (players[0])
+        return players[0];
+    static uint32 standIn[(sizeof(ItemObj) + 3) / 4];
+    ItemObj* item = (ItemObj*)standIn;
+    item->extraL = playersExtra;
+    return item;
 }
 
 // The game's update for frames ticks; without the items' if they are updated
@@ -306,26 +745,52 @@ void gameUpdate(int32 frames, bool items = true)
 {
     PROFILE(CNT_UPDATE);
 
+    // A+B+C+START: back to the title (retail's soft reset, its vblank handler 0603938c)
+    const uint32 reset = IK_A | IK_B | IK_C | IK_SELECT;     // the pad's START is IK_SELECT (saturn/main.cpp)
+    if ((keys & reset) == reset && gLevelID != LVL_TR1_TITLE && gNextLevel == LVL_MAX)
+    {
+        if (inventory.state != INV_STATE_NONE)
+        {
+            closeBackground();
+            inventory.state = INV_STATE_NONE;
+        }
+        gameStartLevel(LVL_TR1_TITLE);
+    }
+
+
     if (frames > MAX_UPDATE_FRAMES) {
         frames = MAX_UPDATE_FRAMES;
     }
+    gDemoTicks += frames;
 
-    if (!sndTrackIsPlaying()) {
+    // the title's music loops, from Press START on (none on the backup
+    // pages, as retail's); a level has none of its own, only what its
+    // triggers play, once (retail plays no level-start track)
+    if (gLevelID == LVL_TR1_TITLE && inventory.page != INV_PAGE_BACKUP && !sndTrackIsPlaying()) {
         gCurTrack = -1;
         sndPlayTrack(getAmbientTrack());
     }
 
     if (inventory.state != INV_STATE_NONE)
     {
+        soundLoopsEnd();    // nothing plays them here: the loops stop, as in retail's inventory
         Lara* lara = (Lara*)inventory.lara;
         ASSERT(lara);
         lara->updateInput();
         inventory.update(frames);
 
+        // closed onto the game, the CD plays on (retail's ControlPhase)
+        if (inventory.state == INV_STATE_NONE && gNextLevel == LVL_MAX) {
+            sndResume();
+        }
+
+
         if ((inventory.page != INV_PAGE_TITLE) && (inventory.state == INV_STATE_NONE))
         {
             if (lara->useItem(inventory.useSlot)) {
                 inventory.useSlot = SLOT_MAX;
+            } else {
+                lara->collideAfterRing();
             }
         }
     }
@@ -334,16 +799,47 @@ void gameUpdate(int32 frames, bool items = true)
         gameUpdateItems(frames);
     }
 
+    if ((gNextLevel != LVL_MAX) && (inventory.state == INV_STATE_NONE) && gStatsDue &&
+        (isPlayLevel(gNextLevel) || gNextLevel == LVL_TR1_TITLE || statsBeforeCutscene(gLevelID)))
+    {
+        gStatsDue = false;
+        osFadeOut();    // retail's stats screen fades to black first (06016558)
+        inventory.openStats(menuLara(), gLevelStats);
+        return;
+    }
+
+    if ((gNextLevel != LVL_MAX) && (inventory.state == INV_STATE_NONE) && gSavePromptDue)
+    {
+        gSavePromptDue = false;
+        if (osBackupOn())
+        {
+            inventory.openSave(menuLara(), NULL, true);
+            return;
+        }
+    }
+
     if ((gNextLevel != LVL_MAX) && (inventory.state == INV_STATE_NONE))
     {
         gLevelID = gNextLevel;
         gNextLevel = LVL_MAX;
+#ifdef TRS_HOST
+        gReplayCarryTaken = { 1, uint32(gLevelID), 0, 0, 0, gRandSeedLogic, gRandSeedDraw, gProgress };
+#endif
         if (gLevelID == LVL_LOAD) {
             gameLoad();
         } else {
             startLevel(gLevelID);
         }
+        gLevelStarts++;
+
+        // The new level's first tick reads the pad after the load, as retail's
+        // ControlPhase does: the press that shut the last menu is not held
+        // into it (a player has let go by then; ours would still see it, the
+        // load done in the same tick, and Lara hopped at the start).
+        uint32 held = keys;
+        keys = 0;
         gameUpdate(1);
+        keys = held;
     }
 }
 
@@ -372,6 +868,16 @@ void gameRender()
                 if (players[i])
                 {
                     drawHUD(players[i]);
+                }
+
+                // retail's StartDemo: "DEMO PLAY" top left, and "Press START
+                // button" 16 from the bottom flashing every 20 vblanks
+                if (gDemo)
+                {
+                    drawText(16, 26, STR[STR_DEMO_PLAY], TEXT_ALIGN_LEFT);
+                    if (!((gDemoTicks / 10) & 1)) {
+                        drawText(0, FRAME_HEIGHT - 16, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
+                    }
                 }
             }
         } else {

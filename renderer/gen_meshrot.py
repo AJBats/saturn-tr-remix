@@ -6,9 +6,11 @@ it, a longword each.
 
 usage: gen_meshrot.py OUT.dsp
 
-What comes out of a mesh is meshlight3.dsp's: each vertex
-    x >> 14 << 16 | y >> 14 & 0xFFFF,  z >> 14 << 16 | t & 0x1F00
-with t = ambient - ((n . l) * range >> 14).
+What comes out of a mesh: each vertex
+    x >> 14 << 16 | y >> 14 & 0xFFFF,  z >> 14 << 16 | t4 & 0x7F00
+with t4 = 4 ambient + 3 - ((n . l) * range >> 12), the light's row times 4
+(its first product by 4, the SH-2 sets its other coefficients 4 times
+meshlight3.dsp's): the shade in quarter levels, 0 .. 127, in the g byte.
 
 What goes in (vertices.cpp packMesh), a group of 4 vertices:
   - lit by its normals, 10 longwords: each vertex's normal as bytes nx ny
@@ -43,14 +45,36 @@ of 4 vertices, after 8 longwords of nothing (the first group sends the
 output before it). Each job's last group fetches the group after it: the
 data must go on 10 longwords in high work RAM.
 
+A body at rest (renderer/bodies.h) is one job of many meshes, its pieces:
+its coefficients are its root's, as any mesh's; 16 where its pieces'
+records lie / 4; 17 its pieces; 18 BODY; 19 24 and 20 15, so that the job's
+first group is the first piece's record and the body's ambient << 16 |
+0xFFFF after it (into MD2 24 .. 38; the other pieces' records follow that).
+A piece's record, 14 longwords: its offset from the root d0 d1 d2 (model
+units), its rotation's columns times 4 (14-bit, so 16-bit fixed) 4R00 4R10
+4R20, 4R01 4R11 4R21, 4R02 4R12 4R22, its groups' address / 4, its groups.
+None changes from frame to frame: the SH-2 writes them only when they
+have moved. Each piece's coefficients are the root's times its
+record (compose: a row's translation as the root's row by 1 d0 d1 d2, a
+32-bit sum; its rotation's and the light's by the rotation's columns, >> 16)
+and its light's first coefficient the ambient's less 32 times the others'
+sum; then its groups, as a job's with normals.
+
 Data RAM (* set by the SH-2):
   MD0  0..20 the job
   MD1  0..23 a group's x y z nx ny nz a vertex  24 *65536  25 *0xFFFF
-       26 *0x1F00  27 *0xFF
+       26 *0x7F00  27 *0xFF
   MD2  0..9 a group's input  10 *1  16..23 a group's output
   MD3  0..6, 9..17 the rows' sums >> 16, x y z t a vertex  7 the job's
        place in MD2  8 its longwords  20 *the next job / 4
        21 *the first output / 4 - 8
+  A body's besides:
+  MD0  0..15 the piece's coefficients
+  MD1  28..43 the root's
+  MD2  24..37 the piece's record  38 the ambient's
+  MD3  18 the light's sum  22 *the body's pieces left (0 between bodies)
+       23 the next piece's record / 4  40..55 *the composition's places in
+       MD1: 28 29 29 29 32 33 33 33 36 37 37 37 40 41 41 41
 """
 import os
 import sys
@@ -131,13 +155,14 @@ def coordinates():
 
 def rows():
     """meshlight3.dsp's rows over MD1's group: per vertex four rows of four
-    products, each row's sum >> 16 to MD3 in turn. A product's factors load
+    products, each row's sum >> 16 to MD3 in turn, the light's (the fourth)
+    first product by 4 where the others' are by 1. A product's factors load
     on instruction t, it is taken on t + 1 and added on t + 2."""
     slots = []
     for p in range(POINTS):
         for r in range(4):
             for j in range(4):
-                d1 = 'mov #1,rx' if j == 0 else None
+                d1 = f'mov #{4 if r == 3 else 1},rx' if j == 0 else None
                 if j == 3 and r < 2:
                     d1 = f'mov #{6 * p},ct1'                # its x y z again
                 elif j == 3 and r == 3:
@@ -167,7 +192,7 @@ def rows():
 def packing():
     """meshlight3.dsp's packing, MD3's sums to MD2 16..23: per vertex two
     masks and two sums of x >> 14 times 65536 with y's half, then of z's with
-    t & 0x1F00."""
+    t4 & 0x7F00."""
     ins = [Ins().put('d1', 'mov #0,ct3'),
            Ins().put('x', 'mov mc3,x').put('d1', 'mov #16,ct2')]
     for k in range(POINTS):
@@ -188,12 +213,52 @@ def packing():
     return ins
 
 
+RECORD = 14         # a body's piece's record, longwords (MD2 24 ..); the first's followed by the ambient's
+
+
+def compose():
+    """A body's piece's coefficients, a row at a time (the loop's body, the
+    instruction before its last the BTM's place): into MD0 in turn, from the
+    root's row in MD1 (its place from MD3's table) and the record in MD2.
+    The translation's sum is the row's by 1 d0 d1 d2 (ADD, 32 bits, ALL);
+    each rotation's and the light's the row's last three by a column (AD2,
+    ALH). The first product's factors load on t, it is taken on t + 1 and
+    added on t + 2, the last stored then."""
+    # each output's products: (its column, the first's RX from D1 by 1)
+    outputs = [(0, 4), (1, 3), (2, 3), (3, 3)]
+    slots = []
+    for c, n in outputs:
+        for q in range(n):
+            slots.append((c, q, q == n - 1))
+    ins = [Ins() for _ in range(len(slots) + 2)]
+    for t, (c, q, last) in enumerate(slots):
+        if c == 0 and q == 0:
+            ins[t].put('d1', 'mov #1,rx')
+        else:
+            ins[t].put('x', 'mov mc2,x')
+        ins[t].put('y', 'mov mc1,y')
+        ins[t + 1].x.insert(0, 'mov mul,p')
+        ins[t + 1].y.insert(0, 'clr a' if q == 0 else 'mov alu,a')
+        ins[t + 2].put('alu', 'add' if c == 0 else 'ad2')
+        if last:
+            ins[t + 2].put('d1', 'mov all,mc0' if c == 0 else 'mov alh,mc0')
+        if last and c < 3:
+            ins[t].put('d1', 'mov mc3,ct1')     # the next output's row, from its first load on
+    ins[len(slots) - 1].put('d1', 'mov #24,ct2')    # the next row's record, from its start
+    ins[len(slots)].put('d1', 'mov mc3,ct1')        # and its root's row
+    return ins
+
+
 HEADER = [line and '; ' + line for line in __doc__.split('\n')[:-1]]
 
 JOBS = f"""
         ; a job: its record into MD0, its first group into MD2, on to its
         ; groups (TOP) with LOP their count less 1; none, the list's end
-job:    mov #20,ct3
+job:    mov #22,ct3
+        mov m3,a | mov #0,pl            ; a body's pieces left
+        or
+        jmp piece,nz
+        mov #20,ct3
         mov m3,ra0
         mov m3,a | mov #21,pl
         add | mov all,mc3               ; the job after
@@ -210,7 +275,7 @@ jw:     jmp jw,t0
         mov #{GAP},ct3
         mov mc0,mc3                     ; where it lands in MD2
         mov mc0,mc3                     ; its longwords
-        mov #{GAP},ct3
+first:  mov #{GAP},ct3
         mov mc3,ct2
         dma d0,mc2,mc3                  ; the first group
 gw:     jmp gw,t0
@@ -236,6 +301,73 @@ start:  mov #21,ct3
         mov #27,ct1
 """
 
+BODY = f"""
+        ; a body: the root's coefficients to MD1 28 .. 43; its pieces left
+        ; (the first's record in MD2 from the job's first transfer) and the
+        ; next's record
+body:   mov #0,ct0
+        mov #28,ct1
+        mov #15,lop
+        lps
+        mov mc0,mc1
+        mov #23,ct3
+        mov mc0,a | mov #{RECORD + 1},pl
+        add | mov all,mc3               ; the second's record
+        mov mc0,a | mov #1,pl
+        mov #22,ct3
+        sub | mov all,mc3               ; its pieces less the first
+        jmp compose
+        nop
+
+        ; a body's next piece: its record into MD2 24 ..
+piece:  mov #23,ct3
+        mov m3,ra0
+        mov m3,a | mov #{RECORD},pl
+        add | mov all,mc3               ; the next's
+        mov #24,ct2
+        dma d0,mc2,{RECORD}
+pw:     jmp pw,t0
+        mov #22,ct3
+        mov m3,a | mov #1,pl
+        sub | mov all,mc3               ; one less left
+
+        ; its coefficients: the rows (the loop), then the light's first
+compose: mov #40,ct3
+        mov #3,lop
+        mov #crow,top
+        mov #0,ct0
+        mov #24,ct2
+        mov mc3,ct1
+"""
+
+FIX = f"""
+        ; the light's first: ambient << 16 | 0xFFFF (MD2 38) less 32 (l0 + l1 + l2)
+        mov #13,ct0
+        mov mc0,a | mov #18,ct3
+        mov mc0,p | mov #38,ct2
+        add | mov alu,a | mov mc0,p
+        add | mov alu,a | mov all,mc3
+        mov #18,ct3
+        mov m3,y | mov #32,rx
+        mov mul,p | mov m2,a
+        sub | mov alu,a | mov #12,ct0
+        mov all,mc0
+
+        ; its groups, as a job's with normals: RY 65536 and CT1 at MD1's mask
+        ; again, as the unpacking takes them
+        mov #36,ct2
+        mov mc2,ra0
+        mov mc2,lop
+        mov #normals,top
+        mov #{GAP},ct3
+        mov #0,mc3
+        mov #10,mc3
+        mov #24,ct1
+        mov mc1,y
+        jmp first
+        mov #27,ct1
+"""
+
 
 def main():
     lines = HEADER + ['', 'normals:']
@@ -252,6 +384,10 @@ def main():
     lines += ['        btm                             ; the next group',
               '        mov m3,ct2                      ; where it begins in MD2']
     lines += JOBS.split('\n')
+    lines += BODY.split('\n')
+    body = [n.text() for n in compose()]
+    lines += ['crow:' + body[0][5:]] + body[1:-1] + ['        btm'] + body[-1:]
+    lines += FIX.split('\n')
     with open(sys.argv[1], 'w', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
 

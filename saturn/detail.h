@@ -46,11 +46,19 @@ uint32_t detailReserveTop(uint32_t size);
 // tables may take.
 uint32_t detailSpareBytes();
 
+#ifdef VRAM_STUDY
+// The full-res pool's slots (testing, issue 435).
+uint32_t detailFullSlots();
+#endif
+
 // Each pool's VDP1 VRAM offset (the full-res pool's first).
 extern uint32_t gDetailPoolVram[DETAIL_LEVELS];
 
 // Faces may take mip levels: the set has them and the cache their pools.
 bool detailMips();
+
+// A room texture's full-res texels (Texture.reserved - 1), in its four quadrants.
+const uint8_t* detailTexels(uint32_t key);
 
 // Inventory item textures (DATA/<level>.ITX, in VDP2's VRAM) use the
 // cache's first slots while the inventory is open: suspending empties those

@@ -1,4 +1,4 @@
-"""A view's whole frame by function, both CPUs, from a unified trace, the overlay paged away.
+"""A view's whole frame by function, both CPUs, from a unified trace, the HW_LOG overlay closed (as it starts).
 python -I tools/frameprof.py DISC ELF NAME [--lists N] [--whole] [--frame F] [--hold KEYS:N] [--labels] [--top N]
 Prints cycles a list by function and CPU, and inside rooms.s, faces .s etc. by label with --labels."""
 import argparse
@@ -56,11 +56,6 @@ try:
         if struct.unpack('>20I', m.read(S['_gStats'], 80))[6] > 60:
             break
         m.send('frame_advance 10', 'done frame_advance', 60)
-    for _ in range(4):
-        m.send('input R', 'ok input', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
-        m.send('input_release R', 'ok input_release', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
     if args.hold != 'none':
         keys, n = args.hold.split(':')
         until = args.frame - 120
@@ -71,9 +66,15 @@ try:
         for k in keys[1:]:
             m.send(f'input {k}', 'ok input', 10)
         m.send(f'run_to_frame {until}', 'done run_to_frame', 900)
-        m.send('input L', 'ok input', 10)
-        m.send('frame_advance 10', 'done frame_advance', 30)
-        m.send('input_release L', 'ok input_release', 10)
+        # look held as the overlay opens (START+L) freezes the view (saturn/debug.cpp); paged on to the menu
+        for chord in (('START', 'L'), ('R',), ('R',)):
+            for k in chord:
+                m.send(f'input {k}', 'ok input', 10)
+                m.send('frame_advance 4', 'done frame_advance', 30)
+            m.send('frame_advance 6', 'done frame_advance', 30)
+            for k in reversed(chord):
+                m.send(f'input_release {k}', 'ok input_release', 10)
+            m.send('frame_advance 10', 'done frame_advance', 30)
         for k in reversed(keys):
             m.send(f'input_release {k}', 'ok input_release', 10)
     if args.script:

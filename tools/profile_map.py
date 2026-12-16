@@ -36,7 +36,7 @@ def symbols(elf):
         if len(parts) != 3:
             continue
         addr, kind, name = int(parts[0], 16), parts[1], parts[2]
-        if kind in "TtWw":
+        if kind in "TtWw" and not name.startswith("prof_"):    # profile_regions.py's labels
             funcs.append((addr, name))
         data[name] = addr
     return funcs, data

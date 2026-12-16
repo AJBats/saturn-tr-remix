@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crystal Looks</title>
+<style>
+:root {
+  --bg: #f4f4f1; --panel: #ffffff; --ink: #1d1f23; --muted: #62666e; --line: #d9d9d4;
+  --accent: #3f6fb5; --accent-ink: #ffffff; --view: #2a2d33;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171b; --panel: #1d2026; --ink: #e8e8e4; --muted: #9a9ea6; --line: #30343c;
+    --accent: #7aa7e8; --accent-ink: #15171b; --view: #23262c;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171b; --panel: #1d2026; --ink: #e8e8e4; --muted: #9a9ea6; --line: #30343c;
+  --accent: #7aa7e8; --accent-ink: #15171b; --view: #23262c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+header .note { color: var(--muted); font-size: 12px; }
+main { flex: 1; display: flex; min-height: 0; }
+#stage { flex: 1; position: relative; background: var(--view); min-width: 0; display: flex; align-items: center; justify-content: center; }
+#wrap { position: relative; }
+#c { display: block; image-rendering: pixelated; }
+.tag { position: absolute; color: #fff; font-size: 12px; background: rgba(0,0,0,.55); padding: 2px 7px; border-radius: 4px; pointer-events: none; }
+aside { width: 330px; overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
+aside h2 { font-size: 13px; margin: 14px 0 6px; font-weight: 650; }
+aside h2:first-child { margin-top: 0; }
+label.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+select, button { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+button { cursor: pointer; }
+button.wide { width: 100%; margin-top: 6px; }
+p.small, .small { color: var(--muted); font-size: 12px; margin: 4px 0; }
+#pic { image-rendering: pixelated; width: 256px; height: 256px; border: 1px solid var(--line); display: block; margin-top: 6px; }
+dl { margin: 4px 0; font-size: 12px; }
+dt { font-weight: 600; margin-top: 6px; }
+dd { margin: 0; color: var(--muted); }
+#foot { color: var(--muted); font-size: 12px; margin-top: 10px; }
+@media (max-width: 800px) { main { flex-direction: column; } aside { width: auto; border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Save crystal looks</h1>
+  <span class="note">Each view is drawn at 352×224 and scaled up. Drag to orbit round the crystal, scroll to zoom.</span>
+</header>
+<main>
+  <section id="stage"><div id="wrap"><canvas id="c"></canvas>
+    <div class="tag" id="t0">Saturn today: one colour, lit (light approximate)</div>
+    <div class="tag" id="t1">PS1: the live screen through vertex normals</div>
+    <div class="tag" id="t2">Saturn A: one tile per face</div>
+    <div class="tag" id="t3">Saturn B: a small texture per face, made each frame</div>
+  </div></section>
+  <aside>
+    <h2>Place</h2>
+    <label class="row">Crystal <select id="place"></select></label>
+    <label class="row">Spin <select id="spin"><option value="1">on</option><option value="0">paused</option></select></label>
+    <button class="wide" id="home">Camera back to the start</button>
+
+    <h2>Colour</h2>
+    <label class="row">Tint <select id="tint">
+      <option value="blue">PS1 crystal blue (0xff4040)</option>
+      <option value="gold">PS1 Midas gold (0x6098a0)</option>
+      <option value="none">none</option>
+    </select></label>
+
+    <h2>Saturn picture</h2>
+    <label class="row">Source <select id="source">
+      <option value="view">view of the room (baked once)</option>
+      <option value="tex">the room's textures, blurred</option>
+    </select></label>
+    <label class="row">Picture size <select id="psize">
+      <option>256</option><option>128</option><option selected>64</option><option>32</option>
+    </select></label>
+    <button class="wide" id="bake">Bake the view from this camera</button>
+    <canvas id="pic" width="256" height="256"></canvas>
+    <p class="small">The picture stands in for the PS1's screen: its 256×256 is the screen's u 0..255, v 0..255. The lines show A's tiles.</p>
+
+    <h2>Saturn A: tile per face</h2>
+    <label class="row">Grid <select id="grid"><option>4</option><option selected>8</option><option>16</option></select></label>
+    <p class="small">The face's mean normal, turned to the camera, picks a tile of the picture; VDP1 stretches the tile over the face (a triangle's last corner twice). The picture sits in VDP1 memory; nothing is drawn by the CPU.</p>
+
+    <h2>Saturn B: texture per face</h2>
+    <label class="row">Face texture <select id="ftex"><option>8</option><option selected>16</option><option>32</option></select></label>
+    <p class="small">Each frame the CPU fills each facing face's own texture from the picture, through its three vertex normals as the PS1 does, and VDP1 draws it. The picture can stay in work RAM.</p>
+
+    <h2>Costs</h2>
+    <dl id="costs"></dl>
+    <div id="foot"></div>
+  </aside>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+window.addEventListener('error', (e) => {
+  const f = document.getElementById('foot');
+  f.textContent = 'Error: ' + e.message + (e.lineno ? ' (line ' + e.lineno + ')' : '');
+  f.style.color = '#e06060';
+});
+const D = /*DATA*/null;
+const ui = (id) => document.getElementById(id);
+
+const FOCAL = 210, SAT_W = 352, SAT_H = 224;
+const FOV = 2 * Math.atan(112 / FOCAL) * 180 / Math.PI;
+const NORMAL_UV = 16300 / 128;          // a PS1 normal's length >> 7: u = 128 + x * this
+const TINTS = { blue: [0x40, 0x40, 0xff], gold: [0xa0, 0x98, 0x60], none: [0x80, 0x80, 0x80] };
+
+// ---- TR space (x, y down, z) to three.js (x, y up, -z): a half turn about x
+const T3 = (p) => [p[0], -p[1], -p[2]];
+const TAU = Math.PI * 2;
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const scl = (a, s) => [a[0]*s, a[1]*s, a[2]*s];
+const dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const nrm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+function mul3(a, b) {
+  const o = new Array(9);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++)
+    o[i*3+j] = a[i*3]*b[j] + a[i*3+1]*b[3+j] + a[i*3+2]*b[6+j];
+  return o;
+}
+function rotYXZ(ax, ay, az) {
+  const x = ax * TAU / 65536, y = ay * TAU / 65536, z = az * TAU / 65536;
+  const sx = Math.sin(x), cx = Math.cos(x), sy = Math.sin(y), cy = Math.cos(y), sz = Math.sin(z), cz = Math.cos(z);
+  return mul3(mul3([cy, 0, sy, 0, 1, 0, -sy, 0, cy], [1, 0, 0, 0, cx, -sx, 0, sx, cx]), [cz, -sz, 0, sz, cz, 0, 0, 0, 1]);
+}
+function rv(R, v) { return [R[0]*v[0]+R[1]*v[1]+R[2]*v[2], R[3]*v[0]+R[4]*v[1]+R[5]*v[2], R[6]*v[0]+R[7]*v[1]+R[8]*v[2]]; }
+function angLerp(a, b, t) { const d = ((b - a + 32768) % 65536 + 65536) % 65536 - 32768; return a + d * t; }
+const bilerp = (A, B, C, Dd, s, t) => A.map((_, k) => A[k]*(1-s)*(1-t) + B[k]*s*(1-t) + C[k]*s*t + Dd[k]*(1-s)*t);
+
+// ---- atlas
+const rects = D.atlas.rects;
+const atlasImg = new Image();
+const atlasTex = new THREE.Texture(atlasImg);
+atlasTex.flipY = false; atlasTex.generateMipmaps = false;
+atlasTex.magFilter = atlasTex.minFilter = THREE.NearestFilter;
+let atlasReady = false;
+atlasImg.onload = () => { atlasTex.needsUpdate = true; atlasReady = true; loadPlace(); };
+atlasImg.src = 'data:image/png;base64,' + D.atlas.png;
+
+// ---- materials
+const roomMat = new THREE.ShaderMaterial({
+  uniforms: { map: { value: atlasTex } }, vertexColors: true,
+  vertexShader: `varying vec2 vUv; varying vec3 vC;
+    void main() { vUv = uv; vC = color; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vC;
+    void main() { vec4 t = texture2D(map, vUv); if (t.a < 0.5) discard; gl_FragColor = vec4(clamp(t.rgb * vC, 0.0, 1.0), 1.0); }`,
+});
+const litMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+// a face's texture: its four corners' places in the picture (PS1 texels, 0..256), A B C D bilinear over
+// the face's s t as VDP1 lays a texture on a quad; res > 0 rounds s t to that many texels a side
+function envMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { env: { value: null }, scale: { value: new THREE.Vector2(1/256, 1/256) }, flip: { value: 0 },
+                tint: { value: new THREE.Vector3(1, 1, 1) }, res: { value: 0 } },
+    vertexShader: `attribute vec2 st; attribute vec2 uvA; attribute vec2 uvB; attribute vec2 uvC; attribute vec2 uvD;
+      varying vec2 vSt; varying vec2 vA; varying vec2 vB; varying vec2 vC2; varying vec2 vD;
+      void main() { vSt = st; vA = uvA; vB = uvB; vC2 = uvC; vD = uvD;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform sampler2D env; uniform vec2 scale; uniform float flip; uniform vec3 tint; uniform float res;
+      varying vec2 vSt; varying vec2 vA; varying vec2 vB; varying vec2 vC2; varying vec2 vD;
+      void main() {
+        vec2 s = clamp(vSt, 0.0, 1.0);
+        if (res > 0.0) s = (min(floor(s * res), res - 1.0) + 0.5) / res;
+        vec2 uv = mix(mix(vA, vB, s.x), mix(vD, vC2, s.x), s.y);
+        vec2 tc = uv * scale;
+        if (flip > 0.5) tc.y = 1.0 - tc.y;
+        vec3 c = texture2D(env, clamp(tc, 0.0, 1.0)).rgb;
+        gl_FragColor = vec4(clamp(c * tint, 0.0, 1.0), 1.0);
+      }`,
+  });
+}
+const envMats = [envMaterial(), envMaterial(), envMaterial()];   // PS1, Saturn A, Saturn B
+
+// ---- the scene: rooms, and the crystal drawn four ways (one shown per view)
+const scene = new THREE.Scene();
+const roomMesh = new THREE.Mesh(new THREE.BufferGeometry(), roomMat);
+roomMesh.frustumCulled = false;
+scene.add(roomMesh);
+const crystals = [new THREE.Mesh(new THREE.BufferGeometry(), litMat)].concat(envMats.map(m => new THREE.Mesh(new THREE.BufferGeometry(), m)));
+for (const m of crystals) { m.frustumCulled = false; scene.add(m); }
+
+function buildRooms(P) {
+  const pos = [], uv = [], col = [];
+  const AW = D.atlas.w, AH = D.atlas.h;
+  for (const room of P.rooms) {
+    const V = (i) => [room.v[i*3], room.v[i*3+1], room.v[i*3+2]];
+    for (const f of room.f) {
+      const r = rects[f.t];
+      const C = f.c.map(V), S = f.c.map(i => room.s[i]);
+      const tri = f.c[2] === f.c[3];
+      const div = tri ? 1 : 4;
+      const g = [];
+      for (let j = 0; j <= div; j++) for (let i = 0; i <= div; i++) {
+        const s = i / div, t = j / div;
+        const w = [(1-s)*(1-t), s*(1-t), s*t, (1-s)*t];
+        const p = bilerp(C[0], C[1], C[2], C[3], s, t);
+        const sh = w[0]*S[0] + w[1]*S[1] + w[2]*S[2] + w[3]*S[3];
+        g.push({ p: T3(p), uv: [(r[0] + s * r[2]) / AW, (r[1] + t * r[3]) / AH], c: [sh, sh, sh] });
+      }
+      const at = (i, j) => g[j * (div + 1) + i];
+      const put = (...vs) => { for (const v of vs) { pos.push(...v.p); uv.push(...v.uv); col.push(...v.c); } };
+      for (let j = 0; j < div; j++) for (let i = 0; i < div; i++) {
+        put(at(i, j), at(i + 1, j + 1), at(i + 1, j));
+        put(at(i, j), at(i, j + 1), at(i + 1, j + 1));
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  roomMesh.geometry.dispose();
+  roomMesh.geometry = geo;
+}
+
+// ---- the crystal's pose at a time: the item's place and yaw, then its animation's frame
+let P = null, gameFrame = 0;
+function pose() {
+  const a = P.anim, kf = a.kf;
+  const len = (kf.length - 1) * a.rate;
+  const f = (gameFrame % Math.max(1, len)) / a.rate;
+  const i = Math.floor(f), t = f - i;
+  const A = kf[i], B = kf[Math.min(i + 1, kf.length - 1)];
+  const Rk = rotYXZ(angLerp(A.r[0], B.r[0], t), angLerp(A.r[1], B.r[1], t), angLerp(A.r[2], B.r[2], t));
+  const Ry = rotYXZ(0, P.yaw, 0);
+  const off = [0, 1, 2].map(q => A.p[q] + (B.p[q] - A.p[q]) * t);
+  return { R: mul3(Ry, Rk), t: add(P.pos, rv(Ry, off)) };
+}
+
+// the camera's right and down, in TR's coordinates
+function camAxes() {
+  camera.updateMatrixWorld();
+  const e = camera.matrixWorld.elements;
+  return { right: T3([e[0], e[1], e[2]]), down: scl(T3([e[4], e[5], e[6]]), -1) };
+}
+const uvOf = (n, ax) => [128 + NORMAL_UV * dot(n, ax.right), 128 + NORMAL_UV * dot(n, ax.down)];
+
+// the room's light on a normal, roughly as TR lights an item: the room's ambient, plus
+// its brightest light in the light's direction
+function litShade(n, at) {
+  let s = 1 - P.ambient / 8191 * 0.75;
+  let best = null, bestI = 0;
+  for (const l of P.lights) {
+    const d = Math.hypot(l[0] - at[0], l[1] - at[1], l[2] - at[2]);
+    const i = (8191 - Math.min(8191, l[3])) / 8191 * Math.max(0, 1 - d / Math.max(1, l[4] * 2));
+    if (i > bestI) { bestI = i; best = l; }
+  }
+  if (best) s += 0.6 * bestI * Math.max(0, dot(n, nrm(sub([best[0], best[1], best[2]], at))));
+  return Math.max(0.15, Math.min(1.3, s));
+}
+
+function buildCrystal() {
+  const M = pose(), ax = camAxes(), mesh = P.mesh;
+  const V = (i) => add(M.t, rv(M.R, [mesh.v[i*3], mesh.v[i*3+1], mesh.v[i*3+2]]));
+  const N = (i) => nrm(rv(M.R, [mesh.n[i*3], mesh.n[i*3+1], mesh.n[i*3+2]]));
+  const grid = +ui('grid').value, DIV = 8;
+  const lit = { p: [], c: [] };
+  const env = [0, 1, 2].map(() => ({ p: [], st: [], A: [], B: [], C: [], D: [] }));
+  for (const f of mesh.f) {
+    const C = f.c.map(V), Nn = f.c.map(N);
+    // today: the face's colour, lit per vertex (VDP1 gouraud)
+    const base = (f.col || [200, 200, 200]).map(x => x / 255);
+    const sh = f.c.map((_, k) => litShade(Nn[k], C[k]));
+    const lt = (k) => base.map(b => b * sh[k]);
+    lit.p.push(...T3(C[0]), ...T3(C[2]), ...T3(C[1]));
+    lit.c.push(...lt(0), ...lt(2), ...lt(1));
+    if (f.c[2] !== f.c[3]) { lit.p.push(...T3(C[0]), ...T3(C[3]), ...T3(C[2])); lit.c.push(...lt(0), ...lt(3), ...lt(2)); }
+    // each vertex's place in the screen or picture, as the PS1 takes it
+    const uv = Nn.map(n => uvOf(n, ax));
+    // A: the tile the face's mean normal points at
+    const mean = nrm(Nn.slice(0, f.c[2] === f.c[3] ? 3 : 4).reduce(add, [0, 0, 0]));
+    const m = uvOf(mean, ax), cell = 256 / grid;
+    const cx = Math.max(0, Math.min(grid - 1, Math.floor(m[0] / cell))), cy = Math.max(0, Math.min(grid - 1, Math.floor(m[1] / cell)));
+    const x0 = cx * cell, y0 = cy * cell, x1 = x0 + cell, y1 = y0 + cell;
+    const corners = [uv, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], uv];
+    for (let k = 0; k < 3; k++) {
+      const E = env[k], q = corners[k];
+      const g = [];
+      for (let j = 0; j <= DIV; j++) for (let i = 0; i <= DIV; i++) {
+        const s = i / DIV, t = j / DIV;
+        g.push({ p: T3(bilerp(C[0], C[1], C[2], C[3], s, t)), st: [s, t] });
+      }
+      const at = (i, j) => g[j * (DIV + 1) + i];
+      const put = (...vs) => { for (const v of vs) { E.p.push(...v.p); E.st.push(...v.st); E.A.push(...q[0]); E.B.push(...q[1]); E.C.push(...q[2]); E.D.push(...q[3]); } };
+      for (let j = 0; j < DIV; j++) for (let i = 0; i < DIV; i++) {
+        put(at(i, j), at(i + 1, j + 1), at(i + 1, j));
+        put(at(i, j), at(i, j + 1), at(i + 1, j + 1));
+      }
+    }
+  }
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(lit.p, 3));
+  lg.setAttribute('color', new THREE.Float32BufferAttribute(lit.c, 3));
+  crystals[0].geometry.dispose(); crystals[0].geometry = lg;
+  env.forEach((E, k) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(E.p, 3));
+    g.setAttribute('st', new THREE.Float32BufferAttribute(E.st, 2));
+    g.setAttribute('uvA', new THREE.Float32BufferAttribute(E.A, 2));
+    g.setAttribute('uvB', new THREE.Float32BufferAttribute(E.B, 2));
+    g.setAttribute('uvC', new THREE.Float32BufferAttribute(E.C, 2));
+    g.setAttribute('uvD', new THREE.Float32BufferAttribute(E.D, 2));
+    crystals[k + 1].geometry.dispose(); crystals[k + 1].geometry = g;
+  });
+}
+
+// ---- renderer, camera, targets
+const canvas = ui('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.autoClear = false;
+const camera = new THREE.PerspectiveCamera(FOV, SAT_W / SAT_H, 20, 60000);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.minDistance = 250; controls.maxDistance = 8000;
+const rtOpts = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+const views = [0, 1, 2, 3].map(() => new THREE.WebGLRenderTarget(SAT_W, SAT_H, rtOpts));
+const screenRT = new THREE.WebGLRenderTarget(SAT_W, SAT_H, rtOpts);      // the PS1's screen without the crystal
+const bakeRT = new THREE.WebGLRenderTarget(384, 240, rtOpts);
+const blitScene = new THREE.Scene(), blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const blitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: null }));
+blitScene.add(blitQuad);
+const BG = new THREE.Color(0x000000);
+
+function crystalCentre() { return add(pose().t, [0, -100, 0]); }
+function home() {
+  const c = crystalCentre();
+  // about where the game's camera is with Lara a step or two from the crystal, facing it
+  const yaw = P.yaw * TAU / 65536;
+  const back = [Math.sin(yaw), 0, Math.cos(yaw)];
+  const m = /d=(\d+)/.exec(location.hash), d = m ? +m[1] : 1500;    // #d=600: start that far off
+  const eye = add(c, add(scl(back, d), [0, -d * 0.35, 0]));
+  camera.position.set(...T3(eye));
+  controls.target.set(...T3(c));
+  controls.update();
+}
+
+// ---- the Saturn picture
+const picCanvas = document.createElement('canvas');
+let picSource = null;           // 256x256 canvas, full detail, untinted
+const picTex = new THREE.CanvasTexture(picCanvas);
+picTex.flipY = false; picTex.generateMipmaps = false;
+picTex.magFilter = picTex.minFilter = THREE.NearestFilter;
+
+function show(only) { crystals.forEach((m, k) => { m.visible = k === only; }); }
+
+function bakeView() {
+  // the screen as the PS1 would see it from here, rooms only, at the PS1's 384x240: its u 0..255, v 0..255
+  show(-1);
+  camera.aspect = 384 / 240; camera.updateProjectionMatrix();
+  renderer.setRenderTarget(bakeRT); renderer.setClearColor(BG); renderer.clear();
+  renderer.render(scene, camera);
+  const px = new Uint8Array(384 * 240 * 4);
+  renderer.readRenderTargetPixels(bakeRT, 0, 0, 384, 240, px);
+  renderer.setRenderTarget(null);
+  camera.aspect = SAT_W / SAT_H; camera.updateProjectionMatrix();
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), id = g.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const sy = 239 - Math.min(239, y), o = (sy * 384 + x) * 4, d = (y * 256 + x) * 4;
+    id.data[d] = px[o]; id.data[d+1] = px[o+1]; id.data[d+2] = px[o+2]; id.data[d+3] = 255;
+  }
+  g.putImageData(id, 0, 0);
+  return c;
+}
+
+function bakeTextures() {
+  // the textures the rooms use most, in a grid, blurred
+  const count = new Map();
+  for (const r of P.rooms) for (const f of r.f) count.set(f.t, (count.get(f.t) || 0) + 1);
+  const ts = [...count.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]).slice(0, 64);
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const tmp = document.createElement('canvas'); tmp.width = tmp.height = 256;
+  const h = tmp.getContext('2d');
+  h.imageSmoothingEnabled = false;
+  for (let k = 0; k < 64; k++) {
+    const r = rects[ts[k % ts.length]];
+    h.drawImage(atlasImg, r[0], r[1], r[2], r[3], (k % 8) * 32, Math.floor(k / 8) * 32, 32, 32);
+  }
+  g.filter = 'blur(5px)';
+  g.drawImage(tmp, -8, -8, 272, 272);
+  return c;
+}
+
+function updatePicture() {
+  const size = +ui('psize').value;
+  picCanvas.width = picCanvas.height = size;
+  const g = picCanvas.getContext('2d');
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(picSource, 0, 0, size, size);
+  picTex.dispose();
+  picTex.image = picCanvas;
+  picTex.needsUpdate = true;
+  // the preview, tinted as drawn, with A's tile grid
+  const pv = ui('pic'), q = pv.getContext('2d');
+  q.imageSmoothingEnabled = false;
+  q.drawImage(picCanvas, 0, 0, 256, 256);
+  const tint = TINTS[ui('tint').value];
+  const id = q.getImageData(0, 0, 256, 256);
+  for (let i = 0; i < id.data.length; i += 4)
+    for (let k = 0; k < 3; k++) id.data[i + k] = Math.min(255, id.data[i + k] * tint[k] / 128);
+  q.putImageData(id, 0, 0);
+  const grid = +ui('grid').value;
+  q.strokeStyle = 'rgba(255,255,255,0.35)'; q.lineWidth = 1;
+  for (let k = 1; k < grid; k++) {
+    const x = Math.round(k * 256 / grid) + 0.5;
+    q.beginPath(); q.moveTo(x, 0); q.lineTo(x, 256); q.stroke();
+    q.beginPath(); q.moveTo(0, x); q.lineTo(256, x); q.stroke();
+  }
+  costs();
+}
+
+function rebake() {
+  picSource = ui('source').value === 'view' ? bakeView() : bakeTextures();
+  updatePicture();
+}
+
+function costs() {
+  const size = +ui('psize').value, ft = +ui('ftex').value, faces = P.mesh.f.length;
+  const kb = (b) => (b / 1024).toFixed(b < 1024 ? 2 : 1) + ' KB';
+  ui('costs').innerHTML =
+    `<dt>Picture</dt><dd>${size}×${size}: ${kb(size * size * 2)} at 16 bits a texel, ${kb(size * size)} with a 256-colour table, ${kb(size * size / 2)} with 16 colours. A keeps it in VDP1 memory.</dd>` +
+    `<dt>A: tile per face</dt><dd>No CPU work beyond picking a tile: one distorted sprite a face, as today. Tiles are ${(size / +ui('grid').value)}×${(size / +ui('grid').value)} texels of the picture.</dd>` +
+    `<dt>B: texture per face</dt><dd>${faces} faces (about half facing): up to ${faces} × ${ft}×${ft} = ${faces * ft * ft} texels written a frame, ${kb(faces * ft * ft * 2)} of VDP1 memory at 16 bits (twice that, double-buffered).</dd>` +
+    `<dt>The mesh</dt><dd>${P.mesh.v.length / 3} vertices, ${faces} triangles, all one colour today.</dd>`;
+}
+
+// ---- layout
+function layout() {
+  const st = ui('stage');
+  const W = st.clientWidth - 16, H = st.clientHeight - 16;
+  let w = W, h = w * SAT_H / SAT_W;
+  if (h > H) { h = H; w = h * SAT_W / SAT_H; }
+  w = Math.floor(w / 2) * 2; h = Math.floor(h / 2) * 2;
+  renderer.setSize(w, h, true);
+  const tags = ['t0', 't1', 't2', 't3'];
+  tags.forEach((t, k) => { const e = ui(t); e.style.left = ((k % 2) * w / 2 + 6) + 'px'; e.style.top = (Math.floor(k / 2) * h / 2 + 6) + 'px'; });
+}
+window.addEventListener('resize', layout);
+
+function loadPlace() {
+  if (!atlasReady) return;
+  P = D.places[+ui('place').value];
+  buildRooms(P);
+  home();
+  buildCrystal();
+  rebake();
+}
+
+function frame() {
+  requestAnimationFrame(frame);
+  if (!P) return;
+  controls.update();
+  if (ui('spin').value === '1') gameFrame += 0.5;     // 30 game frames a second at 60 Hz
+  buildCrystal();
+  const tint = TINTS[ui('tint').value].map(x => x / 128);
+  for (const m of envMats) m.uniforms.tint.value.set(...tint);
+  // PS1: the screen this frame, behind the crystal; u, v are texels of its 384x240
+  show(-1);
+  renderer.setRenderTarget(screenRT); renderer.setClearColor(BG); renderer.clear();
+  renderer.render(scene, camera);
+  envMats[0].uniforms.env.value = screenRT.texture;
+  envMats[0].uniforms.scale.value.set(1 / 384, 1 / 240);
+  envMats[0].uniforms.flip.value = 1;
+  envMats[0].uniforms.res.value = 0;
+  envMats[1].uniforms.env.value = picTex; envMats[1].uniforms.res.value = 0;
+  envMats[2].uniforms.env.value = picTex; envMats[2].uniforms.res.value = +ui('ftex').value;
+  for (let k = 0; k < 4; k++) {
+    show(k);
+    renderer.setRenderTarget(views[k]); renderer.clear();
+    renderer.render(scene, camera);
+  }
+  renderer.setRenderTarget(null);
+  const w = canvas.width, h = canvas.height;
+  renderer.setScissorTest(true);
+  for (let k = 0; k < 4; k++) {
+    const x = (k % 2) * w / 2, y = (1 - Math.floor(k / 2)) * h / 2;
+    renderer.setViewport(x, y, w / 2, h / 2); renderer.setScissor(x, y, w / 2, h / 2);
+    blitQuad.material.map = views[k].texture; blitQuad.material.needsUpdate = true;
+    renderer.render(blitScene, blitCam);
+  }
+  renderer.setScissorTest(false);
+}
+
+// ---- controls
+D.places.forEach((p, k) => { const o = document.createElement('option'); o.value = k; o.textContent = p.title; ui('place').appendChild(o); });
+ui('place').onchange = loadPlace;
+ui('home').onclick = home;
+ui('bake').onclick = () => { ui('source').value = 'view'; rebake(); };
+ui('source').onchange = rebake;
+ui('psize').onchange = updatePicture;
+ui('grid').onchange = updatePicture;
+ui('tint').onchange = updatePicture;
+ui('ftex').onchange = costs;
+if (!window.THREE) ui('foot').textContent = 'three.js did not load (cdn.jsdelivr.net unreachable?)';
+layout();
+frame();
+</script>
+</body>
+</html>

@@ -60,8 +60,26 @@ void smpcCommand(uint8_t command);
 // had its results overwritten (input.cpp).
 uint32_t smpcCommands();
 
-// Calls fn from an interrupt at that line of every field (SCU timer 0).
+// The clock: year (2 BCD bytes), day of the week << 4 | month, day, hour,
+// minute, second (BCD), as the SMPC's status gives them.
+void smpcClock(uint8_t out[7]);
+
+// Calls fn from an interrupt at that line of every field (SCU timer 0's match, by the end of the DMA it starts:
+// atLines).
 void onLine(uint32_t line, void (*fn)());
+
+// A change of the VDP2 plane's fog (plane.cpp): from line on, colour offset A as screen.cpp's
+// screenPlaneFog sets it for these steps.
+struct LineFog { uint8_t line, red, greenBlue; };
+
+// Before onLine's, each field: each change written in the hblank before its line by the SCU's DMA, which
+// the same timer's match starts (system.cpp fogTaken), the lines ascending and above onLine's (line 0's from
+// onLine's call the field before). One late for its line comes at once. A list set mid-field starts at the
+// next field; fog must stay as it is till then (count 0, nullptr: none, the field's changes left dropped).
+void atLines(const LineFog* fog, uint32_t count);
+
+// The fog's next words again, screen.cpp's offsets having changed; interrupts masked.
+void fogOffsetsChanged();
 
 // Calls fn from the vblank-in interrupt, each field (nullptr stops).
 void onVblank(void (*fn)());

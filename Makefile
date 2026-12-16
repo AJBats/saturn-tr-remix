@@ -24,6 +24,8 @@ endif
 ifndef PY
 PY := $(if $(shell command -v python 2>/dev/null),python,python3) -I
 endif
+# This machine's own settings (FFMPEG_DIR, ...), kept out of the repository
+-include local.mk
 GHIDRA  ?= C:/Users/albat/Documents/ghidra_12.0_PUBLIC_20251205/ghidra_12.0_PUBLIC
 OPT     ?= -Os
 BUILD   ?= build
@@ -60,16 +62,53 @@ export PATH := $(abspath $(SH_BIN))$(PATHSEP)$(PATH)
 CC      := $(SH_PREFIX)gcc
 CXX     := $(SH_PREFIX)g++
 OBJCOPY := $(SH_PREFIX)objcopy
-# -ffunction-sections: saturn.ld places the hot functions first, in a fixed order
-CFLAGS  := -m2 -mb $(OPT) -Wall -D__SATURN__ -Isaturn -Iopenlara -Irenderer -I$(BUILD)/gen -ffunction-sections
+# -ffunction-sections: saturn.ld places the hot functions first, in a fixed
+# order; with -fdata-sections the linker drops what nothing uses (--gc-sections)
+CFLAGS  := -m2 -mb $(OPT) -Wall -D__SATURN__ -Isaturn -Iopenlara -Irenderer -I$(BUILD)/gen -ffunction-sections -fdata-sections
 ifdef START_LEVEL
 CFLAGS  += -DSTART_LEVEL=$(START_LEVEL)   # testing
+endif
+# The look, three switches that combine (tools/pack_level.py):
+#   CRUNCH_LAB=1    the room textures with the crunch lab's rework, in every level file
+#   PS1_PALETTE=0   the game's Lighting choice at PS1 keeps the Saturn's palette
+#   PS1_LIGHTING=0  ... and the Saturn's light levels
+# The Lighting choice at Saturn has neither of the last two; with both 0 the disc has no choice.
+CRUNCH_LAB ?= 0
+PS1_PALETTE ?= 1
+PS1_LIGHTING ?= 1
+CFLAGS  += -DPS1_LIGHTING=$(PS1_LIGHTING)
+ifdef START_LIGHTING
+CFLAGS  += -DSTART_LIGHTING=$(START_LIGHTING)     # testing: the Lighting choice at the start, 0 Original, 1 Remix
 endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
+ifdef CAMERA_AT
+CFLAGS  += -DCAMERA_AT=$(CAMERA_AT)       # testing: the camera held at room,x,y,z,pitch,heading (the overlay's cam row)
+endif
 ifdef SHIMMER_ONE_IN
 CFLAGS  += -DSHIMMER_ONE_IN=$(SHIMMER_ONE_IN)    # testing: water's shimmers this dense
+endif
+ifdef SAMPLE_HEARTBEAT
+CFLAGS  += -DSAMPLE_HEARTBEAT   # testing, with a sample replay: a row of where the game is, every 10 times round
+endif
+ifdef NO_LEVEL_STARTS
+CFLAGS  += -DNO_LEVEL_STARTS    # the release: no level starts at the title's Start Game (tools/levelstarts.py)
+endif
+ifdef SAVE_SPOT
+CFLAGS  += -DSAVE_SPOT  # testing: a replay's takeover saves the game to the system memory's spot file (os.cpp)
+endif
+ifdef LOAD_SPOT
+CFLAGS  += -DLOAD_SPOT  # testing: the boot loads the spot file's game (with START_LEVEL: that level first)
+endif
+ifdef FLY
+CFLAGS  += -DTEST_FLY    # testing: Lara invincible from the start (common.h FLY_TEST; swim mode is START+R in a debug build)
+endif
+ifdef STREAM
+# testing: the room block's bytes, the bytes copied a walk and the walks a room is kept (renderer/roomstream.h),
+# as STREAM=bytes,step,keep
+comma := ,
+CFLAGS  += -DROOM_STREAM_BYTES=$(word 1,$(subst $(comma), ,$(STREAM))) -DROOM_STREAM_STEP=$(word 2,$(subst $(comma), ,$(STREAM))) -DROOM_STREAM_KEEP=$(word 3,$(subst $(comma), ,$(STREAM)))
 endif
 ifdef HW_NO_ENEMIES
 CFLAGS  += -DHW_NO_ENEMIES    # testing: no enemy ever wakes, to walk a level in peace
@@ -77,11 +116,49 @@ endif
 ifdef HW_LOOK
 CFLAGS  += -DHW_LOOK=$(HW_LOOK) -DHW_LOOK_FOR=$(HW_LOOK_FOR)    # testing, with HW_LOG: look held with these keys for so many frames, then frozen
 endif
+ifdef HW_BENCH_AT
+CFLAGS  += -DHW_BENCH_AT=$(HW_BENCH_AT)    # testing, with HW_LOG: the bench page (its table and the master's profile) by itself after this many frames
+endif
+ifeq ($(OBJECT_CAP16),1)
+CFLAGS  += -DOBJECT_CAP16    # testing (issue 398): objects' shades no more than 16 steps down, no darkened tables
+endif
 ifdef HW_TRACE_AT
 CFLAGS  += -DHW_TRACE_AT=$(HW_TRACE_AT)    # testing, with HW_LOG: the trace's playback by itself after this many frames
 endif
 ifdef HW_LOG
 CFLAGS  += -DHW_LOG     # testing on hardware: the boot log, stats, measurements and frame trace on screen
+endif
+# Remix's room light (issue 398): each room corner's light in quarters of a level (FINE_EIGHTHS=1: eighths),
+# moved where shadows fall across a face so it lies nearest the PlayStation's picture; near faces' pieces
+# shaded as the whole face. FINE_LIGHT=0: whole levels, as before.
+FINE_LIGHT ?= 1
+FINE_STEPS := $(if $(FINE_EIGHTHS),8,4)
+ifeq ($(FINE_EIGHTHS),1)
+CFLAGS  += -DFINE_EIGHTHS -Wa,--defsym,FINE_EIGHTHS=1
+endif
+ifeq ($(FINE_COMPACT),1)
+CFLAGS  += -DFINE_COMPACT -Wa,--defsym,FINE_COMPACT=1  # trial (issue 398), with FINE_LIGHT: the room shades the face stage reads a byte of steps an entry, the dark half only
+endif
+ifeq ($(FINE_LIGHT),1)
+CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1
+endif
+ifeq ($(SPLIT_TOGGLE),1)
+CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
+endif
+ifeq ($(DEEP_STATS),1)
+CFLAGS  += -DDEEP_STATS
+endif
+ifeq ($(VRAM_STUDY),1)
+CFLAGS  += -DVRAM_STUDY  # testing (issue 435, tools/vramstudy.py): each frame's VDP1 VRAM use in a ring, the shaded copies in every level
+endif
+ifeq ($(NO_OBJECT_REBASE),1)
+CFLAGS  += -DNO_OBJECT_REBASE  # testing (issue 398): objects shaded the old way, for a side by side
+endif
+ifeq ($(NO_HAND_CURVES),1)
+CFLAGS  += -DNO_HAND_CURVES  # testing (issue 398): every room texture on its own curve
+endif
+ifeq ($(NO_REBASE),1)
+CFLAGS  += -DNO_REBASE  # testing (issue 398): room faces shaded the old way, for a side by side
 endif
 ifdef SYNC_TEST
 CFLAGS  += -DSYNC_TEST  # testing, with HW_LOG: the CPUs' synchronisation test at boot (synctest.cpp)
@@ -89,20 +166,43 @@ endif
 ifdef STEPWISE
 CFLAGS  += -DSTEPWISE   # tools/stepwise.py's builds: who made which commands
 endif
+ifdef DEPTH_STUDY
+# tools/depthstudy.py's builds: each face's corners' depths kept beside its command, and who made which commands
+CFLAGS  += -DDEPTH_STUDY -DSTEPWISE -Wa,--defsym,DEPTH_STUDY=1
+endif
 ifdef VOID_VIEW
 CFLAGS  += -DVOID_VIEW  # testing: what nothing draws in the scene shows magenta
 endif
 ifdef FMV_SKIP_AT
 CFLAGS  += -DFMV_SKIP_AT=$(FMV_SKIP_AT)    # testing: every video skipped so many vertical blanks in, as if START were pressed
 endif
+ifdef REPLAY
+CFLAGS  += -DTICK_REPLAY    # testing: the pad from REPLAY (tools/replay.py), a tick a frame, as the host runs
+endif
+ifdef PERF_SOAK
+CFLAGS  += -DPERF_SOAK      # testing: each frame's spare time counted for the level (saturn/main.cpp, tools/perfsoak.py)
+endif
 ifdef SOUND_BENCH
 CFLAGS  += -DSOUND_BENCH    # testing, with HW_LOG: the sound CPU's decoding speed at boot (sound.cpp)
+endif
+# The game's video player, chosen when it's compiled, one to a build: the PlayStation's videos re-encoded
+# (saturn/fmvplay.cpp, FMV_PS1) where the PlayStation disc (PS1TRACK) is there, the retail disc's own
+# (saturn/fmv.cpp) without it, or with FMV=saturn. Encoding them needs ffmpeg (on the PATH, or in
+# FFMPEG_DIR): make stops without it, and never falls back to the retail videos on its own.
+FMV     ?= ps1
+ER      := external_resources
+PS1TRACK ?= $(ER)/ps1/Tomb Raider (USA) (Rev 1) (Track 01).bin
+FFMPEG  := $(if $(FFMPEG_DIR),$(FFMPEG_DIR)/ffmpeg,ffmpeg)
+HAVE_PS1 := $(shell test -f "$(PS1TRACK)" && echo yes)
+FMV_PS1 := $(if $(filter saturn,$(FMV)),,$(HAVE_PS1))
+ifneq ($(FMV_PS1),)
+CFLAGS  += -DFMV_PS1
 endif
 # -fno-lifetime-dse: OpenLara sets ItemObj fields and then placement-news the
 # subclass over them (ItemObj::init); the constructors read those fields.
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
 	-fno-asynchronous-unwind-tables -fno-lifetime-dse -Wno-class-memaccess
-LDFLAGS := -nostdlib -T saturn/saturn.ld -Wl,--no-warn-rwx-segments
+LDFLAGS := -nostdlib -T saturn/saturn.ld -Wl,--no-warn-rwx-segments -Wl,--gc-sections
 
 # sources compiled with -O2 in place of $(OPT) (touch them when it changes):
 # the renderer's, as the lab measures it; the game's logic in main.cpp
@@ -110,7 +210,6 @@ LDFLAGS := -nostdlib -T saturn/saturn.ld -Wl,--no-warn-rwx-segments
 O2_SRC  ?= saturn/render.cpp openlara/common.cpp $(wildcard renderer/*.cpp)
 $(patsubst %,$(BUILD)/obj/%.o,$(O2_SRC)): CXXFLAGS := $(subst $(OPT),-O2,$(CXXFLAGS))
 
-ER      := external_resources
 ORIG    := $(ER)/tomb_raider_usa
 TRACK1  := $(ORIG)/Tomb Raider (USA) (Track 01).bin
 ORIGCUE := $(ORIG)/Tomb Raider (USA).cue
@@ -121,14 +220,20 @@ GH_OUT  := build/ghidra
 # The game: every platform source plus the OpenLara core and the renderer
 GAME_SRC := $(wildcard saturn/*.c saturn/*.cpp saturn/*.s) openlara/common.cpp \
 	$(wildcard renderer/*.cpp renderer/*.s)
+ifeq ($(FMV_PS1),)
+GAME_SRC := $(filter-out saturn/fmvplay.cpp saturn/cinepak.cpp,$(GAME_SRC))
+endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
 
-# $(call DISC_RULE,dir,extra entries): dir/disc/tomb.cue holding dir/0MAIN.BIN
+# $(call DISC_RULE,dir,extra entries[,form2 file]): dir/disc/tomb.cue holding dir/0MAIN.BIN, and a last
+# track of the form2 file's bytes in Mode 2 Form 2 sectors if one is given
+# (its files' list goes by a file: with two sets of levels it is too long for a Windows command line)
 define DISC_RULE
-$(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(foreach e,$(2),$(lastword $(subst =, ,$(e))))
+$(if $(strip $(2)),$$(shell mkdir -p $(1))$$(file >$(1)/disc_files.txt,$(2)))
+$(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(foreach e,$(2),$(lastword $(subst =, ,$(e)))) $(3)
 	$$(PY) tools/mkdisc.py --ip $(DISC)/IP.BIN --cue "$(ORIGCUE)" --out $(1)/disc --name tomb \
-		0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(2)
+		$(if $(3),--form2 $(3)) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(if $(strip $(2)),@$(1)/disc_files.txt)
 	-@$$(PY) tools/housekeep.py --if-due
 endef
 
@@ -136,6 +241,11 @@ endef
 # object depends on: a build with other testing flags compiles everything.
 FLAGS_FILE := $(BUILD)/gen/flags.txt
 $(shell mkdir -p $(BUILD)/gen && echo '$(CXXFLAGS)' | cmp -s - $(FLAGS_FILE) || echo '$(CXXFLAGS)' > $(FLAGS_FILE))
+
+# The build's commit, for the crash screen (crash.cpp), in a header rewritten when it changes
+BUILD_ID := $(shell git describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
+$(shell echo '#define BUILD_ID "$(BUILD_ID)"' | cmp -s - $(BUILD)/gen/buildid.h || echo '#define BUILD_ID "$(BUILD_ID)"' > $(BUILD)/gen/buildid.h)
+$(BUILD)/obj/saturn/crash.cpp.o: $(BUILD)/gen/buildid.h
 
 # SCU DSP programs, assembled into headers (tools/dspasm.py): saturn/NAME.dsp,
 # and those renderer/gen_NAME.py writes, to NAME_dsp.h holding NAME_dsp[]
@@ -149,7 +259,7 @@ M68K_HEADERS := $(patsubst saturn/%.68k,$(BUILD)/gen/%_m68k.h,$(wildcard saturn/
 HEADERS := $(wildcard saturn/*.h openlara/*.h openlara/*/*.h renderer/*.h) $(DSP_HEADERS) $(M68K_HEADERS) \
 	$(BUILD)/gen/depth_hints.h $(BUILD)/gen/occluders.h $(FLAGS_FILE)
 
-.PHONY: all disc levels dspbench vdp1bench lab extract extract-ps1 ghidra check-toolchain check-python
+.PHONY: all disc levels dspbench vdp1bench fogcard copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
 
 # keep intermediate files (0MAIN.BIN) produced through pattern rules
 .SECONDARY:
@@ -196,24 +306,33 @@ $(BUILD)/gen/%_m68k.h: saturn/%.68k tools/m68kasm.py
 	@mkdir -p $(@D)
 	$(PY) tools/m68kasm.py $< $@ $*_m68k $(M68K_PREFIX)
 
-$(BUILD)/gen/depth_hints.h: saturn/depth_hints.txt tools/depth_hints.py
+$(BUILD)/gen/depth_hints.h: saturn/depth_hints.txt tools/depth_hints.py tools/trsat.py saturn/planes.txt
 	@mkdir -p $(@D)
-	$(PY) tools/depth_hints.py $< $@
+	$(PY) tools/depth_hints.py $< $@ $(DISC)/files/DATA saturn/planes.txt
 
 $(BUILD)/gen/occluders.h: saturn/occluders.txt tools/occluders.py
 	@mkdir -p $(@D)
 	$(PY) tools/occluders.py $< $@
+
+# make REPLAY=FILE: the tick replay compiled into main.cpp (tools/replay.py)
+ifdef REPLAY
+$(BUILD)/gen/replay.h: $(REPLAY) tools/replay.py
+	@mkdir -p $(@D)
+	$(PY) tools/replay.py $< $@
+
+$(BUILD)/obj/saturn/main.cpp.o: $(BUILD)/gen/replay.h
+endif
 
 %/0MAIN.BIN: %/0MAIN.elf
 	$(OBJCOPY) -O binary $< $@
 
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+	$(if $(HW_BENCH_AT),NM=$(abspath $(SH_BIN))/$(SH_PREFIX)nm $(PY) tools/profile_regions.py $@)
 
 # Levels packed from the original disc's DATA files (tools/pack_level.py),
 # with sound samples from the PlayStation version's levels where they have
 # them (external_resources/ps1: the PlayStation disc extracted; optional)
-PS1TRACK ?= $(ER)/ps1/Tomb Raider (USA) (Rev 1) (Track 01).bin
 PS1OUT  := $(ER)/ps1/files
 PSXDATA := $(PS1OUT)/files/PSXDATA
 LEVELS  := TITLE GYM LEVEL1 LEVEL2 LEVEL3A LEVEL3B LEVEL4 LEVEL5 LEVEL6 LEVEL7A LEVEL7B \
@@ -222,31 +341,89 @@ GAME_DISC := $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB SFX ITX MSH,DATA/$(l)
 # a floor and ceiling on VDP2 (tools/planepack.py), where saturn/planes.txt names the level
 PLANE_LEVELS := $(shell grep -o '^LEVEL[0-9A-Z]*' saturn/planes.txt)
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,DATA/$(l).$(e)=build/data/$(l).$(e)))
+# the levels a second time, for the game's Lighting choice (build/data_ps1, below)
+ifneq ($(wildcard $(PSXDATA)/*.PSX),)
+ifneq ($(PS1_PALETTE)$(PS1_LIGHTING),00)
+GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+endif
+endif
 # the title and loading pictures (saturn/screen.h)
 PICTURES := USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224
 GAME_DISC += $(foreach p,$(PICTURES),BINDATA/$(p).BIN=$(DISC)/files/BINDATA/$(p).BIN)
+# the attract demos' pad input (openlara/game.h)
+DEMOS := LEVEL2 LEVEL3A
+GAME_DISC += $(foreach d,$(DEMOS),DEMODATA/$(d).DEM=$(DISC)/files/DEMODATA/$(d).DEM)
+# the level starts the title's Start Game offers, as the playtest bot reached each level (tools/levelstarts.py)
+ifndef NO_LEVEL_STARTS
+GAME_DISC += DATA/STARTS.DAT=build/data/STARTS.DAT
+endif
+build/data/STARTS.DAT: saturn/levelstarts.txt tools/levelstarts.py
+	@mkdir -p $(@D)
+	$(PY) tools/levelstarts.py pack $< $@
 # the original's videos (saturn/fmv.h)
 VIDEOS := CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END
-GAME_DISC += $(foreach v,$(VIDEOS),FMV/$(v).CPK=$(DISC)/files/FMV/$(v).CPK)
+GAME_DISC += $(if $(FMV_PS1),,$(foreach v,$(VIDEOS),FMV/$(v).CPK=$(DISC)/files/FMV/$(v).CPK))
 
 # OBJECT_ART=1: the meshes' textures reworked as the rooms' are (a test
 # build); build/data/object_art holds the setting, so the levels are packed
 # again when it changes
 OBJECT_ART ?= 0
 $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_art || echo $(OBJECT_ART) > build/data/object_art))
+# Each set of levels keeps the switches it was packed with (the file switches in its folder) and
+# is packed again when they change.
+$(shell (echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) > build/data/switches))
+$(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_ps1/switches))
+# Each level keeps its own line of saturn/planes.txt (build/planes/<level>, empty if it has none) and is packed
+# again when that line changes, not another level's. A line seen for the first time takes the file's date.
+# Only the levels planes.txt names are packed again for a change to tools/planepack.py.
+$(shell mkdir -p build/planes && for l in $(LEVELS); do f=build/planes/$$l; if [ -f $$f ]; then grep "^$$l " saturn/planes.txt | cmp -s - $$f || grep "^$$l " saturn/planes.txt > $$f; else grep "^$$l " saturn/planes.txt > $$f; touch -r saturn/planes.txt $$f; fi; done)
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
+# A level is packed again when one of its own mesh edits changes (tools/mesh_edits/<level>/, tools/trsat.py):
+# the level's name is known only as the rule is used, hence the second expansion.
+.SECONDEXPANSION:
+
 build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%.ITX build/data/%.MSH build/data/%.PLC build/data/%.PLN &: \
 		tools/pack_level.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/roomrank.py tools/planepack.py saturn/planes.txt $(wildcard saturn/plane_paint/*.txt) \
+		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
-		build/data/object_art | check-python
-	OBJECT_ART=$(OBJECT_ART) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+		build/data/object_art build/data/switches | check-python
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+
+# The levels a second time with the PlayStation's palette and light (PS1_PALETTE, PS1_LIGHTING),
+# where its levels are there: all but their sound, which is the same. A level's hand-placed lights
+# (saturn/lights/<level>.json, tools/lightfix.py) go on that light. The game's Lighting choice,
+# on its Gamma item, is between the two sets (saturn/os.cpp).
+build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
+		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
+		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
+		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		build/data_ps1/switches | check-python
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
+
+# The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
+# PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the
+# audio tracks that the game plays them from (saturn/fmv.cpp), and its index. Without them the disc has the
+# retail videos alone. The first build encodes every video at every setting (about 15 minutes on 16 cores);
+# later ones reuse the encodes in FMVPACK/cache.
+FMVPACK ?= build/fmv
+ifneq ($(FMV_PS1),)
+GAME_FMV       := FMV/INDEX.BIN=$(FMVPACK)/INDEX.BIN
+GAME_FMV_TRACK := $(FMVPACK)/FMV.TRK
+endif
+
+$(FMVPACK)/FMV.TRK: tools/fmvpack.py tools/cinepak.py tools/fmvplan.py tools/lossless.py tools/mdec.py | check-python
+	@"$(FFMPEG)" -version >/dev/null 2>&1 || { echo "error: the PlayStation's videos need ffmpeg, on the PATH or in FFMPEG_DIR (README.md); FMV=saturn builds with the retail videos"; exit 1; }
+	$(PY) -I tools/fmvpack.py build "$(PS1TRACK)" $(DISC)/files/FMV $(FMVPACK) $(if $(FFMPEG_DIR),--ffmpeg "$(FFMPEG_DIR)")
+$(FMVPACK)/INDEX.BIN: $(FMVPACK)/FMV.TRK
 
 disc: $(BUILD)/disc/tomb.cue
 	$(if $(wildcard $(PSXDATA)/*.PSX),,@echo "Note: this disc has the retail Saturn sound samples. For the PlayStation's: make extract-ps1 (README.md)")
-$(eval $(call DISC_RULE,$(BUILD),$(GAME_DISC)))
+	$(if $(FMV_PS1),,@echo "Note: this disc has the retail videos$(if $(HAVE_PS1), (FMV=saturn),: the PlayStation's need its disc, see README.md)")
+$(eval $(call DISC_RULE,$(BUILD),$(GAME_DISC) $(GAME_FMV),$(GAME_FMV_TRACK)))
 
 # The SCU DSP benchmark (dspbench/bench.cpp): a program of its own, on a disc
 # of its own: make dspbench
@@ -306,6 +483,217 @@ $(V1BENCH)/0MAIN.elf: $(patsubst %,$(V1BENCH)/obj/%.o,$(V1BENCH_SRC)) saturn/sat
 
 vdp1bench: $(V1BENCH)/disc/tomb.cue
 $(eval $(call DISC_RULE,$(V1BENCH),))
+
+# The fog test card (fogcard/card.cpp, OPEN_ISSUES 398): room textures under today's fog and fog to
+# black by a darkened colour table, on VDP1. A program of its own, on a disc of its own, on the DSP
+# benchmark's start-up: make fogcard. tools/fogcard.py packs the textures (not for the repository).
+FOGCARD := build/fogcard
+FOGCARD_SRC := fogcard/card.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp
+FOGCARD_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(FOGCARD)/gen -ffunction-sections
+
+$(FOGCARD)/gen/fogtex.h: tools/fogcard.py tools/pack_level.py tools/trsat.py
+	$(PY) tools/fogcard.py $(DISC)/files/DATA $@
+
+$(FOGCARD)/obj/fogcard/card.cpp.o: $(FOGCARD)/gen/fogtex.h
+
+$(FOGCARD)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(FOGCARD_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(FOGCARD)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(FOGCARD_FLAGS) -c $< -o $@
+
+$(FOGCARD)/0MAIN.elf: $(patsubst %,$(FOGCARD)/obj/%.o,$(FOGCARD_SRC)) saturn/saturn.ld
+	$(CXX) $(FOGCARD_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+fogcard: $(FOGCARD)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(FOGCARD),))
+
+# What a copy from low to high work RAM costs (copybench/bench.cpp): a program of its own, on a disc of
+# its own, on the DSP benchmark's start-up and its DMA loop: make copybench
+COPYBENCH := build/copybench
+COPYBENCH_SRC := copybench/bench.cpp copybench/copy.s dspbench/platform.cpp dspbench/crt0.s dspbench/kernels.s \
+	saturn/font.cpp saturn/dsp.cpp
+COPYBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(BENCH)/gen -ffunction-sections
+
+$(COPYBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/dsp.h saturn/font.h $(BENCH)/gen/dma_dsp.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(COPYBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
+		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(COPYBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(COPYBENCH_FLAGS) -c $< -o $@
+
+$(COPYBENCH)/0MAIN.elf: $(patsubst %,$(COPYBENCH)/obj/%.o,$(COPYBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(COPYBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+copybench: $(COPYBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(COPYBENCH),))
+
+# What the Saturn can do for the PlayStation's videos (fmvbench/bench.cpp, docs/ps1-fmv.md step 3): a
+# program of its own, on a disc of its own, on the DSP benchmark's start-up: make fmvbench. With the
+# PlayStation disc there (PS1TRACK), it decodes and times frames of its videos (saturn/mdec.cpp), packed
+# into build/fmvbench/gen/fmvframes.h (not for the repository).
+FMVBENCH := build/fmvbench
+FMVBENCH_SRC := fmvbench/bench.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp saturn/mdec.cpp \
+	saturn/mdecidct.s saturn/mdeccolour.s saturn/mdecparse.s saturn/dsp.cpp
+FMVBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(FMVBENCH)/gen -ffunction-sections
+FMVBENCH_FRAMES := CAFE:700 CANYON:600 CANYON:1500 PRISON:300 END:400 SNOW:900 LIFT:500 CORELOGO:60
+
+$(FMVBENCH)/gen/fmvframes.stamp: tools/mdec.py
+	@mkdir -p $(@D)
+	@if [ -f "$(PS1TRACK)" ]; then $(PY) tools/mdec.py benchframes "$(PS1TRACK)" $(@D)/fmvframes.h $(FMVBENCH_FRAMES); \
+	else rm -f $(@D)/fmvframes.h; echo "fmvbench: no PlayStation disc at PS1TRACK, decoding left out"; fi
+	@touch $@
+
+$(FMVBENCH)/gen/idct2.dsp: fmvbench/gen_idct2.py
+	@mkdir -p $(@D)
+	$(PY) $< $@
+
+$(FMVBENCH)/gen/idct2_dsp.h: $(FMVBENCH)/gen/idct2.dsp tools/dspasm.py
+	$(PY) tools/dspasm.py $< $@ idct2_dsp
+
+$(FMVBENCH)/obj/fmvbench/bench.cpp.o: $(FMVBENCH)/gen/fmvframes.stamp $(FMVBENCH)/gen/idct2_dsp.h saturn/mdec.h \
+	saturn/dsp.h
+$(FMVBENCH)/obj/saturn/mdec.cpp.o: saturn/mdec.h
+
+$(FMVBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(FMVBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
+		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(FMVBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(FMVBENCH_FLAGS) -c $< -o $@
+
+$(FMVBENCH)/0MAIN.elf: $(patsubst %,$(FMVBENCH)/obj/%.o,$(FMVBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(FMVBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+fmvbench: $(FMVBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(FMVBENCH),))
+
+# Cinepak in 24-bit on the Saturn (cpkbench/bench.cpp, docs/ps1-fmv.md "The other route"): a program of
+# its own, on a disc of its own: make cpkbench. Needs the PlayStation disc (PS1TRACK) and ffmpeg
+# (FFMPEG_DIR): tools/cinepak.py benchframes encodes its frames into build/cpkbench/gen/cpkframes.h.
+CPKBENCH := build/cpkbench
+CPKBENCH_SRC := cpkbench/bench.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp saturn/cinepak.cpp
+CPKBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(CPKBENCH)/gen -ffunction-sections
+
+$(CPKBENCH)/gen/cpkframes.h: tools/cinepak.py tools/mdec.py
+	@mkdir -p $(@D)
+	$(PY) tools/cinepak.py benchframes "$(PS1TRACK)" $@
+
+$(CPKBENCH)/obj/cpkbench/bench.cpp.o: $(CPKBENCH)/gen/cpkframes.h saturn/cinepak.h
+$(CPKBENCH)/obj/saturn/cinepak.cpp.o: saturn/cinepak.h
+
+$(CPKBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(CPKBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
+		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(CPKBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(CPKBENCH_FLAGS) -c $< -o $@
+
+$(CPKBENCH)/0MAIN.elf: $(patsubst %,$(CPKBENCH)/obj/%.o,$(CPKBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(CPKBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+cpkbench: $(CPKBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(CPKBENCH),))
+
+# The CD drive measured (cdbench/bench.cpp, docs/ps1-fmv.md): a program of its own, on a disc of its own
+# with test data from cdbench/gen_data.py on the data track and on a last, Mode 2 Form 2 track: make cdbench
+CDBENCH := build/cdbench
+CDBENCH_SRC := cdbench/bench.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp saturn/cd.cpp
+CDBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -ffunction-sections
+
+$(CDBENCH)/gen/STREAM.BIN: cdbench/gen_data.py
+	@mkdir -p $(@D)
+	$(PY) $< $(@D)
+
+$(CDBENCH)/gen/FORM2.DAT: $(CDBENCH)/gen/STREAM.BIN
+
+$(CDBENCH)/obj/cdbench/bench.cpp.o $(CDBENCH)/obj/saturn/cd.cpp.o: saturn/cd.h
+
+$(CDBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(CDBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
+		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(CDBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(CDBENCH_FLAGS) -c $< -o $@
+
+$(CDBENCH)/0MAIN.elf: $(patsubst %,$(CDBENCH)/obj/%.o,$(CDBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(CDBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+cdbench: $(CDBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(CDBENCH),STREAM.BIN=$(CDBENCH)/gen/STREAM.BIN,$(CDBENCH)/gen/FORM2.DAT))
+
+# The FMVs' sound on the sound CPU (lossbench/bench.cpp, saturn/fmvsound.68k, docs/ps1-fmv.md): a program of
+# its own, on a disc of its own: make lossbench. Needs ffmpeg (FFMPEG_DIR) for the retail disc's CANYON sound,
+# which tools/lossless.py benchclip packs into build/lossbench/gen/clip.h.
+LOSSBENCH := build/lossbench
+LOSSBENCH_SRC := lossbench/bench.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp
+LOSSBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(LOSSBENCH)/gen -ffunction-sections
+LOSSBENCH_CLIP := $(ER)/disc/files/FMV/CANYON.CPK 121.7 8
+
+$(LOSSBENCH)/gen/clip.h: tools/lossless.py
+	@mkdir -p $(@D)
+	$(PY) tools/lossless.py benchclip $(LOSSBENCH_CLIP) $@
+
+$(LOSSBENCH)/gen/fmvsound_m68k.h: saturn/fmvsound.68k tools/m68kasm.py
+	@mkdir -p $(@D)
+	$(PY) tools/m68kasm.py $< $@ fmvsound $(M68K_PREFIX)
+
+$(LOSSBENCH)/obj/lossbench/bench.cpp.o: $(LOSSBENCH)/gen/clip.h $(LOSSBENCH)/gen/fmvsound_m68k.h
+
+$(LOSSBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(LOSSBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(LOSSBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(LOSSBENCH_FLAGS) -c $< -o $@
+
+$(LOSSBENCH)/0MAIN.elf: $(patsubst %,$(LOSSBENCH)/obj/%.o,$(LOSSBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(LOSSBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+lossbench: $(LOSSBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(LOSSBENCH),))
+
+# The PlayStation's videos played from a bench disc (playbench/bench.cpp, saturn/fmvplay.cpp, docs/ps1-fmv.md
+# step 2): make playbench [PLAY_VIDEO=NAME]. Plays tools/fmvpack.py's build (FMVPACK, as the game disc does:
+# fmvpack.py build) from its Form 2 track.
+PLAYBENCH := build/playbench
+PLAYBENCH_SRC := playbench/bench.cpp playbench/irq.s dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp 	saturn/cd.cpp saturn/cinepak.cpp saturn/fmvplay.cpp
+PLAY_VIDEO ?= CANYON
+PLAYBENCH_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(PLAYBENCH)/gen -ffunction-sections -DVIDEO='"$(PLAY_VIDEO)"' \
+	-DCPK_15BIT
+
+$(PLAYBENCH)/gen/fmvsound_m68k.h: saturn/fmvsound.68k tools/m68kasm.py
+	@mkdir -p $(@D)
+	$(PY) tools/m68kasm.py $< $@ fmvsound_m68k $(M68K_PREFIX)
+
+$(PLAYBENCH)/obj/saturn/fmvplay.cpp.o: $(PLAYBENCH)/gen/fmvsound_m68k.h saturn/fmvplay.h saturn/cinepak.h saturn/cd.h
+$(PLAYBENCH)/obj/playbench/bench.cpp.o: saturn/fmvplay.h saturn/cd.h
+$(PLAYBENCH)/obj/saturn/cinepak.cpp.o: saturn/cinepak.h
+
+$(PLAYBENCH)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(PLAYBENCH_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(PLAYBENCH)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(PLAYBENCH_FLAGS) -c $< -o $@
+
+$(PLAYBENCH)/0MAIN.elf: $(patsubst %,$(PLAYBENCH)/obj/%.o,$(PLAYBENCH_SRC)) saturn/saturn.ld
+	$(CXX) $(PLAYBENCH_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+playbench: $(PLAYBENCH)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(PLAYBENCH),FMV/INDEX.BIN=$(FMVPACK)/INDEX.BIN,$(FMVPACK)/FMV.TRK))
 
 # The clean-room renderer's lab (lab/lab.cpp): a program of its own, on a disc
 # of its own with a captured frame (tools/capture.py) packed as its scene:

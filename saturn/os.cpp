@@ -7,6 +7,7 @@
 #include "detail.h"
 #include "fmv.h"
 #include "hw.h"
+#include "input.h"
 #include "plane.h"
 #include "render.h"
 #include "screen.h"
@@ -14,20 +15,60 @@
 #include "trace.h"
 #include "vram.h"
 
-// Packed levels load into low work RAM, which nothing else uses.
+// Packed levels load into low work RAM, which nothing else uses: the pack,
+// its texture set, then what the game asks for (osLowAlloc), under the save
+// library's work area (common.h).
 #define LEVEL_ADDR  ((uint8*)0x00200000)
-#ifdef HW_LOG
-#define LEVEL_MAX   (LOW_RAM_TOP - uint32(LEVEL_ADDR) - ENEMIES_EXTRA_BYTES)
-#else
-#define LEVEL_MAX   (LOW_RAM_TOP - uint32(LEVEL_ADDR) - ENEMIES_EXTRA_BYTES)
-#endif
+#define LEVEL_MAX   (LOW_LEVEL_TOP - uint32(LEVEL_ADDR))
 
-// The size of DATA/<name><ext>, or 0 if the disc has none.
-static uint32 fileSize(const char* name, const char* ext)
+static uint8* gLowFree;     // the low work RAM the level leaves, from here to LOW_LEVEL_TOP
+
+void* osLowAlloc(uint32 bytes)
 {
-    char path[32] = "DATA/";
+    bytes = (bytes + 15) & ~15;
+    if (bytes > osLowLeft())
+    {
+        crashLog("LOWRAM", bytes);
+        while (1);  // TODO error screen
+    }
+    uint8* p = gLowFree;
+    gLowFree += bytes;
+    return p;
+}
+
+uint32 osLowLeft()
+{
+    return LOW_LEVEL_TOP - uint32(gLowFree);
+}
+
+// A level's files but its sound are on the disc twice where its builder had the PlayStation's
+// levels: in DATA as ever, and in PS1DATA in the PlayStation's colours (tools/pack_level.py,
+// PS1_COLOURS). A level loads from the one or the other whole (gPs1Colours).
+#define PS1_DIR     "PS1DATA/"
+
+bool osPs1Colours()
+{
+    static int8 have = -1;
+    if (have < 0)
+    {
+        uint32_t lba, size;
+        have = cdFind(PS1_DIR "TITLE.PKD", &lba, &size) == 0;
+    }
+    return have;
+}
+
+static void levelPath(char* path, const char* name, const char* ext)
+{
+    strcpy(path, gPs1Colours ? PS1_DIR : "DATA/");
     strcat(path, name);
     strcat(path, ext);
+}
+
+// The size of the level's file <name><ext>, or 0 if the disc has none.
+static uint32 fileSize(const char* name, const char* ext)
+{
+    char path[32];
+    levelPath(path, name, ext);
     uint32_t lba, size;
     return cdFind(path, &lba, &size) == 0 ? size : 0;
 }
@@ -37,9 +78,16 @@ int32 osGetSystemTimeMS()
     return 0; // TODO FRT based timer
 }
 
-// Settings and the one saved game live in backup RAM.
-#define SETTINGS_FILE   "TOMBR_CFG"
-#define SAVE_FILE       "TOMBR_GAME"
+// The one saved game lives in backup RAM under a name of its own. Retail's
+// (its write, 0604605c) is "TOMBRAIDER_", comment "SAVE_FILE": ours isn't
+// retail's format, so under that name the game would read a retail save as
+// its own and overwrite it on saving.
+#if defined(SAVE_SPOT) || defined(LOAD_SPOT)
+#define SAVE_FILE       "TOMBRAIDSPT"   // testing (main.cpp spotSave): a file of its own, never the player's
+#else
+#define SAVE_FILE       "TOMBRAIDSAT"
+#endif
+#define SAVE_COMMENT    "SAVE_FILE"
 
 // The level last loaded, and whether the next load skips its video: a saved
 // game or a restart goes straight back in.
@@ -52,14 +100,19 @@ void osGameComplete()
     gGameComplete = true;
 }
 
-bool osSaveSettings()
+void osSetGamma(int32 gamma)
 {
-    return backupWrite(SETTINGS_FILE, "Settings", &gSettings, sizeof(gSettings));
+    screenGamma(gamma);
 }
 
-bool osLoadSettings()
+void osFadeOut()
 {
-    return backupRead(SETTINGS_FILE, &gSettings, sizeof(gSettings));
+    screenFadeOut();
+}
+
+void osDimTitle(bool dim)
+{
+    screenDimPicture(dim);
 }
 
 bool osCheckSave()
@@ -69,20 +122,59 @@ bool osCheckSave()
 
 bool osSaveGame()
 {
-    // the level's name shows in the BIOS memory manager
-    char comment[11];
-    strncpy(comment, (const char*)gLevelInfo[gLevelID].data, sizeof(comment));
-    comment[sizeof(comment) - 1] = 0;
+    // the file: the game's header and progress, then its items, there
+    // already (gSaveData), the rest to SAVE_FILE_BYTES zeros
+    uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
+    if (used > SAVE_FILE_BYTES)
+        return false;
+    gProgress.ps1Colours = gPs1ColoursWanted;
+    gProgress.shadows = gShadowsOriginal;
+    memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
+    memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
+    return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
+}
 
-    return backupWrite(SAVE_FILE, comment, &gSaveFile, sizeof(SaveGame) + gSaveGame.dataSize);
+BackupState osBackupState(int32 device, uint32* blocks)
+{
+    uint32_t n = 0;
+    BackupState state = backupState(device, SAVE_FILE, SAVE_FILE_BYTES, &n);
+    if (blocks) {
+        *blocks = n;
+    }
+    return state;
+}
+
+void osBackupUse(int32 device)
+{
+    backupUse(device);
+}
+
+bool osBackupOn()
+{
+    return backupOn();
 }
 
 bool osLoadGame()
 {
-    if (!backupRead(SAVE_FILE, &gSaveFile, sizeof(gSaveFile)))
+    if (!osReadSave())
         return false;
 
+    if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
+        gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
+        gShadowsOriginal = gProgress.shadows & 1;
+    renderShadows();
     gSkipVideo = true;
+    return true;
+}
+
+// The saved game read: its header and progress into gSaveFile, its items
+// left in low work RAM (gSaveData) for the load.
+bool osReadSave()
+{
+    if (!backupRead(SAVE_FILE, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE))
+        return false;
+    memcpy(&gSaveFile, (const void*)SAVE_AREA_ADDR, sizeof(SaveFile));
     return true;
 }
 
@@ -106,6 +198,43 @@ const void* osLoadScreen(LevelID id)
     return &gTitlePicture;
 }
 
+const void* osPressStart()
+{
+    traceStop();
+    screenShow("USATIT", 352);
+    traceResume();
+    screenRelease(true);
+    return &gTitlePicture;
+}
+
+// Into the save library's work area: nothing saves or loads in a demo, and
+// the library is copied in again at each use (saturn/backup.cpp). The words
+// are little-endian on the disc.
+const int32* osLoadDemo(LevelID id)
+{
+    char path[32] = "DEMODATA/";
+    strcat(path, (const char*)gLevelInfo[id].data);
+    strcat(path, ".DEM");
+
+    uint32* words = (uint32*)BACKUP_WORK_ADDR;
+    int32 size = cdLoadFile(path, words, BACKUP_WORK_BYTES);
+    if (size < int32(8 * sizeof(int32)))
+        return NULL;
+    for (int32 i = 0; i < size / 4; i++) {
+        words[i] = swap32(words[i]);
+    }
+    return (const int32*)words;
+}
+
+#ifndef NO_LEVEL_STARTS
+// Into the save library's work area too, read as the level starts.
+const void* osLoadStarts(int32 &size)
+{
+    size = cdLoadFile("DATA/STARTS.DAT", (void*)BACKUP_WORK_ADDR, BACKUP_WORK_BYTES);
+    return size > 0 ? (const void*)BACKUP_WORK_ADDR : nullptr;
+}
+#endif
+
 // The original's videos, each before its level (as its own debug menu pairs
 // them), and the ending's
 static const char* levelVideo(LevelID id)
@@ -118,7 +247,7 @@ static const char* levelVideo(LevelID id)
         case LVL_TR1_8A  : return "VISION";
         case LVL_TR1_10A : return "CANYON";
         case LVL_TR1_10B : return "PYRAMID";
-        case LVL_TR1_10C : return "PRISON";
+        case LVL_TR1_CUT_4 : return "PRISON";     // after Atlantis, before its cutscene
         default          : return NULL;
     }
 }
@@ -128,9 +257,10 @@ static void playVideos(LevelID id)
     if (gGameComplete && id == LVL_TR1_TITLE)
     {
         gGameComplete = false;
-        fmvPlay("END");
-        fmvPicture("CRED224", 320, 60 * 8);
-        fmvPicture("ENDPG224", 352, 60 * 8);
+        fmvPlay("END", false);
+        fmvPicture("CRED224", 352, 900);     // 352 wide (BINDATA/CRED224.BIN, 157696 bytes)
+        fmvPlay("CORELOGO", false);
+        fmvPlay("CAFE");
         return;
     }
 
@@ -163,9 +293,8 @@ static const char* loadingPicture(LevelID id)
 
 static uint32 loadOrHalt(const char* name, const char* ext, void* dst, uint32 maxSize)
 {
-    char path[32] = "DATA/";
-    strcat(path, name);
-    strcat(path, ext);
+    char path[32];
+    levelPath(path, name, ext);
 
     int32 size = cdLoadFile(path, dst, maxSize);
     crashLog(ext + 1, size);
@@ -178,8 +307,8 @@ static uint32 loadOrHalt(const char* name, const char* ext, void* dst, uint32 ma
 
 // High work RAM the program leaves (from its bss's end to the master's
 // stack, MASTER_STACK of it kept for that): the level's, taken in order as it
-// loads (its mesh store, its rooms' vertices, the renderer's tables, the
-// rooms' faces as they fit), all of it again for the next.
+// loads (its mesh store, the renderer's tables, the block its rooms' vertices
+// and faces are copied into: renderer/roomstream.h), all of it again for the next.
 extern "C" uint8 _bss_end[], _stack_top[];     // saturn.ld's __bss_end, __stack_top
 #define MASTER_STACK    (8 * 1024)
 static uint8* gHighFree;
@@ -210,88 +339,26 @@ const void* osMeshStore()
     return gMeshStore;
 }
 
-// The rooms' vertices, which the DSP reads by DMA (from high work RAM only),
-// one after another.
-void osPlaceRooms()
+// The level's file as it loaded, in low work RAM (osLoadLevel).
+const uint8* osLevelFile()
 {
-    uint32 bytes = 0;
-    for (int32 i = 0; i < level.roomsCount; i++) {
-        bytes += rooms[i].info->verticesCount * sizeof(RoomVertex);
-    }
-    uint8* next = (uint8*)osHighAlloc(bytes);
-    if (!next)
-    {
-        crashLog("ROOMVTX", bytes);
-        while (1);  // TODO error screen
-    }
-    for (int32 i = 0; i < level.roomsCount; i++)
-    {
-        RoomData &data = rooms[i].data;
-        uint32 size = rooms[i].info->verticesCount * sizeof(RoomVertex);
-        memcpy(next, data.vertices, size);
-        data.vertices = (const RoomVertex*)next;
-        next += size;
-    }
+    return LEVEL_ADDR;
 }
 
-// The rooms' faces, which the CPUs read every frame: in high work RAM in the
-// packer's order (level.roomsHigh: the rooms of the views that see the most
-// faces first) as long as it lasts, the rest left in low work RAM, where the
-// level holds them. A room with an alternate has room there for the larger
-// of the two's faces, and holds whichever a flip map has in place.
-static uint8* gFacesHigh[MAX_ROOMS];   // a room's place in high work RAM, or none
+// A title picture kept in low work RAM for screenShow, if the title leaves room.
+#define TITLE_LOW_SPARE (64 * 1024)     // left for the title level's own (its sectors take the rest)
 
-static uint32 facesSize(const RoomInfo* info)
+static void holdPicture(const char* name)
 {
-    return info->quadsCount * sizeof(RoomQuad) + info->trianglesCount * sizeof(RoomTriangle);
-}
-
-// Room i's faces, from where they are, to its place in high work RAM.
-static void facesHigh(int32 i)
-{
-    RoomData &data = rooms[i].data;
-    const RoomInfo* info = rooms[i].info;
-    uint8* next = gFacesHigh[i];
-    uint32 quads = info->quadsCount * sizeof(RoomQuad);
-    memcpy(next, data.quads, quads);
-    memcpy(next + quads, data.triangles, info->trianglesCount * sizeof(RoomTriangle));
-    data.quads = (const RoomQuad*)next;
-    data.triangles = (const RoomTriangle*)(next + quads);
-}
-
-void osPlaceRoomFaces()
-{
-    int32 placed = 0;
-    memset(gFacesHigh, 0, sizeof(gFacesHigh));
-    for (int32 k = 0; k < level.roomsCount && level.roomsHigh[k] != NO_ROOM; k++)
-    {
-        int32 i = level.roomsHigh[k];
-        uint32 size = facesSize(rooms[i].info);
-        if (rooms[i].alternateRoom != NO_ROOM) {
-            size = X_MAX(size, facesSize(rooms[rooms[i].alternateRoom].info));
-        }
-        gFacesHigh[i] = (uint8*)osHighAlloc(size);
-        if (!gFacesHigh[i])
-            continue;
-        facesHigh(i);
-        placed++;
-    }
-    crashLog("ROOMS", (placed << 24) | (level.roomsCount << 16) | (highLeft() >> 10));    // KB left
-}
-
-void osRoomFacesFlipped()
-{
-    for (int32 i = 0; i < level.roomsCount; i++)
-    {
-        int32 a = rooms[i].alternateRoom;
-        if (!gFacesHigh[i] || a == NO_ROOM)
-            continue;
-        // the faces flipped out go back to the level's copy (read_PKD
-        // relocates its offsets by its address); those flipped in move up
-        const RoomData &home = rooms[a].info->data;
-        rooms[a].data.quads = (const RoomQuad*)(LEVEL_ADDR + uint32(home.quads));
-        rooms[a].data.triangles = (const RoomTriangle*)(LEVEL_ADDR + uint32(home.triangles));
-        facesHigh(i);
+    const uint32 bytes = 352 * 224 * 2;
+    if (osLowLeft() < bytes + TITLE_LOW_SPARE)
+        return;
+    char path[32] = "BINDATA/";
+    strcat(path, name);
+    strcat(path, ".BIN");
+    void* data = osLowAlloc(bytes);
+    if (screenCopyShown(name, 352, data) || cdLoadFile(path, data, bytes) == int32(bytes)) {
+        screenHoldPicture(name, data);
     }
 }
 
@@ -299,11 +366,20 @@ const void* osLoadLevel(LevelID id)
 {
     const char* name = (const char*)gLevelInfo[id].data;
 
+    screenHeldForget();     // in the low work RAM the level is about to take
     crashHold(true);
     traceStop();    // the loading picture stages over the trace
     crashLog("LEVEL", id);
+#ifdef HW_LOG
+    crashLog("PAD", padRaw());
+#endif
+    if (gLoadedLevel != LVL_MAX) {
+        screenFadeOut();    // what showed to black first (retail's 0603a19c)
+    }
     playVideos(id);
     screenShow(loadingPicture(id), id == LVL_TR1_TITLE ? 352 : 320);
+    // the disc looked up here whatever is wanted, never from a menu: a lookup under CD music restarts it
+    gPs1Colours = osPs1Colours() && gPs1ColoursWanted;
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);
@@ -319,6 +395,15 @@ const void* osLoadLevel(LevelID id)
     uint8* subData = LEVEL_ADDR + levelSize;
     uint32 subSize = loadOrHalt(name, ".SUB", subData, LEVEL_MAX - levelSize);
     detailInit(VRAM_TEX_BASE + texSize, subData, subSize);
+    gLowFree = (uint8*)((uint32(subData) + subSize + 15) & ~15);
+
+    // the title's two pictures held: its pages change pictures with no CD read,
+    // which would stop its music and start it over (osPressStart, osLoadScreen)
+    if (id == LVL_TR1_TITLE)
+    {
+        holdPicture("USATIT");
+        holdPicture("USAOPT");
+    }
 
     // a floor and ceiling on VDP2, if the level has them: straight to bank B
     uint32 planeCells = fileSize(name, ".PLC");
@@ -349,7 +434,7 @@ const void* osLoadLevel(LevelID id)
     sndStop();
     cdLoadFile(path, (void*)(SOUND_RAM + SOUND_SAMPLES_ADDR), SOUND_RAM_SIZE - SOUND_SAMPLES_ADDR);
 
-    strcpy(path + strlen(path) - 3, "ITX");
+    levelPath(path, name, ".ITX");
     detailItemInit(items, X_MAX(0, cdLoadFile(path, items, itemSize)));
     if (planeLevel()) {
         traceLevel((const void*)VDP2_BITMAP_TAIL, (const void*)VDP2_BANK_B);
@@ -359,6 +444,7 @@ const void* osLoadLevel(LevelID id)
 
     planeReady();
     screenPlaneLevel(planeLevel());
+    screenFadeIn();
     screenRelease(false);
     crashHold(false);
     return LEVEL_ADDR;

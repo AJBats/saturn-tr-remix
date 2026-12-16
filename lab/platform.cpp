@@ -455,6 +455,12 @@ extern "C" void dspEndHandler()
     gDspEndCount = n + 1;
 }
 
+#ifdef HW_LOG
+void dspRunBegun(uint32_t)
+{
+}
+#endif
+
 void dspEndsClear()
 {
     gDspEndCount = 0;

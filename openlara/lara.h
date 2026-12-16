@@ -143,6 +143,8 @@ enum {
 
 EWRAM_DATA Lara* players[MAX_PLAYERS];
 EWRAM_DATA CollisionInfo cinfo;
+static ItemObj* gRingOpener;    // the item whose collision opened the ring (Lara::collideObjects)
+static int32 gRingOpenerRoom;   // and its room's place in her list
 
 const WeaponParams weaponParams[WEAPON_MAX] = {
     { // WEAPON_PISTOLS
@@ -218,6 +220,10 @@ const WeaponParams weaponParams[WEAPON_MAX] = {
         ANGLE(80),          // armMaxY
     },
 };
+
+#ifdef FLY_TEST
+void flyDoors();    // object.h: every door's sectors as gFly says, as it turns
+#endif
 
 struct Lara : ItemObj
 {
@@ -335,63 +341,95 @@ struct Lara : ItemObj
 
     void updateObjectsCollision()
     {
-        if (health <= 0)
-        {
-            extraL->hitQuadrant = -1;
-            return;
-        }
-
-        Room** adjRoom = room->getAdjRooms();
-        while (*adjRoom)
-        {
-            ItemObj* item = (*adjRoom++)->firstItem;
-            
-            while (item)
-            {
-                if ((item->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
-                {
-                    if (item->flags & ITEM_FLAG_COLLISION)
-                    {
-                        vec3i d = pos - item->pos;
-
-                        if (abs(d.x) < 4096 && abs(d.y) < 4096 && abs(d.z) < 4096)
-                        {
-                            item->collide(this, &cinfo);
-                        }
-                    }
-                }
-                item = item->nextItem;
-            }
+    #ifdef FLY_TEST
+        if (gFly && extraL->dozy)
+            return;     // flying, nothing meets her
+    #endif
+        if (health > 0) {
+            collideObjects(0, NULL);
         }
     }
 
+    // Her collisions with the items of her room and the rooms beside it, in
+    // retail's order (LaraBaddieCollision, 0600e9ac), from the AT'th room on
+    // (after the item AFTER in it). A ring an item's collision opens (a
+    // hole's, the Midas hand's, a crystal's "Save Game?") stops them at that
+    // item: retail's KeyHoleCollision (0602b30c) and its kin run the ring
+    // inside the tick and use what was chosen as it returns, so the items
+    // after the hole meet her as the use left her (a crystal beyond doesn't
+    // turn to her). Here the ring takes ticks of its own: they go on as it
+    // shuts (collideAfterRing).
+    void collideObjects(int32 at, ItemObj* after)
+    {
+        const bool ringShut = (inventory.state == INV_STATE_NONE);
+        Room* adjRooms[MAX_ROOM_LIST];
+        int32 adjCount = room->getAdjRooms(adjRooms);
+        for (int32 r = at; r < adjCount; r++)
+        {
+            ItemObj* item = after ? after->nextItem : adjRooms[r]->firstItem;
+            after = NULL;
+
+            for (; item; item = item->nextItem)
+            {
+                if ((item->flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE || !(item->flags & ITEM_FLAG_COLLISION))
+                    continue;
+
+                vec3i d = pos - item->pos;
+                if (abs(d.x) < 4096 && abs(d.y) < 4096 && abs(d.z) < 4096)
+                {
+                    item->collide(this, &cinfo);
+                    if (ringShut && inventory.state != INV_STATE_NONE)
+                    {
+                        gRingOpener = item;
+                        gRingOpenerRoom = r;
+                        return;
+                    }
+                }
+            }
+        }
+
+        // an item chosen in the ring is for this tick's holes only (retail
+        // clears g_InvChosen at the end of LaraBaddieCollision)
+        inventory.useSlot = SLOT_MAX;
+    }
+
+    // A ring an item's collision opened has shut: what was chosen used at it,
+    // then the rest of that tick's collisions, before the tick after steps
+    // her on.
+    void collideAfterRing()
+    {
+        ItemObj* opener = gRingOpener;
+        gRingOpener = NULL;
+        if (!opener)
+            return;
+        if (inventory.useSlot != SLOT_MAX) {
+            opener->collide(this, &cinfo);
+        }
+        collideObjects(gRingOpenerRoom, opener);
+    }
+
+    // Retail's LaraBaddieCollision (0600e9ac): no hit pose unless something
+    // staggers her this tick: what she's against (ItemPushLara), or an
+    // effect's hit a tick at a time (its spaz, 0600eb28); the pose starts
+    // over once a tick passes without one.
     void updateCollision()
     {
-        #ifndef __NDS__ // TODO
+        extraL->hitQuadrant = -1;
+        if (health > 0)
+        {
             updateObjectsCollision();
-        #endif
+            if (extraL->hitTimer & 7)
+            {
+                extraL->hitQuadrant = extraL->hitTimer >> 4;
+                staggerTick(this);
+                extraL->hitTimer--;
+            }
+            if (extraL->hitQuadrant == -1) {
+                extraL->hitFrame = 0;
+            }
+        }
 
         (this->*cHandlers[state])();
-
-        // control hit animation
-        if (extraL->hitTimer <= 0)
-            return;
-
-        if (!extraL->hitFrame) {
-            soundPlay(SND_HIT, &pos);
-        }
-
-        extraL->hitFrame++;
-        if (extraL->hitFrame > 34) {
-            extraL->hitFrame = 34;
-        }
-
-        extraL->hitTimer--;
-        if (extraL->hitTimer == 0)
-        {
-            extraL->hitQuadrant = -1;
-            extraL->hitFrame = 0;
-        }
     }
 
     void startScreaming()
@@ -402,16 +440,6 @@ struct Lara : ItemObj
     void stopScreaming()
     {
         soundStop(SND_SCREAM);
-    }
-
-    void restore()
-    {
-        if (health > 0)
-            return;
-
-        health = LARA_MAX_HEALTH;
-        oxygen = LARA_MAX_OXYGEN;
-        animSet(ROOM_FLAG_WATER(room->info->flags) ? Lara::ANIM_UNDERWATER : Lara::ANIM_STAND, true, 0);
     }
 
 // common
@@ -477,34 +505,6 @@ struct Lara : ItemObj
     }
 
 // state control
-    bool s_checkFront(int16 angleDelta, int32 radius) 
-    {
-        CollisionInfo tmpInfo = cinfo;
-        int16 tmpAngle = extraL->moveAngle;
-
-        c_angle(angleDelta);
-        cinfo.radius      = radius;
-        cinfo.type        = CT_NONE;
-        cinfo.gapPos      = -WALL;
-        cinfo.gapNeg      = -LARA_STEP_HEIGHT;
-        cinfo.stopOnSlant = true;
-        cinfo.gapCeiling  = 0;
-
-        if ((angleDelta == ANGLE_180) && (input & IN_WALK)) {
-            cinfo.gapPos = LARA_STEP_HEIGHT;
-            cinfo.stopOnLava = true;
-        }
-
-        collideRoom(LARA_HEIGHT, 0);
-
-        bool collide = (cinfo.type == CT_FRONT) || (cinfo.type == CT_FRONT_CEILING);
-
-        cinfo = tmpInfo;
-        extraL->moveAngle = tmpAngle;
-
-        return !collide;
-    }
-
     void s_ignoreEnemy()
     {
         cinfo.enemyPush = false;
@@ -540,12 +540,8 @@ struct Lara : ItemObj
 
     void s_checkWalk(int32 stopState)
     {
-        if ((input & IN_UP) && s_checkFront(ANGLE_0, LARA_RADIUS + 4)) {
-            if (input & IN_WALK) {
-                goalState = STATE_WALK;
-            } else {
-                goalState = STATE_RUN;
-            }
+        if (input & IN_UP) {
+            goalState = (input & IN_WALK) ? STATE_WALK : STATE_RUN;
         } else {
             goalState = stopState;
         }
@@ -557,7 +553,7 @@ struct Lara : ItemObj
             return false;
         }
 
-        bool roll = (input & (IN_UP | IN_DOWN)) == (IN_UP | IN_DOWN);
+        bool roll = (input & IN_ROLL) != 0;
 
         if ((waterState == WATER_STATE_ABOVE) && roll)
         {
@@ -580,11 +576,13 @@ struct Lara : ItemObj
             angle.x += ANGLE(2);
         }
 
+                // 6 degrees a tick at once, no turn rate under water (retail's
+        // LaraAsSwim/Glide/Tread, 06021c9c 06021d58 06021e20)
         if (input & IN_LEFT) {
-            turnSpeed = X_MAX(turnSpeed - LARA_TURN_ACCEL, -LARA_TURN_MED);
+            angle.y -= LARA_TURN_MED;
             angle.z -= LARA_TILT_ACCEL * 2;
         } else if (input & IN_RIGHT) {
-            turnSpeed = X_MIN(turnSpeed + LARA_TURN_ACCEL,  LARA_TURN_MED);
+            angle.y += LARA_TURN_MED;
             angle.z += LARA_TILT_ACCEL * 2;
         }
     }
@@ -597,18 +595,38 @@ struct Lara : ItemObj
         waterState = WATER_STATE_UNDER;
     }
 
-    bool s_checkLook()
+    // Look, held, turns her head instead of her (retail reads it only
+    // standing, LaraAsStop 0601b2e4, and treading water, LaraAsSurfTread
+    // 06021514): turn a tick each way up to yawMax, tilt between
+    // pitchMin and pitchMax, the torso after the head.
+    bool s_checkLook(int32 turn, int32 yawMax, int32 pitchMin, int32 pitchMax, bool surface)
     {
-        if (input & IN_LOOK) {
-            extraL->camera.mode = CAMERA_MODE_LOOK;
-            return true;
+        if (!(input & IN_LOOK) || extraL->camera.mode == CAMERA_MODE_FIXED)
+        {
+            if (extraL->camera.mode == CAMERA_MODE_LOOK) {
+                extraL->camera.mode = CAMERA_MODE_FOLLOW;
+            }
+            return false;
         }
 
-        if (extraL->camera.mode == CAMERA_MODE_LOOK) {
-            extraL->camera.mode = CAMERA_MODE_FOLLOW;
-        }
+        extraL->camera.mode = CAMERA_MODE_LOOK;
+        extraL->camera.lookAtItem = NULL;
 
-        return false;
+        vec3s &H = extraL->head.angle;
+        vec3s &T = extraL->torso.angle;
+        if ((input & IN_LEFT) && H.y > -yawMax) {
+            H.y -= turn;
+        } else if ((input & IN_RIGHT) && H.y < yawMax) {
+            H.y += turn;
+        }
+        if ((input & IN_UP) && H.x > pitchMin) {
+            H.x -= turn;
+        } else if ((input & IN_DOWN) && H.x < pitchMax) {
+            H.x += turn;
+        }
+        T.y = surface ? H.y / 2 : H.y;
+        T.x = surface ? 0 : H.x;
+        return true;
     }
 
     S_HANDLER( STATE_WALK )
@@ -648,32 +666,32 @@ struct Lara : ItemObj
 
         goalState = STATE_STOP;
 
-        if (s_checkLook())
+        if (s_checkLook(364, 8008, -7644, 4004, false))
             return;
 
-        if (input & IN_WALK) {
-            if ((input & IN_LEFT) && s_checkFront(-ANGLE_90, LARA_RADIUS + 16)) {
-                goalState = STATE_STEP_LEFT;
-            } else if ((input & IN_RIGHT) && s_checkFront(ANGLE_90, LARA_RADIUS + 16)) {
-                goalState = STATE_STEP_RIGHT;
-            }
-        } else {
-            if (input & IN_LEFT) {
-                goalState = STATE_TURN_LEFT;
-            } else if (input & IN_RIGHT) {
-                goalState = STATE_TURN_RIGHT;
-            }
+        // no test of what's ahead: the walk, run and step collisions meet it
+        // (retail's LaraAsStop, 0601b2e4)
+        if (input & IN_STEP_LEFT) {
+            goalState = STATE_STEP_LEFT;
+        } else if (input & IN_STEP_RIGHT) {
+            goalState = STATE_STEP_RIGHT;
+        }
+
+        if (input & IN_LEFT) {
+            goalState = STATE_TURN_LEFT;
+        } else if (input & IN_RIGHT) {
+            goalState = STATE_TURN_RIGHT;
         }
 
         if (input & IN_JUMP) {
             goalState = STATE_COMPRESS;
-        } else if ((input & IN_UP) && s_checkFront(ANGLE_0, LARA_RADIUS + 4)) {
+        } else if (input & IN_UP) {
             if (input & IN_WALK) {
                 s_STATE_WALK();
             } else {
                 s_STATE_RUN();
             }
-        } else if ((input & IN_DOWN) && s_checkFront(ANGLE_180, LARA_RADIUS + 4)) {
+        } else if (input & IN_DOWN) {
             if (input & IN_WALK) {
                 s_STATE_BACK();
             } else {
@@ -731,15 +749,10 @@ struct Lara : ItemObj
         if (s_checkDeath(STATE_STOP))
             return;
 
-        if (input & IN_LOOK)
-        {
-            goalState = STATE_STOP;
-            return;
-        }
-
         turnSpeed += LARA_TURN_ACCEL;
 
-        if ((turnSpeed > LARA_TURN_SLOW || extraL->weaponState == WEAPON_STATE_READY) && !(input & IN_WALK))
+        // guns out, the fast turn even walking (retail's LaraAsTurnR, 0601b5e8)
+        if (extraL->weaponState == WEAPON_STATE_READY || (turnSpeed > LARA_TURN_SLOW && !(input & IN_WALK)))
         {
             goalState = STATE_TURN_FAST;
         }
@@ -755,16 +768,10 @@ struct Lara : ItemObj
     {
         if (s_checkDeath(STATE_STOP))
             return;
-            
-        if (input & IN_LOOK)
-        {
-            goalState = STATE_STOP;
-            return;
-        }
 
         turnSpeed -= LARA_TURN_ACCEL;
 
-        if ((turnSpeed < -LARA_TURN_SLOW || extraL->weaponState == WEAPON_STATE_READY) && !(input & IN_WALK))
+        if (extraL->weaponState == WEAPON_STATE_READY || (turnSpeed < -LARA_TURN_SLOW && !(input & IN_WALK)))
         {
             goalState = STATE_TURN_FAST;
         }
@@ -794,10 +801,10 @@ struct Lara : ItemObj
     {
         extraL->camera.targetAngle.x = ANGLE(-60);
 
-        s_ignoreEnemy();
-        if (input & IN_LEFT) {
+                s_ignoreEnemy();
+        if (input & (IN_LEFT | IN_STEP_LEFT)) {
             goalState = STATE_HANG_LEFT;
-        } else if (input & IN_RIGHT) {
+        } else if (input & (IN_RIGHT | IN_STEP_RIGHT)) {
             goalState = STATE_HANG_RIGHT;
         }
     }
@@ -836,16 +843,22 @@ struct Lara : ItemObj
         // empty
     }
 
+    // retail's LaraAsCompress: the jump's direction is set here, so the
+    // jump's first tick already moves that way
     S_HANDLER( STATE_COMPRESS )
     {
         if ((input & IN_UP) && s_getFront(ANGLE_0)) {
             goalState = STATE_JUMP;
+            extraL->moveAngle = angle.y;
         } else if ((input & IN_LEFT) && s_getFront(-ANGLE_90)) {
             goalState = STATE_JUMP_LEFT;
+            extraL->moveAngle = angle.y - ANGLE_90;
         } else if ((input & IN_RIGHT) && s_getFront(ANGLE_90)) {
             goalState = STATE_JUMP_RIGHT;
+            extraL->moveAngle = angle.y + ANGLE_90;
         } else if ((input & IN_DOWN) && s_getFront(ANGLE_180)) {
             goalState = STATE_JUMP_BACK;
+            extraL->moveAngle = angle.y - ANGLE_180;
         }
         s_checkFall();
     }
@@ -911,12 +924,6 @@ struct Lara : ItemObj
     {
         if (s_checkDeath(STATE_STOP))
             return;
-            
-        if (input & IN_LOOK)
-        {
-            goalState = STATE_STOP;
-            return;
-        }
 
         if (turnSpeed < 0) {
             turnSpeed = -LARA_TURN_FAST;
@@ -931,26 +938,36 @@ struct Lara : ItemObj
         }
     }
 
+        // a sidestep's turn (retail's LaraAsStepLeft and LaraAsStepRight)
+    void s_stepTurn()
+    {
+        if (input & IN_LEFT) {
+            turnSpeed = X_MAX(turnSpeed - LARA_TURN_ACCEL, -LARA_TURN_SLOW);
+        } else if (input & IN_RIGHT) {
+            turnSpeed = X_MIN(turnSpeed + LARA_TURN_ACCEL, LARA_TURN_SLOW);
+        }
+    }
+
     S_HANDLER( STATE_STEP_RIGHT )
     {
         if (s_checkDeath(STATE_STOP))
             return;
-            
-        if ((input & (IN_WALK | IN_RIGHT)) != (IN_WALK | IN_RIGHT))
-        {
+
+        if (!(input & IN_STEP_RIGHT)) {
             goalState = STATE_STOP;
         }
+        s_stepTurn();
     }
 
     S_HANDLER( STATE_STEP_LEFT )
     {
         if (s_checkDeath(STATE_STOP))
             return;
-            
-        if ((input & (IN_WALK | IN_LEFT)) != (IN_WALK | IN_LEFT))
-        {
+
+        if (!(input & IN_STEP_LEFT)) {
             goalState = STATE_STOP;
         }
+        s_stepTurn();
     }
 
     S_HANDLER( STATE_ROLL_END )
@@ -960,6 +977,7 @@ struct Lara : ItemObj
 
     S_HANDLER( STATE_SLIDE )
     {
+        extraL->camera.flags = CAM_NO_CHUNKY;
         extraL->camera.targetAngle.x = ANGLE(-45);
 
         if (input & IN_JUMP) {
@@ -1009,7 +1027,7 @@ struct Lara : ItemObj
 
         s_ignoreEnemy();
 
-        if (!(input & IN_LEFT)) {
+                if (!(input & (IN_LEFT | IN_STEP_LEFT))) {
             goalState = STATE_HANG;
         }
     }
@@ -1020,7 +1038,7 @@ struct Lara : ItemObj
 
         s_ignoreEnemy();
 
-        if (!(input & IN_RIGHT)) {
+                if (!(input & (IN_RIGHT | IN_STEP_RIGHT))) {
             goalState = STATE_HANG;
         }
     }
@@ -1039,7 +1057,7 @@ struct Lara : ItemObj
         if (s_checkDeath(STATE_DEATH_UW))
             return;
 
-        if (s_checkLook())
+        if (s_checkLook(546, 9100, -7280, 7280, true))
             return;
 
         if (input & IN_LEFT) {
@@ -1052,9 +1070,11 @@ struct Lara : ItemObj
             goalState = STATE_SURF_SWIM;
         } else if (input & IN_DOWN) {
             goalState = STATE_SURF_BACK;
-        } else if ((input & (IN_WALK | IN_LEFT)) == (IN_WALK | IN_LEFT)) {
+                }
+
+        if (input & IN_STEP_LEFT) {
             goalState = STATE_SURF_LEFT;
-        } else if ((input & (IN_WALK | IN_RIGHT)) == (IN_WALK | IN_RIGHT)) {
+        } else if (input & IN_STEP_RIGHT) {
             goalState = STATE_SURF_RIGHT;
         }
 
@@ -1099,7 +1119,7 @@ struct Lara : ItemObj
     {
         extraL->camera.targetAngle.x = ANGLE(-25);
         extraL->camera.targetAngle.y = ANGLE(35);
-        extraL->camera.center = true;
+        extraL->camera.flags = CAM_CENTER;
 
         s_ignoreEnemy();
     }
@@ -1108,7 +1128,7 @@ struct Lara : ItemObj
     {
         extraL->camera.targetAngle.x = ANGLE(-25);
         extraL->camera.targetAngle.y = ANGLE(35);
-        extraL->camera.center = true;
+        extraL->camera.flags = CAM_CENTER;
 
         s_ignoreEnemy();
     }
@@ -1184,7 +1204,7 @@ struct Lara : ItemObj
     {
         extraL->camera.targetAngle.x = ANGLE(-25);
         extraL->camera.targetAngle.y = ANGLE(170);
-        extraL->camera.center = true;
+        extraL->camera.flags = CAM_CENTER;
     }
 
     S_HANDLER( STATE_SURF_BACK )
@@ -1207,14 +1227,26 @@ struct Lara : ItemObj
         vSpeed = X_MIN(vSpeed + LARA_SURF_ACCEL, LARA_SURF_SPEED_MAX);    
     }
 
+        // swimming sideways at the surface she turns at half the slow rate
+    // (retail's LaraAsSurfLeft and LaraAsSurfRight)
+    void s_surfSideTurn()
+    {
+        if (input & IN_LEFT) {
+            angle.y -= LARA_TURN_SLOW / 2;
+        } else if (input & IN_RIGHT) {
+            angle.y += LARA_TURN_SLOW / 2;
+        }
+    }
+
     S_HANDLER( STATE_SURF_LEFT )
     {
         if (s_checkDeath(STATE_DEATH_UW))
             return;
 
-        extraL->swimTimer = 0;
+                extraL->swimTimer = 0;
 
-        if ((input & (IN_WALK | IN_LEFT)) != (IN_WALK | IN_LEFT)) {
+        s_surfSideTurn();
+        if (!(input & IN_STEP_LEFT)) {
             goalState = STATE_SURF_TREAD;
         }
 
@@ -1226,18 +1258,43 @@ struct Lara : ItemObj
         if (s_checkDeath(STATE_DEATH_UW))
             return;
 
-        extraL->swimTimer = 0;
+                extraL->swimTimer = 0;
 
-        if ((input & (IN_WALK | IN_RIGHT)) != (IN_WALK | IN_RIGHT)) {
+        s_surfSideTurn();
+        if (!(input & IN_STEP_RIGHT)) {
             goalState = STATE_SURF_TREAD;
         }
 
         vSpeed = X_MIN(vSpeed + LARA_SURF_ACCEL, LARA_SURF_SPEED_MAX);    
     }
 
+    // Retail's ItemSparkle (06015380): a twinkle a tick on each of her meshes
+    // in mask, somewhere within its sphere, from the draw random numbers.
+    void sparkle(uint32 mask)
+    {
+        Sphere spheres[JOINT_MAX];
+        int32 count = getSpheres(spheres, true);
+        for (int32 i = 0; i < count; i++)
+        {
+            if (!(mask & (1 << i)))
+                continue;
+            const Sphere &s = spheres[i];
+            vec3i p;
+            p.x = s.center.x + s.radius * (rand_draw() - 0x4000) / 0x4000;
+            p.y = s.center.y + s.radius * (rand_draw() - 0x4000) / 0x4000;
+            p.z = s.center.z + s.radius * (rand_draw() - 0x4000) / 0x4000;
+            if (ItemObj* twinkle = ItemObj::add(ITEM_SPARKLES, room, p, 0))
+            {
+                twinkle->timer = 1;
+                twinkle->flags |= ITEM_FLAG_ANIMATED;
+            }
+        }
+    }
+
     S_HANDLER( STATE_USE_MIDAS )
     {
         s_ignoreEnemy();
+        sparkle((1 << JOINT_ARM_R3) | (1 << JOINT_ARM_L3));     // her hands (LaraAsUseMidas)
     }
 
     S_HANDLER( STATE_DEATH_MIDAS )
@@ -1269,6 +1326,17 @@ struct Lara : ItemObj
                 meshSwap(ITEM_LARA_SPEC, gold[i].mask);
             }
         }
+
+        // twinkles over what's gold so far (LaraAsDieMidas, its mesh_effects)
+        uint32 golden = 0;
+        const int32 spec = level.models[ITEM_LARA_SPEC].start;
+        for (int32 i = 0; i < JOINT_MAX; i++)
+        {
+            if (extraL->meshes[i] == spec + i) {
+                golden |= 1 << i;
+            }
+        }
+        sparkle(golden);
     }
 
     S_HANDLER( STATE_SWAN_DIVE )
@@ -1296,7 +1364,7 @@ struct Lara : ItemObj
     S_HANDLER( STATE_WATER_OUT )
     {
         s_ignoreEnemy();
-        extraL->camera.center = true;
+        extraL->camera.flags = CAM_CENTER;
     }
 
     S_HANDLER( STATE_CLIMB_START  ) {}
@@ -1348,10 +1416,12 @@ struct Lara : ItemObj
 
     bool c_checkWall()
     {
+        // retail's LaraDeflectEdge (0601da6c): a wall ahead stops her (the
+        // state too); one at a side turns her off it
         if (cinfo.type == CT_FRONT || cinfo.type == CT_FRONT_CEILING)
         {
             c_applyOffset();
-            goalState = STATE_STOP;
+            state = goalState = STATE_STOP;
             hSpeed = 0;
             flags &= ~ITEM_FLAG_GRAVITY;
             return true;
@@ -1360,11 +1430,9 @@ struct Lara : ItemObj
         if (cinfo.type == CT_LEFT) {
             c_applyOffset();
             angle.y += ANGLE(5);
-            angle.z = angleDec(angle.z, ANGLE(2));
         } else if (cinfo.type == CT_RIGHT) {
             c_applyOffset();
             angle.y -= ANGLE(5);
-            angle.z = angleDec(angle.z, ANGLE(2));
         }
 
         return false;
@@ -1381,7 +1449,7 @@ struct Lara : ItemObj
                 vSpeed = 0;
             }
         } else if (cinfo.type == CT_CEILING) {
-            if (angle.x >= ANGLE(-45)) {
+            if (angle.x > -8191) {
                 angle.x -= ANGLE(2);
             }
         } else if (cinfo.type == CT_FRONT_CEILING) {
@@ -1391,8 +1459,7 @@ struct Lara : ItemObj
         } else if (cinfo.type == CT_RIGHT) {
             angle.y -= ANGLE(5);
         } else if (cinfo.type == CT_FLOOR_CEILING) {
-            pos = cinfo.pos;
-            vSpeed = 0;
+            vSpeed = 0;     // only stopped, where she is (LaraSwimCollision 0602201c)
             return true;
         }
 
@@ -1406,7 +1473,7 @@ struct Lara : ItemObj
 
     bool c_checkWallSurf()
     {
-        if ((cinfo.m.floor < 0 && cinfo.m.slantType == SLANT_HIGH) || (cinfo.type & (CT_FRONT | CT_CEILING | CT_FRONT_CEILING | CT_FLOOR_CEILING))) {
+        if ((cinfo.m.floor < 0) || (cinfo.type & (CT_FRONT | CT_CEILING | CT_FRONT_CEILING | CT_FLOOR_CEILING))) {
             pos  = cinfo.pos;
             vSpeed = 0;
         } else if (cinfo.type == CT_LEFT) {
@@ -1425,30 +1492,43 @@ struct Lara : ItemObj
 
         c_applyOffset();
 
-        int16 realAngle;
+                // retail's TestLaraSlide (0601e404): the steeper tilt says the way,
+        // z's when steeper than x's; the turn between it and her wrapped; the
+        // slide (re)started, and her facing set, only when she wasn't sliding
+        // that way already
+        static int16 slideAngle = 1;
+        int16 realAngle = 0;
 
         if (cinfo.slantX > 2) {
             realAngle = -ANGLE_90;
         } else if (cinfo.slantX < -2) {
-            realAngle =  ANGLE_90;
-        } else if (cinfo.slantZ > 2) {
+            realAngle = ANGLE_90;
+        }
+        if (cinfo.slantZ > 2 && cinfo.slantZ > abs(cinfo.slantX)) {
             realAngle = ANGLE_180;
-        } else {
+        } else if (cinfo.slantZ < -2 && -cinfo.slantZ > abs(cinfo.slantX)) {
             realAngle = 0;
         }
 
-        if (abs(realAngle - angle.y) <= ANGLE_90) {
-            if (state != STATE_SLIDE) {
+        if (abs(int16(realAngle - angle.y)) <= ANGLE_90)
+        {
+            if (state != STATE_SLIDE || slideAngle != realAngle)
+            {
                 animSet(ANIM_SLIDE_FORTH, true);
+                extraL->moveAngle = realAngle;
+                angle.y = realAngle;
+                slideAngle = realAngle;
             }
-            extraL->moveAngle = realAngle;
-            angle.y = realAngle;
-        } else {
-            if (state != STATE_SLIDE_BACK) {
+        }
+        else
+        {
+            if (state != STATE_SLIDE_BACK || slideAngle != realAngle)
+            {
                 animSet(ANIM_SLIDE_BACK, true);
+                extraL->moveAngle = realAngle;
+                angle.y = realAngle + ANGLE_180;
+                slideAngle = realAngle;
             }
-            extraL->moveAngle = realAngle;
-            angle.y = realAngle + ANGLE_180;
         }
 
         return true;
@@ -1469,17 +1549,22 @@ struct Lara : ItemObj
 
     bool c_checkLanding()
     {
-        if ((state == STATE_FAST_DIVE || state == STATE_ROLL_AIR) && vSpeed > 133)
-        {
-            hit(LARA_MAX_HEALTH, pos, 0);
-            return true;
-        }
+        // a fast dive lands by its speed alone, with no damage and no
+        // triggers; too fast, she dies, and the death's collision takes her
+        // health (retail's ColFastDive 0601d494, LaraColDeath 0601c8e4)
+        if (state == STATE_FAST_DIVE || state == STATE_ROLL_AIR)
+            return vSpeed > 133;
 
+        // retail's LaraLandedBad (0601e62c): the floor of the sector under
+        // her feet, an object on it taken from her head's height (762 up),
+        // and that floor's triggers: one closing over her head as she drops
+        // isn't under her (a shut trapdoor over lava: the lava's)
         int32 y = pos.y;
-        pos.y += cinfo.m.floor;
+        const Sector* sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
+        pos.y = sector->getFloor(pos.x, y - 762, pos.z);
         roomFloor = pos.y;
 
-        checkTrigger(cinfo.trigger, this);
+        checkTrigger(gLastFloorData, this);
 
         pos.y = y;
 
@@ -1488,6 +1573,10 @@ struct Lara : ItemObj
 
         if (vSpeed > 154) {
             hit(LARA_MAX_HEALTH, pos, 0);
+        #ifdef FLY_TEST
+            if (!gFly && !gInvincible)
+        #endif
+            health = -1;    // retail's outright, not 1000 off
         } else {
             hit((X_SQR(vSpeed - 140) * LARA_MAX_HEALTH) / 196, pos, 0);
         }
@@ -1619,7 +1708,10 @@ struct Lara : ItemObj
         if (alignAngle(angle.y, ANGLE(35)))
             return false;
 
-        if (state == STATE_REACH)
+        // from a reach the grab as the reach's box measured it (retail's
+        // LaraTestHangJump, 0601dfe8); from an up-jump by the hang's
+        const bool reach = (state == STATE_REACH);
+        if (reach)
         {
             if (c_checkSwing()) {
                 animSet(ANIM_HANG_SWING, true);
@@ -1631,7 +1723,7 @@ struct Lara : ItemObj
         }
 
         setWeaponState(WEAPON_STATE_BUSY);
-        cinfo.offset.y = cinfo.f.floor - getBoundingBox(true).minY;
+        cinfo.offset.y = reach ? h : cinfo.f.floor - getBoundingBox(true).minY;
 
         c_applyOffset();
 
@@ -1662,8 +1754,14 @@ struct Lara : ItemObj
         return true;
     }
 
+    // retail's LaraTestWaterClimbOut (060218e8): facing the way she moves, a
+    // wall ahead, Action, a level ledge 511 above to 100 below the waterline
+    // with headroom; she's put on it at the wall, climbing out
     bool c_checkWaterOut()
     {
+        if (angle.y != extraL->moveAngle)
+            return false;
+
         if (!(input & IN_ACTION) ||
             (cinfo.type != CT_FRONT) ||
             (cinfo.f.ceiling > 0) ||
@@ -1675,7 +1773,7 @@ struct Lara : ItemObj
 
         int32 h = cinfo.f.floor + LARA_HEIGHT_SURF;
 
-        if (h <= -512 || h > 316)
+        if (h < -512 || h > 100)
             return false;
 
         if (alignAngle(angle.y, ANGLE(35)))
@@ -1686,17 +1784,6 @@ struct Lara : ItemObj
         updateRoom(-LARA_HEIGHT / 2);
 
         alignWall(-LARA_RADIUS);
-        
-        if ((h < -128)) { // TODO || (level->version & TR::VER_TR1)) {
-            animSet(ANIM_WATER_OUT, true);
-        //    specular = LARA_WET_SPECULAR;
-        } else if (h < 128) {
-            animSet(ANIM_SURF_OUT, true);
-        } else {
-            animSet(ANIM_SURF_STAND, true);
-        }
-
-        //game->waterDrop(pos, 128.0f, 0.2f);
 
         animSet(ANIM_WATER_OUT, true);
         setWeaponState(WEAPON_STATE_BUSY);
@@ -1744,16 +1831,25 @@ struct Lara : ItemObj
         pos.y += cinfo.m.floor;
     }
 
-    void c_fall()
+    // Landed: by the state whose collision this is (retail's col routine for
+    // it), not the one a smash into a wall just set (a forward jump that hits
+    // a wall as it lands keeps the smash this tick, its goal a stop or a run:
+    // ColForwardJump 0601c5cc)
+    void c_fall(int32 from = -1)
     {
-        if (vSpeed <= 0 || cinfo.m.floor > 0)
+        int32 st = (from >= 0) ? from : state;
+
+        // (a fast fall lands whatever its speed: ColFastFall 0601c950 has no
+        // test of it, so a smash that landed last tick takes the landing now)
+        if ((vSpeed <= 0 && st != STATE_FALL) || cinfo.m.floor > 0)
             return;
 
-        if (c_checkLanding()) {
+        // a swan dive just lands: no fall damage, no triggers (LaraColSwanDive 0601d418)
+        if (st != STATE_SWAN_DIVE && c_checkLanding()) {
             goalState = STATE_DEATH;
-        } else if (state == STATE_JUMP && (input & IN_UP) && !(input & IN_WALK)) {
+        } else if (st == STATE_JUMP && (input & IN_UP) && !(input & IN_WALK)) {
             goalState = STATE_RUN;
-        } else if (state == STATE_FALL) {
+        } else if (st == STATE_FALL) {
             animSet(ANIM_LANDING, true);
         } else {
             goalState = STATE_STOP;
@@ -1765,13 +1861,16 @@ struct Lara : ItemObj
         vSpeed = 0;
         flags &= ~ITEM_FLAG_GRAVITY;
 
-        if (state == STATE_JUMP) {
+        // a forward jump stops dead (a smash's bounce back goes no further)
+        if (st == STATE_JUMP) {
+            hSpeed = 0;
             animProcess();
         }
     }
 
     void c_jump()
     {
+        int32 from = state;
         cinfo.gapPos = -WALL;
         cinfo.gapNeg = (state == STATE_REACH) ? 0 : -LARA_STEP_HEIGHT;
         cinfo.gapCeiling = 192;
@@ -1815,7 +1914,7 @@ struct Lara : ItemObj
             angle.y -= ANGLE(5);
         }
 
-        c_fall();
+        c_fall(from);
     }
 
     void c_slide()
@@ -2017,9 +2116,11 @@ struct Lara : ItemObj
         }
     }
 
+    // facing back once pitched past straight up or down (retail's
+    // LaraSwimCollision, 0602201c)
     void c_swim()
     {
-        c_angle(ANGLE_0);
+        c_angle(uint16(angle.x + ANGLE_90) <= 0x8000 ? ANGLE_0 : ANGLE_180);
 
         collideRoom(LARA_HEIGHT_UW, LARA_HEIGHT_UW / 2);
 
@@ -2029,9 +2130,10 @@ struct Lara : ItemObj
             return;
     }
 
-    void c_surf()
+    // true when she dives, the water under her gone too shallow to float in
+    bool c_surf()
     {
-        collideRoom(LARA_HEIGHT_SURF + 100, LARA_HEIGHT_SURF);
+        collideRoom(LARA_HEIGHT_SURF, LARA_HEIGHT_SURF);
 
         c_applyOffset();
 
@@ -2050,8 +2152,9 @@ struct Lara : ItemObj
         int32 waterLevel = getWaterLevel();
         if (waterLevel - pos.y <= -100) {
             s_dive();
-            return;
+            return true;
         }
+        return false;
     }
 
     C_HANDLER( STATE_WALK )
@@ -2126,17 +2229,24 @@ struct Lara : ItemObj
         if (c_checkClimbUp())
             return;
 
+        // as retail's LaraColRun (0601c374): against a wall high enough she
+        // splats; past the run cycle's frames that splat state stays with the
+        // stand animation (its next update the splat's, ignoring the pad); a
+        // low wall stops her with the state kept
         if (c_checkWall()) {
             angle.z = 0;
 
-            if (cinfo.f.slantType == SLANT_NONE && cinfo.f.floor < -LARA_SMASH_HEIGHT && frameIndex < 22)
+            if (cinfo.f.slantType == SLANT_NONE && cinfo.f.floor < -LARA_SMASH_HEIGHT)
             {
-                animSet(frameIndex < 10 ? ANIM_SMASH_RUN_LEFT : ANIM_SMASH_RUN_RIGHT, false);
                 state = STATE_SPLAT;
-                return;
+                if (frameIndex < 22)
+                {
+                    animSet(frameIndex < 10 ? ANIM_SMASH_RUN_LEFT : ANIM_SMASH_RUN_RIGHT, false);
+                    return;
+                }
             }
 
-            animSet(ANIM_STAND, true);
+            animSet(ANIM_STAND, false);
         }
 
         if (c_checkFall(LARA_STEP_HEIGHT))
@@ -2171,17 +2281,10 @@ struct Lara : ItemObj
 
         c_angle(ANGLE_0);
 
-        if (input == (IN_UP | IN_ACTION)) // to check front climb up from STOP state
-        {
-            int32 s, c;
-            sincos(cinfo.angle, s, c);
-            pos.x += (s * 4) >> FIXED_SHIFT;
-            pos.z += (c * 4) >> FIXED_SHIFT;
-        }
-
+        // retail's LaraColStop (0601c4fc): a ceiling, a fall, a slide, no vault
         c_default();
 
-        if (c_checkClimbUp())
+        if (c_checkCeiling())
             return;
 
         if (c_checkFall(100))
@@ -2252,20 +2355,30 @@ struct Lara : ItemObj
         c_STATE_TURN_RIGHT();
     }
 
+    // retail's ColDeath (0601c8e4): the default's gaps, but no slope a wall
     C_HANDLER( STATE_DEATH )
     {
+        health = -1;        // as retail's LaraColDeath (a fast dive's death comes in alive)
+        oxygen = -1;
+
         cinfo.radius = LARA_RADIUS * 4;
-        
+
         c_angle(ANGLE_0);
-        c_default();
+        cinfo.gapPos     = LARA_STEP_HEIGHT;
+        cinfo.gapNeg     = -LARA_STEP_HEIGHT;
+        cinfo.gapCeiling = 0;
+        collideRoom(LARA_HEIGHT, 0);
 
         c_applyOffset();
         pos.y += cinfo.m.floor;
     }
 
+    // retail's ColFastFall (0601c950) leaves the move angle as it is (a smash
+    // just turned it back) and collides along it, as every col routine does
     C_HANDLER( STATE_FALL )
     {
         flags |= ITEM_FLAG_GRAVITY;
+        cinfo.setAngle(extraL->moveAngle);
         c_jump();
     }
 
@@ -2275,17 +2388,15 @@ struct Lara : ItemObj
 
         if ((input & IN_UP) && goalState == STATE_HANG)
         {
-            if (abs(cinfo.f.floor) >= 850)
+            if (cinfo.f.floor < -849 || cinfo.f.floor > -651)   // the ledge 651..849 up (LaraColHang 0601ca00)
                 return;
 
             if (c_checkSpace() || cinfo.staticHit)
                 return;
 
-            if (input & IN_WALK) {
-                goalState = STATE_HANDSTAND;
-            } else {
-                goalState = STATE_HANG_UP;
-            }
+            // with Walk held the handstand, as the PlayStation's LaraColHang (800301f8),
+            // the PC's and TRX's; retail Saturn's (0601ca00) never chooses it (issue 40)
+            goalState = (input & IN_WALK) ? STATE_HANDSTAND : STATE_HANG_UP;
         }
     }
 
@@ -2355,13 +2466,10 @@ struct Lara : ItemObj
             animSet(ANIM_STAND, true);
         }
 
-        if (cinfo.m.floor > 128 && cinfo.m.floor < LARA_STEP_HEIGHT)
-        {
-            if (frameIndex < 568) {
-                animSet(ANIM_BACK_DESCEND_LEFT, false);
-            } else {
-                animSet(ANIM_BACK_DESCEND_RIGHT, false);
-            }
+        // retail's ColBack (0601cc38) takes the right foot's at frames 964-993, which
+        // no walk back reaches: always the left's
+        if (cinfo.m.floor > 128 && cinfo.m.floor < LARA_STEP_HEIGHT) {
+            animSet(ANIM_BACK_DESCEND_LEFT, false);
         }
 
         if (c_checkSlide())
@@ -2464,16 +2572,17 @@ struct Lara : ItemObj
     C_HANDLER( STATE_SURF_TREAD )
     {
         c_angle(ANGLE_0);
-        c_surf();
+        if (!c_surf()) {
+            c_checkWaterOut();
+        }
     }
 
     C_HANDLER( STATE_SURF_SWIM )
     {
-        cinfo.gapNeg = -LARA_STEP_HEIGHT;
-
         c_angle(ANGLE_0);
-        c_surf();
-        c_checkWaterOut();
+        if (!c_surf()) {
+            c_checkWaterOut();
+        }
     }
 
     C_HANDLER( STATE_UW_DIVE )
@@ -2531,8 +2640,8 @@ struct Lara : ItemObj
 
     C_HANDLER( STATE_DEATH_UW )
     {
-        health = 0;
-        oxygen = 0;
+        health = -1;        // as retail's LaraColUWDeath
+        oxygen = -1;
 
         int16 waterLevel = getWaterLevel();
         if (waterLevel != WALL && waterLevel < pos.y - LARA_RADIUS) {
@@ -2638,38 +2747,58 @@ struct Lara : ItemObj
 
         extraL = &playersExtra[playerIndex];
         memset(extraL, 0, sizeof(*extraL));
+        extraL->nav.cells = gLaraNavCells + playerIndex * level.boxesCount;
         extraL->hitQuadrant = -1;
 
-        extraL->weapon = extraL->goalWeapon = WEAPON_PISTOLS; // TODO LEVEL10A
+        // her guns and ammo from what she brought (retail's
+        // InitialiseLaraInventory 06020b20 and LaraInitialiseMeshes 06020d34)
+        const StartInfo &s = gProgress.starts[gLevelID];
+        extraL->weapon = extraL->goalWeapon = s.gun;
         setWeaponState(WEAPON_STATE_FREE);
         meshSwap(ITEM_LARA, 0xFFFFFFFF);
 
-        bool isHome = gLevelID == LVL_TR1_GYM;
+        for (int32 w = 0; w < WEAPON_NONE; w++) {
+            extraL->ammo[w] = (s.guns & (1 << w)) ? s.ammo[w] : 0;
+        }
+        extraL->ammo[WEAPON_PISTOLS] = 1000;
 
-        if (isHome) {
+        if (gLevelID == LVL_TR1_GYM) {
             meshSwap(ITEM_LARA_SPEC, JOINT_MASK_UPPER | JOINT_MASK_LOWER);
-            extraL->ammo[WEAPON_PISTOLS] = 0;
         } else {
-            extraL->ammo[WEAPON_PISTOLS] = -1;
-            extraL->ammo[WEAPON_MAGNUMS] = -1;
-            extraL->ammo[WEAPON_UZIS] = -1;
-            extraL->ammo[WEAPON_SHOTGUN] = -1;
-
-            if (extraL->weapon != WEAPON_MAX)
-            {
-                meshSwapPistols(JOINT_MASK_LEG_R1 | JOINT_MASK_LEG_L1, JOINT_MASK_ARM_R3 | JOINT_MASK_ARM_L3);
-                // TODO check if shotgun on back
+            // the holsters show her gun, the pistols' if she holds the shotgun
+            int32 holster = s.gun;
+            if (holster == WEAPON_SHOTGUN) {
+                holster = (s.guns & ~(1 << WEAPON_SHOTGUN)) ? WEAPON_PISTOLS : WEAPON_NONE;
+            }
+            if (holster != WEAPON_NONE) {
+                meshSwap(weaponParams[holster].modelType, JOINT_MASK_LEG_R1 | JOINT_MASK_LEG_L1);
+            }
+            // the shotgun on her back only if she has it
+            if (s.guns & (1 << WEAPON_SHOTGUN)) {
                 meshSwapShotgun(false);
             }
-
-            //extraL->weapon = extraL->goalWeapon = WEAPON_SHOTGUN;
+            // pistols drawn at the last level's end are drawn still
+            if (s.ready && s.gun != WEAPON_NONE && s.gun != WEAPON_SHOTGUN)
+            {
+                meshSwapPistols(JOINT_MASK_ARM_R3 | JOINT_MASK_ARM_L3, JOINT_MASK_LEG_R1 | JOINT_MASK_LEG_L1);
+                extraL->armR.animIndex = extraL->armL.animIndex = level.models[weaponParams[s.gun].animType].animIndex + ANIM_PISTOLS_AIM;
+                setWeaponState(WEAPON_STATE_READY);
+            }
         }
 
         animSet(ANIM_STAND, true, 0);
 
+        // in water from the start: under it, treading (retail's InitialiseLara,
+        // 060209a4), not falling in on her first tick
+        if (ROOM_FLAG_WATER(room->info->flags))
+        {
+            waterState = WATER_STATE_UNDER;
+            vSpeed = 0;
+            animSet(ANIM_UNDERWATER, true, 0);  // its state is the tread
+        }
+
         health = LARA_MAX_HEALTH;
         oxygen = LARA_MAX_OXYGEN;
-        flags |= ITEM_FLAG_SHADOW;
 
         extraL->camera.init(this);
         extraL->healthTimer = 100;
@@ -2680,148 +2809,64 @@ struct Lara : ItemObj
     {
         extraL->lastInput = input;
 
+        if (gDemo && inventory.state == INV_STATE_NONE)
+        {
+            input = gDemoInput;     // the attract demo's (game.h)
+            return;
+        }
+
         input = 0;
 
-    #if defined(__3DO__)
-        if (keys & IK_A) input |= IN_JUMP;
-        if (keys & IK_B) input |= IN_ACTION;
-        if (keys & IK_C) input |= IN_WEAPON;
-
-        if ((keys & (IK_L | IK_R)) == (IK_L | IK_R)) {
-            input |= IN_UP | IN_DOWN;
-        } else {
-            if (keys & IK_L) input |= IN_LOOK;
-            if (keys & IK_R) input |= IN_WALK;
-        }
-    #elif defined(__32X__) || defined(__SATURN__)
-        // 6 buttons
-        if (keys & IK_A) input |= IN_ACTION;
-        if (keys & IK_B) input |= IN_JUMP;
-        if (keys & IK_C) input |= IN_WEAPON;
-        if (keys & IK_X) input |= IN_WALK;
-        if (keys & IK_Y) input |= IN_UP | IN_DOWN;
-        if (keys & IK_Z) input |= IN_LOOK;
-    #elif defined(__GBA__) || defined(__GBA_WIN__)
-        int32 ikA, ikB;
-
-        if (gSettings.controls_swap) {
-            ikA = IK_B;
-            ikB = IK_A;
-        } else {
-            ikA = IK_A;
-            ikB = IK_B;
-        }
-
-        if (keys & ikA)
+        // retail's control methods (S_UpdateInput 060374b4, its table at
+        // 0x060637fc: the Controls page picks one); in the menus A and C
+        // choose, B goes back
+        if (inventory.state != INV_STATE_NONE)
         {
-            if (keys & IK_L) {
-                if (extraL->weaponState != WEAPON_STATE_BUSY) {
-                    input |= IN_WEAPON;
-                } else {
-                    input |= IN_ACTION;
+            if (keys & (IK_A | IK_C)) input |= IN_ACTION;
+            if (keys & IK_B) input |= IN_JUMP;
+        } else {
+            for (int32 i = 0; i < 8; i++)
+            {
+                if (keys & kControlKeys[i]) {
+                    input |= kControlInputs[kControlMethods[gControlMethod][i]];
                 }
-            } else {
-                input |= IN_ACTION;
             }
         }
-
-        if (keys & ikB)
-        {
-            if (keys & IK_L) {
-                input |= IN_UP | IN_DOWN;
-            } else {
-                input |= IN_JUMP;
-            }
-        }
-
-        if (keys & IK_R)
-        {
-            if (keys & IK_L) {
-                input |= IN_LOOK;
-            } else {
-                input |= IN_WALK;
-            }
-        }
-    #elif defined(__NDS__)
-        if (keys & IK_A) input |= IN_UP | IN_DOWN;
-        if (keys & IK_B) input |= IN_ACTION;
-        if (keys & IK_X) input |= IN_WEAPON;
-        if (keys & IK_Y) input |= IN_JUMP;
-        if (keys & IK_L) input |= IN_LOOK;
-        if (keys & IK_R) input |= IN_WALK;
-    #elif defined(__WIN32__)
-        if (keys & IK_A) input |= IN_ACTION;
-        if (keys & IK_B) input |= IN_UP | IN_DOWN;
-        if (keys & IK_Y) input |= IN_WEAPON;
-        if (keys & IK_X) input |= IN_JUMP;
-        if (keys & IK_L) input |= IN_LOOK;
-        if (keys & IK_R) input |= IN_WALK;
-    #endif
 
         if (keys & IK_LEFT)    input |= IN_LEFT;
         if (keys & IK_RIGHT)   input |= IN_RIGHT;
         if (keys & IK_UP)      input |= IN_UP;
         if (keys & IK_DOWN)    input |= IN_DOWN;
         if (keys & IK_SELECT)  input |= IN_SELECT;
-
-        if (extraL->camera.mode == CAMERA_MODE_FREE) {
-            input = 0;
-        }
-
-        if (keys & IK_START)   input |= IN_START;
-
-        if (isKeyHit(IN_START) && (inventory.state == INV_STATE_NONE))
-        {
-            if (extraL->camera.mode != CAMERA_MODE_FREE) {
-                extraL->camera.mode = CAMERA_MODE_FREE;
-            } else {
-                extraL->camera.mode = CAMERA_MODE_FOLLOW;
-            }
-        }
     }
 
-    void updateLook()
+    // Not looking, the head comes back an eighth a tick, at once within snap
+    // (retail's LaraAboveWater 0601af90, LaraSurface 0602111c), the torso with
+    // it; at the surface the torso's yaw half the head's, its pitch 0.
+    static int16 headBack(int16 a, int32 snap)
     {
+        return (a > -snap && a < snap) ? 0 : int16(a - a / 8);
+    }
+
+    void updateLookBack()
+    {
+        if (extraL->camera.mode == CAMERA_MODE_LOOK)
+            return;
+
         vec3s &H = extraL->head.angle;
         vec3s &T = extraL->torso.angle;
-
-        if (health <= 0) {
-            H = T = _vec3s(0, 0, 0);
-            return;
-        }
-
-        if ((input & IN_LOOK) && extraL->camera.mode != CAMERA_MODE_FIXED)
+        if (waterState == WATER_STATE_ABOVE)
         {
-            extraL->camera.lookAtItem = NULL;
-
-            if (input & IN_UP) {
-                H.x -= LARA_LOOK_TURN_SPEED;
-            }
-
-            if (input & IN_DOWN) {
-                H.x += LARA_LOOK_TURN_SPEED;
-            }
-
-            if (input & IN_LEFT) {
-                H.y -= LARA_LOOK_TURN_SPEED;
-            }
-
-            if (input & IN_RIGHT) {
-                H.y += LARA_LOOK_TURN_SPEED;
-            }
-
-            H.x = T.x = X_CLAMP(H.x, LARA_LOOK_ANGLE_MIN, LARA_LOOK_ANGLE_MAX);
-            H.y = T.y = X_CLAMP(H.y, -LARA_LOOK_ANGLE_Y, LARA_LOOK_ANGLE_Y);
-
-            input &= ~(IN_RIGHT | IN_LEFT | IN_UP | IN_DOWN);
-            return;
+            H.x = T.x = headBack(H.x, ANGLE(2));
+            H.y = T.y = headBack(H.y, ANGLE(2));
         }
-
-        if (extraL->camera.lastItem != NULL)
-            return;
-
-        H.x = T.x = angleDec(H.x, abs(H.x) >> 3);
-        H.y = T.y = angleDec(H.y, abs(H.y) >> 3);
+        else if (waterState == WATER_STATE_SURFACE)
+        {
+            H.y = headBack(H.y, ANGLE(3));
+            T.y = H.y / 2;
+            H.x = headBack(H.x, ANGLE(3));
+            T.x = 0;
+        }
     }
 
     // out of the water into the air, falling
@@ -2922,6 +2967,7 @@ struct Lara : ItemObj
         cinfo.stopOnLava  = false;
 
         updateState();
+        updateLookBack();
 
         angle.z = angleDec(angle.z, ANGLE(1));
         turnSpeed = angleDec(turnSpeed, ANGLE(2));
@@ -2933,15 +2979,17 @@ struct Lara : ItemObj
         cinfo.trigger     = NULL;
         cinfo.radius      = LARA_RADIUS;
         cinfo.gapPos      = -WALL;
-        cinfo.gapNeg      = -128;
+        cinfo.gapNeg      = -100;   // retail's LaraSurface
         cinfo.gapCeiling  = 100;
         cinfo.pos         = pos;
         cinfo.enemyPush   = false;
         cinfo.enemyHit    = false;
-        cinfo.stopOnSlant = false;
+                cinfo.stopOnSlant = false;
         cinfo.stopOnLava  = false;
 
         updateState();
+        updateLookBack();
+        updateFlow();
 
         angle.z = angleDec(angle.z, ANGLE(2));
 
@@ -2954,24 +3002,27 @@ struct Lara : ItemObj
         extraL->camera.targetAngle.x = ANGLE(-22);
     }
 
-    // The water current a FLOW trigger sets for the frame (TR1's
-    // LaraWaterCurrent): Lara drifts towards the sink, at its speed, along a path
-    // through the boxes as a swimming creature would take.
+    // The water current a FLOW trigger sets (TR1's LaraWaterCurrent): Lara
+    // drifts towards the sink, at its speed, along a path through the boxes as
+    // a swimming creature would take. The trigger's current waits until she
+    // swims: one crossed on land pulls her the tick she dives in, as retail's
+    // current_active, kept above water; it waits too while the path's search
+    // (a few boxes a tick) hasn't reached her box, or she has none (retail's
+    // CalculateTarget gives TARGET_NONE and the current stays for a later tick).
     void updateFlow()
     {
         const FixedCamera* sink = extraL->flowSink;
-        extraL->flowSink = NULL;
-
         if (!sink)
             return;
 
         uint32 boxIndex = room->getSector(pos.x, pos.z)->boxIndex;
-        if (boxIndex == NO_BOX)
-            return;
-
         Nav &nav = extraL->nav;
-        if (extraL->navSink != sink)
+        // a sink in the box she's led to already leaves her led to the first
+        // (retail's TO_SINK takes a sink's place only for another box)
+        if (!extraL->navSink || extraL->navSink->flags != sink->flags)
         {
+            if (boxIndex == NO_BOX)
+                return;
             nav.stepHeight = 20 * 1024;
             nav.dropHeight = -20 * 1024;
             nav.vSpeed = 256;
@@ -2981,12 +3032,24 @@ struct Lara : ItemObj
             extraL->navSink = sink;
         }
 
-        vec3i target = nav.getWaypoint(boxIndex, pos);
+        bool none;
+        vec3i target = nav.getWaypoint(boxIndex, pos, &none);
+        if (none)
+            return;
+        extraL->flowSink = NULL;
 
-        int32 speed = sink->roomIndex * 6; // ... and its room its strength
+                int32 speed = sink->roomIndex * 6; // ... and its room its strength
         pos.x += X_CLAMP(target.x - pos.x, -speed, speed);
         pos.y += X_CLAMP(target.y - pos.y, -speed, speed);
         pos.z += X_CLAMP(target.z - pos.z, -speed, speed);
+
+        // the move collided as a swim's, its way her facing, and then her
+        // place the one she moves on from (retail's LaraWaterCurrent, 06022150)
+        cinfo.setAngle(phd_atan(pos.z - cinfo.pos.z, pos.x - cinfo.pos.x));
+        collideRoom(LARA_HEIGHT_UW, LARA_HEIGHT_UW / 2);
+        c_applyOffset();
+        c_checkWallUW();
+        cinfo.pos = pos;
     }
 
     void updateUnder()
@@ -3002,16 +3065,15 @@ struct Lara : ItemObj
         cinfo.stopOnSlant = false;
         cinfo.stopOnLava  = false;
 
-        updateState();
-
-        updateFlow();
+                updateState();
 
         angle.z = angleDec(angle.z, ANGLE(2));
-        turnSpeed = angleDec(turnSpeed, ANGLE(2));
-        angle.y += turnSpeed;
 
-        angle.x = X_CLAMP(angle.x, ANGLE(-85), ANGLE(85));
+        angle.x = X_CLAMP(angle.x, -18200, 18200);     // 100 degrees, retail's LaraUnderWater (06021ab8)
         angle.z = X_CLAMP(angle.z, ANGLE(-22), ANGLE(22));
+
+        // after the clamps: a wall the current pushes her at tips her past them
+        updateFlow();
 
         int32 sx, cx;
         int32 sy, cy;
@@ -3023,19 +3085,24 @@ struct Lara : ItemObj
         pos.z += (cx * ((cy * vSpeed) >> 16)) >> FIXED_SHIFT;
     }
 
+    // Retail's FireWeapon (0601fd2c): a round a shot, a round a pellet for the
+    // shotgun's 6; the pistols never run out. Out of rounds, the click, and
+    // her pistols asked for.
+    // a random turn within half the spread each way, toward 0 (retail's
+    // ((rand - 0x4000) * spread) >> 16 as it rounds)
+    static int32 scatter(int32 spread)
+    {
+        int32 v = int32(rand_logic() - 0x4000) * spread;
+        return (v < 0 ? v + 0xFFFF : v) >> 16;
+    }
+
     bool weaponFire(const ExtraInfoLara::Arm* arm)
     {
-        int16 ammo = extraL->ammo[extraL->weapon];
-
-        if (!ammo) {
-            soundPlay(SND_EMPTY, &pos);
-            extraL->goalWeapon = WEAPON_PISTOLS;
-            return false;
+        int16 &ammo = extraL->ammo[extraL->weapon];
+        if (extraL->weapon == WEAPON_PISTOLS || gProgress.bonus) {
+            ammo = 1000;    // the pistols never run out, nor any gun in the bonus game
         }
-
-        if (ammo > 0) {
-            ammo--;
-        }
+        bool fired = false;
 
         const WeaponParams &params = weaponParams[extraL->weapon]; 
 
@@ -3045,22 +3112,43 @@ struct Lara : ItemObj
         from.pos.z = pos.z;
         from.room = room;
 
-        int32 count = (extraL->weapon == WEAPON_SHOTGUN) ? 6 : 1;
+        const bool shotgun = (extraL->weapon == WEAPON_SHOTGUN);
+        int32 count = shotgun ? 6 : 1;
 
         for (int32 i = 0; i < count; i++)
         {
-            int32 aimX = int32(rand_logic() - 0x4000) * params.spread >> 16;
-            int32 aimY = int32(rand_logic() - 0x4000) * params.spread >> 16;
+            // retail's FireShotgun (0601eb8c) scatters each pellet by its
+            // spread, yaw first, then FireWeapon (0601fd2c) rolls the gun's
+            // accuracy (the shotgun's 0), pitch first, if a round is left
+            int32 aimX = arm->angle.x;
+            int32 aimY = angle.y + arm->angle.y;
+            if (shotgun)
+            {
+                aimY += scatter(params.spread);
+                aimX += scatter(params.spread);
+            }
 
-            aimX += arm->angle.x;
-            aimY += arm->angle.y;
-            aimY += angle.y;
+            if (ammo <= 0)
+            {
+                ammo = 0;
+                soundPlay(SND_EMPTY, &pos);
+                if (inventory.counts[SLOT_PISTOLS]) {
+                    extraL->goalWeapon = WEAPON_PISTOLS;
+                }
+                continue;
+            }
+            ammo--;
+            fired = true;
+
+            const int32 accuracy = shotgun ? 0 : params.spread;
+            aimX += scatter(accuracy);
+            aimY += scatter(accuracy);
 
             matrixSetView(from.pos, aimX, aimY);
 
             int32 minDist = INT_MAX;
 
-            if (arm->target && arm->target->health > 0)
+                        if (arm->target)
             {
                 Sphere* spheres = gSpheres[0];
                 int32 spheresCount = arm->target->getSpheres(spheres, false);
@@ -3078,7 +3166,7 @@ struct Lara : ItemObj
                     if (s.center.z <= s.radius)
                         continue;
 
-                    if (fastLength(s.center.x, s.center.y) > s.radius)
+                                        if (X_SQR(s.center.x) + X_SQR(s.center.y) > X_SQR(s.radius))
                         continue;
 
                     int32 dist = s.center.z - s.radius;
@@ -3100,18 +3188,29 @@ struct Lara : ItemObj
                 to.pos.y += dir.y >> FIXED_SHIFT;
                 to.pos.z += dir.z >> FIXED_SHIFT;
 
-                arm->target->hit(params.damage, to.pos, 0);
+                if (arm->target->health > 0) {
+                    arm->target->hit(params.damage, to.pos, 0);
+                } else {
+                    // a corpse still takes the damage and bleeds, and counts
+                    // no kill (retail's HitTarget, 0601fff4)
+                    arm->target->health -= params.damage;
+                    arm->target->flags |= ITEM_FLAG_INJURED;
+                    if (arm->target->type != ITEM_MUMMY) {
+                        arm->target->fxBlood(to.pos, 0, 0);
+                    }
+                }
             } else {
                 to.pos += dir;
 
-                trace(from, to, true);
+                trace(from, to);
                 fxRicochet(to.room, to.pos, true);
             }
         }
 
-        soundPlay(params.soundId, &pos);
-
-        return true;
+        if (fired) {
+            soundPlay(params.soundId, &pos);
+        }
+        return fired;
     }
 
     void setWeaponState(WeaponState weaponState)
@@ -3126,8 +3225,8 @@ struct Lara : ItemObj
         if (weaponState == WEAPON_STATE_DRAW)
         {
             const WeaponParams &params = weaponParams[extraL->weapon];
-            int32 anim = (extraL->weapon == WEAPON_SHOTGUN) ? ANIM_SHOTGUN_DRAW : ANIM_PISTOLS_PICK;
-            R.animIndex = L.animIndex = level.models[params.animType].animIndex + anim;
+            // the first frame of either's aim, retail's 0: the draw counts on from it
+            R.animIndex = L.animIndex = level.models[params.animType].animIndex;
             R.frameIndex = L.frameIndex = 0;
         }
 
@@ -3165,169 +3264,211 @@ struct Lara : ItemObj
         }
     }
 
+    // A pistol arm's frame as retail counts it, through its four animations:
+    // aim 0-4, pick 5-12, draw 13-23, recoil 24-32.
+    static int32 pistolFrame(const ExtraInfoLara::Arm &arm)
+    {
+        return level.anims[arm.animIndex].frameBegin + arm.frameIndex;
+    }
+
+    void setPistolFrame(ExtraInfoLara::Arm &arm, int32 f)
+    {
+        int32 anim = level.models[weaponParams[extraL->weapon].animType].animIndex + ANIM_PISTOLS_FIRE;
+        while (level.anims[anim].frameBegin > f) {
+            anim--;
+        }
+        arm.animIndex = anim;
+        arm.frameIndex = f - level.anims[anim].frameBegin;
+    }
+
+    // retail's DrawPistols (0601ec7c): frames 5 to 22, the meshes and SFX 6
+    // at 13, ready at 23 (the arms at rest, frame 0)
     void weaponDrawPistols()
     {
-        const WeaponParams &params = weaponParams[extraL->weapon];
+        int32 f = pistolFrame(extraL->armR) + 1;
 
-        ExtraInfoLara::Arm* arm = &extraL->armR;
-
-        const Anim* animPtr = level.anims + arm->animIndex;
-        int32 animLength = animPtr->frameEnd - animPtr->frameBegin;
-        int32 frame = arm->frameIndex + 1;
-        int32 anim = arm->animIndex - level.models[params.animType].animIndex;
-
-        if (frame > animLength)
+        if (f < 5 || f > 23)
         {
-            anim++;
-
-            if (anim == ANIM_PISTOLS_DRAW) {
-                meshSwapPistols(JOINT_MASK_ARM_R3 | JOINT_MASK_ARM_L3, JOINT_MASK_LEG_R1 | JOINT_MASK_LEG_L1);
-                soundPlay(SND_DRAW, &pos);
-            } else if (anim == ANIM_PISTOLS_FIRE) {
-                anim = ANIM_PISTOLS_AIM;
-                setWeaponState(WEAPON_STATE_READY);
-            }
-
-            frame = 0;
+            f = 5;
+        }
+        else if (f == 13)
+        {
+            meshSwapPistols(JOINT_MASK_ARM_R3 | JOINT_MASK_ARM_L3, JOINT_MASK_LEG_R1 | JOINT_MASK_LEG_L1);
+            soundPlay(SND_DRAW, &pos);
+        }
+        else if (f == 23)
+        {
+            f = 0;
+            setWeaponState(WEAPON_STATE_READY);
         }
 
         extraL->armR.angle = extraL->armL.angle = _vec3s(0, 0, 0);
-        extraL->armR.animIndex = extraL->armL.animIndex = anim + level.models[params.animType].animIndex;
-        extraL->armR.frameIndex = extraL->armL.frameIndex = frame;
+        setPistolFrame(extraL->armR, f);
+        setPistolFrame(extraL->armL, f);
     }
 
+    // retail's UndrawPistols (0601ecf4), each arm on its own: from the recoil
+    // to 4, the aim lowered through 4 to 0, then 23 down to 5, its meshes and
+    // SFX 7 at 12; free when both rest at 5
     void weaponHolsterPistols()
     {
-        const WeaponParams &params = weaponParams[extraL->weapon];
+        int32 frames[LARA_ARM_MAX];
 
         for (int32 i = 0; i < LARA_ARM_MAX; i++)
         {
             ExtraInfoLara::Arm* arm = &extraL->armR + i;
+            int32 f = pistolFrame(*arm);
 
-            if (!arm->animIndex)
-                continue;
-
-            int32 frame = arm->frameIndex;
-            int32 anim = arm->animIndex - level.models[params.animType].animIndex;
-
-            if (frame)
+            if (f >= 24)
             {
-                if (anim == ANIM_PISTOLS_AIM) {
-                    arm->angle.x -= arm->angle.x / frame; // @DIV
-                    arm->angle.y -= arm->angle.y / frame; // @DIV
-                }
-
-                if (anim == ANIM_PISTOLS_FIRE) {
-                    frame = 0;
-                } else {
-                    frame--;
-                }
-            } else {
-                if (anim == ANIM_PISTOLS_AIM) {
-                    anim = ANIM_PISTOLS_DRAW;
-                } else if (anim == ANIM_PISTOLS_PICK) {
-                    arm->animIndex = 0;
-                    continue;
-                } else if (anim == ANIM_PISTOLS_DRAW) {
-                    anim = ANIM_PISTOLS_PICK;
+                f = 4;
+            }
+            else if (f >= 1 && f <= 4)
+            {
+                arm->angle.x -= arm->angle.x / f; // @DIV
+                arm->angle.y -= arm->angle.y / f; // @DIV
+                f--;
+            }
+            else if (f == 0)
+            {
+                arm->angle = _vec3s(0, 0, 0);
+                f = 23;
+            }
+            else if (f >= 6)
+            {
+                if (--f == 12)
+                {
                     if (i == LARA_ARM_R) {
                         meshSwapPistols(JOINT_MASK_LEG_R1, JOINT_MASK_ARM_R3);
                     } else {
                         meshSwapPistols(JOINT_MASK_LEG_L1, JOINT_MASK_ARM_L3);
                     }
                     soundPlay(SND_HOLSTER, &pos);
-                } else if (anim == ANIM_PISTOLS_FIRE) {
-                    anim = ANIM_PISTOLS_AIM;
                 }
-
-                arm->animIndex = anim + level.models[params.animType].animIndex;
-                frame = level.anims[arm->animIndex].frameEnd - level.anims[arm->animIndex].frameBegin;
             }
 
-            arm->frameIndex = frame;
+            setPistolFrame(*arm, f);
+            frames[i] = f;
         }
 
         // the head and torso go with the arms (retail's UndrawPistols, 0601ecf4)
         extraL->head.angle.x = extraL->torso.angle.x = (extraL->armR.angle.x + extraL->armL.angle.x) / 4;
         extraL->head.angle.y = extraL->torso.angle.y = (extraL->armR.angle.y + extraL->armL.angle.y) / 4;
 
-        if (!extraL->armR.animIndex && !extraL->armL.animIndex) {
+        if (frames[LARA_ARM_R] == 5 && frames[LARA_ARM_L] == 5)
+        {
+            extraL->armR.animIndex = extraL->armL.animIndex = 0;
             setWeaponState(WEAPON_STATE_FREE);
         }
     }
 
+    // The shotgun's arms run on retail's absolute frames of its five
+    // animations: aim 0, draw 13, recoil 47, undraw 80, unaim 114, end 127.
+    enum {
+        SG_AIM    = 0,
+        SG_DRAW   = 13,
+        SG_RECOIL = 47,
+        SG_UNDRAW = 80,
+        SG_UNAIM  = 114,
+        SG_END    = 127
+    };
+
+    int32 shotgunFrame() const
+    {
+        const ExtraInfoLara::Arm &arm = extraL->armR;
+        return level.anims[arm.animIndex].frameBegin + arm.frameIndex;
+    }
+
+    void setShotgunFrame(int32 ani)
+    {
+        int32 anim = (ani < SG_DRAW) ? 0 : (ani < SG_RECOIL) ? 1 : (ani < SG_UNDRAW) ? 2 : (ani < SG_UNAIM) ? 3 : 4;
+        anim += level.models[weaponParams[WEAPON_SHOTGUN].animType].animIndex;
+        extraL->armR.animIndex = extraL->armL.animIndex = anim;
+        extraL->armR.frameIndex = extraL->armL.frameIndex = ani - level.anims[anim].frameBegin;
+    }
+
+    // retail's DrawShotgun (0601e6f4): the meshes and SFX 6 at frame 23,
+    // ready at 47 (the arms at rest, frame 0)
     void weaponDrawShotgun()
     {
-        const WeaponParams &params = weaponParams[extraL->weapon];
+        int32 ani = shotgunFrame() + 1;
 
-        ExtraInfoLara::Arm &arm = extraL->armR;
-
-        const Anim* animPtr = level.anims + arm.animIndex;
-        int32 animLength = animPtr->frameEnd - animPtr->frameBegin;
-        int32 frame = arm.frameIndex + 1;
-        int32 anim = arm.animIndex - level.models[params.animType].animIndex;
-
-        ASSERT(anim == ANIM_SHOTGUN_DRAW);
-
-        if (frame == 10) {
+        if (ani < SG_DRAW || ani > SG_RECOIL)
+        {
+            ani = SG_DRAW;
+        }
+        else if (ani == SG_DRAW + 10)
+        {
             meshSwapShotgun(true);
             soundPlay(SND_DRAW, &pos);
         }
-
-        if (frame == animLength) {
+        else if (ani == SG_RECOIL)
+        {
             setWeaponState(WEAPON_STATE_READY);
+            extraL->armR.angle = extraL->armL.angle = _vec3s(0, 0, 0);
+            ani = SG_AIM;
         }
 
-        extraL->armR.angle = extraL->armL.angle = _vec3s(0, 0, 0);
-        extraL->armR.animIndex = extraL->armL.animIndex = anim + level.models[params.animType].animIndex;
-        extraL->armR.frameIndex = extraL->armL.frameIndex = frame;
+        setShotgunFrame(ani);
     }
 
+    // retail's UndrawShotgun (0601e76c): from rest straight to the undraw,
+    // the raise and the recoil lowered first; the meshes and SFX 6 at frame
+    // 101 (the Saturn's; the PC's is 100), free at 114
     void weaponHolsterShotgun()
     {
-        const WeaponParams &params = weaponParams[extraL->weapon];
-
-        // the torso comes back to the front (retail's UndrawShotgun, 0601e76c)
+        // the torso comes back to the front
         extraL->head.angle.x = extraL->head.angle.y = 0;
         extraL->torso.angle.x -= extraL->torso.angle.x / 2;
         extraL->torso.angle.y -= extraL->torso.angle.y / 2;
 
-        ExtraInfoLara::Arm &arm = extraL->armR;
+        int32 ani = shotgunFrame();
 
-        int32 frame = arm.frameIndex;
-        int32 anim = arm.animIndex - level.models[params.animType].animIndex;
-
-        if (anim == ANIM_SHOTGUN_AIM) {
-            if (frame == 0) {
-                anim = ANIM_SHOTGUN_DRAW;
-                const Anim* animPtr = level.anims + level.models[params.animType].animIndex + anim;
-                frame = animPtr->frameEnd - animPtr->frameBegin;
+        if (ani == SG_AIM)
+        {
+            ani = SG_UNDRAW;
+        }
+        else if (ani > SG_AIM && ani < SG_DRAW)
+        {
+            ani = (ani == SG_DRAW - 1) ? SG_UNAIM : ani + 1;
+        }
+        else if (ani == SG_RECOIL)
+        {
+            ani = SG_UNAIM;
+        }
+        else if (ani > SG_RECOIL && ani < SG_UNDRAW)
+        {
+            if (ani == SG_RECOIL + 12) {
+                ani = SG_AIM;
+            } else if (ani == SG_UNDRAW - 1) {
+                ani = SG_UNAIM;
             } else {
-                frame--;
+                ani++;
             }
-        } else if (anim == ANIM_SHOTGUN_FIRE) {
-            frame++;
-            if (frame > 12) {
-                anim = ANIM_SHOTGUN_DRAW;
-                const Anim* animPtr = level.anims + level.models[params.animType].animIndex + anim;
-                frame = animPtr->frameEnd - animPtr->frameBegin;
+        }
+        else if (ani >= SG_UNAIM && ani < SG_END)
+        {
+            ani++;
+            if (ani == SG_END) {
+                ani = SG_UNDRAW;
             }
-        } else if (anim == ANIM_SHOTGUN_DRAW) {
-            if (frame == 0) {
+        }
+        else if (ani >= SG_UNDRAW && ani < SG_UNAIM)
+        {
+            ani++;
+            if (ani == SG_UNDRAW + 21)
+            {
+                meshSwapShotgun(false);
+                soundPlay(SND_DRAW, &pos);
+            }
+            else if (ani == SG_UNAIM)
+            {
                 setWeaponState(WEAPON_STATE_FREE);
                 return;
-            } else {
-                if (frame == 10) {
-                    meshSwapShotgun(false);
-                    soundPlay(SND_HOLSTER, &pos);
-                }
-                frame--;
             }
         }
 
-        extraL->armR.angle = extraL->armL.angle = _vec3s(0, 0, 0);
-        extraL->armR.animIndex = extraL->armL.animIndex = anim + level.models[params.animType].animIndex;
-        extraL->armR.frameIndex = extraL->armL.frameIndex = frame;
+        setShotgunFrame(ani);
     }
 
     void weaponDraw()
@@ -3402,15 +3543,19 @@ struct Lara : ItemObj
                 {
                     if (frame == animLength)
                     {
-                        if ((input & IN_ACTION) && weaponFire(arm))
+                        // the arm recoils on a click of an empty gun too
+                        // (retail's AnimatePistols, the recoil set whatever
+                        // FireWeapon says), the flash for a round only
+                        if (input & IN_ACTION)
                         {
+                            if (weaponFire(arm))
+                            {
+                                arm->flash.timer = params.flashTimer;
+                                arm->flash.offset = params.flashOffset;
+                                arm->flash.intensity = params.flashIntensity << 8;
+                            }
                             anim = ANIM_PISTOLS_FIRE;
                             frame = 0;
-
-                            arm->flash.timer = params.flashTimer;
-                            arm->flash.angle = int16(rand_draw() << 1);
-                            arm->flash.offset = params.flashOffset;
-                            arm->flash.intensity = params.flashIntensity << 8;
                         }
                     } else {
                         frame++;
@@ -3443,7 +3588,6 @@ struct Lara : ItemObj
     void weaponUpdateShotgun()
     {
         ExtraInfoLara::Arm &R = extraL->armR;
-        ExtraInfoLara::Arm &L = extraL->armL;
 
         weaponAim(R);
 
@@ -3454,75 +3598,93 @@ struct Lara : ItemObj
             extraL->head.angle.x = extraL->head.angle.y = 0;
         }
 
-        const WeaponParams &params = weaponParams[extraL->weapon];
+        // retail's AnimateShotgun (0601ea54). Locked on: raised, fired on
+        // Action, the recoil and pump run whole (47 to 79, SFX 9 at 57) and
+        // back to the shot. Not locked: raised while Action's held, the
+        // recoil cut at 59 back to rest, lowered with the unaim.
+        int32 ani = shotgunFrame();
+        bool action = (input & IN_ACTION) != 0;
 
-        ExtraInfoLara::Arm* arm = &extraL->armR;
-
-        const Anim* animPtr = level.anims + arm->animIndex;
-        int32 animLength = animPtr->frameEnd - animPtr->frameBegin;
-        int32 frame = arm->frameIndex;
-        int32 anim = arm->animIndex - level.models[params.animType].animIndex;
-
-        bool aim = ((input & IN_ACTION) && !arm->target) || arm->aim;
-
-        switch (anim)
+        if (R.aim)
         {
-            case ANIM_SHOTGUN_FIRE:
+            if (ani >= SG_AIM && ani < SG_DRAW)
             {
-                frame++;
-                if (frame == 10) {
+                ani++;
+                if (ani == SG_DRAW) {
+                    ani = SG_RECOIL;
+                }
+            }
+            else if (ani == SG_RECOIL)
+            {
+                if (action)
+                {
+                    weaponFire(&R);
+                    ani++;
+                }
+            }
+            else if (ani > SG_RECOIL && ani < SG_UNDRAW)
+            {
+                ani++;
+                if (ani == SG_UNDRAW) {
+                    ani = SG_RECOIL;
+                } else if (ani == SG_RECOIL + 10) {
                     soundPlay(SND_SHOTGUN_RELOAD, &pos);
-                } else if (frame == params.reloadTimer) {
-                    anim = ANIM_SHOTGUN_AIM;
-                    animPtr = level.anims + level.models[params.animType].animIndex + anim;
-                    frame = animPtr->frameEnd - animPtr->frameBegin;
-                } else if ((animLength - frame < 10) && !aim) {
-                    anim = ANIM_SHOTGUN_AIM;
-                    frame = animLength - frame; // how many frames left for fire animation
-                    animPtr = level.anims + level.models[params.animType].animIndex + anim;
-                    frame = animPtr->frameEnd - animPtr->frameBegin - frame; // offset aim frames from the end
                 }
-                break;
             }
-            case ANIM_SHOTGUN_DRAW:
+            else if (ani >= SG_UNAIM && ani < SG_END)
             {
-                if (aim)
-                {
-                    anim = ANIM_SHOTGUN_AIM;
-                    frame = 1;
+                ani++;
+                if (ani == SG_END) {
+                    ani = SG_AIM;
                 }
-                break;
             }
-            case ANIM_SHOTGUN_AIM:
+        }
+        else
+        {
+            if (ani == SG_AIM && action)
             {
-                if (aim)
+                ani++;
+            }
+            else if (ani > SG_AIM && ani < SG_DRAW)
+            {
+                ani++;
+                if (ani == SG_DRAW) {
+                    ani = action ? SG_RECOIL : SG_UNAIM;
+                }
+            }
+            else if (ani == SG_RECOIL)
+            {
+                if (action)
                 {
-                    if (frame == animLength)
-                    {
-                        if ((input & IN_ACTION) && weaponFire(arm))
-                        {
-                            frame = 1;
-                            anim = ANIM_SHOTGUN_FIRE;
-                        }
-                    } else {
-                        frame++;
-                    }
+                    weaponFire(&R);
+                    ani++;
                 } else {
-                    if (frame == 0) {
-                        anim = ANIM_SHOTGUN_DRAW;
-                        animPtr = level.anims + level.models[params.animType].animIndex + anim;
-                        animLength = animPtr->frameEnd - animPtr->frameBegin;
-                        frame = animLength;
-                    } else {
-                        frame--;
+                    ani = SG_UNAIM;
+                }
+            }
+            else if (ani > SG_RECOIL && ani < SG_UNDRAW)
+            {
+                if (ani == SG_RECOIL + 12) {
+                    ani = SG_AIM;
+                } else if (ani == SG_UNDRAW - 1) {
+                    ani = SG_UNAIM;
+                } else {
+                    ani++;
+                    if (ani == SG_RECOIL + 10) {
+                        soundPlay(SND_SHOTGUN_RELOAD, &pos);
                     }
                 }
-                break;
+            }
+            else if (ani >= SG_UNAIM && ani < SG_END)
+            {
+                ani++;
+                if (ani == SG_END) {
+                    ani = SG_AIM;
+                }
             }
         }
 
-        R.animIndex = L.animIndex = anim + level.models[params.animType].animIndex;
-        R.frameIndex = L.frameIndex = frame;
+        setShotgunFrame(ani);
     }
 
     void weaponUpdateState()
@@ -3550,8 +3712,11 @@ struct Lara : ItemObj
 
         if (extraL->weaponState == WEAPON_STATE_FREE)
         {
-            if (extraL->ammo[WEAPON_PISTOLS] != 0)
-            {
+            // unarmed, she draws the pistols if she has found them (retail's LaraGun)
+            if (extraL->weapon == WEAPON_NONE && inventory.counts[SLOT_PISTOLS]) {
+                extraL->weapon = extraL->goalWeapon = WEAPON_PISTOLS;
+            }
+            if (extraL->weapon != WEAPON_NONE) {
                 setWeaponState(WEAPON_STATE_DRAW);
             }
         }
@@ -3562,13 +3727,15 @@ struct Lara : ItemObj
         }
     }
 
+    // retail's find_target_point (0601fbc4): the middle of its box across (halved
+    // toward zero, as retail divides), a third of the way down from its top
     void weaponGetAimPoint(ItemObj* target, Location &point)
     {
         const AABBs &box = target->getBoundingBox(false);
         vec3i p;
-        p.x = (box.minX + box.maxX) >> 1;
+        p.x = (box.minX + box.maxX) / 2; // @DIV
         p.y = box.minY + (box.maxY - box.minY) / 3; // @DIV
-        p.z = (box.minZ + box.maxZ) >> 1;
+        p.z = (box.minZ + box.maxZ) / 2; // @DIV
         int32 s, c;
         sincos(target->angle.y, s, c);
         X_ROTXY(p.x, p.z, -s, c);
@@ -3581,11 +3748,8 @@ struct Lara : ItemObj
     {
         ExtraInfoLara::Arm &arm = extraL->armR;
 
-        if (arm.target && arm.target->health <= 0)
-        {
-            arm.target = NULL;
-        }
-
+        // a target is held until Action is let go, dead or not (retail's
+        // LaraTargetInfo 0601f838 has no hit point test)
         if (!arm.target)
         {
             extraL->armR.aim = extraL->armL.aim = false;
@@ -3611,7 +3775,7 @@ struct Lara : ItemObj
         angleAim.x -= angle.x;
         angleAim.y -= angle.y;
 
-        if (trace(from, to, false))
+        if (trace(from, to))
         {
             if (abs(angleAim.x) <= params.aimX && abs(angleAim.y) <= params.aimY) {
                 extraL->armR.aim = extraL->armL.aim = true;
@@ -3664,7 +3828,7 @@ struct Lara : ItemObj
             Location to;
             weaponGetAimPoint(item, to);
 
-            if (!trace(from, to, false))
+            if (!trace(from, to))
                 continue;
 
             vec3i dir = to.pos - from.pos;
@@ -3719,6 +3883,7 @@ struct Lara : ItemObj
 
         if (health <= 0)
         {
+            extraL->weaponState = WEAPON_STATE_FREE;    // dead, armless (LaraGun)
             extraL->armR.animIndex = extraL->armL.animIndex = 0;
             extraL->armR.useBasis = extraL->armL.useBasis = false;
             return;
@@ -3762,13 +3927,16 @@ struct Lara : ItemObj
         }
     }
 
+    // the request, and the gun out when it differs from the one she has
+    // (LaraGun 0601f3f4); the one she has, holstered, chosen again is drawn,
+    // as the PlayStation's UseItem (800343a4) and TRX's forget it first
+    // (retail Saturn's, 06020820, leaves it holstered; issue 60)
     void changeWeapon(Weapon weapon)
     {
-        extraL->goalWeapon = weapon;
-        if ((extraL->weaponState == WEAPON_STATE_FREE) && (extraL->goalWeapon == extraL->weapon))
-        {
+        if (extraL->weaponState == WEAPON_STATE_FREE && extraL->weapon == weapon) {
             extraL->weapon = WEAPON_NONE;
         }
+        extraL->goalWeapon = weapon;
     }
 
     bool useItem(InvSlot slot)
@@ -3797,7 +3965,9 @@ struct Lara : ItemObj
                     }
                     inventory.remove(slot, 1);
                     extraL->healthTimer = 40;
-                    soundPlay(SND_HEALTH, &pos);
+                    // its sound with the heal, as the PlayStation's UseItem
+                    // (800343a4) and TRX's, not as it's chosen (issue 171)
+                    soundPlay(SND_HEALTH, NULL);
                 }
                 break;
             default: return false;
@@ -3807,51 +3977,129 @@ struct Lara : ItemObj
 
     virtual void hit(int32 damage, const vec3i &point, int32 soundId)
     {
+    #ifdef FLY_TEST
+        if (gFly || gInvincible)
+            return;     // nothing hurts her
+    #endif
         if (health <= 0 || damage <= 0)
             return;
 
         osJoyVibrate(0, 0xFF, 0xFF);
         extraL->healthTimer = 40;
-        health = X_MAX(0, health - damage);
+        health -= damage;   // below 0 too, as retail's; LaraControl makes it -1
     }
+
+#ifdef FLY_TEST
+    // Swim mode (common.h FLY_TEST): turned on, she swims through the air as
+    // under water (Jump held to swim on); turned off, she lands, or swims on
+    // in water. Nothing hurts her meanwhile, and she passes shut doors.
+    void flyStart()
+    {
+        extraL->dozy = true;
+        waterState = WATER_STATE_UNDER;
+        flags &= ~ITEM_FLAG_GRAVITY;
+        pos.y -= 256;
+        updateRoom(0);
+        animSet(ANIM_UW_GLIDE, true);
+        state = goalState = STATE_UW_SWIM;
+        angle.x = ANGLE(30);
+        angle.z = 0;
+        vSpeed = 30;
+        hSpeed = 0;
+        extraL->head.angle = extraL->torso.angle = _vec3s(0, 0, 0);
+        stopScreaming();
+    }
+
+    void flyLand()
+    {
+        extraL->dozy = false;
+        if (!ROOM_FLAG_WATER(room->info->flags)) {
+            leaveWater();
+        }
+    }
+
+    void flyUpdate()
+    {
+        static bool doorsFly;   // gFly as the doors last saw it
+        if (doorsFly != gFly) {
+            doorsFly = gFly;
+            flyDoors();
+        }
+        if (health <= 0 || inventory.state != INV_STATE_NONE)
+            return;
+        if (gFly && !extraL->dozy) {
+            flyStart();
+        } else if (!gFly && extraL->dozy) {
+            flyLand();
+        }
+        if (gFly)
+        {
+            health = LARA_MAX_HEALTH;
+            oxygen = LARA_MAX_OXYGEN;
+        }
+    }
+#endif
 
     virtual void update()
     {
         vec3i oldPos = pos;
 
         updateInput();
+    #ifdef FLY_TEST
+        flyUpdate();
+    #endif
 
-        if ((input & (IN_JUMP | IN_WEAPON)) == (IN_JUMP | IN_WEAPON))
+        // dead, GAME OVER comes up after 10 s, or after 2 s at any button
+        // (retail's ControlPhase, 0600f66c: DEATH_WAIT 300, DEATH_WAIT_MIN 60).
+        // Retail tests the ticks dead before this one, as the tick starts, and
+        // opens the passport as the next one starts: the tick it came due
+        // plays out. A demo ends a tick sooner, before the tick it came due.
+        static int32 deathCount;
+        if (health > 0)
         {
-            restore();
+            deathCount = 0;
+            if (isKeyHit(IN_SELECT) && (gBrightness == 0)) {
+                inventory.open(this, INV_PAGE_MAIN);
+            }
         }
-
-        if (isKeyHit(IN_SELECT) && (gBrightness == 0))
+        else
         {
-            inventory.open(this, (health > 0) ? INV_PAGE_MAIN : INV_PAGE_DEATH);
+            health = -1;            // retail's LaraControl (06020144): dead is -1
+            if (deathCount == 0) {
+                sndStopTrack();     // the music stops as she dies
+            }
+            int32 dead = gDemo ? ++deathCount : deathCount++;
+            if ((dead > 300 || (dead > 60 && (gDemo ? input : keys))) && (gBrightness == 0))
+            {
+                deathCount = 0;
+                if (gDemo) {
+                    gameDemoEnd();
+                } else {
+                    inventory.open(this, INV_PAGE_DEATH);
+                }
+            }
         }
-
-        updateLook();
 
         updateWaterState();
 
         if (health > 0)
         {
+            // retail's LaraControl (06020144): full at once on land, 10 a
+            // tick at the surface, 5 health a tick once it's out under water
             if (waterState == WATER_STATE_UNDER)
             {
-                if (oxygen > 0) {
-                    oxygen--;
-                } else {
+                if (--oxygen < 0)
+                {
+                    oxygen = -1;
                     hit(5, pos, 0);
                 }
-            } else {
+            } else if (waterState == WATER_STATE_SURFACE) {
                 oxygen = X_MIN(oxygen + 10, LARA_MAX_OXYGEN);
+            } else {
+                oxygen = LARA_MAX_OXYGEN;
             }
         }
 
-        if (waterState != WATER_STATE_UNDER) {
-            extraL->flowSink = NULL; // currents pull only under water
-        }
 
         switch (waterState)
         {
@@ -3938,6 +4186,15 @@ struct Lara : ItemObj
             frameIndex = level.anims[animIndex].frameBegin + extraL->hitFrame;
         }
 
+        // a flash turns afresh each frame it's drawn (retail's DrawGunFlash,
+        // 06013d5c)
+        if (extraL->armR.flash.timer) {
+            extraL->armR.flash.angle = int16(rand_view() << 1);
+        }
+        if (extraL->armL.flash.timer) {
+            extraL->armL.flash.angle = int16(rand_view() << 1);
+        }
+
         drawModel(this);
 
         animIndex = tmpAnimIndex;
@@ -3954,6 +4211,11 @@ struct Lara : ItemObj
         uint8 goalWeapon;
         uint8 waterState;
 
+        int16 moveAngle;    // as retail's save holds all of LARA_INFO
+        int16 turnSpeed;
+        int16 swimTimer;
+        int16 pad;          // the record a whole number of longwords, as the items' after it need
+
         struct Arm {
             uint16 animIndex;
             uint16 frameIndex;
@@ -3962,12 +4224,7 @@ struct Lara : ItemObj
         Arm armR;
         Arm armL;
 
-        uint8 cameraRoom;
-        uint8 cameraLastIndex;
-
-        int16 cameraViewX;
-        int16 cameraViewY;
-        int16 cameraViewZ;
+        int16 ammo[WEAPON_NONE];
 
         uint16 meshes[JOINT_MAX];
     };
@@ -3985,18 +4242,17 @@ struct Lara : ItemObj
         sg->weapon = extraL->weapon;
         sg->goalWeapon = extraL->goalWeapon;
         sg->waterState = waterState;
+        sg->moveAngle = extraL->moveAngle;
+        sg->turnSpeed = turnSpeed;
+        sg->swimTimer = extraL->swimTimer;
 
         sg->armR.animIndex  = extraL->armR.animIndex;
         sg->armR.frameIndex = extraL->armR.frameIndex;
         sg->armL.animIndex  = extraL->armL.animIndex;
         sg->armL.frameIndex = extraL->armL.frameIndex;
 
-        const Room* camRoom = extraL->camera.view.room;
-        sg->cameraRoom = camRoom - rooms;
-        sg->cameraLastIndex = extraL->camera.lastIndex;
-        sg->cameraViewX = extraL->camera.view.pos.x - (camRoom->info->x << 8);
-        sg->cameraViewY = extraL->camera.view.pos.y - (camRoom->info->yTop);
-        sg->cameraViewZ = extraL->camera.view.pos.z - (camRoom->info->z << 8);
+
+        memcpy(sg->ammo, extraL->ammo, sizeof(sg->ammo));
 
         ASSERT(sizeof(sg->meshes) == sizeof(extraL->meshes));
         memcpy(sg->meshes, extraL->meshes, sizeof(extraL->meshes));
@@ -4017,20 +4273,21 @@ struct Lara : ItemObj
         extraL->weapon = sg->weapon;
         extraL->goalWeapon = sg->goalWeapon;
         waterState = sg->waterState;
+        extraL->moveAngle = sg->moveAngle;
+        turnSpeed = sg->turnSpeed;
+        extraL->swimTimer = sg->swimTimer;
 
         extraL->armR.animIndex  = sg->armR.animIndex;
         extraL->armR.frameIndex = sg->armR.frameIndex;
         extraL->armL.animIndex  = sg->armL.animIndex;
         extraL->armL.frameIndex = sg->armL.frameIndex;
 
+        // the camera afresh, above her and pulling back, as every retail
+        // session's (GameLoop 0601636c, InitialiseCamera 0600bfe0); a save
+        // holds none
         extraL->camera.init(this);
 
-        Room* camRoom = rooms + sg->cameraRoom;
-        extraL->camera.view.room = camRoom;
-        extraL->camera.lastIndex = sg->cameraLastIndex;
-        extraL->camera.view.pos.x = sg->cameraViewX + (camRoom->info->x << 8);
-        extraL->camera.view.pos.y = sg->cameraViewY + (camRoom->info->yTop);
-        extraL->camera.view.pos.z = sg->cameraViewZ + (camRoom->info->z << 8);
+        memcpy(extraL->ammo, sg->ammo, sizeof(sg->ammo));
 
         ASSERT(sizeof(sg->meshes) == sizeof(extraL->meshes));
         memcpy(extraL->meshes, sg->meshes, sizeof(extraL->meshes));
@@ -4080,10 +4337,10 @@ int32 doTutorial(ItemObj* lara, int32 track)
             }
             break;
 
-        case 50 : // end of GYM
+        case 50 : // end of GYM: retail Saturn's 150 trigger hits (5 s), from 0 each visit as TRX's
             if (gSaveGame.tracks[track] & TRACK_FLAG_ONCE) {
                 lara->gymTimer++;
-                if (lara->gymTimer > 90)
+                if (lara->gymTimer >= 150)
                 {
                     nextLevel(LVL_TR1_TITLE);
                 }

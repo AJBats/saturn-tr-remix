@@ -6,8 +6,9 @@
 EWRAM_DATA Room* roomsList[MAX_ROOM_LIST];
 
 //#ifdef ROM_READ
+EWRAM_DATA Sector* dynSectors;
 EWRAM_DATA int32 dynSectorsCount;
-EWRAM_DATA Sector dynSectors[MAX_DYN_SECTORS];   // EWRAM 8k
+EWRAM_DATA int32 dynSectorsMax;
 //#endif
 
 const Sector* Sector::getSectorBelow(int32 posX, int32 posZ) const
@@ -41,13 +42,19 @@ int32 Sector::getFloor(int32 x, int32 y, int32 z) const
 
         if (FD_FLOOR_TYPE(cmd) == FLOOR_TYPE_FLOOR) // found floor
         {
-            gLastFloorSlant = *fd;
-            int32 sx = FD_SLANT_X(gLastFloorSlant);
-            int32 sz = FD_SLANT_Z(gLastFloorSlant);
-            int32 dx = x & 1023;
-            int32 dz = z & 1023;
-            floor -= sx * (sx < 0 ? dx : (dx - 1023)) >> 2;
-            floor -= sz * (sz < 0 ? dz : (dz - 1023)) >> 2;
+            int32 sx = FD_SLANT_X(*fd);
+            int32 sz = FD_SLANT_Z(*fd);
+            // the camera looking for its place reads a steep slope as flat
+            // at its sector's height (retail's GetHeight, 0600fff0, with ChunkyFlag)
+            if (!gChunky || (abs(sx) <= 2 && abs(sz) <= 2))
+            {
+                gLastFloorSlant = *fd;
+                int32 dx = x & 1023;
+                int32 dz = z & 1023;
+                // each product shifted as retail's GetHeight rounds it
+                if (sx < 0) floor -= (sx * dx) >> 2; else floor += (sx * (1023 - dx)) >> 2;
+                if (sz < 0) floor -= (sz * dz) >> 2; else floor += (sz * (1023 - dz)) >> 2;
+            }
         }
 
         lowerSector->getTriggerFloorCeiling(x, y, z, &floor, NULL);
@@ -79,8 +86,13 @@ int32 Sector::getCeiling(int32 x, int32 y, int32 z) const
             int32 sz = FD_SLANT_Z(*fd);
             int32 dx = x & 1023;
             int32 dz = z & 1023;
-            ceiling -= sx * (sx < 0 ? (dx - 1023) : dx) >> 2;
-            ceiling += sz * (sz < 0 ? dz : (dz - 1023)) >> 2;
+            // each product shifted as retail's GetCeiling (060109d4) rounds it;
+            // a steep slope flat for the camera, as the floor's
+            if (!gChunky || (abs(sx) <= 2 && abs(sz) <= 2))
+            {
+                if (sx < 0) ceiling += (sx * (1023 - dx)) >> 2; else ceiling -= (sx * dx) >> 2;
+                if (sz < 0) ceiling += (sz * dz) >> 2; else ceiling -= (sz * (1023 - dz)) >> 2;
+            }
         }
     }
 
@@ -290,7 +302,7 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
     objBox.minY = -height;
     objBox.maxY = 0;
 
-    Room** nearRoom = getNearRooms(p, cinfo.radius, height);
+    Room** nearRoom = getNearRooms(p, cinfo.radius + 50, height + 50);  // as retail's CollideStaticObjects (0600e318)
 
     while (*nearRoom)
     {
@@ -330,14 +342,15 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
 
             cinfo.offset = boxPushOut(meshBox, objBox);
 
+            // a push out past her radius is a hit in front, whichever way it
+            // goes, and a mesh she overlaps a hit even with no push (retail's
+            // CollideStaticObjects)
             bool flip = (cinfo.quadrant > 1);
 
             if (cinfo.quadrant & 1) {
                 if (abs(cinfo.offset.z) > cinfo.radius) {
                     cinfo.offset.z = cinfo.pos.z - p.z;
-                    if ((cinfo.offset.x < 0 && cinfo.quadrant == 1) || (cinfo.offset.x > 0 && cinfo.quadrant == 3)) {
-                        cinfo.type = CT_FRONT;
-                    }
+                    cinfo.type = CT_FRONT;
                 } else if (cinfo.offset.z != 0) {
                     cinfo.offset.x = 0;
                     cinfo.type = ((cinfo.offset.z > 0) ^ flip) ? CT_RIGHT : CT_LEFT;
@@ -347,9 +360,7 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
             } else {
                 if (abs(cinfo.offset.x) > cinfo.radius) {
                     cinfo.offset.x = cinfo.pos.x - p.x;
-                    if ((cinfo.offset.z < 0 && cinfo.quadrant == 0) || (cinfo.offset.z > 0 && cinfo.quadrant == 2)) {
-                        cinfo.type = CT_FRONT;
-                    }
+                    cinfo.type = CT_FRONT;
                 } else if (cinfo.offset.x != 0) {
                     cinfo.offset.z = 0;
                     cinfo.type = ((cinfo.offset.x > 0) ^ flip) ? CT_LEFT : CT_RIGHT;
@@ -358,7 +369,7 @@ bool Room::collideStatic(CollisionInfo &cinfo, const vec3i &p, int32 height)
                 }
             }
 
-            cinfo.staticHit = (cinfo.offset.x != 0 || cinfo.offset.z != 0);
+            cinfo.staticHit = true;
 
             return true;
         }
@@ -409,45 +420,46 @@ Room** Room::getNearRooms(const vec3i &pos, int32 radius, int32 height)
     return roomsList;
 }
 
-Room** Room::getAdjRooms()
+// this room and those through its portals, into the caller's list
+// (MAX_ROOM_LIST): a push met on the way collides her with the room, whose
+// statics take roomsList (retail's LaraBaddieCollision keeps its own)
+int32 Room::getAdjRooms(Room** list)
 {
-    Room** list = roomsList;
-
-    *list++ = this;
+    list[0] = this;
     for (int32 i = 0; i < info->portalsCount; i++)
     {
-        *list++ = rooms + data.portals[i].roomIndex;
+        list[i + 1] = rooms + data.portals[i].roomIndex;
     }
-    *list++ = NULL;
-
-    return roomsList;
+    return info->portalsCount + 1;
 }
 
-void Room::modify()
+// The room's sectors made a copy that can change, from the pool, once;
+// false if the pool hasn't room for them (the room's sectors stay as they are).
+bool Room::modify()
 {
-//#ifdef ROM_READ
     if (sectors == data.sectors)
     {
-        // convert room->sectors to mutable (non-ROM) data
-        sectors = dynSectors + dynSectorsCount;
-        memcpy((Sector*)sectors, data.sectors, info->xSectors * info->zSectors * sizeof(Sector));
+        int32 count = info->xSectors * info->zSectors;
+        if (dynSectorsCount + count > dynSectorsMax)
+            return false;
 
-        dynSectorsCount += info->xSectors * info->zSectors;
-        //printf("dynSectors: %d\n", dynSectorsCount);
-        ASSERT(dynSectorsCount <= MAX_DYN_SECTORS);
+        sectors = dynSectors + dynSectorsCount;
+        memcpy((Sector*)sectors, data.sectors, count * sizeof(Sector));
+        dynSectorsCount += count;
     }
-//#endif
+    return true;
 }
 
 void Room::add(ItemObj* item)
 {
-    ASSERT(item && item->nextItem == NULL);
-
     item->room = this;
     item->nextItem = firstItem;
     firstItem = item;
 }
 
+// unlinked, its own link kept: a walk of the list standing on it goes on to
+// the item after (retail's RemoveDrawnItem, 0601aadc; two pickups on one spot
+// both taken by one pick-up)
 void Room::remove(ItemObj* item)
 {
     ASSERT(item && item->room == this);
@@ -461,8 +473,6 @@ void Room::remove(ItemObj* item)
 
         if (curr == item)
         {
-            item->nextItem = NULL;
-
             if (prev) {
                 prev->nextItem = next;
             } else {
@@ -479,32 +489,26 @@ void Room::remove(ItemObj* item)
 
 #define TRACE_SHIFT 10 // trace precision
 
-#define TRACE_CHECK(r, x, y, z) \
+// a step of the trace blocked by the floor or ceiling there: the target where
+// it stopped, and ret (retail's xLOS and zLOS give -1 at the sector it is in,
+// 0 at the next)
+#define TRACE_CHECK(r, x, y, z, ret) \
 { \
     const Sector* sector = r->getSector(x, z); \
-    if (accurate) { \
-        if (y > sector->getFloor(x, y, z) || y < sector->getCeiling(x, y, z)) \
-        { \
-            to.pos = p; \
-            to.room = room; \
-            return false; \
-        } \
-    } else { \
-        if (y > (sector->floor << 8) || y < (sector->ceiling << 8)) \
-        { \
-            to.pos = p; \
-            to.room = room; \
-            return false; \
-        } \
+    if (y > sector->getFloor(x, y, z) || y < sector->getCeiling(x, y, z)) \
+    { \
+        to.pos = p; \
+        to.room = room; \
+        return ret; \
     } \
 }
 
-bool traceX(const Location &from, Location &to, bool accurate)
+int32 traceX(const Location &from, Location &to)
 {
     vec3i d = to.pos - from.pos;
 
     if (!d.x)
-        return true;
+        return 1;
 
     d.y = (d.y << TRACE_SHIFT) / d.x;
     d.z = (d.z << TRACE_SHIFT) / d.x;
@@ -523,10 +527,10 @@ bool traceX(const Location &from, Location &to, bool accurate)
         while (p.x > to.pos.x)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z);
+            TRACE_CHECK(room, p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x - 1, p.y, p.z);
-            TRACE_CHECK(nextRoom, p.x - 1, p.y, p.z);
+            TRACE_CHECK(nextRoom, p.x - 1, p.y, p.z, 0);
 
             room = nextRoom;
             p -= d;
@@ -542,10 +546,10 @@ bool traceX(const Location &from, Location &to, bool accurate)
         while (p.x < to.pos.x)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z);
+            TRACE_CHECK(room, p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x + 1, p.y, p.z);
-            TRACE_CHECK(nextRoom, p.x + 1, p.y, p.z);
+            TRACE_CHECK(nextRoom, p.x + 1, p.y, p.z, 0);
 
             room = nextRoom;
             p += d;
@@ -554,15 +558,15 @@ bool traceX(const Location &from, Location &to, bool accurate)
 
     to.room = room;
 
-    return true;
+    return 1;
 }
 
-bool traceZ(const Location &from, Location &to, bool accurate)
+int32 traceZ(const Location &from, Location &to)
 {
     vec3i d = to.pos - from.pos;
 
     if (!d.z)
-        return true;
+        return 1;
 
     d.x = (d.x << TRACE_SHIFT) / d.z;
     d.y = (d.y << TRACE_SHIFT) / d.z;
@@ -581,10 +585,10 @@ bool traceZ(const Location &from, Location &to, bool accurate)
         while (p.z > to.pos.z)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z);
+            TRACE_CHECK(room, p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x, p.y, p.z - 1);
-            TRACE_CHECK(nextRoom, p.x, p.y, p.z - 1);
+            TRACE_CHECK(nextRoom, p.x, p.y, p.z - 1, 0);
 
             room = nextRoom;
             p -= d;
@@ -600,10 +604,10 @@ bool traceZ(const Location &from, Location &to, bool accurate)
         while (p.z < to.pos.z)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z);
+            TRACE_CHECK(room, p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x, p.y, p.z + 1);
-            TRACE_CHECK(nextRoom, p.x, p.y, p.z + 1);
+            TRACE_CHECK(nextRoom, p.x, p.y, p.z + 1, 0);
 
             room = nextRoom;
             p += d;
@@ -612,30 +616,34 @@ bool traceZ(const Location &from, Location &to, bool accurate)
 
     to.room = room;
 
-    return true;
+    return 1;
 }
 
 #undef TRACE_CHECK
 
-bool trace(const Location &from, Location &to, bool accurate)
+// Retail's LOS (06010ca8): along the nearer axis first, then the other; past
+// a wall there's no clearing, else the target clipped to the floor or ceiling
+// between (ClipTarget) in its room, and clear only if both ways were.
+bool trace(const Location &from, Location &to)
 {
     int32 dx = abs(to.pos.x - from.pos.x);
     int32 dz = abs(to.pos.z - from.pos.z);
-    int32 dy;
 
-    bool res;
-
+    int32 los1, los2;
     if (dz > dx) {
-        res = traceX(from, to, accurate);
-        if (!traceZ(from, to, accurate))
-            return false;
+        los1 = traceX(from, to);
+        los2 = traceZ(from, to);
     } else {
-        res = traceZ(from, to, accurate);
-        if (!traceX(from, to, accurate))
-            return false;
+        los1 = traceZ(from, to);
+        los2 = traceX(from, to);
     }
 
-    dy = to.pos.y - from.pos.y;
+    if (!los2)
+        return false;
+
+    to.room = to.room->getRoom(to.pos.x, to.pos.y, to.pos.z);
+
+    int32 dy = to.pos.y - from.pos.y;
 
     if (dy)
     {
@@ -661,12 +669,16 @@ bool trace(const Location &from, Location &to, bool accurate)
         }
     }
 
-    return res;
+    return los1 == 1 && los2 == 1;
 }
 
+// Retail's RefreshCamera (06010270): each of the trigger's camera commands in
+// turn, the last one's verdict on the target kept: none (0) when a camera
+// isn't the one shown or can't be, the fixed camera's (1), or no camera (2),
+// when a target already looked at and not the last is dropped.
 void checkCamera(const FloorData* fd, Camera* camera)
 {
-    bool lookAt = false;
+    int32 targetOk = 2;
 
     while (1)
     {
@@ -680,8 +692,8 @@ void checkCamera(const FloorData* fd, Camera* camera)
 
                 if (FD_ARGS(triggerCmd) != camera->lastIndex)
                 {
-                    camera->lookAtItem = NULL;
-                    return;
+                    targetOk = 0;
+                    break;
                 }
 
                 camera->index = FD_ARGS(triggerCmd);
@@ -689,12 +701,12 @@ void checkCamera(const FloorData* fd, Camera* camera)
                 if (camera->timer < 0 || camera->mode == CAMERA_MODE_LOOK || camera->mode == CAMERA_MODE_COMBAT)
                 {
                     camera->timer = -1;
-                    camera->lookAtItem = NULL;
-                    return;
+                    targetOk = 0;
+                    break;
                 }
 
                 camera->mode = CAMERA_MODE_FIXED;
-                lookAt = true;
+                targetOk = 1;
                 break;
             }
 
@@ -719,7 +731,8 @@ void checkCamera(const FloorData* fd, Camera* camera)
             break;
     };
 
-    if (!lookAt && camera->lookAtItem && camera->lookAtItem != camera->lastItem && (camera->lookAtItem->flags & ITEM_FLAG_ANIMATED)) {
+    if (camera->lookAtItem && (!targetOk || (targetOk == 2 && (camera->lookAtItem->flags & ITEM_FLAG_LOOKED_AT) &&
+                                             camera->lookAtItem != camera->lastItem))) {
         camera->lookAtItem = NULL;
     }
 }
@@ -731,12 +744,9 @@ void checkTrigger(const FloorData* fd, ItemObj* lara)
 
     if (FD_FLOOR_TYPE(*fd) == FLOOR_TYPE_LAVA)
     {
-        // standing in it, or swimming, is fatal (TR1's LavaBurn)
-        if (lara && lara->health > 0 &&
-            (!(lara->flags & ITEM_FLAG_GRAVITY) || lara->waterState != WATER_STATE_ABOVE))
-        {
-            soundPlay(SND_LAVA, &lara->pos);
-            lara->hit(LARA_MAX_HEALTH, lara->pos, 0);
+                // standing on it is fatal (retail's TestTriggers: not heavy, at the floor)
+        if (lara && lara->pos.y == lara->roomFloor) {
+            lavaBurn(lara);
         }
 
         if (FD_END(*fd))
@@ -834,9 +844,14 @@ void checkTrigger(const FloorData* fd, ItemObj* lara)
                 if (item->flags & ITEM_FLAG_ONCE)
                     break;
 
-                item->timer = FD_TIMER(data);
-                if (item->timer != 1) {
-                    item->timer *= 30;
+                // a creature's timer holds its radius: they have no use for a
+                // trigger's timer, nor have retail's
+                if (item->health == NOT_ENEMY)
+                {
+                    item->timer = FD_TIMER(data);
+                    if (item->timer != 1) {
+                        item->timer *= 30;
+                    }
                 }
 
                 if (FD_TRIGGER_TYPE(cmd) == TRIGGER_TYPE_SWITCH) {
@@ -857,11 +872,7 @@ void checkTrigger(const FloorData* fd, ItemObj* lara)
                 if (item->flags & ITEM_FLAG_ACTIVE)
                     break;
 
-                item->activate();
-
-                if (!(item->flags & ITEM_FLAG_STATUS) && (item->flags & ITEM_FLAG_ACTIVE)) {
-                    item->flags |= ITEM_FLAG_STATUS_ACTIVE;
-                }
+                item->trigger();
 
                 break;
             }
@@ -978,12 +989,16 @@ void checkTrigger(const FloorData* fd, ItemObj* lara)
                 else
                     flags |= FD_MASK(data);
 
+                // played unless it's the level's current track, which only
+                // a level's start resets (retail's TriggerCDTrack, 06011488)
                 if ((flags & TRACK_FLAG_MASK) == TRACK_FLAG_MASK)
                 {
                     if (FD_ONCE(data)) {
                         flags |= TRACK_FLAG_ONCE;
                     }
-                    sndPlayTrack(track);
+                    if (track != gLevelTrack) {
+                        musicPlay(track);
+                    }
                 } else {
                     sndStopTrack();
                 }
@@ -1018,11 +1033,14 @@ void checkTrigger(const FloorData* fd, ItemObj* lara)
             break;
     };
 
-    // a trigger's effect comes with its flip
+    // a trigger's effect comes with its flip; a flip without one leaves the
+    // running effect be (retail's TestTriggers, 06010350)
     if (needFlip)
     {
         flipMap();
-        setEffect(effect, lara);
+        if (effect != FX_NONE) {
+            setEffect(effect, lara);
+        }
     }
 
     if (cameraItem && (camera->mode == CAMERA_MODE_FIXED || camera->mode == CAMERA_MODE_OBJECT))

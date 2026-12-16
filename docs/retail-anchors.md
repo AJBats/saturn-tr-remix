@@ -46,7 +46,11 @@ anim, state and object ids) and by call graph.
 | 0604127c | mesh vertex transform (3 overlapped hardware divides a vertex) |
 | 06041a80 | room vertex transform |
 | 06041678 | mesh transform with wibble |
-| 060413c2 / 060417e2 | mesh vertex lighting / underwater variant |
+| 060413c2 / 060417e2 | mesh vertex lighting / underwater variant (red fades 2 a 1024 units past 1024; no caustics) |
+| 060411cc / 06041598 | a second pair of mesh transforms, plain / wibble (the mesh draw's path at 0603e1c8) |
+| 0603e1a4 | mesh draw: transform by the wibble flag, lighting by the shade flag |
+| 0603944c / 0603947c | S_SetupBelowWater / S_SetupAboveWater (camera under water given): below sets shade 1, wibble = not the camera's; above sets both to the camera's |
+| 06041a80 / 06041f30 / 06042440 / 06042a18 | room vertex transform: plain / wibble / shade (caustics) / both |
 
 ## Drawing
 
@@ -567,6 +571,10 @@ The weapons and object tables are in their own sections above.
 | 06063c5c / 06063c60 | znear / zfar |
 | 06060bf4 | ChunkyFlag |
 | 06063c24 / 06063c28 | g_LsAdder / g_LsDivider |
+| 06063b1c / 06063b20 | wibble flag / shade flag, for the rooms and meshes drawn next (set by 0603944c, 0603947c) |
+| 06063b18 | wibble and caustics phase (0..31) |
+| 0608930c / 0608c2f4 / 06063b24 | wibble table (32 longs, pixels) / caustics table / each room vertex's offset into it |
+| 0608c2f0 | camera under water |
 | 0606388c | shadow mesh |
 
 **Inventory, saves, timers**

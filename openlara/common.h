@@ -466,12 +466,18 @@ extern uint8* vramPtr;
     #define MAX_VERTICES (5*1024) // for frame
 #endif
 
-#define MAX_UPDATE_FRAMES   10
+#define MAX_UPDATE_FRAMES   5       // ticks a frame at most: retail caps 10 vblanks (ControlPhase 0600f66c)
 #define MAX_PLAYERS         1 // TODO 2 players for non-potato platforms
 #define MAX_SPHERES         32
 #define MAX_MATRICES        8
 #define MAX_ROOMS           139 // LEVEL7A
-#define MAX_ITEMS           256
+// a level's items with what it spawns (the creatures in eggs and statues,
+// darts, drops) and retail's 100 effects, all at once: Atlantis's 210 with
+// its darts in flight and 100 effects came to 314 in the bot's whole game
+#ifndef MAX_ITEMS
+#define MAX_ITEMS           320
+#endif
+#define MAX_EFFECTS         100     // retail's FX array (4000 bytes, 40 each): those of MAX_ITEMS that are effects
 #define MAX_MODELS          ITEM_MAX
 #define MAX_MESHES          512
 #define MAX_STATIC_MESHES   50
@@ -484,7 +490,15 @@ extern uint8* vramPtr;
 #define MAX_PORTALS         16
 #define MAX_CAUSTICS        32
 #define MAX_RAND_TABLE      32
-#define MAX_DYN_SECTORS     (1024*3)
+// Testing: swim mode (lara.h flyUpdate), Lara swimming through the air with nothing hurting her, on and off at
+// START+R in debug (HW_LOG) builds (saturn/debug.cpp); and invincible, nothing hurting her on her feet either,
+// the debug menu's Invincible, on from the start in Makefile FLY=1 builds.
+#if defined(TEST_FLY) || defined(HW_LOG)
+    #define FLY_TEST
+extern bool gFly;
+extern bool gInvincible;
+#endif
+
 #define MAX_SAMPLES         180
 
 #ifndef VIEW_DIST
@@ -544,12 +558,17 @@ X_INLINE void X_SWAP(T &a, T &b)
 
 // The product of two values that fit 16 bits. The SH-2 multiplies those with
 // muls.w, where GCC takes mul.l, several cycles slower.
-#ifdef __SATURN__
+#if defined(__SATURN__) && !defined(TRS_HOST)
 X_INLINE int32 mul16(int32 a, int32 b)
 {
     int32 r;
     asm("muls.w %1, %2\n\tsts macl, %0" : "=r"(r) : "r"(a), "r"(b) : "macl");
     return r;
+}
+#elif defined(TRS_HOST)
+X_INLINE int32 mul16(int32 a, int32 b)  // as muls.w: each value's low 16 bits, signed
+{
+    return int32(int16(a)) * int32(int16(b));
 }
 #else
 X_INLINE int32 mul16(int32 a, int32 b)
@@ -621,7 +640,10 @@ enum InputState {
     IN_WEAPON = (1 << 8),
     IN_LOOK   = (1 << 9),
     IN_START  = (1 << 10),
-    IN_SELECT = (1 << 11)
+    IN_SELECT = (1 << 11),
+    IN_STEP_LEFT  = (1 << 12),  // retail's own bits for the sidesteps and the roll
+    IN_STEP_RIGHT = (1 << 13),
+    IN_ROLL   = (1 << 14)
 };
 
 struct vec3s {
@@ -997,7 +1019,7 @@ struct Room {
     uint8 alternateRoom; // the room flip maps swap with this one, or NO_ROOM (info is swapped with the rest)
     bool visible;
 
-    void modify();
+    bool modify();
     void reset();
 
     void add(ItemObj* item);
@@ -1010,7 +1032,7 @@ struct Room {
 
     Room** addNearRoom(Room** list, int32 x, int32 y, int32 z);
     Room** getNearRooms(const vec3i &pos, int32 radius, int32 height);
-    Room** getAdjRooms();
+    int32 getAdjRooms(Room** list);
 };
 
 enum NodeFlag {
@@ -1202,6 +1224,7 @@ struct FixedCamera {
 #define ITEM_FLAGS_MASK_SHIFT       9
 #define ITEM_FLAGS_MASK_ALL         31
 
+#define ITEM_FLAG_LOOKED_AT         (1 << 0)    // a trigger's look-at has had its turn (retail's looked_at)
 #define ITEM_FLAG_GRAVITY           (1 << 1)
 #define ITEM_FLAG_ACTIVE            (1 << 2)
 #define ITEM_FLAG_STATUS            (3 << ITEM_FLAGS_STATUS_SHIFT)
@@ -1214,7 +1237,6 @@ struct FixedCamera {
 #define ITEM_FLAG_ONCE              (1 << 8)
 #define ITEM_FLAG_MASK              (ITEM_FLAGS_MASK_ALL << ITEM_FLAGS_MASK_SHIFT)
 #define ITEM_FLAG_REVERSE           (1 << 14)
-#define ITEM_FLAG_SHADOW            (1 << 15)
 
 struct ItemObjInfo {
     uint8 type;
@@ -1398,7 +1420,7 @@ struct Lara;
     E( SPARKLES              ) \
     E( MUZZLE_FLASH          ) \
     E( UNUSED_14             ) \
-    E( UNUSED_15             ) \
+    E( BODY_PART             ) \
     E( VIEW_TARGET           ) \
     E( WATERFALL             ) \
     E( NATLA_BULLET          ) \
@@ -1438,7 +1460,6 @@ struct Location {
 };
 
 enum CameraMode {
-    CAMERA_MODE_FREE,
     CAMERA_MODE_FOLLOW,
     CAMERA_MODE_COMBAT,
     CAMERA_MODE_LOOK,
@@ -1446,6 +1467,11 @@ enum CameraMode {
     CAMERA_MODE_OBJECT,
     CAMERA_MODE_CUTSCENE
 };
+
+// Retail's camera flags (FOLLOW_CENTRE, NO_CHUNKY, CHASE_OBJECT): the chase
+// aimed at the middle of Lara's box; slopes read as they are (a slide); a
+// fixed camera's item chased instead.
+enum { CAM_CENTER = 1, CAM_NO_CHUNKY = 2, CAM_CHASE_OBJECT = 3 };
 
 struct Camera {
     Location view;
@@ -1468,9 +1494,9 @@ struct Camera {
     CameraMode mode;
 
     bool lastFixed;
-    bool center;
+    uint8 flags;    // CAM_CENTER, CAM_NO_CHUNKY or CAM_CHASE_OBJECT, for one tick (retail's camera.flags)
 
-    int32 shake; // frames left of shaking
+    int32 bounce; // retail's: below 0 the view shakes, easing by 5 a tick; above 0 it drops once
     int32 shift; // the view's height moved into the camera's sector (move)
 
     vec3i cutPos;   // an in-level cinematic's origin and heading
@@ -1479,18 +1505,9 @@ struct Camera {
     void initCinematic();
     void updateCinematic();
     void doCutscene(const vec3i &pos, int16 angleY);
-    bool updateCutscene();
+    void updateCutscene();
 
     void init(ItemObj* lara);
-    Location getLocationForAngle(int32 angle, int32 distH, int32 distV);
-    void clip(Location &loc);
-    Location getBestLocation(bool clip);
-    void move(Location &to, int32 speed);
-    void updateFree();
-    void updateFollow(ItemObj* item);
-    void updateCombat(ItemObj* item);
-    void updateLook(ItemObj* item);
-    void updateFixed();
     void lookAt(int32 offset);
     void update();
     void toCombat();
@@ -1504,12 +1521,12 @@ struct Camera {
     void updateRetail();
 };
 
-// The original's camera and field of view rather than ours (camera.h), and the
-// view from where the camera is, with that field of view. gFocalScale, 2^14:
-// what the view's x and y rows are scaled by (renderer/draws.cpp).
-extern bool gCameraRetail;
+// The view from where the camera is, with retail's field of view (camera.h).
+// gFocalScale, 2^14: what the view's x and y rows are scaled by
+// (renderer/draws.cpp).
 extern "C" int32 gFocalScale;
 void cameraView(const vec3i &pos, int32 angleX, int32 angleY);
+void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov);
 
 enum ZoneType
 {
@@ -1521,6 +1538,10 @@ enum ZoneType
 
 struct Nav
 {
+    #define NAV_INDEX   0x3FFF
+    #define NAV_WEIGHT  0x7FFF
+    #define NAV_BLOCKED 0x8000
+
     struct Cell
     {
         uint16 boxIndex;
@@ -1529,7 +1550,7 @@ struct Nav
         uint16 next;
     };
 
-    Cell cells[MAX_BOXES];
+    Cell* cells;        // level.boxesCount of them, in low work RAM (gameLoadLevel)
     uint32 cellsCount;
 
     uint32 zoneType;
@@ -1548,7 +1569,7 @@ struct Nav
 
     void init(uint32 boxIndex);
     void search(uint16 zone, const uint16* zones);
-    vec3i getWaypoint(uint32 boxIndex, const vec3i &from);
+    vec3i getWaypoint(uint32 boxIndex, const vec3i &from, bool* none = NULL);   // none: the path doesn't reach the end yet (retail's TARGET_NONE)
 };
 
 enum WeaponState
@@ -1580,6 +1601,29 @@ enum Weapon
     WEAPON_NONE,
     WEAPON_MAX
 };
+
+// What Lara takes into a level (retail's START_INFO at 0x06092324, made at a
+// level's end by CreateStartInfo 0602c20c and changed for the next level by
+// ModifyStartInfo 0602c0ec): her guns, the ammo of each (as boxes in the ring
+// for the guns she hasn't), her medipacks and scions, her gun and whether
+// it's drawn. Keys, puzzle items and lead bars never go with her.
+struct StartInfo
+{
+    int16 ammo[WEAPON_MAX];
+    uint8 guns;         // 1 << Weapon of those she has
+    uint8 gun;          // the gun she holds, WEAPON_NONE for none
+    uint8 ready;        // drawn
+    uint8 medis;
+    uint8 bigMedis;
+    uint8 scions;
+    uint8 available;    // reached: the passport's Load Game lists it
+};
+
+// A box of ammo's rounds (retail's Inv_AddItem, 060196d8): 2 shotgun shots
+// of 6 pellets, 50 magnum rounds, 100 Uzi rounds.
+#define AMMO_SHOTGUN    12
+#define AMMO_MAGNUMS    50
+#define AMMO_UZIS       100
 
 struct WeaponParams
 {
@@ -1711,7 +1755,9 @@ struct ExtraInfoEnemy
     int16 rotNeck;
 
     int16 maxTurn;
-    int16 _reserved;
+    int16 waypointY;    // its last waypoint's height: a dead flyer still heads for it (retail's creature target)
+    int32 waypointX;    // and the rest of it: a dead bear still turns to it
+    int32 waypointZ;
 
     Enemy* enemy;
 
@@ -1720,6 +1766,16 @@ struct ExtraInfoEnemy
 
 #define ENEMIES_EXTRA_BYTES (((MAX_ENEMIES * sizeof(ExtraInfoEnemy)) + 15) & ~15u)
 #define LOW_RAM_TOP         (0x00300000 - 256)  // the trace's header above (saturn/trace.cpp)
+
+// Low work RAM from the top down: the trace's header, the creatures' AI
+// slots, the save library's work area (saturn/backup.cpp, only while it's
+// used), the saved game's file (SAVE_AREA_ADDR: written as the game saves,
+// read as it loads, kept through the level's load between), then what the
+// level's pack and texture set leave (osLowAlloc), up to LOW_LEVEL_TOP.
+#define BACKUP_WORK_BYTES   (24 * 1024)
+#define BACKUP_WORK_ADDR    (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - BACKUP_WORK_BYTES)
+#define SAVE_AREA_ADDR      (BACKUP_WORK_ADDR - SAVEGAME_SIZE)
+#define LOW_LEVEL_TOP       SAVE_AREA_ADDR
 
 struct ItemObj
 {
@@ -1745,7 +1801,7 @@ struct ItemObj
     uint8 goalState;
     uint8 waterState;
 
-    uint16 headOffset; // enemies only
+    uint16 headOffset; // enemies: the head forward of the pivot; other objects keep state here (see each)
     union {
         uint16 gymTimer;   // lara only
         uint16 aggression; // enemies only
@@ -1782,7 +1838,8 @@ struct ItemObj
     ItemObj* nextActive;
 
     static ItemObj* sFirstActive;
-    static ItemObj* sFirstFree;
+        static ItemObj* sFirstFree;
+    static int32 sFreeCount;    // the slots on it
 
     static ItemObj* add(ItemType type, Room* room, const vec3i &pos, int32 angleY);
     void remove();
@@ -1800,10 +1857,10 @@ struct ItemObj
     const Anim* animSet(int32 newAnimIndex, bool resetState, int32 frameOffset = 0);
     const Anim* animChange(const Anim* anim);
     void animCmd(bool fx, const Anim* anim);
-    void animSkip(int32 stateBefore, int32 stateAfter, bool advance = false);
+    void animSkip(int32 stateBefore, int32 stateAfter);
     void animProcess(bool movement = true);
     bool animIsEnd(int32 offset) const;
-    void animHit(int32 dirX, int32 dirZ, int32 hitTimer);
+    void animHit(int32 dirX, int32 dirZ, int32 ticks);
     bool moveTo(const vec3i &point, ItemObj* item, bool lerp);
 
     void updateRoom(int32 offset = 0);
@@ -1823,7 +1880,7 @@ struct ItemObj
 
     uint32 collideSpheres(Lara* lara) const;
     bool collideBounds(Lara* lara, CollisionInfo* cinfo) const;
-    void collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit) const;
+    void collidePush(Lara* lara, CollisionInfo* cinfo, bool enemyHit, bool bigPush = true) const;
     void collideRoom(int32 height, int32 yOffset) const;
 
     uint32 updateHitMask(Lara* lara, CollisionInfo* cinfo);
@@ -1831,11 +1888,13 @@ struct ItemObj
     void meshSwap(ItemType type, uint32 mask);
 
     ItemObj* init(Room* room);
+    ItemObj* create(Room* room);
 
     X_INLINE ItemObj() {}
     ItemObj(Room* room);
     virtual void activate();
     virtual void deactivate();
+    virtual void trigger();     // a trigger's object action, its code bits full
     virtual void hit(int32 damage, const vec3i &point, int32 soundId);
     virtual void collide(Lara* lara, CollisionInfo* cinfo);
     virtual void update();
@@ -1851,7 +1910,11 @@ struct ItemObj
 #define FLIP_FLAG_ONCE      32
 #define FLIP_FLAG_MASK      31
 
-#define SAVEGAME_SIZE   (8 * 1024)  // 8k EWRAM
+#define SAVEGAME_SIZE   (8 * 1024)  // the save buffer, in low work RAM (SAVE_AREA_ADDR)
+// The file is always this long, as retail's is always 0xD7C, so that the
+// space checked at boot is what any save takes, and a save writes over the
+// last in place: Atlantis' (LEVEL10B, 192 items) is the largest, 5,120.
+#define SAVE_FILE_BYTES 5120
 
 struct SaveGame
 {
@@ -1863,8 +1926,6 @@ struct SaveGame
     uint8  pickups;
     uint32 time;
     uint32 distance;
-    uint32 randSeedLogic;
-    uint32 randSeedDraw;
     uint16 mediUsed;
     uint16 ammoUsed;
     uint16 kills;
@@ -1874,28 +1935,6 @@ struct SaveGame
     uint8  flipmaps[MAX_FLIPMAPS];
 };
 
-// The file in backup RAM: the header, then the item data.
-struct SaveFile
-{
-    SaveGame game;
-    uint8    data[SAVEGAME_SIZE - sizeof(SaveGame)];
-};
-
-#define gSaveGame   gSaveFile.game
-#define gSaveData   gSaveFile.data
-
-#define SETTINGS_SIZE   128
-
-struct Settings
-{
-    uint8 controls_vibration:1;
-    uint8 controls_swap:1;
-    uint8 audio_sfx:1;
-    uint8 audio_music:1;
-    uint8 video_gamma:5;
-    uint8 video_fps:1;
-    uint8 video_vsync:1;
-};
 
 #define FD_SET_END(x,end)   ((x) |= ((end) << 15))
 #define FD_END(x)           ((x) >> 15)
@@ -1988,10 +2027,10 @@ enum EffectType
     FX_FINISH_LEVEL   ,
     FX_EARTHQUAKE     ,
     FX_FLOOD          ,
-    FX_UNK1           ,
+    FX_RAISING_BLOCK  ,
     FX_STAIRS2SLOPE   ,
-    FX_UNK3           ,
-    FX_UNK4           ,
+    FX_DROP_SAND      ,
+    FX_POWER_UP       ,
     FX_EXPLOSION      ,
     FX_LARA_HANDSFREE ,
     FX_FLIP_MAP       ,
@@ -2015,6 +2054,7 @@ enum EffectType
     FX_ASSAULT_FINISH ,
     FX_FOOTPRINT      ,
 // specific
+    FX_TR1_CHAIN_BLOCK = 15,    // the level effect 15 (an animation's 15 draws the left gun)
     FX_TR1_FLICKER    = 16
 };
 
@@ -2052,6 +2092,7 @@ enum SoundID
     SND_SHOTGUN_SHOT    = 45,
     SND_EMPTY           = 48,
     SND_HIT_UNDERWATER  = 50,
+    SND_BULLET_HIT      = 50,
         
     SND_UNDERWATER      = 60,
 
@@ -2078,7 +2119,8 @@ enum SoundID
     SND_INV_WEAPON      = 114,
     SND_INV_PAGE        = 115,
     SND_HEALTH          = 116,
-        
+    SND_RAISING_BLOCK   = 117,
+    SND_SAND            = 118,
     SND_STAIRS2SLOPE    = 119,
 
     SND_NATLA_SHOT      = 123,
@@ -2091,10 +2133,12 @@ enum SoundID
     SND_LAVA            = 149,
     SND_FLAME           = 150,
     SND_DART            = 151,
-        
+    SND_POWER_UP        = 155,
+    SND_SAND_DROP       = 161,
     SND_TNT             = 170,
     SND_MUTANT_DEATH    = 171,
     SND_SECRET          = 173,
+    SND_CHAIN_BLOCK     = 173,
 
     SND_HELICOPTER      = 297,
 
@@ -2103,11 +2147,6 @@ enum SoundID
     SND_WINSTON_PUSH    = 346,
     SND_WINSTON_TRAY    = 347
 };
-
-#define LARA_LOOK_ANGLE_MAX     ANGLE(22)
-#define LARA_LOOK_ANGLE_MIN     ANGLE(-42)
-#define LARA_LOOK_ANGLE_Y       ANGLE(44)
-#define LARA_LOOK_TURN_SPEED    ANGLE(2)
 
 enum CollisionType
 {
@@ -2250,7 +2289,6 @@ struct Level
     const SoundInfo* soundsInfo;
     const uint8* soundData;
     const int32* soundOffsets;
-    const uint8* roomsHigh;     // the rooms in the order their faces take high work RAM, NO_ROOM after (os.cpp)
 };
 
 // used by enemies
@@ -2262,8 +2300,9 @@ struct TargetInfo
     int16 angle;
     int16 rotHead;
     int16 tilt;
-    int16 turn;
-    uint32 dist;
+        int16 turn;
+    uint32 dist;        // to the target, across
+    int32 dist2;        // its square, as retail's info.distance (0x7FFFFFFF when far)
     uint16 boxIndex;
     uint16 boxIndexTarget;
     uint16 zoneIndex;
@@ -2348,9 +2387,6 @@ enum StringID {
     , STR_ALPHA_END_4
     , STR_ALPHA_END_5
     , STR_ALPHA_END_6
-    , STR_GBA_SAVE_WARNING_1
-    , STR_GBA_SAVE_WARNING_2
-    , STR_GBA_SAVE_WARNING_3
 // common
     , STR_LOADING
     , STR_LEVEL_STATS
@@ -2399,9 +2435,53 @@ enum StringID {
     , STR_INV_TITLE_OPTIONS
     , STR_INV_TITLE_MAIN
     , STR_INV_TITLE_KEYS
+    , STR_INV_TITLE_GAME_OVER
 // save game page
     , STR_SAVEGAME
     , STR_CURRENT_POSITION
+    , STR_SAVE_COMPLETE
+    , STR_SAVE_FAILED
+    , STR_TRY_AGAIN
+    , STR_NO_SAVE_GAMES
+// backup memory at boot (retail's 0603b76c)
+    , STR_BACKUP_NOT_READY_SYSTEM
+    , STR_BACKUP_NOT_READY_CART
+    , STR_BACKUP_CLEAR_1
+    , STR_BACKUP_CLEAR_2
+    , STR_BACKUP_CLEAR_3
+    , STR_BACKUP_CLEAR_4
+    , STR_BACKUP_CLEAR_5
+    , STR_BACKUP_CLEAR_6
+    , STR_BACKUP_CLEAR_7
+    , STR_BACKUP_SELECT_1
+    , STR_BACKUP_SELECT_2
+    , STR_BACKUP_LOW_1
+    , STR_BACKUP_LOW_2
+    , STR_BACKUP_LOW_3
+    , STR_BACKUP_LOW_4
+    , STR_BACKUP_LOW_5
+    , STR_BACKUP_LOW_6
+    , STR_BACKUP_LOW_7
+    , STR_BACKUP_LOW_8
+    , STR_BACKUP_LOW_9
+    , STR_BACKUP_LOW_10
+    , STR_BACKUP_RESTART_1
+    , STR_BACKUP_RESTART_2
+    , STR_BACKUP_RESTART_3
+    , STR_BACKUP_RESTART_4
+    , STR_BACKUP_RESTART_5
+    , STR_BACKUP_RESTART_6
+    , STR_BACKUP_RESTART_7
+    , STR_BACKUP_RESTART_8
+    , STR_BACKUP_RESTART_9
+    , STR_BACKUP_TITLE
+    , STR_BACKUP_WHICH_1
+    , STR_BACKUP_WHICH_2
+    , STR_BACKUP_SYSTEM
+    , STR_BACKUP_CARTRIDGE
+// the title and the attract demos (retail's 060334d0, 06011d48)
+    , STR_PRESS_START
+    , STR_DEMO_PLAY
 // inventory option
     , STR_GAME
     , STR_MAP
@@ -2654,6 +2734,16 @@ enum TrackID
     TRACK_TR1_CUT_4     = 22
 };
 
+// What a finished play level's statistics screen shows (retail's 06016558)
+struct LevelStats
+{
+    uint32 time;        // ticks
+    uint16 kills;
+    uint8  pickups;
+    uint8  secrets;     // a bit each
+    uint8  level;       // its LevelID
+};
+
 struct LevelInfo
 {
     const void*  data;
@@ -2693,8 +2783,39 @@ enum LevelID
     LVL_MAX
 };
 
+// The game's progress (retail's START_INFO array, saved with the game): what
+// Lara starts each level she has reached with, and whether the file holds
+// her position too (saved at a crystal) or only the progress (saved at a
+// level's end, retail's start[21] cleared then).
+struct Progress
+{
+    StartInfo starts[LVL_MAX];
+    uint8 position;
+    uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
+    uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved
+    uint8 shadows;      // gShadowsOriginal as the game was saved
+};
+
+// The file in backup RAM: the level played's header (cleared at each
+// level's start), the progress, then the item data. The first two are the
+// game's as it plays (gSaveFile); the file is put together, items and all,
+// in low work RAM (SAVE_AREA_ADDR) only as it is saved or loaded.
+struct SaveFile
+{
+    SaveGame game;
+    Progress progress;
+};
+
+#define gSaveGame   gSaveFile.game
+#define gSaveData   ((uint8*)(SAVE_AREA_ADDR + sizeof(SaveFile)))  // SAVEGAME_SIZE - sizeof(SaveFile) of it
+#define gProgress   gSaveFile.progress
+
 extern const LevelInfo gLevelInfo[LVL_MAX];
 extern LevelID gLevelID;
+// retail's level_item_count (06062804): the level's items and those their
+// initialisers add after them (Thor's hammer head, the creatures in pods and
+// statues). A save holds them all, and a load frees only the slots past them.
+extern int32 gLevelItemsCount;
 
 enum BarType {
     BAR_HEALTH,
@@ -2719,10 +2840,24 @@ extern const uint32 gSinCosTable[4096];
 
 extern Sphere gSpheres[2][MAX_SPHERES];
 
-extern Settings gSettings;
+extern int32 gGamma;            // the options' Gamma, -127..127, the screen's colour offset (retail's 0x060627a0), not saved
+extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f0), not saved
+// The PlayStation's colours and light (tools/pack_level.py, PS1_COLOURS), where the disc has its levels packed so
+// (osPs1Colours): the Gamma item's choice, saved with the game, and what the level loaded has, which
+// is the choice as it was when it loaded.
+extern uint8 gPs1ColoursWanted;
+extern uint8 gPs1Colours;
+extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
+// the Graphics items changed since power-on (GRAPHICS_LIGHTING, GRAPHICS_SHADOWS): a load keeps
+// the player's choice for those and takes the saved game's for the rest
+extern uint8 gGraphicsChanged;
+enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2 };
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
+extern int32 gLevelTrack;   // the track the level last played (retail's 0x06060bf0): reset only as a level starts
+void musicPlay(int32 track);    // a track played, and made the level's
+bool sndWaitTrack();            // till the drive plays (a cutscene's start)
 extern int32 gAnimTexFrame;
 extern int32 gBrightness;
 // The drawing state each CPU keeps for itself, so that both can draw at once:
@@ -2741,8 +2876,20 @@ struct CpuState
     const FloorData* lastFloorData; // Sector::getFloor's, for the caller
     FloorData lastFloorSlant;
     AABBs tmpBox;           // ItemObj::getBoundingBox's
+    bool chunky;            // retail's ChunkyFlag: steep slopes read flat (the camera's look for a place)
 };
 
+#ifdef TRS_HOST
+void hostTargetInfo(const ItemObj* enemy);  // host/host.cpp: TINFO=ITEM prints its target info each tick
+void hostRandLogic(void* caller);           // host/host.cpp: RNG=1 prints each logic random number's caller
+bool hostNoBubbles();                       // host/host.cpp: NOBUBBLES=1, none made (tools/retailrun.py --no-bubbles)
+bool hostQuakeLogic();                      // host/host.cpp: NOBUBBLES=1, the earthquake's stomp on a logic random number
+extern CpuState gHostCpuState;      // host/host.cpp: the one CPU's
+inline CpuState* cpuState()
+{
+    return &gHostCpuState;
+}
+#else
 // GBR changes only at boot: the compiler may reuse a read.
 inline CpuState* cpuState()
 {
@@ -2750,6 +2897,7 @@ inline CpuState* cpuState()
     asm("stc gbr, %0" : "=r"(state));
     return state;
 }
+#endif
 
 #define gLightAmbient   (cpuState()->lightAmbient)
 #define gLightRange     (cpuState()->lightRange)
@@ -2760,6 +2908,7 @@ inline CpuState* cpuState()
 #define gLastFloorData  (cpuState()->lastFloorData)
 #define gLastFloorSlant (cpuState()->lastFloorSlant)
 #define tmpBox          (cpuState()->tmpBox)
+#define gChunky         (cpuState()->chunky)
 extern int16 gViewRotation[9];
 extern int32 gRandTable[MAX_RAND_TABLE];
 extern int32 gCaustics[MAX_CAUSTICS];
@@ -2788,19 +2937,39 @@ X_INLINE uint32 swap32(uint32 x) {
 extern int32 gRandSeedLogic;
 extern int32 gRandSeedDraw;
 
+// An attract demo plays (game.h): Lara takes its input, as IN_* bits, a word
+// a tick in place of the pad's, till it ends (gameDemoEnd).
+extern bool gDemo;
+extern uint16 gDemoInput;
+void gameStartDemo();
+void gameDemoEnd();
+
 int32 rand_logic();
 int32 rand_draw();
+int32 rand_view();     // the drawing's alone (common.cpp)
 
 #define RAND_LOGIC(r) (rand_logic() * (r) >> 15)
 #define RAND_DRAW(r)  (rand_draw() * (r) >> 15)
 
-#define sincos(x,s,c) {\
-    uint32 sc = gSinCosTable[uint32(x << 16) >> 20];\
-    s = int32(sc) >> 16;\
-    c = int32(sc) << 16 >> 16;\
+// Retail's phd_sin and phd_cos (0603e0b0, 0603e0a8): the angle folded into
+// 0..90 degrees before >> 4, which reads the step above in the quadrants
+// that fold mirrored (sin in the second and fourth, cos in the first and
+// third). The renderer's own turns keep a >> 4 (drawing only, 0.08 degrees).
+X_INLINE int32 sinRetail(int32 x)
+{
+    uint32 a = uint16(x);
+    return int32(gSinCosTable[(a & 0x4000) ? ((a + 15) >> 4) & 4095 : a >> 4]) >> 16;
 }
 
-#define sin(x) (int32(gSinCosTable[uint32(x << 16) >> 20]) >> 16)
+X_INLINE int32 cosRetail(int32 x)
+{
+    uint32 a = uint16(x);
+    return int32(gSinCosTable[(a & 0x4000) ? a >> 4 : ((a + 15) >> 4) & 4095]) << 16 >> 16;
+}
+
+#define sincos(x,s,c) { s = sinRetail(x); c = cosRetail(x); }
+
+#define sin(x) sinRetail(x)
 
 int32 phd_atan(int32 x, int32 y);
 uint32 phd_sqrt(uint32 x);
@@ -2983,6 +3152,7 @@ X_INLINE vec3i matrixGetDir(const Matrix &m)
 
 void matrixFrame_c(const void* pos, const void* angles);
 void matrixSetView(const vec3i &pos, int32 angleX, int32 angleY);
+vec3i lightToView(int32 x, int32 y, int32 z);   // a world direction to gLightView under the view set
 
 #if defined(__GBA__) || defined(__GBA_WIN__)
 #define renderInit()
@@ -3009,15 +3179,22 @@ void clear();
 Room** renderWalk(Room* cameraRoom);
 void renderModel(const ItemObj* item);
 void renderModelUnder(const ItemObj* item);    // the inventory's: under the matrix on top, lit by gLight*
-void renderShadowCall(const ItemObj* item, int32 floor);
+void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop = false);   // a level mesh under the matrix on top, lit along gLightView; onTop: sorted over what it lies on
+void renderMeshSwap(int32 a, int32 b);          // two level meshes trade places for drawing
+void renderBolt(int32 x1, int32 y1, int32 z1, int32 x2, int32 y2, int32 z2, int32 width);  // view space
+void renderShadowCall(const ItemObj* item, int32 floor, int32 size);
+void renderShadows();       // the shadows drawn as gShadowsOriginal has them, from the next frame
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index);
 void renderRoomsFlipped();  // after flipMap, at levelCommit
 void renderTexturesShifted();   // after animTexturesShift
-void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index);
+void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room);
 void renderGlyph(int32 vx, int32 vy, int32 index);
+void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index);
+void pickupShow(int32 type);    // a picked-up item's sprite, bottom right a while (draw.h)
+void pickupsClear();
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z);
 void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int32 color2, int32 z);
-void renderBar(int32 x, int32 y, int32 width, int32 value, BarType type);
+void renderBar(int32 x, int32 y, int32 width, int32 filled, BarType type);    // filled: pixels of width
 bool renderBackground(const void* background);  // false: the frame is the scene's alone
 void* copyBackground();
 void closeBackground();
@@ -3043,6 +3220,7 @@ void drawLevelInit();
 void drawLevelFree();
 void drawText(int32 x, int32 y, const char* text, TextAlign align);
 void drawModel(const ItemObj* item);
+void ammoString(char* buf, int32 value, int32 width, char gun);
 void drawSprite(const ItemObj* item);
 void drawRooms(Camera* camera);
 void drawCinematicRooms();
@@ -3051,9 +3229,11 @@ void drawHUD(Lara* lara);
 
 void checkTrigger(const FloorData* fd, ItemObj* lara);
 void readLevel(const uint8 *data);
-bool trace(const Location &from, Location &to, bool accurate);
+bool trace(const Location &from, Location &to);
 
 Lara* getLara(const vec3i &pos);
+void lavaBurn(ItemObj* lara);
+bool explodingDeath(ItemObj* item, uint32 meshBits, int32 damage);
 
 bool useSwitch(ItemObj* item, int32 timer);
 bool useKey(ItemObj* item, ItemObj* lara);
@@ -3063,9 +3243,18 @@ void startLevel(LevelID id);
 void nextLevel(LevelID next);
 void flipMap();
 void setEffect(int32 effect, const ItemObj* item);
-void shakeCamera(int32 frames, bool add);
-void* soundPlay(int16 id, const vec3i* pos);
+void cameraBounce(int32 bounce);
+void floorShake(const ItemObj* item);
+// where: SND_DRY plays only with the camera out of water, SND_WET only
+// under it, SND_ANY anywhere (retail's Sound_Effect flags 0, 1, 2); a sound
+// without a place plays anywhere
+enum { SND_DRY = 0, SND_WET = 1, SND_ANY = 2 };
+void soundPlay(int16 id, const vec3i* pos, int32 where = SND_DRY);
 void soundStop(int16 id);
+void soundLoopsEnd();
+void soundLoopsStop();
+void soundSlotsUpdate();    // a frame's: the slots' levels and pans follow their places
+void soundSlotsClear();     // a new level's: every slot forgotten
 
 // TR1's box flags: a door or a block can stand in a blockable box, and blocks
 // it for enemies' paths while it does
@@ -3084,7 +3273,11 @@ X_INLINE void blockBox(uint16 boxIndex, bool blocked)
     }
 }
 bool gameSave();
+bool gameSaveProgress();
 bool gameLoad();
+void gameStartLevel(LevelID id);
+void startInfoNewGame();
+bool readSaveProgress(Progress &progress, uint8 &level);
 
 int32 doTutorial(ItemObj* lara, int32 track);
 
@@ -3092,12 +3285,21 @@ void sndInit();
 void sndInitSamples();
 void sndFreeSamples();
 void sndFill(int8* buffer);
-void* sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode);
+// A sample played (volume 1..64, pitch 128 its own rate, pan as the SCSP's
+// DIPAN: bits 3-0 the far side's attenuation, bit 4 set for the left): its
+// handle while it plays, -1 if it doesn't. A loop plays once, set again by
+// each call; any other sound takes a voice of its own.
+int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pan);
+void sndSetSample(int32 handle, int32 volume, int32 pan);
+bool sndSamplePlaying(int32 handle);
+void sndStopHandle(int32 handle);
 void sndPlayTrack(int32 track);
 bool sndTrackIsPlaying();
 void sndStopTrack();
 void sndStopSample(int32 index);
 void sndStop();
+void sndPause();        // the inventory's: every sample stopped, the CD paused
+void sndResume();       // and the CD going on where it was
 
 void palGrayRemap(uint8* data, int32 size);
 void palSet(const uint16* palette, int32 gamma, int32 bright);
@@ -3113,27 +3315,57 @@ int32 osGetSystemTimeMS();
 void osGameComplete();
 void osDrawDebug(); // the platform's debug menu and lines, and the fps counter, over the game
 #endif
-bool osSaveSettings();
-bool osLoadSettings();
+void osSetGamma(int32 gamma);   // the screen's colour offsets on gGamma
+bool osPs1Colours();            // the disc has the levels in the PlayStation's colours
+void osDimTitle(bool dim);      // the title's picture dimmed under the Controls page
+void osFadeOut();               // the frame shown to black, returning when it is
 bool osCheckSave();
 bool osSaveGame();
 bool osLoadGame();
+bool osReadSave();
+
+// Backup memory at boot, as retail's check (0603b76c) finds it: each device's
+// state for a file of SAVE_FILE_BYTES and the blocks one takes there (blocks
+// may be NULL), the device chosen (-1: saving off).
+enum BackupState {
+    BACKUP_ABSENT,
+    BACKUP_UNFORMATTED,
+    BACKUP_FULL,        // no file there and too few free blocks for one
+    BACKUP_READY
+};
+enum { BACKUP_SYSTEM, BACKUP_CARTRIDGE };
+BackupState osBackupState(int32 device, uint32* blocks);
+void osBackupUse(int32 device);
+bool osBackupOn();
 void osJoyVibrate(int32 index, int32 L, int32 R);
 void osSetPalette(const uint16* palette);
 const void* osLoadScreen(LevelID id);
+const void* osPressStart();     // the title's own picture (USATIT), under "Press START button"
+// A level's attract demo (DEMODATA/<level>.DEM) in work RAM that isn't the
+// level's, as words: Lara's x, y, z, her angles x, y, z and her room, then
+// the pad's input a tick (retail's bits) till -1; NULL if there's none.
+const int32* osLoadDemo(LevelID id);
+#ifndef NO_LEVEL_STARTS
+// The level starts the title's Start Game offers (DATA/STARTS.DAT, tools/levelstarts.py) in work RAM that isn't
+// the level's, and its size; NULL if there are none.
+const void* osLoadStarts(int32 &size);
+bool levelStartTake(LevelID id);
+#endif
 const void* osLoadLevel(LevelID id);
 #ifdef __SATURN__
-void osPlaceRooms(); // the rooms' vertices in high work RAM, where the DSP reads them
 // High work RAM for the level, from what the program leaves: 16-byte aligned,
 // until the next level loads; NULL if none is left. The level's mesh store
-// (DATA/<level>.MSH) is there; the rooms' faces take what the renderer's
-// tables leave, in the packer's order (level.roomsHigh) as long as it lasts,
-// the rest staying in low work RAM; after a flip map, the faces flipped into
-// a room with a place there move into it (osRoomFacesFlipped).
+// (DATA/<level>.MSH) is there, the renderer's tables, and the block the rooms'
+// vertices and faces are copied into as views want them (renderer/roomstream.h).
 void* osHighAlloc(uint32 bytes);
+void* osLowAlloc(uint32 bytes);     // from the low work RAM the level leaves, all of it again for the next
+uint32 osLowLeft();
+extern Sector* dynSectors;          // the rooms' changeable sectors (Room::modify), in low work RAM
+extern Nav::Cell* gLaraNavCells;
+extern int32 dynSectorsCount;
+extern int32 dynSectorsMax;
 const void* osMeshStore();
-void osPlaceRoomFaces();
-void osRoomFacesFlipped();
+const uint8* osLevelFile();
 #endif
 
 #ifdef PROFILING

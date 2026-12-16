@@ -19,8 +19,26 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes);
 // Whether this level has a plane.
 bool planeLevel();
 
-// Its floor's height; 0x7FFFFFFF, it has none.
+// Whether the level keeps the union clip (renderer/frame.h frameUnionClip): planes.txt's clips union.
+bool planeUnionClip();
+
+// The steps of 8 (of 255) colour offset A holds off the plane, its line colour screen giving them back as the fog
+// leaves them; 0, the fog by line (atLines) or no plane.
+int32_t planeLineSteps();
+
+// Its floor's height; 0x7FFFFFFF, it has none. Its ceiling's likewise.
 int32_t planeFloorY();
+int32_t planeCeilingY();
+
+// Its dips, a room's each (tools/pack_level.py take_masks): their faces past the plane show only through
+// the mouth, a box in world units / 8 at the plane's height.
+#define PLANE_DIPS      8
+struct PlaneDip
+{
+    uint8_t room, ceiling;
+    int16_t box[4];     // x0 z0 x1 z1
+};
+const PlaneDip* planeDips(int32_t &count);
 
 // Where the level's item textures go in bank B, read by the CPU alone: its top, past the
 // names, or between the cells and the table in B0, whichever holds them. Null: neither does.
@@ -44,8 +62,5 @@ void planeWater(bool under);
 // The list just made goes with the last view; and its plot is this one.
 void planeListMade();
 void planeListPlot(uint32_t plot);
-
-// The plane's constant offset: what its line colours add back, in 8-bit colour.
-#define PLANE_OFFSET    (-14 * 8)
 
 #endif
