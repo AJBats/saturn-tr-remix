@@ -83,6 +83,9 @@ endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
+ifdef CAMERA_AT
+CFLAGS  += -DCAMERA_AT=$(CAMERA_AT)       # testing: the camera held at room,x,y,z,pitch,heading (the overlay's cam row)
+endif
 ifdef SHIMMER_ONE_IN
 CFLAGS  += -DSHIMMER_ONE_IN=$(SHIMMER_ONE_IN)    # testing: water's shimmers this dense
 endif
