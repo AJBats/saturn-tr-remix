@@ -67,6 +67,7 @@ void frameInit(const FrameLevel &level)
     t.slots = texturesSlots();
     t.frame = level.frame;
     t.lod = level.lod;
+    t.edgeLines = level.edges ? EDGE_LINES : EDGE_NONE;
     t.pmod = level.pmod;
     for (int32_t l = 0; l < 3; l++) {
         t.pools[l] = level.pools[l];

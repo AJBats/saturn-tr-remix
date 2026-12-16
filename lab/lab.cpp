@@ -630,6 +630,7 @@ static void newRoomsInit()
     level.shade[1] = gameShadeCache(1);
     level.pmod = info.texturePmod;
     level.lod = info.lod;
+    level.edges = 0;
     level.pools[0] = info.detailVram;
     level.pools[1] = info.poolVram[1];
     level.pools[2] = info.poolVram[2];

@@ -62,12 +62,13 @@
     .equ    RUN_POINTS,     352
     .equ    RUN_FULL_OUT,   356
     .equ    RUN_SHADE_OF,   360
+    .equ    RUN_EDGE_LINES, 364     ! a face over this many lines seen edge on is left out (faces.h EDGE_LINES, DECIDE)
     .ifdef FINE_COMPACT
-    .equ    RUN_COMPACT,    364
-    .equ    RUN_CONV,       368
-    .equ    RUN_STUDY,      372
+    .equ    RUN_COMPACT,    368
+    .equ    RUN_CONV,       372
+    .equ    RUN_STUDY,      376
     .else
-    .equ    RUN_STUDY,      364
+    .equ    RUN_STUDY,      368
     .endif
     .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
@@ -85,7 +86,7 @@
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
     .equ    SPARSE_LINES,   64  ! faces.cpp's
-    .equ    EDGE_LINES,     8   ! faces.cpp's: a face over this many lines seen edge on is left out (DECIDE)
+    .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on are left out
 
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
@@ -224,12 +225,12 @@
     mov     r13, r6             ! turned: the lines as long as AD, BC
     mov     #1, r0
 1:  mov     r0, r13
-    ! seen edge on: over EDGE_LINES lines and under half a pixel of area for each (twice its area, its diagonals'
-    ! cross product, under the lines); or a thin strip VDP1 walks dear: under 2 pixels thick (twice its area under
-    ! 4 times its longest side's span) and its lines times their length over 24 times its area: to 'drop',
-    ! nothing kept. VDP1 walks a row of pixels over and over for it, and what lies either side covers where it
-    ! lies (OPEN_ISSUES 437)
-    mov     #EDGE_LINES, r0
+    ! seen edge on: over the run's edge lines (EDGE_LINES, or EDGE_NONE in a level that keeps every face) and
+    ! under half a pixel of area for each (twice its area, its diagonals' cross product, under the lines); or a
+    ! thin strip VDP1 walks dear: under 2 pixels thick (twice its area under 4 times its longest side's span) and
+    ! its lines times their length over 24 times its area: to 'drop', nothing kept. VDP1 walks a row of pixels
+    ! over and over for it, and what lies either side covers where it lies (OPEN_ISSUES 437)
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
     cmp/gt  r0, r8
     bf      19f
     mov.l   r6, @-r15           ! the lines' length
@@ -2741,8 +2742,11 @@ _facesRoomNear:
     mov     r7, r2
     mov     r0, r7
     ! seen edge on or a thin strip VDP1 walks dear, as DECIDE tests a whole face, left out (T clear: the list isn't
-    ! full). Its corners are held near the frame, so the products fit
-1:  mov.l   r13, @-r15
+    ! full), in a level that leaves them out. Its corners are held near the frame, so the products fit
+1:  mov.l   @(RUN_EDGE_LINES, gbr), r0
+    cmp/eq  #EDGE_LINES, r0
+    bf      9f                  ! a level that keeps every face
+    mov.l   r13, @-r15
     mov.l   r5, @-r15
     mov.l   r14, @-r15
     LINESPAN r1, r7, r13        ! AD
@@ -2804,7 +2808,7 @@ _facesRoomNear:
 3:  mov.l   @r15+, r14
     mov.l   @r15+, r5
     mov.l   @r15+, r13
-    mov.l   r8, @(8, r9)
+9:  mov.l   r8, @(8, r9)
     mov.l   @(RUN_PIECE_W1, gbr), r0
     mov.l   r0, @(4, r9)
     mov.l   @(RUN_PIECE_W0, gbr), r0

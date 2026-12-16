@@ -1732,6 +1732,9 @@ void renderLevelInit()
     f.shade[1] = vram ? &gShadeCaches[1] : nullptr;
     f.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_HSS;
     f.lod = ROOM_TEXELS;
+    // room faces seen edge on, and thin strips VDP1 walks dear, left out (faces.h EDGE_LINES) where VDP1 needs it:
+    // Palace Midas's garden (OPEN_ISSUES 437). Every other level draws every face, and the test costs it nothing
+    f.edges = gLevelID == LVL_TR1_6;
     for (int32 l = 0; l < 3; l++) {
         f.pools[l] = gDetailPoolVram[l];
     }

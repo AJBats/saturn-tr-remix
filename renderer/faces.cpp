@@ -1114,11 +1114,6 @@ static bool roomQuadFacing(const FaceRoom &room, const RoomQuad &q)
 // near the camera can take more than the rest of the frame. As facesroom.s's.
 #define SPARSE_LINES    64
 
-// A face seen edge on, over this many lines and under half a pixel of area for each, is left out: VDP1 walks a row
-// of pixels over and over for it, and what lies either side covers where it lies. So is a thin strip VDP1 walks
-// dear: under 2 pixels thick, its lines times their length over 24 times its area. As facesroom.s DECIDE's.
-#define EDGE_LINES      8
-
 #ifdef RENDER_LAB
 
 // The old path the lab's captures were taken with: a quad a plane cuts, or near
@@ -1342,13 +1337,13 @@ NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Verte
 
 // A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on or a thin
 // strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out.
-NEAR_CODE static void nearCommand(CommandList &list, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
+NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
                         const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d)
 {
     if (list.cmd == list.end)
         return;
     const int32_t lines = max(span(&a.v, &d.v), span(&b.v, &c.v));
-    if (lines > EDGE_LINES)
+    if (lines > edge)
     {
         const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
@@ -1388,7 +1383,7 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_FLIPPED) {
             faceVoid(list, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v);     // no old pixels where it was
         } else if (test != NEAR_OFF) {
-            nearCommand(list, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
+            nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
     return true;
@@ -1469,7 +1464,7 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         {
             const NearPoint* const* p = quarter[i];
             if (tests[i] != NEAR_OFF) {
-                nearCommand(list, w, flags, srca, tex.size, *p[0], *p[3], *p[2], *p[1]);
+                nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[3], *p[2], *p[1]);
             }
         }
         return true;
@@ -1481,7 +1476,7 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_OFF)
             continue;
         if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
-            nearCommand(list, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
+            nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
     return true;
@@ -1537,7 +1532,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     if (sparse && variant < 2 && min(along, across) >= SPARSE_LINES)
         return;
     const int32_t lines = turned ? across : along;
-    if (lines > EDGE_LINES)
+    if (lines > t.edgeLines)
     {
         // seen edge on: twice its area under its lines; or a thin strip VDP1 walks dear, as facesroom.s DECIDE's
         const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
@@ -2669,6 +2664,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
+              offsetof(RoomRun, edgeLines) == 364 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2750,6 +2746,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.materials = t.materials;
     run.frame = t.frame;
     run.lod = t.lod;
+    run.edgeLines = t.edgeLines;
     run.fullOut = ~t.frame;
     run.end = list.end;
     run.heads = list.heads;

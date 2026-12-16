@@ -325,6 +325,13 @@ struct RoomMaterial
 
 // The room texture cache as the frame finds it, and what room faces take
 // from the level besides their own data.
+// A room face seen edge on, over EDGE_LINES lines and under half a pixel of area for each, is left out in the levels
+// that ask (frame.h FrameLevel.edges): VDP1 walks a row of pixels over and over for it, and what lies either side
+// covers where it lies. So is a thin strip VDP1 walks dear: under 2 pixels thick, its lines times their length over
+// 24 times its area. EDGE_NONE elsewhere: no face has so many lines, every face is drawn.
+#define EDGE_LINES      8
+#define EDGE_NONE       0x7FFFFFFF
+
 struct RoomTextures
 {
     const Texture* textures;
@@ -335,6 +342,7 @@ struct RoomTextures
     uint32_t frame;             // the frame's: a slot drawn is marked with it
     int32_t lod;                // 4 x the texels a pixel along a face's lines past which it
                                 // takes the next mip level; 0, full res only
+    int32_t edgeLines;          // EDGE_LINES in a level whose faces seen edge on are left out, else EDGE_NONE
     uint32_t pmod;              // textured faces' draw mode
     uint32_t pools[3];          // each level's pool in VDP1 VRAM: full res, half, quarter
     int32_t (*miss)(uint32_t key, uint32_t size, uint32_t variant);  // a texture the cache
@@ -528,12 +536,13 @@ struct RoomRun
     const RoomVertex* points;   // +352 the room's
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
     const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
+    int32_t edgeLines;          // +364 RoomTextures'
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +364 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +368 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +368 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +372 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +364 the list's (+372 with FINE_COMPACT)
+    uintptr_t study;            // +368 the list's (+376 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;

@@ -42,5 +42,5 @@ LEVEL5 floor -768 x 37 51 z 34 59 rims 2 light skirt fog lines
 # giant statue in it (static 30) where they're drawn past that window (on VDP2 they showed through it, black: spot
 # midas-gate-through). The cavity is a dip, its faces kept to its mouth, the ceiling's tiles round it masks. The
 # level keeps the union clip. Saturn, VDP1 a list: the far end 34.0 -> 30.5 ms (with the thin strips left out,
-# faces.cpp EDGE_LINES), the gate 28.4 -> 26.5.
+# faces.h EDGE_LINES), the gate 28.4 -> 26.5.
 LEVEL6 floor 512 ceiling -2304 x 56 63 z 48 56 light skirt clips union
