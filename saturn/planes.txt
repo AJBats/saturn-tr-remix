@@ -37,8 +37,10 @@ LEVEL5 floor -768 x 37 51 z 34 59 rims 2 light skirt fog lines
 #
 # Palace Midas: the garden's lowest step at its gate (y 512: the passage's last sector and the garden's first two
 # columns), the user's idea for the open gate's views; everything there draws over it. Its ceiling: the high one
-# over the garden's open middle (y -2304, room 70's), the user's idea for its far end (spot midas-arcade); the
-# cavity in it that rises to room 73 is a dip, its faces kept to its mouth and the ceiling's tiles round it masks.
-# The level keeps the union clip. Saturn, VDP1 a list: the far end 34.0 -> 30.3 ms (with the thin strips left
-# out, faces.cpp EDGE_LINES), the gate 28.4 -> 26.5.
-LEVEL6 floor 512 ceiling -2304 x 56 66 z 48 56 light skirt clips union
+# over the garden's open middle (y -2304, room 70's), the user's idea for its far end (spot midas-arcade), but only
+# to x 63: past it, by the cavity that rises to room 73's high window, it stays polygons, which hide room 73 and the
+# giant statue in it (static 30) where they're drawn past that window (on VDP2 they showed through it, black: spot
+# midas-gate-through). The cavity is a dip, its faces kept to its mouth, the ceiling's tiles round it masks. The
+# level keeps the union clip. Saturn, VDP1 a list: the far end 34.0 -> 30.5 ms (with the thin strips left out,
+# faces.cpp EDGE_LINES), the gate 28.4 -> 26.5.
+LEVEL6 floor 512 ceiling -2304 x 56 63 z 48 56 light skirt clips union

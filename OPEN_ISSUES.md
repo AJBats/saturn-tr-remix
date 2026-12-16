@@ -463,9 +463,14 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   walkway's top, among them a dark line drawn across the whole frame over Lara; priced on 35 stepwise captures
   across the game, no pixel left unwritten. Now the far end is 0.6 ms inside the erase's line (about 30.9), and the
   master works 29.3 ms a step before the gate.
+- The user on the Saturn (2026-12-15, spot `midas-gate-through`, Lara 69@58477:512:53669 heading 5144, the camera
+  back in the passage): black flickering under the far end of the ceiling. Room 73 (the hall past the garden's east
+  wall, seen through room 70's high window) and the giant statue in it (static 30) are drawn past that window; the
+  polygon ceiling painted over them, VDP2's can't. The ceiling now stops at x 63, the strip by the window polygons
+  (40 tiles of 53): no black at that view (Mednafen); Saturn: the far end 30.5 ms (30.3 with the whole ceiling),
+  steady 30 fps; the user's gate view 22.9 ms.
 - Not done: at the held camera Mednafen leaves the walkway under the camera undrawn (a black wedge bottom left,
-  about 6,000 pixels; the user's photo shows floor there); room 73, seen through the cavity's top, isn't kept to
-  the cavity's mouth (no rooms past a ceiling are), so from far below some of it could show over the ceiling.
+  about 6,000 pixels; the user's photo shows floor there).
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
