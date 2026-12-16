@@ -471,6 +471,27 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   steady 30 fps; the user's gate view 22.9 ms.
 - Not done: at the held camera Mednafen leaves the walkway under the camera undrawn (a black wedge bottom left,
   about 6,000 pixels; the user's photo shows floor there).
+- The Cistern, before merging (2026-12-16): the user felt it slower than main in a playthrough. Both spots are CPU
+  bound on the Saturn. Two of the branch's costs fixed: every mesh's projection on the master had become calls and
+  two runs (the slave's help f66cdec, the tree's record c970084), about 120 instructions a mesh, now inline again
+  (ba4e407); the edge-on and thin-strip test ran on every room face of every level, now Palace Midas alone (3e1963c,
+  the user's call), which also takes the Cistern's 1-pixel crack (bot chain tick 12000, room 3) away. Saturn,
+  standing, two traces each (build/night/sl_*, sv_*):
+
+  | | main | branch before | branch now |
+  |---|---|---|---|
+  | hall (`cistern`): spare a frame | 4.1 | 3.1 | 3.7 |
+  | hall: the master's draws | 7.5 | 8.5 | 7.9 |
+  | look-down (`cistern-flood-down`): frame | 35.2 | 38.0 | 36.3 |
+  | look-down: the master's draws | 9.7 | 11.5 | 10.4 |
+
+  What's left is small pieces the Saturn shows and Mednafen doesn't: the slave's rooms +0.15 (hall) / +0.6
+  (look-down), the master's draws +0.4 / +0.75 (the window cut about 0.3-0.45 of it), and their knock-on: the slave
+  gets less of the next frame's rooms done ahead, so the master projects more of them (+0.5) and the slave's update
+  runs beside the master's chunks on the bus (+0.25). Tried off on the Saturn at the look-down, none of which
+  shortened its frame: the slave's help, the turned near quads, the window cut (each saving shifts the shared water
+  shimmers between the CPUs). Mednafen soak of the Cistern (the bot's route, 101,549 frames), the CPUs' margin at
+  the 1st percentile: main 5.5 ms, branch before 3.5, now 4.0.
 
 ### 438. The slave could build the faces of the objects it projects
 *Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
