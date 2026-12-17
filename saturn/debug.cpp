@@ -754,12 +754,7 @@ static void stampRemove(Stamp* s)
 
 static void occludeUpdate(uint16 pressed)
 {
-    static bool hooked;
-    if (!hooked)
-    {
-        renderHideWith(stampsHide);
-        hooked = true;
-    }
+    renderHideWith(stampsHide);     // each time: a video zeroes the renderer's buffers
     if (gStampLevel != int32(gLevelID))
     {
         gStampLevel = gLevelID;

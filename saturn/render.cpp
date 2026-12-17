@@ -2095,6 +2095,13 @@ void* renderScratch(uint32 size)
     return render::gFrameCmds;
 }
 
+void renderStop()
+{
+    render::frameNextDrop();
+    gAheadWalked = false;
+    gListPending = false;
+}
+
 void renderUploadReady()
 {
     if (vdp1Drawn()) {
