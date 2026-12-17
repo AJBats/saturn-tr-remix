@@ -73,6 +73,28 @@ def screen_box(img):
     return cols[0], rows[0], cols[-1] + 1, rows[-1] + 1
 
 
+def value_rows(white, x0, x1):
+    """The 15 value rows' tops and their spacing in the picture: runs of lit lines, 15 in a row equally spaced
+    (a capture may crop the screen's top and bottom, so the rows place it, not the background's box)."""
+    import numpy as np
+    prof = white[:, x0:x1].sum(axis=1)
+    runs, start = [], None
+    for y, v in enumerate(prof):
+        if v > 3 and start is None:
+            start = y
+        elif v <= 3 and start is not None:
+            runs.append(start)
+            start = None
+    best = None
+    for i in range(len(runs) - len(LABELS) + 1):
+        tops = np.array(runs[i:i + len(LABELS)], float)
+        steps = np.diff(tops)
+        if steps.min() > 0 and steps.max() - steps.min() <= max(2, steps.mean() * 0.08):
+            if best is None or steps.std() < best[1]:
+                best = (tops, steps.std())
+    return None if best is None else best[0]
+
+
 def read_picture(path):
     """The report's numbers from a picture of it, or None if it isn't one (or doesn't read whole)."""
     from PIL import Image
@@ -81,10 +103,15 @@ def read_picture(path):
     box = screen_box(img)
     if not box:
         return None
-    x0, y0, x1, y1 = box
-    sx, sy = (x1 - x0) / SCREEN_W, (y1 - y0) / SCREEN_H
+    x0, _, x1, _ = box
+    sx = (x1 - x0) / SCREEN_W
     a = np.asarray(img).astype(int)
     lum = a.sum(axis=2) / 3
+    tops = value_rows(lum > 150, int(x0), int(x0 + 200 * sx))
+    if tops is None:
+        return None
+    sy = (tops[-1] - tops[0]) / ((len(LABELS) - 1) * 11)
+    y0 = tops[0] - 38 * sy
 
     def lit(px, py):
         # the mean over the middle half of a glyph's 2 x 2 Saturn-pixel cell
