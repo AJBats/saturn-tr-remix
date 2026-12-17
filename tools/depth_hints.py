@@ -17,8 +17,9 @@ import trsat  # noqa: E402
 WHERE = r'(?:(\d+)\s+(\d+)\s+(\d+)|(\*))'
 THING = r'(?:item\s+(\d+)|static\s+(\d+):(\d+))'
 FACES = r'((?:[qt]\d+\s*)+)'
+RUN_SHIFT = 8   # render.cpp DepthHint.polygon: the run of polygons after the first
 LINE = re.compile(rf'(LVL_\w+)\s+{WHERE}\s+{THING}\s+'
-                  rf'(?:([+-]?\d+)|(?:m(\d+)\s+([qt])(\d+)\s+)?behind\s+room\s+(\d+)\s+{FACES})$')
+                  rf'(?:([+-]?\d+)|(?:m(\d+)\s+([qt])(\d+)(?:-(\d+))?\s+)?behind\s+room\s+(\d+)\s+{FACES})$')
 UNDER = re.compile(r'(LVL_\w+)\s+\*\s+item\s+(\d+)\s+under$')
 TRIANGLE = 0x8000
 ANYWHERE = 0xFF
@@ -39,10 +40,10 @@ def parse(src):
             continue
         m = LINE.match(line)
         if not m:
-            sys.exit(f'{src}:{n}: not "level WHERE THING buckets" or "level WHERE THING [mN qN|tN] '
+            sys.exit(f'{src}:{n}: not "level WHERE THING buckets" or "level WHERE THING [mN qN|tN|qN-M] '
                      f'behind room R qN|tN...": {line}')
         (level, room, bx, bz, anywhere, item, owner, static, buckets,
-         node, kind, index, behind_room, faces) = m.groups()
+         node, kind, index, last, behind_room, faces) = m.groups()
         room, bx, bz = (ANYWHERE, 0, 0) if anywhere else (int(room), int(bx), int(bz))
         thing = (0, 0, int(item)) if item is not None else (1, int(owner), int(static))
         if buckets is not None:
@@ -50,7 +51,12 @@ def parse(src):
                 sys.exit(f'{src}:{n}: 0 buckets: {line}')
             hints.append((level, room, bx, bz, *thing, int(buckets), 0, 0, 0, 0))
             continue
-        own = (int(node), polygon(kind + index)) if node is not None else (WHOLE, 0)
+        own = (WHOLE, 0)
+        if node is not None:
+            run = int(last) - int(index) if last is not None else 0
+            if not 0 <= run < 128 or int(index) > 255:
+                sys.exit(f'{src}:{n}: a run of faces is up to 128 from one at most 255: {line}')
+            own = (int(node), polygon(kind + index) | run << RUN_SHIFT)
         for face in faces.split():
             hints.append((level, room, bx, bz, *thing, 0, own[0], int(behind_room), own[1], polygon(face)))
     return hints

@@ -15,7 +15,7 @@
 #   mN qN behind room R qN...   the same for one face of it, of its mesh N
 #                               (from its first), as the renderer draws it:
 #                               for a mesh the diet simplifies (tools/diet.py),
-#                               the diet's
+#                               the diet's; qN-M for the run of faces N to M
 #   under                       (an item, anywhere) it lies wholly under the
 #                               floor on VDP2 (saturn/planes.txt), which can't
 #                               hide it as a floor of polygons did. Seen from a
@@ -72,3 +72,16 @@ LVL_TR1_5     *              item 31        under
 # leaves over the walls (the user's, 2026-12-15, spot midas-look-down); the walls hide them.
 LVL_TR1_6     *              static 69:19   behind room 68 q38
 LVL_TR1_6     *              static 69:20   behind room 68 q34
+
+# Palace Midas: the hall's six tall pillars (static 17, room 11) hold up the walkway round the hall's opening (room 12,
+# floor at y -4608): each stands under one square of the walkway, its capital (retail faces 5 to 9: the top, 5 under
+# the walkway's underside, and its four sides) 261 to 386 under its floor. The sort drew the capital over that floor
+# and over the walkway's edge, which hide it (the user's, 2026-12-16, flying the walkway). Each capital is drawn
+# behind the floor square above it; the rest of the pillar stays as sorted (moved behind the floor too, the hall's
+# floor and walls drew over it).
+LVL_TR1_6     *              static 11:0    m0 q5-9  behind room 12 q60
+LVL_TR1_6     *              static 11:1    m0 q5-9  behind room 12 q61
+LVL_TR1_6     *              static 11:4    m0 q5-9  behind room 12 q57
+LVL_TR1_6     *              static 11:5    m0 q5-9  behind room 12 q47
+LVL_TR1_6     *              static 11:6    m0 q5-9  behind room 12 q49
+LVL_TR1_6     *              static 11:7    m0 q5-9  behind room 12 q53

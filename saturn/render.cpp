@@ -2126,6 +2126,12 @@ void stageEnd(uint32_t stage)
     traceEnd(stage < render::STAGE_JOBS ? TRACE_MASTER : TRACE_SLAVE, kStageIds[stage]);
 }
 
+#ifdef DEPTH_STUDY
+// tools/depthsee.py's views: while the first word is set, the game's frames are drawn from this room, place,
+// tilt and turn in place of the camera's (game.h gameRender)
+int32 gStudyView[7];
+#endif
+
 bool renderBackground(const void* background)
 {
     ItemObj* lara = (ItemObj*)(void*)players[0];

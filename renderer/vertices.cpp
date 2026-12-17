@@ -1223,7 +1223,6 @@ void verticesRoomWait(uint32_t i, uint32_t &wait)
         }
         wait += ticksCycles(w0, ticks());
     }
-    cacheDrop(roomVertices(gRooms[i]), gRooms[i].verticesCount * sizeof(Vertex));
 }
 
 // Body job i, fed as its root's mesh: its pieces' records (each one's
