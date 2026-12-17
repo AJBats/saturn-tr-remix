@@ -72,3 +72,15 @@ LVL_TR1_5     *              item 31        under
 # leaves over the walls (the user's, 2026-12-15, spot midas-look-down); the walls hide them.
 LVL_TR1_6     *              static 69:19   behind room 68 q38
 LVL_TR1_6     *              static 69:20   behind room 68 q34
+
+# Palace Midas: the hall's six tall pillars (static 17, room 11) hold up the walkway round the hall's opening (room 12,
+# floor at y -4608): each stands under one square of the walkway, its top (retail face 5) touching the walkway's
+# underside, 261 below its floor. No camera sees that top: from above the walkway's floor hides it, and from across
+# the opening the walkway's edge. The sort drew it over both (the user's, 2026-12-16, flying along the walkway).
+# The rest of the pillar stays as sorted: moved behind the floor too, the hall's floor and walls drew over it.
+LVL_TR1_6     *              static 11:0    m0 q5  behind room 12 q60
+LVL_TR1_6     *              static 11:1    m0 q5  behind room 12 q61
+LVL_TR1_6     *              static 11:4    m0 q5  behind room 12 q57
+LVL_TR1_6     *              static 11:5    m0 q5  behind room 12 q47
+LVL_TR1_6     *              static 11:6    m0 q5  behind room 12 q49
+LVL_TR1_6     *              static 11:7    m0 q5  behind room 12 q53
