@@ -16,7 +16,10 @@ EWRAM_DATA int32 gControlMethod;
 EWRAM_DATA uint8 gPs1ColoursWanted = START_LIGHTING;    // till a saved game's is loaded
 EWRAM_DATA uint8 gPs1Colours;
 EWRAM_DATA uint8 gShadowsOriginal;
-EWRAM_DATA uint8 gResolutionTall;
+#ifndef START_TALL
+#define START_TALL 0        // the original's 224 lines; a test's build may start at 240 (1)
+#endif
+EWRAM_DATA uint8 gResolutionTall = START_TALL;
 EWRAM_DATA uint8 gGraphicsChanged;
 EWRAM_DATA SaveFile gSaveFile;
 
