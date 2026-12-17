@@ -223,6 +223,12 @@ GAME_SRC := $(wildcard saturn/*.c saturn/*.cpp saturn/*.s) openlara/common.cpp \
 ifeq ($(FMV_PS1),)
 GAME_SRC := $(filter-out saturn/fmvplay.cpp saturn/cinepak.cpp,$(GAME_SRC))
 endif
+# MEASURE=1: the release's layout with the frame's numbers summed and shown at the end of a window
+# (saturn/measure/measure.cpp, tools/relmeasure.py, tools/hwtest.sh); a release build otherwise, no START_LEVEL
+ifeq ($(MEASURE),1)
+GAME_SRC += saturn/measure/measure.cpp
+LDFLAGS += -Wl,--wrap=vblankInHandler -Wl,--wrap=_Z10fmvPicturePKcii -Wl,--wrap=_Z7fmvPlayPKcb
+endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
 
@@ -326,6 +332,15 @@ endif
 %/0MAIN.BIN: %/0MAIN.elf
 	$(OBJCOPY) -O binary $< $@
 
+ifeq ($(MEASURE),1)
+MEASURE_LEVEL ?= LVL_TR1_1
+$(BUILD)/gen/measure_probe.h: saturn/measure/probe.cpp $(HEADERS) | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -DMEASURE_LEVEL=$(MEASURE_LEVEL) -S -o $(@D)/measure_probe.s $<
+	$(PY) tools/relmeasure.py probe $(@D)/measure_probe.s $@
+$(BUILD)/obj/saturn/measure/measure.cpp.o: $(BUILD)/gen/measure_probe.h
+$(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(if $(MEASURE_YAW),-DMEASURE_YAW=$(MEASURE_YAW))
+endif
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
 	$(if $(HW_BENCH_AT),NM=$(abspath $(SH_BIN))/$(SH_PREFIX)nm $(PY) tools/profile_regions.py $@)
