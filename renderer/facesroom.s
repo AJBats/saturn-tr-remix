@@ -2441,7 +2441,8 @@ _facesRoomNear:
     add     #8, r13
 
 .LnearMaxX:     .short  480
-.LnearMaxY:     .short  352
+    RES     RES_HOLD_WORD
+.LnearMaxY:     .short  352         ! FRAME_HEIGHT + OFF_FRAME_MAX
 
     ! the point at r13 wibbled, if on the frame, r13 past it; r0, r5, r6, r8
 .LnearWibble:
@@ -2613,7 +2614,8 @@ _facesRoomNear:
     .align 2
 .LnearVoid:     .long   .Lvoid
 .LnearHoldX:    .short  480
-.LnearHoldY:    .short  352
+    RES     RES_HOLD_WORD
+.LnearHoldY:    .short  352         ! FRAME_HEIGHT + OFF_FRAME_MAX
     .align 2
 
     ! a room face, corners r1, r2, r3, r7, corner A at the shade r8 from which its

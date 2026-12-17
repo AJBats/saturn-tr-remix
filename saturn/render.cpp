@@ -2361,8 +2361,8 @@ void clear()
 // their kinds (renderer/resfix.inc), are rewritten for the other.
 
 extern "C" const uint32 _resfix_start[], _resfix_end[];     // saturn.ld's __resfix_start, __resfix_end
-enum { RES_HALF8 = 1, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_EDGE,
-       RES_HALF_HIGH, RES_CENTRE };
+enum { RES_HALF8 = 1, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
+       RES_EDGE, RES_HALF_HIGH, RES_CENTRE };
 
 static uint32 resValue(uint32 kind, uint32 h)
 {
@@ -2375,6 +2375,7 @@ static uint32 resValue(uint32 kind, uint32 h)
         case RES_LAST8:     return (h - 1) & 0xFF;
         case RES_WORD:      return h;
         case RES_HALF_WORD: return h / 2;
+        case RES_HOLD_WORD: return h + 128;     // faces.cpp OFF_FRAME_MAX
         case RES_EDGE:      return ((h + 1) << 16) - 1;
         case RES_HALF_HIGH: return (h / 2) << 16;
         default:            return (FRAME_WIDTH / 2) << 16 | h / 2;    // RES_CENTRE
@@ -2392,7 +2393,7 @@ static void codeLines(uint32 h)
         const uint32 v = resValue(kind, h);
         if (kind <= RES_LAST8) {
             at[1] = uint8(v);   // an instruction's immediate, its low byte
-        } else if (kind <= RES_HALF_WORD) {
+        } else if (kind <= RES_HOLD_WORD) {
             *(uint16*)at = uint16(v);
         } else {
             *(uint32*)at = v;
@@ -2409,7 +2410,7 @@ static void codeLinesCheck()
     {
         const uint32 kind = *r >> 28;
         const uint8* at = (const uint8*)(*r & 0x0FFFFFFF);
-        const uint32 held = kind <= RES_LAST8 ? at[1] : kind <= RES_HALF_WORD ? *(const uint16*)at : *(const uint32*)at;
+        const uint32 held = kind <= RES_LAST8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
         if (held != resValue(kind, SCREEN_LINES_LOW))
         {
             static const char* const labels[] = { "AT", "KIND", "HOLDS" };
@@ -2469,7 +2470,8 @@ void renderInit()
 // inventory drawn again at the new height.
 void renderLines(int32 lines)
 {
-    if (lines == FRAME_HEIGHT)
+    const int32 from = FRAME_HEIGHT;
+    if (lines == from)
         return;
     render::frameNextDrop();
     slaveWait();
@@ -2483,20 +2485,23 @@ void renderLines(int32 lines)
     }
     planeLines();
     padInit();
-    if (screenCaptured()) {
-        screenRecapture();
-    }
+    screenLines(from);
 #ifdef HW_LOG
-    // a plane level's trace in the bitmap's lines past those shown, its rings started again there, the
-    // lines it leaves clear
+    // a plane level's trace in the bitmap's lines past those shown: the lines it leaves clear (a picture's
+    // moved over them, screenLines), its rings started again there if they were running (a video between
+    // levels has them stopped)
     if (planeLevel())
     {
+        const bool running = traceText() != nullptr;
         traceStop();
         volatile uint32* tail = (volatile uint32*)VDP2_BITMAP_TAIL(SCREEN_LINES_LOW);
-        for (int32 i = 0; i < (SCREEN_LINES_TALL - SCREEN_LINES_LOW) * 1024 / 4; i++) {
+        for (int32 i = 0; screenOverlayFree() && i < (SCREEN_LINES_TALL - SCREEN_LINES_LOW) * 1024 / 4; i++) {
             tail[i] = 0;
         }
-        traceLevel((const void*)VDP2_BITMAP_TAIL(lines), (const void*)VDP2_BANK_B);
+        traceMove((const void*)VDP2_BITMAP_TAIL(lines), (const void*)VDP2_BANK_B);
+        if (running) {
+            traceResume();
+        }
     }
 #endif
 }

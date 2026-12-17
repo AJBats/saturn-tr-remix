@@ -100,6 +100,8 @@ void traceInit();
 void traceLevel(const void* start, const void* end);
 void traceStop();
 void traceResume();
+// The level's area moved (the frame's lines changed), the rings stopped: traceResume starts them there.
+void traceMove(const void* start, const void* end);
 
 // The overlay's Trace option: no events (each costs a Saturn a timer read,
 // about 110 cycles, and a few stores), the stages, or the stages and the

@@ -1796,4 +1796,4 @@ _facesMeshCardsAsm:
     .align  2
 .LfacingHalve:  .short  936
     .align  2
-.LfacingFocal:  .long   _gFocalScale
+.LfacingFocal:  .long   _gFocalScaleY  ! a facing card stands upright: its length goes up the screen

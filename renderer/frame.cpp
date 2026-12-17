@@ -153,7 +153,7 @@ void frameUnionClip(bool on)
 
 static inline bool frameWindowed(const int32_t* clip)
 {
-    return clip[0] > 0 || clip[1] > 0 || clip[2] < 352 || clip[3] < 224;    // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
+    return clip[0] > 0 || clip[1] > 0 || clip[2] < 352 || clip[3] < gFrameHeight;    // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
 }
 
 static inline void frameUnionMark(Command* c, Command* end)
@@ -359,7 +359,7 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
 #define WINDOW_BOTTOM   0x10
 #define WINDOW_EDGES    0x1E
 #define WINDOW_FRAME_W  352     // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
-#define WINDOW_FRAME_H  224
+#define WINDOW_FRAME_H  gFrameHeight
 
 static bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, Vertex* v, uint32_t &mode,
                         bool &windowed)
@@ -1129,7 +1129,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     gListClip[0] = gListClip[1] = 0;
     gListClip[2] = 352 - 1;
-    gListClip[3] = 224 - 1;
+    gListClip[3] = gFrameHeight - 1;
     if (gUnionClip)
     {
         int32_t box[4] = { 0x7FFF, 0x7FFF, -0x7FFF, -0x7FFF };

@@ -9,9 +9,10 @@
     .equ    RES_LAST8,      5       ! ... the height - 1, its low 8 bits (extu.b after)
     .equ    RES_WORD,       6       ! a .word: the height
     .equ    RES_HALF_WORD,  7       ! ... the height / 2
-    .equ    RES_EDGE,       8       ! a .long: (the height + 1) << 16, less 1
-    .equ    RES_HALF_HIGH,  9       ! ... the height / 2 << 16
-    .equ    RES_CENTRE,     10      ! ... FRAME_WIDTH / 2 << 16 | the height / 2
+    .equ    RES_HOLD_WORD,  8       ! ... the height + 128 (faces.cpp OFF_FRAME_MAX)
+    .equ    RES_EDGE,       9       ! a .long: (the height + 1) << 16, less 1
+    .equ    RES_HALF_HIGH,  10      ! ... the height / 2 << 16
+    .equ    RES_CENTRE,     11      ! ... FRAME_WIDTH / 2 << 16 | the height / 2
 
     .macro  RES kind
     .pushsection .resfix, "a"

@@ -46,6 +46,7 @@ struct TracePlace
     uint16_t room, heading;
 };
 #define TRACE_PLACES    256     // more than the rings' frames
+#define TRACE_PLACES_FEW 64     // ... in a plane level's 16 KB at 240 lines
 
 // The lanes the slave writes, which the master reads past its cache.
 static bool slaveLane(int32_t lane)
@@ -91,17 +92,18 @@ struct TracePlay
     char rows[OVERLAY_ROWS][OVERLAY_COLUMNS + 1];
 };
 
-// Above the level, then the profile's blocks (traceProfileCount) and the
-// rings.
+// Above the level, then the places (TRACE_PLACES, or TRACE_PLACES_FEW in
+// less than 32 KB), the profile's blocks (traceProfileCount) and the rings.
 struct TraceArea
 {
     TracePlay play;
     char text[TRACE_TEXT_BYTES];
-    TracePlace places[TRACE_PLACES];
 };
 
 static TraceHeader* const gHeader = (TraceHeader*)TRACE_HEADER;
 static TraceArea* gArea;        // NULL without room
+static TracePlace* gPlaces;     // past it
+static uint32_t gPlaceCount;
 static bool gProfileRoom;       // the profile's blocks have room there too
 
 // The writers' copies, in high work RAM: each lane is written by one CPU only
@@ -226,6 +228,8 @@ void traceLevel(const void* start, const void* end)
     gAreaEnd = uintptr_t(end);
     traceStop();
     uint32_t base = gAreaStart;
+    const uint32_t placeCount = gAreaEnd - base >= 0x8000 ? TRACE_PLACES : TRACE_PLACES_FEW;
+    const uint32_t placeBytes = placeCount * sizeof(TracePlace);
     uint32_t total = 0;
     for (int32_t i = 0; i < TRACE_LANES; i++) {
         total += kRingSize[i];
@@ -236,7 +240,7 @@ void traceLevel(const void* start, const void* end)
     for (int32_t withProfile = 1; withProfile >= 0; withProfile--)
     {
         profileBytes = withProfile ? (traceProfileCount() * sizeof(uint16_t) + 3) & ~3 : 0;
-        room = int32_t(gAreaEnd - base - sizeof(TraceArea) - profileBytes) / 4;  // ring events
+        room = int32_t(gAreaEnd - base - sizeof(TraceArea) - placeBytes - profileBytes) / 4;  // ring events
         shift = 0;
         while (room >= 0 && total >> shift > uint32_t(room)) {
             shift++;
@@ -252,15 +256,17 @@ void traceLevel(const void* start, const void* end)
     }
 
     TraceArea* area = (TraceArea*)base;
-    memset(area, 0, sizeof(TraceArea) + profileBytes);
+    memset(area, 0, sizeof(TraceArea) + placeBytes + profileBytes);
+    gPlaces = (TracePlace*)(area + 1);
+    gPlaceCount = placeCount;
     memset(gHeader, 0, sizeof(TraceHeader));
     gHeader->slaveOffset = gSlaveOffset;
-    gHeader->profile = uint32_t(area + 1);
+    gHeader->profile = uint32_t(gPlaces + placeCount);
     gHeader->profileBlocks = gProfileRoom ? traceProfileCount() : 0;
-    gHeader->places = uint32_t(area->places);
-    gHeader->placeCount = TRACE_PLACES;
+    gHeader->places = uint32_t(gPlaces);
+    gHeader->placeCount = placeCount;
     gPlaceNext = 0;
-    uint32_t* ring = (uint32_t*)(uintptr_t(area + 1) + profileBytes);
+    uint32_t* ring = (uint32_t*)(uintptr_t(gPlaces + placeCount) + profileBytes);
     for (int32_t i = 0; i < TRACE_LANES; i++)
     {
         uint32_t size = kRingSize[i] >> shift;
@@ -284,6 +290,12 @@ void traceStop()
     traceSetMode(gMode);
 }
 
+void traceMove(const void* start, const void* end)
+{
+    gAreaStart = uintptr_t(start);
+    gAreaEnd = uintptr_t(end);
+}
+
 void traceResume()
 {
     if (gAreaEnd) {
@@ -293,7 +305,7 @@ void traceResume()
 
 uint16_t* traceProfileBlocks()
 {
-    return gArea && gProfileRoom ? (uint16_t*)(gArea + 1) : nullptr;
+    return gArea && gProfileRoom ? (uint16_t*)(gPlaces + gPlaceCount) : nullptr;
 }
 
 char* traceText()
@@ -518,7 +530,7 @@ void tracePlace(uint32_t room, int32_t x, int32_t y, int32_t z, uint16_t heading
 {
     if (!gTraceOn)
         return;
-    TracePlace &e = gArea->places[gPlaceNext++ & (TRACE_PLACES - 1)];
+    TracePlace &e = gPlaces[gPlaceNext++ & (gPlaceCount - 1)];
     e.event = gLanes[TRACE_MASTER].next + 1;
     e.x = x;
     e.y = y;
@@ -530,9 +542,9 @@ void tracePlace(uint32_t room, int32_t x, int32_t y, int32_t z, uint16_t heading
 // The place recorded in the frame from master event first to end, or NULL.
 static const TracePlace* placeIn(uint32_t first, uint32_t end)
 {
-    for (int32_t i = 0; i < TRACE_PLACES; i++)
+    for (uint32_t i = 0; i < gPlaceCount; i++)
     {
-        const TracePlace &e = gArea->places[i];
+        const TracePlace &e = gPlaces[i];
         if (e.event && e.event - 1 >= first && e.event - 1 < end)
             return &e;
     }

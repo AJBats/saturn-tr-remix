@@ -250,7 +250,7 @@ static void viewScaled(const vec3i &pos, int32 angleX, int32 angleY, int32 scale
 {
     matrixSetView(pos, angleX, angleY);
     Matrix &m = matrixGet();
-    const int32 scaleY = scale * FRAME_HEIGHT / 224;
+    const int32 scaleY = X_MAX(scale, X_MIN(scale * FRAME_HEIGHT / 224, 32767));  // the rows are 16 bits
     m.e00 = m.e00 * scale >> 14;
     m.e01 = m.e01 * scale >> 14;
     m.e02 = m.e02 * scale >> 14;

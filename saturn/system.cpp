@@ -521,11 +521,17 @@ static void vdp2Init()
 
 void systemLines(int32_t lines)
 {
-    uint32_t polls = 0;
-    while (vdp2Line() < LINES_BLANK_BOTH && ++polls < DISPLAY_POLLS);
-    uint32_t sr;
+    // the line read again with the interrupts held off: one taken after the poll could have run past the blank
+    uint32_t polls = 0, sr;
     asm volatile("stc sr, %0" : "=r"(sr));
-    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+    while (true)
+    {
+        while (vdp2Line() < LINES_BLANK_BOTH && ++polls < DISPLAY_POLLS);
+        asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+        if (vdp2Line() >= LINES_BLANK_BOTH || polls >= DISPLAY_POLLS)
+            break;
+        asm volatile("ldc %0, sr" : : "r"(sr));
+    }
     VDP2_TVMD = TVMD_DISP | TVMD_LINES(lines);
     gFrameHeight = lines;
     gSweepLines = lines > SCREEN_LINES_LOW ? SWEEP_LINES_TALL : SWEEP_LINES;
