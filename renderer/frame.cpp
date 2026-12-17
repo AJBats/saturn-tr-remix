@@ -54,17 +54,16 @@ static int32_t roomsBottom()
 }
 #endif
 
-void frameClearSet(const Command &clear)
+void frameClearLines(int32_t lines)
 {
-    gLevel.clear = clear;
-    gClear = clear;
-    gClear.w[0] |= 0x1000 << 16;
+    gClear.w[5] = (gClear.w[5] & ~0xFFFFu) | uint32_t(lines - 1);  // corner C's y
 }
 
 void frameInit(const FrameLevel &level)
 {
     gLevel = level;
-    frameClearSet(level.clear);
+    gClear = level.clear;
+    gClear.w[0] |= 0x1000 << 16;
 
     RoomTextures &t = gRoomTextures;
     t.textures = level.textures;

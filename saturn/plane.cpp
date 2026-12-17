@@ -482,7 +482,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     gColoursScale = 0;
     if (gInfo.lineSteps)
     {
-        gWordsBelow = SCREEN_HEIGHT;
+        gWordsBelow = SCREEN_LINES_TALL;   // both heights' lines: a switch leaves them as they are
         lineWordsWrite(0);
         VDP2_LCTAU = LCTAU_BY_LINE | (LINE_WORDS_AT >> 17);
         VDP2_LCTAL = (LINE_WORDS_AT >> 1) & 0xFFFF;
@@ -737,18 +737,9 @@ void planeLines()
 {
     if (!gLevel)
         return;
-    uint32_t sr;
-    asm volatile("stc sr, %0" : "=r"(sr));
-    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));     // listChanging's, in the vertical blank
     volatile uint32_t* a = vram32(PARAMS_AT);
     a[13] = a[SET_B_LONGS + 13] = (CENTER_X << 16) | CENTER_Y;    // +34 Px Py
     a[15] = a[SET_B_LONGS + 15] = (CENTER_X << 16) | CENTER_Y;    // +3C Cx Cy
-    if (gInfo.lineSteps)
-    {
-        gWordsBelow = SCREEN_HEIGHT;
-        lineWordsWrite(0);
-    }
-    asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
 void planeListMade()

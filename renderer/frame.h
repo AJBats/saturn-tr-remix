@@ -99,7 +99,7 @@ struct FrameLevel
     uint32_t itemsAnywhere;
 };
 void frameInit(const FrameLevel &level);
-void frameClearSet(const Command &clear);  // the level's clear again: the frame's lines changed
+void frameClearLines(int32_t lines);       // the level's clear to the frame's lines, which changed
 
 // The level's animated ranges of room textures shifted one along (ranges:
 // their count, then each one's length - 1 and its textures, as the level

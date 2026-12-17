@@ -51,7 +51,7 @@ void planeReady();
 // Bank B the CPU's again: for pictures, videos and the next level. Safe in a crash.
 void planeOff();
 
-// The frame's lines changed (224 or 240): the screen's centre and the line colour screen's words for them.
+// The frame's lines changed (224 or 240): the screen's centre.
 void planeLines();
 
 // The view of the frame being made: the camera's place, the matrix's rows as
