@@ -463,22 +463,24 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
 
 void renderGlyph(int32 vx, int32 vy, int32 index)
 {
-    renderScreenSprite(vx, vy, 0x10000, index);
+    renderScreenSprite(vx, vy, 0x10000, index, true);
 }
 
 // The 2D's lines (LAYOUT_HEIGHT, the original's) centred on the frame's
 #define LAYOUT_TOP  ((FRAME_HEIGHT - LAYOUT_HEIGHT) >> 1)
 
-// A sprite on the screen at (vx, vy), its size scale / 65536 of its own
-// (retail's S_DrawScreenSprite, 0603b3c8).
-void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index)
+// A sprite on the screen at (vx, vy), its size scale / 65536 of its own, to
+// its right and bottom (retail's S_DrawScreenSprite, 0603b3c8: the pickups);
+// a glyph to a pixel short of them (retail's text, 0603abd0), its texels one
+// to a pixel at its own size, where the other way repeats a row and a column.
+void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph)
 {
     vy += LAYOUT_TOP;
     const Sprite* sprite = level.sprites + index;
     int32 l = vx + (sprite->l * scale >> 16);
-    int32 r = vx + (sprite->r * scale >> 16);
+    int32 r = vx + ((sprite->r - glyph) * scale >> 16);
     int32 t = vy + (sprite->t * scale >> 16);
-    int32 b = vy + (sprite->b * scale >> 16);
+    int32 b = vy + ((sprite->b - glyph) * scale >> 16);
     if (l == r || t == b || r < 0 || b < 0 || l >= FRAME_WIDTH || t >= FRAME_HEIGHT)
         return;
     if (render::CallRecord* c = call(render::CALL_GLYPH, index))
