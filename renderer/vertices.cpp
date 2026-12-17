@@ -21,7 +21,7 @@ namespace render {
 #define VIEW_MIN_F      (64 << FIXED_SHIFT)
 #define VIEW_MAX_F      (VIEW_DIST << FIXED_SHIFT)
 #define FRAME_WIDTH     352
-#define FRAME_HEIGHT    240
+#define FRAME_HEIGHT    gFrameHeight    // 224 or 240 lines (saturn/system.h)
 #define P_MAX           0x007FF000  // projected 2047 << 12
 #define XY_MAX          0x007FFF00  // view x, y whose >> 8 fits in 16 bits
 #define DIV_ENTRIES     1281        // divTable's, z >> 4 of what's held to the far plane
@@ -731,7 +731,7 @@ static void meshExact(MeshProject* mp, int32_t index, Vertex* v)
     }
     int32_t sx = int16_t(uint32_t(clamp(px, -P_MAX, P_MAX)) >> 12) + (FRAME_WIDTH >> 1);
     int32_t sy = int16_t(uint32_t(clamp(py, -P_MAX, P_MAX)) >> 12) + (FRAME_HEIGHT >> 1);
-    if (uint32_t(sx) > FRAME_WIDTH || uint32_t(sy) > FRAME_HEIGHT)
+    if (uint32_t(sx) > FRAME_WIDTH || uint32_t(sy) > uint32_t(FRAME_HEIGHT))
     {
         clip += CLIP_FRAME;
         sx = clamp(sx, -1024, 1023);

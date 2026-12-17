@@ -45,7 +45,7 @@ struct TracePlace
     int32_t x, y, z;
     uint16_t room, heading;
 };
-#define TRACE_PLACES    64      // more than the rings' frames in a plane level's 16 KB
+#define TRACE_PLACES    256     // more than the rings' frames
 
 // The lanes the slave writes, which the master reads past its cache.
 static bool slaveLane(int32_t lane)

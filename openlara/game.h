@@ -876,7 +876,7 @@ void gameRender()
                 {
                     drawText(16, 26, STR[STR_DEMO_PLAY], TEXT_ALIGN_LEFT);
                     if (!((gDemoTicks / 10) & 1)) {
-                        drawText(0, FRAME_HEIGHT - 16, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
+                        drawText(0, LAYOUT_HEIGHT - 16, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
                     }
                 }
             }

@@ -12,7 +12,7 @@
 
 #define PITCH       512     // pixels a line of the bitmap
 #define COLUMNS     (SCREEN_WIDTH / 8)
-#define LINES       (SCREEN_HEIGHT / 8)
+#define LINES       (SCREEN_LINES_LOW / 8)  // at the fewer lines
 #define WHITE       RGB(31, 31, 31)
 #define BLACK       RGB(0, 0, 0)    // 0 is clear
 

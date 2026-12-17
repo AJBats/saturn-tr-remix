@@ -44,6 +44,8 @@
 ! beyond the view bound goes by .Lodd, by call, and comes back with the two
 ! coordinates as the loop has them.
 
+    .include "renderer/resfix.inc"
+
     .equ    CLIP_FRAME,     1
     .equ    CLIP_LEFT,      2
     .equ    CLIP_RIGHT,     4
@@ -342,9 +344,11 @@
     .align 2
     .if \z == 0
 .LfrX\@:    .long   (353 << 16) - 1
-.LfrY\@:    .long   (241 << 16) - 1
+    RES     RES_EDGE
+.LfrY\@:    .long   (225 << 16) - 1
     .endif
-.LedgeY\@:  .long   120 << 16
+    RES     RES_HALF_HIGH
+.LedgeY\@:  .long   112 << 16
     .if \c
 .LshadeMax\@: .long  8191
     .endif
@@ -415,7 +419,8 @@ _roomProjectAsm:
 .LedgeX:    .long   176 << 16
 .LzFast:    .long   Z_FAST
 .LfrXz:     .long   (353 << 16) - 1
-.LfrYz:     .long   (241 << 16) - 1
+    RES     RES_EDGE
+.LfrYz:     .long   (225 << 16) - 1
 .Lloops:
     .long   .Lrooms000, .Lrooms100, .Lrooms010, .Lrooms110, .Lrooms001, .Lrooms101
 

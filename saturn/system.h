@@ -4,9 +4,13 @@
 
 #include <stdint.h>
 
-// Display mode set by systemInit: 352x240 non-interlaced.
+// Display mode: 352 dots, non-interlaced, 224 lines as the original shows
+// (systemInit) or 240 (systemLines), the Graphics item's Resolution.
 #define SCREEN_WIDTH    352
-#define SCREEN_HEIGHT   240
+#define SCREEN_LINES_LOW    224
+#define SCREEN_LINES_TALL   240
+extern "C" int32_t gFrameHeight;    // the lines shown: 224 or 240
+#define SCREEN_HEIGHT   gFrameHeight
 
 // Counts vblank-ins once systemInit has installed the interrupt.
 extern volatile uint32_t gVblankCount;
@@ -40,6 +44,10 @@ extern FrameStats gStats;
 
 void systemInit();
 void waitVblank();
+
+// The lines shown from the next field (224 or 240): VDP2's mode, written in
+// the vertical blank's lines past both heights' last, and VDP1's erase.
+void systemLines(int32_t lines);
 
 #ifdef HW_LOG
 // The display's health (the HW_LOG overlay's sync row), since last taken:
@@ -123,7 +131,7 @@ void vdp1OnShown(void (*fn)(uint32_t plot));
 
 // While on, each frame buffer change also erases the buffer the next list draws
 // on: VDP1 sweeps it in the vertical blank, costing the list no time, and reaches
-// 105 of the 240 lines. A change the erase can't catch (the list ended inside the
+// 185 lines (105 at 240 lines, whose blank is shorter). A change the erase can't catch (the list ended inside the
 // vertical blank, or the request reached VDP1 past its start) leaves the buffer
 // as it was.
 void vdp1EraseFrames(bool on);

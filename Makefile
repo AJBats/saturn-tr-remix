@@ -287,7 +287,7 @@ $(BUILD)/obj/%.cpp.o: %.cpp $(HEADERS) | check-toolchain
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/obj/%.s.o: %.s $(FLAGS_FILE) | check-toolchain
+$(BUILD)/obj/%.s.o: %.s $(FLAGS_FILE) renderer/resfix.inc | check-toolchain
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 

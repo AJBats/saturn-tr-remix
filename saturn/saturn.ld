@@ -60,6 +60,14 @@ SECTIONS
 
     .data : { *(.data .data.*) } > HWRAM
 
+    /* the frame's height in the code (renderer/resfix.inc) */
+    .resfix : {
+        . = ALIGN(4);
+        __resfix_start = .;
+        KEEP(*(.resfix))
+        __resfix_end = .;
+    } > HWRAM
+
     .bss (NOLOAD) : {
         . = ALIGN(4);
         __bss_start = .;

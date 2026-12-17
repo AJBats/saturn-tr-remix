@@ -32,6 +32,7 @@
 static volatile bool gPicture;  // NBG0 holds a picture, and shows
 static volatile bool gOverlay;  // NBG0 is the overlay, and shows
 static bool gCaptured;          // the picture is the frame screenCapture took, till released
+static bool gRecapture;         // ... taken again at the frame's new height, the screen black till then
 static bool gPlaneLevel;        // the level has a plane
 static volatile bool gPlaneShown;
 static uint32_t gPictures;
@@ -270,14 +271,16 @@ int32_t screenFramesFade()
     return gFadeValue[FADE_FRAMES] >> 16;
 }
 
-// The bitmap is about to take a picture.
-static void takeBitmap()
+// The bitmap is about to take a picture: the layers at full, or as they are with keepFades.
+static void takeBitmap(bool keepFades = false)
 {
     gShownName = nullptr;
     gPicture = gOverlay = gCaptured = false;
     gPictures++;
     showLayers();
-    fadesClear();
+    if (!keepFades) {
+        fadesClear();
+    }
 }
 
 // ... that fills the screen, and may stage in bank B: no plane.
@@ -463,15 +466,17 @@ static void showCapturedFrames()
 void screenCapture(void* scratch, uint32_t scratchSize)
 {
     vdp1WaitDrawn();
-    takeBitmap();
+    takeBitmap(gRecapture);     // taken again: black till it fades up
+    gRecapture = false;
 
     // whole lines at a time (the frame buffer and the bitmap are both 512
     // pixels a line), through the scratch by the SCU's DMA
     uint32_t lineBytes = BITMAP_WIDTH * 2;
     uint32_t lines = scratchSize / lineBytes;
-    for (uint32_t y = 0; y < SCREEN_HEIGHT; y += lines)
+    const uint32_t height = SCREEN_HEIGHT;
+    for (uint32_t y = 0; y < height; y += lines)
     {
-        uint32_t size = (y + lines < SCREEN_HEIGHT ? lines : SCREEN_HEIGHT - y) * lineBytes;
+        uint32_t size = (y + lines < height ? lines : height - y) * lineBytes;
         dmaCopy((const void*)(VDP1_FB + y * lineBytes), uint32_t(scratch), size);
         dmaCopy(scratch, VDP2_VRAM + y * lineBytes, size);
     }
@@ -493,6 +498,18 @@ void screenCapture(void* scratch, uint32_t scratchSize)
 bool screenCaptured()
 {
     return gCaptured;
+}
+
+// The screen black at once, the mode changing under it, till the new
+// picture comes up from black (screenCapture): the picture faded out, the
+// frames hidden (over a picture on a plane level no offset dims them).
+void screenRecapture()
+{
+    gCaptured = false;
+    gRecapture = true;
+    hideFrames();
+    fade(FADE_PICTURE, -255, 0);
+    fade(FADE_FRAMES, -255, 0);
 }
 
 void screenClosing()

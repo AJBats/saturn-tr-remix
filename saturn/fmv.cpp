@@ -868,11 +868,15 @@ void fmvPlay(const char* name, bool skippable)
 #ifdef FMV_SKIP_AT
     gSkipAt = gVblankCount + FMV_SKIP_AT;
 #endif
+    // the players' timing is 224 lines' (fmvplay.cpp's blank from line 224 on)
+    const int32_t lines = SCREEN_HEIGHT;
+    renderLines(SCREEN_LINES_LOW);
 #ifdef FMV_PS1
     playStream(name);
 #else
     playFilm(name);
 #endif
+    renderLines(lines);
 }
 
 void fmvPicture(const char* name, int width, int frames)

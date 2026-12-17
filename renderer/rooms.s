@@ -70,6 +70,8 @@
 ! nothing but the fog's floor: it is dropped. No job, no objects, its window
 ! filled; the walk goes on through it to what may be bright beyond.
 
+    .include "renderer/resfix.inc"
+
     .equ    R_LEVEL,        0
     .equ    R_PORTALS,      4
     .equ    R_DIV,          8
@@ -235,7 +237,9 @@
     bt/s    8f
     mov     r0, r1
     neg     r0, r1
-8:  mov     #120, r0
+8:
+    RES     RES_HALF8
+    mov     #112, r0
     cmp/pz  r2
     bt/s    10f
     mov     r0, r2
@@ -285,17 +289,18 @@
     cmp/pz  r0
     bt      9f
     EDGEAXIS \a, \b, 0, F_X0, F_X1, 352
-    EDGEAXIS \a, \b, 4, F_Y0, F_Y1, 240
+    EDGEAXIS \a, \b, 4, F_Y0, F_Y1, 224
 9:
     .endm
 
-! r0 the frame's edge: its width (352) or height (240)
+! r0 the frame's edge: its width (352) or height (224, the resolution's)
     .macro  EDGEAT edge
     .if \edge == 352
     mov     #88, r0
     shll2   r0
     .else
-    mov     #120, r0
+    RES     RES_HALF8
+    mov     #112, r0
     shll    r0
     .endif
     .endm
@@ -494,7 +499,8 @@
     shll    r0                      ! FRAME_WIDTH / 2
     add     r0, r4
     add     r0, r5
-    mov     #120, r0                ! FRAME_HEIGHT / 2
+    RES     RES_HALF8
+    mov     #112, r0                ! FRAME_HEIGHT / 2
     add     r0, r6
     add     r0, r7
     mov     r4, r1
@@ -534,7 +540,8 @@
     add     r0, r7                  ! the room's clip
     mov     #88, r1
     shll    r1                      ! FRAME_WIDTH / 2
-    mov     #120, r2                ! FRAME_HEIGHT / 2
+    RES     RES_HALF8
+    mov     #112, r2                ! FRAME_HEIGHT / 2
     mov.l   @(8,r7), r0
     sub     r1, r0
     mov.l   r0, @(F_X0,r15)
@@ -567,7 +574,8 @@
     add     r0, r7
     mov     #88, r1
     shll    r1                      ! FRAME_WIDTH / 2
-    mov     #120, r2                ! FRAME_HEIGHT / 2
+    RES     RES_HALF8
+    mov     #112, r2                ! FRAME_HEIGHT / 2
     mov     r11, r0
     cmp/eq  #4, r0
     bf      .Lnear
@@ -1208,7 +1216,8 @@ _roomsSeenAsm:
     mov     r0, r4
     mov     #88, r1
     shll2   r1                      ! FRAME_WIDTH
-    mov     #120, r2
+    RES     RES_HALF8
+    mov     #112, r2
     shll    r2                      ! FRAME_HEIGHT
     mov     #0, r3
 .Lreset:
@@ -1303,7 +1312,8 @@ _roomsSeenAsm:
     sts     macl, r1
     dmuls.l r1, r5
     sts     mach, r1
-    mov     #120, r0
+    RES     RES_HALF8
+    mov     #112, r0
     add     r0, r1
     mov     r6, r0
     add     #32, r0
@@ -1363,7 +1373,9 @@ _roomsSeenAsm:
     cmp/pz  r5
     bt      3f
     mov     #0, r5
-3:  mov     #120, r0
+3:
+    RES     RES_HALF8
+    mov     #112, r0
     shll    r0                      ! FRAME_HEIGHT
     mov     r4, r7
     cmp/gt  r0, r7

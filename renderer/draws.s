@@ -20,6 +20,8 @@
 ! GameModel, GameStaticMesh, GameLara, DrawScene, PoseItem, PoseLight,
 ! PoseStatic, PoseShadow: scene.h; Sprite, Face, Vertex: game.h.
 
+    .include "renderer/resfix.inc"
+
     .equ    D_CALLS,        0
     .equ    D_CALL_COUNT,   4
     .equ    D_ITEMS,        8
@@ -412,7 +414,8 @@
     mov     #88, r0
     shll    r0
     add     r0, r1                  ! x + FRAME_WIDTH / 2
-    mov     #120, r0
+    RES     RES_HALF8
+    mov     #112, r0
     add     r0, r4                  ! y + FRAME_HEIGHT / 2
     mov     r1, r2
     sub     r7, r2                  ! rMinX
@@ -1434,7 +1437,7 @@
     bra     .Lsprited
     nop
 3:
-    ! its corners about it (the sprite's l t r b, by the view's scale)
+    ! its corners about it (the sprite's l t r b, by the view's x and y scales)
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r0
     shll2   r0
@@ -1458,6 +1461,8 @@
     shlr16  r6
     exts.w  r6, r6
     add     r1, r6                  ! r
+    mov.l   .LfocalScaleY, r0       ! t and b by the y row's
+    mov.l   @r0, r8
     mov.w   @(10,r3), r0
     muls.w  r0, r8
     sts     macl, r5
@@ -1506,7 +1511,8 @@
     shll    r0
     add     r0, r4                  ! l + FRAME_WIDTH / 2
     add     r0, r6
-    mov     #120, r0
+    RES     RES_HALF8
+    mov     #112, r0
     add     r0, r5
     add     r0, r7
     ! off its room's viewport, an item's or effect's off the frame (retail's
@@ -1649,9 +1655,11 @@
 .Lsprite_exact: .word  2048         ! VIEW_EXACT
 .Lsprite_near:  .word  640
 .Lsprite_w:     .word  352          ! FRAME_WIDTH
+    RES     RES_WORD
 .Lsprite_h:     .word  224          ! FRAME_HEIGHT
     .align  2
 .LfocalScale: .long _gFocalScale
+.LfocalScaleY: .long _gFocalScaleY
 
 ! renderRect: the call at r14 (x y width height, colour, bucket; its type)
 .Lrect:

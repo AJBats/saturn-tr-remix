@@ -103,7 +103,7 @@ static void crashed(int sig)
 
 int32 fps;
 CpuState gHostCpuState;
-extern "C" { int32 gFocalScale = 1 << 14; }
+extern "C" { int32 gFocalScale = 1 << 14, gFocalScaleY = 1 << 14; int32_t gFrameHeight = 224; }
 bool gListPending;
 
 // what newlib gives the Saturn build (host_platform.h)

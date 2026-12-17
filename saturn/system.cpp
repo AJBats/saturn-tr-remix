@@ -46,7 +46,10 @@
 #define FBCR_FCT    0x0001  // change frame buffers at the next field
 #define TVMR_VBE    0x0008  // the erase sweeps the buffer on screen in the vblank
 #define EWRR_FRAME  ((SCREEN_WIDTH / 8) << 9 | (SCREEN_HEIGHT - 1))
-#define SWEEP_LINES 105     // its reach at 352 x 240: the VDP1 manual's 37,260 pixels a vblank (Table 4.5)
+#define SWEEP_LINES 185     // its reach at 352 x 224, the Saturn's: about 65,000 pixels a vblank
+#define SWEEP_LINES_TALL 105    // ... at 352 x 240, a blank of 23 lines, not 39: the VDP1 manual's 37,260 pixels (Table 4.5)
+#define TVMD_LINES(lines) (TVMD_HRES_352 | ((lines) > SCREEN_LINES_LOW ? TVMD_VRES_240 : 0))
+#define LINES_BLANK_BOTH 256    // a line counter past it is in the blank at either height
 #define PLOT_FIRST_LINE 1   // the buffers change 335-540 cycles after the counter reads line 0; a line is 1,817
 
 // VDP1 frame sequencing (after libyaul's variable-interval mode): a plot is
@@ -100,12 +103,14 @@ static volatile bool gEraseFrames;  // vdp1EraseFrames
 static volatile bool gSweepAsked;   // TVMR's VBE is on, for this change
 static volatile bool gSwept;        // the buffer the next list draws on was swept
 static volatile bool gOpeningNext;  // the next plot's list opens with the polygon
+static uint16_t gSweepLines = SWEEP_LINES;  // the erase's reach at the lines shown
 #ifdef HW_LOG
 static volatile EraseCounts gEraseCounts;
 #endif
 
 volatile uint32_t gVblankCount;
 FrameStats gStats;
+int32_t gFrameHeight = SCREEN_LINES_LOW;
 
 #ifdef HW_LOG
 static SyncStats gSync = { 0xFFFF, 0, 0, 0xFFFF, 0 };
@@ -143,7 +148,7 @@ static void changeAsk(bool sweep)
     {
         VDP1_TVMR = TVMR_VBE;
         gSweepAsked = true;
-        gSwept = vdp2Line() <= SCREEN_HEIGHT;
+        gSwept = vdp2Line() <= uint32_t(SCREEN_HEIGHT);
 #ifdef HW_LOG
         if (!gSwept) {
             gEraseCounts.tooLate++;
@@ -218,7 +223,7 @@ extern "C" void vblankInHandler(const uint32_t* irqStack)
 // The frame buffer change is complete by then.
 static void waitDisplayStart()
 {
-    while (vdp2Line() >= SCREEN_HEIGHT);
+    while (vdp2Line() >= uint32_t(SCREEN_HEIGHT));
 }
 
 // From the vblank-out interrupt or the master's flush: lane is the trace's. A
@@ -229,7 +234,7 @@ static void plotStart(int32_t lane, bool hold)
     if (gOpeningNext)
     {
         gOpeningNext = false;
-        const uint16_t top = gSwept ? SWEEP_LINES : 0;
+        const uint16_t top = gSwept ? gSweepLines : 0;
         REG16(VDP1_VRAM + VRAM_FRAME_CMDS + 0x0E) = top;    // CMDYA
         REG16(VDP1_VRAM + VRAM_FRAME_CMDS + 0x12) = top;    // CMDYB
 #ifdef HW_LOG
@@ -334,7 +339,7 @@ static void fogTaken()
         asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
         screenFogShown(at->red, at->greenBlue);
         at++;
-        for (uint32_t v; at < end && (v = vdp2Line()) < SCREEN_HEIGHT && at->line <= v + 1; at++) {
+        for (uint32_t v; at < end && (v = vdp2Line()) < uint32_t(SCREEN_HEIGHT) && at->line <= v + 1; at++) {
             screenPlaneFog(at->red, at->greenBlue);     // its line come before its match could be set: at once, late
         }
     }
@@ -377,7 +382,7 @@ extern "C" void spriteEndHandler()
         if (VDP2_TVSTAT & TVSTAT_VBLANK) {
             changeRequest(false);
             changeTell();
-        } else if (gEraseFrames && gFieldsShown + 1 >= MIN_FIELDS_SHOWN && vdp2Line() < SCREEN_HEIGHT) {
+        } else if (gEraseFrames && gFieldsShown + 1 >= MIN_FIELDS_SHOWN && vdp2Line() < uint32_t(SCREEN_HEIGHT)) {
             changeAsk(true);
         }
     }
@@ -487,10 +492,10 @@ uint32_t vdp1DebugState()
 static void displayOn()
 {
     uint32_t polls = 0;
-    while (vdp2Line() >= SCREEN_HEIGHT && ++polls < DISPLAY_POLLS);
-    while (vdp2Line() < SCREEN_HEIGHT && ++polls < DISPLAY_POLLS);
+    while (vdp2Line() >= uint32_t(SCREEN_HEIGHT) && ++polls < DISPLAY_POLLS);
+    while (vdp2Line() < uint32_t(SCREEN_HEIGHT) && ++polls < DISPLAY_POLLS);
     (void)VDP2_EXTEN;   // latch the counters
-    VDP2_TVMD = TVMD_DISP | TVMD_VRES_240 | TVMD_HRES_352; // 240 lines, non-interlaced
+    VDP2_TVMD = TVMD_DISP | TVMD_LINES(SCREEN_HEIGHT);   // non-interlaced
     crashLog("TVMD", (polls >= DISPLAY_POLLS ? 0x80000000u : 0) | (uint32_t(VDP2_VCNT & 0x1FF) << 16) |
                      (VDP2_HCNT & 0x3FF));
 }
@@ -512,6 +517,21 @@ static void vdp2Init()
     VDP2_BKTAL = (BACK_COLOR_ADDR >> 1) & 0xFFFF;
 
     displayOn();
+}
+
+void systemLines(int32_t lines)
+{
+    uint32_t polls = 0;
+    while (vdp2Line() < LINES_BLANK_BOTH && ++polls < DISPLAY_POLLS);
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+    VDP2_TVMD = TVMD_DISP | TVMD_LINES(lines);
+    gFrameHeight = lines;
+    gSweepLines = lines > SCREEN_LINES_LOW ? SWEEP_LINES_TALL : SWEEP_LINES;
+    gSwept = false;     // the last erase reached the other height's lines: the next list's opening takes the frame
+    VDP1_EWRR = EWRR_FRAME;
+    asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
 void vdp2SetBackColor(uint16_t color)
@@ -601,7 +621,7 @@ void atLines(const LineFog* fog, uint32_t count)
     asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     gLines = fog;
     gLineCount = count;
-    if (gOnLineVblank == gVblankCount && vdp2Line() >= SCREEN_HEIGHT)
+    if (gOnLineVblank == gVblankCount && vdp2Line() >= uint32_t(SCREEN_HEIGHT))
     {
         // onLine's call has come in this vertical blank (a list drawn late changes after it): the next field's
         // changes start here, or that field would take the last list's; none of its matches has come
@@ -808,12 +828,12 @@ static int32_t dmaQuarters(uint32_t line)
     if (at < gLineFog.end)
     {
         next = at->line;
-        if (line >= SCREEN_HEIGHT)
+        if (line >= uint32_t(SCREEN_HEIGHT))
             return next * 4 - 1;        // the next field's: at least from its first line's start
     }
     else
     {
-        if (!gLineCount || (gOnLineVblank == gVblankCount && line >= SCREEN_HEIGHT))
+        if (!gLineCount || (gOnLineVblank == gVblankCount && line >= uint32_t(SCREEN_HEIGHT)))
             return DMA_ANY;             // no fog lines, or onLine's call has come and the field has none
         next = gLineFog.onLineCompare - LINE_COUNT_FROM;
     }

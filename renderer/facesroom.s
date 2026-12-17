@@ -30,6 +30,8 @@
 ! looked up, +8 the room, +12 the run's first quad (its index), +16 the
 ! run, +20 its quads.
 
+    .include "renderer/resfix.inc"
+
     .equ    CLIP_FRAME,     0x01
     .equ    CLIP_DISCARD,   0x3E
     .equ    CLIP_EDGES,     0x1E
@@ -570,7 +572,9 @@
     bt      3f
     bra     4f
     \inv    r6, r14
-3:  mov     #60, r0
+3:
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/gt  r0, r6
     bf      4f
@@ -1567,7 +1571,9 @@ _facesRoomAsm:
     cmp/gt  r0, r8
     bf      3f
     mov     r0, r8
-3:  mov     #60, r0
+3:
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0
     add     #-1, r0             ! FRAME_HEIGHT - 1
     cmp/gt  r0, r14
@@ -2392,7 +2398,8 @@ _facesRoomNear:
     shll2   r0                  ! FRAME_WIDTH
     cmp/hi  r0, r6
     bt      1f
-    mov     #60, r0
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/hi  r0, r8
     bf      2f

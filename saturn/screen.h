@@ -71,6 +71,8 @@ volatile uint16_t* screenBlank();
 // and brightens over 5.
 void screenCapture(void* scratch, uint32_t scratchSize);
 bool screenCaptured();  // till the picture is released or replaced
+// The frame's lines changed: the scene behind the inventory is taken again (render.cpp renderBackground).
+void screenRecapture();
 
 // VDP1's frames dim and the picture brightens again over 30 vblanks, as the
 // original's inventory closes (0603aaf0); nothing without a picture.

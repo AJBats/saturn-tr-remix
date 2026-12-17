@@ -36,6 +36,8 @@
 ! pixel wide has its corners on its line, a quad of no area that VDP1 still
 ! draws as the line.
 
+    .include "renderer/resfix.inc"
+
     .equ    CLIP_FRAME,     0x01
     .equ    CLIP_LEFT,      0x02
     .equ    CLIP_RIGHT,     0x04
@@ -77,7 +79,9 @@
     bt      3f
     bra     4f
     \inv    r6, r14
-3:  mov     #60, r0
+3:
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/gt  r0, r6
     bf      4f
@@ -1206,7 +1210,9 @@ prof_copy_e:
     cmp/gt  r0, r14
     bf      3f
     mov     r0, r14
-3:  mov     #60, r0
+3:
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0
     add     #-1, r0             ! FRAME_HEIGHT - 1
     cmp/gt  r0, r1
@@ -1396,7 +1402,8 @@ _facesMeshCardsAsm:
 2:  shlr2   r14
     shlr2   r14
     add     #1, r14             ! M
-    mov     #-16, r13
+    RES     RES_LOW8
+    mov     #-32, r13
     extu.b  r13, r13            ! FRAME_HEIGHT
     sub     r14, r13
     sub     r14, r13            ! FRAME_HEIGHT - 2M
@@ -1599,7 +1606,8 @@ _facesMeshCardsAsm:
     bf      .LcornerXY
     mov     #88, r1
     shll2   r1                  ! FRAME_WIDTH
-    mov     #-16, r2
+    RES     RES_LOW8
+    mov     #-32, r2
     extu.b  r2, r2              ! FRAME_HEIGHT
     cmp/hi  r1, r0
     bt      1f
