@@ -861,7 +861,22 @@ void gameRender()
                 if (isCutsceneLevel()) {
                     drawCinematicRooms();
                 } else {
+                #ifdef DEPTH_STUDY
+                    // tools/depthsee.py's views (saturn/render.cpp gStudyView), read as the tool wrote them
+                    extern int32 gStudyView[7];
+                    const volatile int32* study = (const volatile int32*)(uintptr_t(gStudyView) | 0x20000000);
+                    Camera &camera = players[i]->extraL->camera;
+                    Room* const seen = camera.view.room;
+                    if (study[0])
+                    {
+                        camera.view.room = rooms + study[1];
+                        cameraView(_vec3i(study[2], study[3], study[4]), study[5], study[6]);
+                    }
+                    drawRooms(&camera);
+                    camera.view.room = seen;
+                #else
                     drawRooms(&players[i]->extraL->camera);
+                #endif
                 }
             #endif
 
