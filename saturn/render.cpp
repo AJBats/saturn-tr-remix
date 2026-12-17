@@ -2470,7 +2470,8 @@ void renderInit()
 // inventory drawn again at the new height.
 void renderLines(int32 lines)
 {
-    if (lines == FRAME_HEIGHT)
+    const int32 from = FRAME_HEIGHT;
+    if (lines == from)
         return;
     render::frameNextDrop();
     slaveWait();
@@ -2482,7 +2483,7 @@ void renderLines(int32 lines)
     render::frameClearLines(lines);
     planeLines();
     padInit();
-    screenLines();
+    screenLines(from);
 #ifdef HW_LOG
     // a plane level's trace in the bitmap's lines past those shown: the lines it leaves clear (a picture's
     // moved over them, screenLines), its rings started again there if they were running (a video between

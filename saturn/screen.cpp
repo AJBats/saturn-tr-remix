@@ -503,9 +503,10 @@ bool screenCaptured()
 // The scene behind the inventory: the screen black at once, the mode
 // changing under it, till the new picture comes up from black
 // (screenCapture): the picture faded out, the frames hidden (over a picture
-// on a plane level no offset dims them). Another picture (a loading one,
-// whose level then fades up from black) goes black.
-void screenLines()
+// on a plane level no offset dims them). Another picture (the title's, a
+// loading one): its rows moved with the screen's centre under a moment of
+// black, the lines it leaves black (0 shows the back colour).
+void screenLines(int32_t from)
 {
     if (gCaptured)
     {
@@ -516,10 +517,31 @@ void screenLines()
         fade(FADE_FRAMES, -255, 0);
         return;
     }
-    if (gPicture) {
-        fade(FADE_PICTURE, -255, 0);
+    if (!gPicture)
+    {
+        gPictures++;    // the debug overlay's rows drawn afresh at the new lines (overlay.cpp)
+        return;
     }
-    gPictures++;    // the debug overlay's rows drawn afresh at the new lines (overlay.cpp)
+    const int32_t back = gFadeTarget[FADE_PICTURE];
+    fade(FADE_PICTURE, -255, 0);
+    const int32_t words = BITMAP_WIDTH / 2, shift = (SCREEN_HEIGHT - from) / 2 * words;
+    volatile uint32_t* bitmap = (volatile uint32_t*)VDP2_VRAM;
+    if (shift > 0)
+    {
+        for (int32_t i = from * words - 1; i >= 0; i--) {
+            bitmap[i + shift] = bitmap[i];
+        }
+        for (int32_t i = 0; i < shift; i++) {
+            bitmap[i] = bitmap[from * words + shift + i] = 0;  // the lines above it and below
+        }
+    }
+    else
+    {
+        for (int32_t i = 0; i < SCREEN_HEIGHT * words; i++) {
+            bitmap[i] = bitmap[i - shift];
+        }
+    }
+    fade(FADE_PICTURE, back, 15);
 }
 
 void screenClosing()
