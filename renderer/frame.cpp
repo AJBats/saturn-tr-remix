@@ -268,9 +268,28 @@ void frameHinted(const HintedDraw* hinted, int32_t count)
     gNextHinted = count ? hinted[0].draw : ~0u;
 }
 
+// Whether draw i is the next the hints move. The draws come in order, but one can draw nothing (its vertices past its
+// room's window, or past gMeshOut's end) and never reach frameMesh: the hints of those passed are let go.
+static __attribute__((noinline)) void frameHintsPassed(uint32_t i)
+{
+    while (gNextHinted < i)
+    {
+        gHintedNext++;
+        gNextHinted = gHintedNext < gHintedCount ? gHintedList[gHintedNext].draw : ~0u;
+    }
+}
+
+static inline bool frameHintedAt(uint32_t i)
+{
+    if (gNextHinted < i) {
+        frameHintsPassed(i);
+    }
+    return i == gNextHinted;
+}
+
 bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode)
 {
-    if (i != gNextHinted)
+    if (!frameHintedAt(i))
         return false;
     HintFaces hints;
     hintsOf(gHintedList[gHintedNext++].thing, hints);
@@ -306,7 +325,7 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
         facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i));
     }
     const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
-    if (i != gNextHinted && !frameNear(vertices, from) && !frameNear(vertices + to, verticesCountOf(i) - to))
+    if (!frameHintedAt(i) && !frameNear(vertices, from) && !frameNear(vertices + to, verticesCountOf(i) - to))
     {
         // FaceSet.back's FACE_NEAR_CUT it doesn't read; the run's quads in mode's high half
         facesMeshAsm(set, vertices, mode | (run & 0xFFFF) << 16, &gMeshList);
