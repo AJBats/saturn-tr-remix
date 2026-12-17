@@ -1974,7 +1974,7 @@ struct Inventory
                 {
                     drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
                     drawText(60, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
-                                       : opt.str == STR_OPT_RESOLUTION ? (opt.value ? "Hi-res 240p" : "Original 224p")
+                                       : opt.str == STR_OPT_RESOLUTION ? (opt.value ? "240p" : "Original 224p")
                                        : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
                     break;
                 }
