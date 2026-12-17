@@ -518,7 +518,10 @@ void screenLines(int32_t from)
         return;
     }
     if (!gPicture)
+    {
+        gPictures++;    // the debug overlay's rows drawn afresh at the new lines (overlay.cpp)
         return;
+    }
     const int32_t back = gFadeTarget[FADE_PICTURE];
     fade(FADE_PICTURE, -255, 0);
     const int32_t words = BITMAP_WIDTH / 2, shift = (SCREEN_HEIGHT - from) / 2 * words;
