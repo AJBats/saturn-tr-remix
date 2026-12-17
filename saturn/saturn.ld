@@ -60,24 +60,33 @@ SECTIONS
 
     .data : { *(.data .data.*) } > HWRAM
 
+    /* what lives from boot to power-off; the renderer's buffers come last, in .levelbss */
     .bss (NOLOAD) : {
         . = ALIGN(4);
         __bss_start = .;
-        *(.bss .bss.*)
+        *(.bss._ZN6render12gStreamStatsE)      /* test builds' numbers, kept as the next level starts */
+        EXCLUDE_FILE(*renderer/*.cpp.o) *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(16);
+    } > HWRAM
+
+    /* The renderer's buffers (renderer/*.cpp), each level's and each frame's, are idle while a video plays:
+       the video takes them and the high work RAM the level takes past them (os.cpp highReset), then zeroes
+       them again, as at power-on (saturn/fmv.cpp fmvPlay) */
+    .levelbss (NOLOAD) : {
+        __levelbss_start = .;
+        *(.bss .bss.*)
         . = ALIGN(4);
         __bss_end = .;
     } > HWRAM
 
-    /* tables a video needs while it plays, between levels (fmvplay.h FMV_TABLE): past bss, in the high work
-       RAM the level takes (os.cpp highReset), filled again for each video */
-    .fmvbss (NOLOAD) : {
-        . = ALIGN(16);
-        __fmvbss_start = .;
+    /* tables a video needs while it plays (cinepak.h FMV_TABLE), filled again for each: over the renderer's
+       buffers, its picture after them */
+    .fmvbss __levelbss_start (NOLOAD) : {
         *(.fmvbss .fmvbss.*)
         . = ALIGN(16);
         __fmvbss_end = .;
-    } > HWRAM
+    }
 
     __stack_top = ORIGIN(HWRAM) + LENGTH(HWRAM);
 
@@ -86,12 +95,11 @@ SECTIONS
        inventory (Mednafen, 2026-10-27, HW_LOG build) */
     ASSERT(__stack_top - __bss_end >= 0x1000, "less than 4 KB of high work RAM left for the master's stack")
 
-    /* a game build: a PlayStation video's picture past the program, the
-       master's 8 KB stack kept (saturn/fmv.cpp playStream); 0 in a build
-       that doesn't ask */
+    /* a PlayStation video's picture past its tables, the master's 8 KB
+       stack kept (saturn/fmv.cpp playStream); 0 in a build that doesn't ask */
     PROVIDE(__fmv_picture_bytes = 0);
     ASSERT(__stack_top - 0x2000 - ALIGN(__fmvbss_end, 16) >= __fmv_picture_bytes,
-           "no room past the program for a PlayStation video's picture (saturn/fmv.cpp)")
+           "no room for a PlayStation video's picture (saturn/fmv.cpp)")
 
     /DISCARD/ : { *(.comment) *(.eh_frame) *(.eh_frame_hdr) }
 }
