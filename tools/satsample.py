@@ -343,15 +343,18 @@ def read(a):
     show(rec)
 
 
-def hw(*args):
-    import subprocess
-    r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'hw.py')] + list(args), capture_output=True,
-                       text=True, cwd=ROOT)
-    print(r.stdout[-300:], r.stderr[-300:], flush=True)
-    return r.returncode
-
-
-LOCK = 'satsample'
+def page_shot(path):
+    """A picture of the Saturn's screen (tools/hw.py shot), quietly; False if OBS didn't give one this time."""
+    import contextlib
+    import io
+    import hw
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            hw.shot(path)
+        return True
+    except (OSError, ValueError, KeyError, SystemExit) as e:
+        print(f'no picture: {e}', flush=True)
+        return False
 
 
 def sat(a):
@@ -363,26 +366,17 @@ def sat(a):
     count = sample_count(build)
     os.makedirs(OUT, exist_ok=True)
     shot = os.path.join(OUT, f'{a.name}_sat')
-    t0 = time.time()
-
-    def off():
-        # a 30 year old machine: never left on after a capture
-        hw('lock', LOCK, '--why', 'switching it off')
-        hw('power', 'off', '--as', LOCK)
-        hw('unlock', LOCK)
-    if hw('test', os.path.join(build, 'disc'), '--as', LOCK, '--why', 'replay samples (issue 398)', '--out', shot,
-          '--settle', '0', '--shots', '0', '--wait', '30'):
-        off()
-        sys.exit(1)
-    hw('lock', LOCK, '--why', 'waiting for the samples page')
+    import hw
+    hw.disc_files(os.path.join(build, 'disc'))     # a bad folder is refused before waiting for the Saturn
+    name = hw.run_name('satsample', a.name)
     up, pictures = False, []
-    try:
-        held = time.time()
+    # held from the deploy to the power-off: no other run gets in between, and the Saturn is never left on
+    with hw.held(name, f'replay samples ({a.name})'):
+        hw.deploy(os.path.join(build, 'disc'), shot + '_boot.png')
+        t0 = time.time()
         while time.time() - t0 < a.wait:
-            if time.time() - held > 300:     # a hold lapses after 15 minutes without a command
-                hw('lock', LOCK, '--why', 'waiting for the samples page')
-                held = time.time()
-            if hw('shot', '--out', shot + '_poll.png') == 0:
+            hw.lock_needed(name)
+            if page_shot(shot + '_poll.png'):
                 img = cv2.imread(shot + '_poll.png')
                 if img is not None and tr.find_page(img) is not None:
                     up = True
@@ -393,10 +387,8 @@ def sat(a):
             for i in range(4):
                 time.sleep(1)
                 path = f'{shot}_{i}.png'
-                if hw('shot', '--out', path) == 0:
+                if page_shot(path):
                     pictures.append(path)
-    finally:
-        off()
     print(f'off at {time.time() - t0:.0f} s', flush=True)
     import collections
     votes = collections.Counter()
@@ -562,25 +554,17 @@ def trace(a):
     import trace as tr
     os.makedirs(OUT, exist_ok=True)
     out = os.path.join(OUT, a.name)
-    t0 = time.time()
-
-    def off():
-        hw('lock', LOCK, '--why', 'switching it off')
-        hw('power', 'off', '--as', LOCK)
-        hw('unlock', LOCK)
-    if hw('test', os.path.join(a.build, 'disc'), '--as', LOCK, '--why', 'a replay trace (issue 398)', '--out', out,
-          '--settle', '0', '--shots', '0', '--wait', '30'):
-        off()
-        sys.exit(1)
-    hw('lock', LOCK, '--why', "waiting for the trace's playback")
-    up, code = False, 1
-    try:
-        held = time.time()
+    import hw
+    hw.disc_files(os.path.join(a.build, 'disc'))   # a bad folder is refused before waiting for the Saturn
+    name = hw.run_name('satsample', a.name)
+    up = False
+    # held from the deploy to the power-off: no other run gets in between, and the Saturn is never left on
+    with hw.held(name, f'a replay trace ({a.name})'):
+        hw.deploy(os.path.join(a.build, 'disc'), out + '_boot.png')
+        t0 = time.time()
         while time.time() - t0 < a.wait:
-            if time.time() - held > 300:
-                hw('lock', LOCK, '--why', "waiting for the trace's playback")
-                held = time.time()
-            if hw('shot', '--out', out + '_poll.png') == 0:
+            hw.lock_needed(name)
+            if page_shot(out + '_poll.png'):
                 img = cv2.imread(out + '_poll.png')
                 if img is not None and tr.find_page(img) is not None:
                     up = True
@@ -588,10 +572,9 @@ def trace(a):
             time.sleep(2)
         print(f'playback {"up" if up else "never seen"} at {time.time() - t0:.0f} s', flush=True)
         if up:
-            code = hw('record', str(a.seconds), '--out', out + '.mkv', '--as', LOCK)
-    finally:
-        off()
-    if code:
+            hw.lock_needed(name)
+            hw.record(a.seconds, out + '.mkv')
+    if not up:
         sys.exit(f'{a.name}: no recording')
     r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'trace.py'), 'video', out + '.mkv', '--out',
                         out + '.json'], capture_output=True, text=True)
