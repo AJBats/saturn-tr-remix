@@ -48,15 +48,23 @@ def main():
         parts = line.split()
         if len(parts) == 3 and parts[0].startswith('.') and int(parts[2]) >= 0x06000000:
             sections[parts[0]] = int(parts[1])
-    end = None
+    marks = {}
     for line in subprocess.run([BIN + 'nm', elf], capture_output=True, text=True, check=True).stdout.splitlines():
-        if line.endswith(' __bss_end'):
-            end = int(line.split()[0], 16)
-    code = sum(size for name, size in sections.items() if name != '.bss')
+        parts = line.split()
+        if len(parts) == 3 and parts[2] in ('__bss_end', '__fmvbss_end', '__fmv_picture_bytes'):
+            marks[parts[2]] = int(parts[0], 16)
+    end = marks['__bss_end']
+    # .levelbss: the renderer's buffers, after the rest of bss; .fmvbss: a video's tables, over them
+    zeroed = ('.bss', '.levelbss', '.fmvbss')
+    code = sum(size for name, size in sections.items() if name not in zeroed)
     arena = HWRAM_TOP - MASTER_STACK - ((end + 15) & ~15)
-    print(f'code and data {code:7d}  ({", ".join(f"{n} {s}" for n, s in sorted(sections.items()) if n != ".bss")})')
-    print(f'bss           {sections.get(".bss", 0):7d}')
+    print(f'code and data {code:7d}  ({", ".join(f"{n} {s}" for n, s in sorted(sections.items()) if n not in zeroed)})')
+    print(f'bss           {sections.get(".bss", 0) + sections.get(".levelbss", 0):7d}  '
+          f'(the renderer\'s {sections.get(".levelbss", 0)})')
     print(f'level arena   {arena:7d}  (bss ends {end:08x})')
+    if marks.get('__fmv_picture_bytes'):
+        spare = HWRAM_TOP - MASTER_STACK - ((marks['__fmvbss_end'] + 15) & ~15) - marks['__fmv_picture_bytes']
+        print(f'video spare   {spare:7d}  (past a PlayStation video\'s tables and picture)')
 
     syms = sizes(elf)
     if args.save:

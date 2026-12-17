@@ -7,8 +7,8 @@
 
 #include <stdint.h>
 
-// A table only a playing video needs, filled when it starts: kept past bss, in the high work RAM a level takes
-// (saturn.ld's .fmvbss), so it costs the game nothing while a level plays.
+// A table only a playing video needs, filled when it starts: over the renderer's buffers, idle while a video
+// plays (saturn.ld's .fmvbss), so it costs the game nothing.
 #define FMV_TABLE __attribute__((section(".fmvbss")))
 
 struct CpkBook

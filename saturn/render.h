@@ -41,10 +41,14 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size);
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index);
 void renderObjectsRoom(int32 room);     // the room whose objects are drawn (-1 none): its sprites fade with it
 
-// Memory to borrow while nothing is drawn (videos between levels): the
-// frame's command buffer, at least size bytes. The list pending in it is
-// dropped.
+// Memory to borrow while nothing is drawn: the frame's command buffer, at
+// least size bytes. The list pending in it is dropped.
 void* renderScratch(uint32 size);
+
+// The renderer's buffers given up (a video takes them, saturn.ld's
+// .levelbss): the slave's rooms ahead stopped, the DSP done with them, the
+// list pending dropped.
+void renderStop();
 
 // After flipMap, at levelCommit: the rooms swapped with their alternates.
 void renderRoomsFlipped();
