@@ -201,8 +201,8 @@ bool verticesRoomMine(uint32_t i, uint32_t &wait, int32_t &from);
 // Room i has chunks claimed before the slave came to it: the master's.
 bool verticesRoomMasters(uint32_t i);
 
-// Room i's vertices all projected, by either CPU: this CPU's cached lines of
-// them dropped (the cycles waiting added to wait).
+// Room i's vertices all projected, by either CPU (the cycles waiting added to
+// wait). This CPU may hold stale cached lines of them: read them uncached.
 void verticesRoomWait(uint32_t i, uint32_t &wait);
 // As many of the rooms' chunks as get done before *stop, first to last, on the CPU that laid them out: the rooms
 // finished, the chunks done of the next.

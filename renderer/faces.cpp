@@ -569,6 +569,20 @@ static bool unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
     return false;
 }
 
+// A mesh's faces held (facesMeshHinted): its quads as far as the last a hint names, of quads; all of them (and its
+// triangles) for a triangle or every face.
+static __attribute__((noinline)) int32_t heldQuads(const HintFaces &hints, int32_t quads)
+{
+    int32_t last = 0;
+    for (int32_t e = 0; e < hints.count; e++)
+    {
+        const uint32_t polygon = hints.polygons[e];
+        const int32_t end = polygon & HINT_TRIANGLE ? 0xFFFF : int32_t((polygon & 0xFF) + (polygon >> HINT_RUN_SHIFT)) + 1;
+        last = end > last ? end : last;
+    }
+    return last < quads ? last : quads;
+}
+
 // render.cpp renderMeshHinted: the mesh's faces as facesMeshAsm makes them,
 // then moved by the buckets, or the faces the hints name, in their order,
 // taken back out of their buckets and held. facesMeshAsm makes a command for
@@ -600,11 +614,14 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
     facesMeshAsm(set, vertices, mode, &list);
     uint32_t madeCount = (list.link - first) / step;
 
+    // faces held: the commands found as far as the last quad a hint names (the rest stay where they are)
+    const int32_t quads = hints.buckets || hints.hidden ? set->quads : heldQuads(hints, set->quads);
+
     bool inside = mode & MESH_INSIDE;
     const bool fills = *uncached(&gFacesVoidWay) != FACE_VOIDS_NONE;
     uint32_t n = 0;
     const FaceQuad* q = faceQuads(set);
-    for (int32_t i = 0; i < set->quads && n < madeCount && n < MAX_MADE_FACES; i++, q++)
+    for (int32_t i = 0; i < quads && n < madeCount && n < MAX_MADE_FACES; i++, q++)
     {
         const Vertex* a = corner(vertices, q->corners[0]);
         const Vertex* b = corner(vertices, q->corners[1]);
@@ -621,7 +638,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         n++;
     }
     const FaceTriangle* t = faceTriangles(set);
-    for (int32_t i = 0; i < set->triangles && n < madeCount && n < MAX_MADE_FACES; i++, t++)
+    for (int32_t i = 0; quads == set->quads && i < set->triangles && n < madeCount && n < MAX_MADE_FACES; i++, t++)
     {
         const Vertex* a = corner(vertices, t->corners[0]);
         const Vertex* b = corner(vertices, t->corners[1]);
