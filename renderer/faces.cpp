@@ -661,11 +661,11 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
     }
     for (int32_t e = 0; e < hints.count; e++)
     {
-        uint32_t polygon = hints.polygons[e];
+        const uint32_t polygon = hints.polygons[e], first = polygon & ~HINT_RUN, run = (polygon & HINT_RUN) >> HINT_RUN_SHIFT;
         for (uint32_t k = 0; k < n && count < room; k++)
         {
             Made &f = made[k];
-            if (f.taken || (polygon != HINT_EVERY && f.polygon != polygon))
+            if (f.taken || (polygon != HINT_EVERY && f.polygon - first > run))
                 continue;
             f.taken = true;
             uint32_t* cmd = commandAt(list, f.link);

@@ -16,6 +16,8 @@ namespace render {
 
 #define HINT_WHOLE      0xFF    // DepthHint.node: every face of the thing
 #define HINT_TRIANGLE   0x8000  // DepthHint.polygon, behind: a triangle's index, else a quad's
+#define HINT_RUN_SHIFT  8       // DepthHint.polygon: and the run of polygons after it, as many as this field (0 .. 127)
+#define HINT_RUN        0x7F00
 
 // render.cpp's.
 struct DepthHint
@@ -29,7 +31,7 @@ struct DepthHint
     int16_t buckets;            // the thing's faces moved by; 0 for faces drawn before a room's:
     uint8_t node;               // ... of the thing's mesh, from its first drawn, or HINT_WHOLE
     uint8_t behindRoom;         // ... drawn before a face of this room
-    uint16_t polygon;           // ... the mesh's quad, or triangle | HINT_TRIANGLE
+    uint16_t polygon;           // ... the mesh's quad, or triangle | HINT_TRIANGLE, with the run after it (HINT_RUN)
     uint16_t behind;            // ... and the room's
 };
 
@@ -71,7 +73,7 @@ struct HintFaces
     int32_t hidden;     // a push block's sides not drawn: against a wall or a ledge as tall as the block (a bit each, QUAD_SIDE's - 1),
                         // its top under a ceiling (faces.h MESH_HIDDEN_TOP), the lower half of a side against a ledge half as tall (MESH_HIDDEN_LOW)
     int32_t count;
-    uint16_t polygons[HINT_FACES];      // or HINT_EVERY
+    uint16_t polygons[HINT_FACES];      // DepthHint.polygon's, or HINT_EVERY
     const DepthHint* hints[HINT_FACES];
 };
 bool hintsOf(const DrawThing &thing, HintFaces &out);
