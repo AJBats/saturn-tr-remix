@@ -526,7 +526,7 @@ def split_faces(lvl):
     grid), their light between the ends', shared with a neighbour's split that made the same corner; each strip
     drawing a texture derived from the quad's (lvl.room_textures' 'derived': (parent, axis, parts, part)), its texels
     appended to the full-res set (lvl.room_tex_sub) in the set's own quadrant order."""
-    splits = face_splits(lvl.name)
+    splits = face_splits(lvl.name) if os.environ.get("FACE_SPLITS") != "0" else []     # 0: a test's, none made
     if not splits:
         return
     animated = set()
