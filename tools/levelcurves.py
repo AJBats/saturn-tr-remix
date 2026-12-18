@@ -292,6 +292,12 @@ def build(data_dir, psx_dir, out_path, spot):
         table_sat.room_art()
     textures_sat, use_sat = make_textures(table_sat)
     shared_sat, joints_sat = palette_joints(textures_sat, use_sat, edges)
+    # the PlayStation's pictures with the crunch lab's rework, as make's CRUNCH_LAB=1 packs the Remix set
+    table_crunch = pack_level.TextureTable(lvl)
+    table_crunch.ps1_art(psx)
+    table_crunch.room_art()
+    textures_crunch, use_crunch = make_textures(table_crunch)
+    shared_crunch, joints_crunch = palette_joints(textures_crunch, use_crunch, edges)
     for x, y in zip(textures, textures_sat):
         if x["texels"] == y["texels"]:
             y["texels"] = None      # the page takes the PlayStation's
@@ -355,7 +361,10 @@ def build(data_dir, psx_dir, out_path, spot):
             "joints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints.items()],
             "texturesSat": textures_sat, "oneLumaSat": one_curve(textures_sat),
             "satPairs": {f"{a},{b}": p for (a, b), p in shared_sat.items() if p},
-            "satJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_sat.items()]}
+            "satJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_sat.items()],
+            "texturesCrunch": textures_crunch, "oneLumaCrunch": one_curve(textures_crunch),
+            "crunchPairs": {f"{a},{b}": p for (a, b), p in shared_crunch.items() if p},
+            "crunchJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_crunch.items()]}
     html = open(os.path.join(HERE, "levelcurves.html"), encoding="utf-8").read()
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html.replace("/*DATA*/null", json.dumps(data, separators=(",", ":"))))
