@@ -274,8 +274,7 @@ bool readSaveProgress(Progress &progress, uint8 &level)
     return ok;
 }
 
-// The game as it stands, into the save buffer (gSaveGame, gSaveData): what gameSave writes to the file.
-static void gameHold()
+bool gameSave()
 {
     gProgress.position = 1;
     gSaveGame.level = gLevelID;
@@ -291,29 +290,14 @@ static void gameHold()
         ptr = item->save(ptr);
     }
     gSaveGame.dataSize = ptr - gSaveData;
-}
 
-bool gameSave()
-{
-    gameHold();
     return osSaveGame();
 }
 
-#ifdef CRUNCH_SWAP
-static bool gLoadHeld;      // the next load takes the game in the save buffer (gameHold), not the file
-#endif
-
 bool gameLoad()
 {
-#ifdef CRUNCH_SWAP
-    const bool held = gLoadHeld;
-    gLoadHeld = false;
-    if (!held && !osLoadGame())
-        return false;
-#else
     if (!osLoadGame())
         return false;
-#endif
 
     SaveGame tmp = gSaveGame;
     gLevelID = (LevelID)gSaveGame.level;
@@ -814,17 +798,6 @@ void gameUpdate(int32 frames, bool items = true)
     if ((inventory.page != INV_PAGE_TITLE) && (inventory.state == INV_STATE_NONE) && (gNextLevel == LVL_MAX) && items) {
         gameUpdateItems(frames);
     }
-
-#ifdef CRUNCH_SWAP
-    // testing: the level again from the other set of room textures, the game held as it stands, as a load would
-    if (crunchSwapTake() && isPlayLevel(gLevelID) && (inventory.state == INV_STATE_NONE) && (gNextLevel == LVL_MAX))
-    {
-        gameHold();
-        gCrunchSwap = !gCrunchSwap;
-        gLoadHeld = true;
-        gNextLevel = LVL_LOAD;
-    }
-#endif
 
     if ((gNextLevel != LVL_MAX) && (inventory.state == INV_STATE_NONE) && gStatsDue &&
         (isPlayLevel(gNextLevel) || gNextLevel == LVL_TR1_TITLE || statsBeforeCutscene(gLevelID)))

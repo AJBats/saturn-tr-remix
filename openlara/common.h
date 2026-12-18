@@ -3317,13 +3317,6 @@ void osDrawDebug(); // the platform's debug menu and lines, and the fps counter,
 #endif
 void osSetGamma(int32 gamma);   // the screen's colour offsets on gGamma
 bool osPs1Colours();            // the disc has the levels in the PlayStation's colours
-#ifdef CRUNCH_SWAP
-// Testing (make CRUNCH_SWAP_LEVEL=<level>): that level a third time in CRUNCH/, its room textures the crunch lab's;
-// START+Z in game loads the level again from the other set, the game as it stands (debug.cpp, os.cpp)
-extern bool gCrunchSwap;        // the levels load from CRUNCH/ where the disc has them
-extern bool gCrunchLoaded;      // the level loaded came from there
-bool crunchSwapTake();          // START+Z was pressed since last asked, on either CPU
-#endif
 void osDimTitle(bool dim);      // the title's picture dimmed under the Controls page
 void osFadeOut();               // the frame shown to black, returning when it is
 bool osCheckSave();

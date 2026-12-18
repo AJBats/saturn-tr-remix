@@ -113,9 +113,6 @@ endif
 ifdef HW_NO_ENEMIES
 CFLAGS  += -DHW_NO_ENEMIES    # testing: no enemy ever wakes, to walk a level in peace
 endif
-ifdef CRUNCH_SWAP_LEVEL
-CFLAGS  += -DCRUNCH_SWAP    # testing: START+Z loads the level again from CRUNCH/ or back (os.cpp; the disc's files below)
-endif
 ifdef HW_LOOK
 CFLAGS  += -DHW_LOOK=$(HW_LOOK) -DHW_LOOK_FOR=$(HW_LOOK_FOR)    # testing, with HW_LOG: look held with these keys for so many frames, then frozen
 endif
@@ -372,11 +369,6 @@ ifneq ($(PS1_PALETTE)$(PS1_LIGHTING),00)
 GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
 endif
-endif
-# testing (CRUNCH_SWAP_LEVEL=<level>): that level a third time, packed by tools/hwtest.sh CRUNCH_SWAP=1 into
-# build/data_crunch as the Remix set with the crunch lab's room textures
-ifdef CRUNCH_SWAP_LEVEL
-GAME_DISC += $(foreach e,PKD TEX SUB ITX MSH $(if $(filter $(CRUNCH_SWAP_LEVEL),$(PLANE_LEVELS)),PLC PLN),CRUNCH/$(CRUNCH_SWAP_LEVEL).$(e)=build/data_crunch/$(CRUNCH_SWAP_LEVEL).$(e))
 endif
 # the title and loading pictures (saturn/screen.h)
 PICTURES := USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224

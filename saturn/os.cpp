@@ -57,23 +57,8 @@ bool osPs1Colours()
     return have;
 }
 
-#ifdef CRUNCH_SWAP
-#define CRUNCH_DIR  "CRUNCH/"
-bool gCrunchSwap;
-bool gCrunchLoaded;
-#endif
-
 static void levelPath(char* path, const char* name, const char* ext)
 {
-#ifdef CRUNCH_SWAP
-    if (gCrunchLoaded)
-    {
-        strcpy(path, CRUNCH_DIR);
-        strcat(path, name);
-        strcat(path, ext);
-        return;
-    }
-#endif
     strcpy(path, gPs1Colours ? PS1_DIR : "DATA/");
     strcat(path, name);
     strcat(path, ext);
@@ -391,23 +376,10 @@ const void* osLoadLevel(LevelID id)
     if (gLoadedLevel != LVL_MAX) {
         screenFadeOut();    // what showed to black first (retail's 0603a19c)
     }
-#ifdef CRUNCH_SWAP
-    const bool again = id == gLoadedLevel;     // START+Z's load: the sound is in sound RAM already
-#endif
     playVideos(id);
     screenShow(loadingPicture(id), id == LVL_TR1_TITLE ? 352 : 320);
     // the disc looked up here whatever is wanted, never from a menu: a lookup under CD music restarts it
     gPs1Colours = osPs1Colours() && gPs1ColoursWanted;
-#ifdef CRUNCH_SWAP
-    {
-        // the Remix set's light either way: CRUNCH/ holds the level as the Remix set packed with the crunch lab on
-        char path[32] = CRUNCH_DIR;
-        strcat(path, name);
-        strcat(path, ".PKD");
-        uint32_t lba, size;
-        gCrunchLoaded = gCrunchSwap && gPs1Colours && cdFind(path, &lba, &size) == 0;
-    }
-#endif
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);
@@ -460,9 +432,6 @@ const void* osLoadLevel(LevelID id)
     strcat(path, name);
     strcat(path, ".SFX");
     sndStop();
-#ifdef CRUNCH_SWAP
-    if (!again)
-#endif
     cdLoadFile(path, (void*)(SOUND_RAM + SOUND_SAMPLES_ADDR), SOUND_RAM_SIZE - SOUND_SAMPLES_ADDR);
 
     levelPath(path, name, ".ITX");
