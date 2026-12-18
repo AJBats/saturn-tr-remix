@@ -83,6 +83,9 @@ endif
 ifdef START_ANTI_CRUNCH
 CFLAGS  += -DSTART_ANTI_CRUNCH=$(START_ANTI_CRUNCH)     # testing: the Anti-Crunch choice at the start, 0 Off, 1 On
 endif
+ifdef START_TALL
+CFLAGS  += -DSTART_TALL=$(START_TALL)     # testing: the Resolution choice at the start, 1 the 240 lines
+endif
 ifdef START_YAW
 CFLAGS  += -DSTART_YAW=$(START_YAW)       # testing: Lara's heading at the start
 endif
@@ -299,7 +302,7 @@ $(BUILD)/obj/%.cpp.o: %.cpp $(HEADERS) | check-toolchain
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/obj/%.s.o: %.s $(FLAGS_FILE) | check-toolchain
+$(BUILD)/obj/%.s.o: %.s $(FLAGS_FILE) renderer/resfix.inc | check-toolchain
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 

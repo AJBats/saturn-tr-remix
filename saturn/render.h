@@ -26,6 +26,9 @@ void renderNextWait();
 bool renderTickSlip();
 void renderTickCame();      // as the tick comes: notes whether VDP1 is still drawing the last list
 void renderWalkAhead(Room* cameraRoom);
+// The frame's lines (224 or 240, the Graphics item's Resolution) from the next frame, between frames: the
+// renderer's code, VDP1's clips, VDP2's mode, the plane, the pads' read.
+void renderLines(int32 lines);
 
 // An item's model, posed and lit as drawModel would (the renderer tests its
 // sphere), or as the inventory's drawNodesLerp under the matrix on top of the

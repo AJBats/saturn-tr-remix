@@ -141,8 +141,8 @@ bool osSaveGame()
     uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
     if (used > SAVE_FILE_BYTES)
         return false;
-    gProgress.ps1Colours = gPs1ColoursWanted | (gAntiCrunchWanted << 1);
-    gProgress.shadows = gShadowsOriginal;
+    gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
+    gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
     memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
@@ -179,6 +179,8 @@ bool osLoadGame()
         gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
     if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
         gShadowsOriginal = gProgress.shadows & 1;
+    if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
+        gResolutionTall = gProgress.shadows >> 1 & 1;
     renderShadows();
     gSkipVideo = true;
     return true;
@@ -454,7 +456,7 @@ const void* osLoadLevel(LevelID id)
     levelPath(path, name, ".ITX");
     detailItemInit(items, X_MAX(0, cdLoadFile(path, items, itemSize)));
     if (planeLevel()) {
-        traceLevel((const void*)VDP2_BITMAP_TAIL, (const void*)VDP2_BANK_B);
+        traceLevel((const void*)VDP2_BITMAP_TAIL(SCREEN_HEIGHT), (const void*)VDP2_BANK_B);
     } else {
         traceLevel((const void*)VDP2_BANK_B, items);
     }

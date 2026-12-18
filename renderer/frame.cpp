@@ -54,6 +54,11 @@ static int32_t roomsBottom()
 }
 #endif
 
+void frameClearLines(int32_t lines)
+{
+    gClear.w[5] = (gClear.w[5] & ~0xFFFFu) | uint32_t(lines - 1);  // corner C's y
+}
+
 void frameInit(const FrameLevel &level)
 {
     gLevel = level;
@@ -147,7 +152,7 @@ void frameUnionClip(bool on)
 
 static inline bool frameWindowed(const int32_t* clip)
 {
-    return clip[0] > 0 || clip[1] > 0 || clip[2] < 352 || clip[3] < 224;    // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
+    return clip[0] > 0 || clip[1] > 0 || clip[2] < 352 || clip[3] < gFrameHeight;    // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
 }
 
 static inline void frameUnionMark(Command* c, Command* end)
@@ -364,22 +369,20 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
 // y0 << 16 | y1; count 0 for none): its vertices flagged past the window's edges as the projection flags those past
 // the frame's, so that a face wholly past one is left out as one wholly off the frame is. What lies past its room's
 // window is behind the nearer rooms' faces that frame the window, so nothing seen goes. False when every vertex lies
-// past one edge: the draw draws nothing; mode loses MESH_INSIDE once it crosses an edge. windowed: whether the window
-// is smaller than the frame.
+// past one edge: the draw draws nothing; mode loses MESH_INSIDE once it crosses an edge. windowed: whether it has
+// a window (.Ldraw gives none for the whole frame).
 #define WINDOW_LEFT     0x02    // faces.cpp CLIP_LEFT ..
 #define WINDOW_RIGHT    0x04
 #define WINDOW_TOP      0x08
 #define WINDOW_BOTTOM   0x10
 #define WINDOW_EDGES    0x1E
-#define WINDOW_FRAME_W  352     // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
-#define WINDOW_FRAME_H  224
 
 static bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, Vertex* v, uint32_t &mode,
                         bool &windowed)
 {
     const int32_t x0 = int32_t(d.first) >> 16, x1 = int16_t(d.first);
     const int32_t y0 = int32_t(d.count) >> 16, y1 = int16_t(d.count);
-    windowed = d.count && (x0 > 0 || y0 > 0 || x1 < WINDOW_FRAME_W - 1 || y1 < WINDOW_FRAME_H - 1);
+    windowed = d.count != 0;
     if (!windowed)
         return true;
     const int32_t n = verticesCountOf(draw) - 4 * set->cards;    // a card's corners are made after (frameMesh)
@@ -1142,7 +1145,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     gListClip[0] = gListClip[1] = 0;
     gListClip[2] = 352 - 1;
-    gListClip[3] = 224 - 1;
+    gListClip[3] = gFrameHeight - 1;
     if (gUnionClip)
     {
         int32_t box[4] = { 0x7FFF, 0x7FFF, -0x7FFF, -0x7FFF };

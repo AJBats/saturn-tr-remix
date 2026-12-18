@@ -900,6 +900,7 @@ int main()
             tracePlace(uint32(lara->room - rooms), lara->pos.x, lara->pos.y, lara->pos.z, uint16(lara->angle.y));
         }
 #endif
+        renderLines(gResolutionTall ? SCREEN_LINES_TALL : SCREEN_LINES_LOW);   // the Graphics item's Resolution
         uint32 t1 = timerTicks();
         traceEndAt(TRACE_MASTER, t1, TR_UPDATE);
         traceBeginAt(TRACE_MASTER, t1, TR_RENDER);

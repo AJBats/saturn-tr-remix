@@ -243,20 +243,26 @@ void Camera::lookAt(int32 offset)
 
 static int32 targetSquare;  // the chase's distance on the ground, squared
 
-// The view, its x and y rows scaled (2^14) to a focal length of scale / 64 px
+// The view, its x row scaled (2^14) to a focal length of scale / 64 px, its
+// y row the same at 224 lines; at 240 the 224 lines' view spread over them,
+// 240 / 224 times it (the Graphics item's Resolution)
 static void viewScaled(const vec3i &pos, int32 angleX, int32 angleY, int32 scale)
 {
     matrixSetView(pos, angleX, angleY);
     Matrix &m = matrixGet();
+    const int32 scaleY = X_MAX(scale, X_MIN(scale * FRAME_HEIGHT / 224, 32767));  // the rows are 16 bits
     m.e00 = m.e00 * scale >> 14;
     m.e01 = m.e01 * scale >> 14;
     m.e02 = m.e02 * scale >> 14;
-    m.e10 = m.e10 * scale >> 14;
-    m.e11 = m.e11 * scale >> 14;
-    m.e12 = m.e12 * scale >> 14;
+    m.e10 = m.e10 * scaleY >> 14;
+    m.e11 = m.e11 * scaleY >> 14;
+    m.e12 = m.e12 * scaleY >> 14;
     gFocalScale = scale;
-    for (int32 i = 0; i < 6; i++) {
+    gFocalScaleY = scaleY;
+    for (int32 i = 0; i < 3; i++)
+    {
         gViewRotation[i] = int16(gViewRotation[i] * scale >> 14);
+        gViewRotation[i + 3] = int16(gViewRotation[i + 3] * scaleY >> 14);
     }
 }
 

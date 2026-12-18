@@ -28,6 +28,8 @@
 !
 ! Vertex (render.h): int16 x, y; int16 z; uint8 g, clip.
 
+    .include "renderer/resfix.inc"
+
     .equ    CLIP_FRAME,     1
     .equ    CLIP_LEFT,      2
     .equ    CLIP_RIGHT,     4
@@ -522,18 +524,23 @@ _meshShadesAsm:
     nop
 
     .align 2
+    RES     RES_CENTRE
 .Lcentre:       .long   0x00B00070  ! FRAME_WIDTH / 2 << 16 | FRAME_HEIGHT / 2
 .LedgeX:        .long   176 << 16
+    RES     RES_HALF_HIGH
 .LedgeY:        .long   112 << 16
 .LframeX:       .long   (353 << 16) - 1
+    RES     RES_EDGE
 .LframeY:       .long   (225 << 16) - 1
 .Llow:          .long   -1024 << 16
 .Lhigh:         .long   (1024 << 16) - 1
 .LzRange:       .long   20480 - 1024
 .LpMax:         .long   0x007FF000  ! projected 2047 << 12
 .LhalfWidth:    .short  176         ! FRAME_WIDTH / 2
+    RES     RES_HALF_WORD
 .LhalfHeight:   .short  112         ! FRAME_HEIGHT / 2
 .LframeWidth:   .short  352         ! FRAME_WIDTH
+    RES     RES_WORD
 .LframeHeight:  .short  224         ! FRAME_HEIGHT
 .LcoordMax:     .short  1023        ! VDP1_COORD_MAX
 .LviewDist:     .short  20480       ! VIEW_MAX_F >> FIXED_SHIFT

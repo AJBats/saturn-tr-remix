@@ -20,6 +20,8 @@
 ! GameModel, GameStaticMesh, GameLara, DrawScene, PoseItem, PoseLight,
 ! PoseStatic, PoseShadow: scene.h; Sprite, Face, Vertex: game.h.
 
+    .include "renderer/resfix.inc"
+
     .equ    D_CALLS,        0
     .equ    D_CALL_COUNT,   4
     .equ    D_ITEMS,        8
@@ -243,7 +245,8 @@
 ! next draw's first after), the window it's seen through (the viewport: its
 ! room's) as first x0 << 16 | x1, count y0 << 16 | y1, which a mesh's draw
 ! has no other use for (frame.cpp frameWindow), when the last sphere tested
-! reaches past it (D_WINDOWED), else none (0); r0
+! reaches past it (D_WINDOWED) and it's smaller than the frame, else none (0);
+! r0
 .Ldraw:
     mov     r4, r0
     mov.b   r0, @r12
@@ -257,7 +260,26 @@
     tst     r0, r0
     bt      1f                      ! wholly inside it: none
     mov.l   r1, @-r15
+    mov.l   @(D_VIEWPORT,gbr), r0
+    cmp/pl  r0
+    bt      3f                      ! smaller: x0 > 0 ..
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    cmp/pl  r0
+    bt      3f                      ! .. y0 > 0 ..
+    mov.w   .Lframe_last_x, r1
     mov.l   @(D_VIEWPORT+8,gbr), r0
+    cmp/ge  r1, r0
+    bf      3f                      ! .. x1 short of the last column ..
+    RES     RES_LAST8
+    mov     #224 - 1 - 256, r1      ! FRAME_HEIGHT - 1
+    extu.b  r1, r1
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    cmp/ge  r1, r0
+    bf      3f                      ! .. or y1 short of the last line
+    mov     #0, r0                  ! the whole frame: none
+    bra     1f
+    mov.l   @r15+, r1
+3:  mov.l   @(D_VIEWPORT+8,gbr), r0
     extu.w  r0, r1
     mov.l   @(D_VIEWPORT,gbr), r0
     shll16  r0
@@ -412,6 +434,7 @@
     mov     #88, r0
     shll    r0
     add     r0, r1                  ! x + FRAME_WIDTH / 2
+    RES     RES_HALF8
     mov     #112, r0
     add     r0, r4                  ! y + FRAME_HEIGHT / 2
     mov     r1, r2
@@ -467,6 +490,7 @@
 
     .align  1
 .Ldiv_last: .word   1280
+.Lframe_last_x: .word 351           ! FRAME_WIDTH - 1
     .align  2
 
 ! ItemObj::getFrames for the item at r10, its model at r9: D_FRAME_A,
@@ -1434,7 +1458,7 @@
     bra     .Lsprited
     nop
 3:
-    ! its corners about it (the sprite's l t r b, by the view's scale)
+    ! its corners about it (the sprite's l t r b, by the view's x and y scales)
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r0
     shll2   r0
@@ -1458,6 +1482,8 @@
     shlr16  r6
     exts.w  r6, r6
     add     r1, r6                  ! r
+    mov.l   .LfocalScaleY, r0       ! t and b by the y row's
+    mov.l   @r0, r8
     mov.w   @(10,r3), r0
     muls.w  r0, r8
     sts     macl, r5
@@ -1506,6 +1532,7 @@
     shll    r0
     add     r0, r4                  ! l + FRAME_WIDTH / 2
     add     r0, r6
+    RES     RES_HALF8
     mov     #112, r0
     add     r0, r5
     add     r0, r7
@@ -1649,9 +1676,11 @@
 .Lsprite_exact: .word  2048         ! VIEW_EXACT
 .Lsprite_near:  .word  640
 .Lsprite_w:     .word  352          ! FRAME_WIDTH
+    RES     RES_WORD
 .Lsprite_h:     .word  224          ! FRAME_HEIGHT
     .align  2
 .LfocalScale: .long _gFocalScale
+.LfocalScaleY: .long _gFocalScaleY
 
 ! renderRect: the call at r14 (x y width height, colour, bucket; its type)
 .Lrect:

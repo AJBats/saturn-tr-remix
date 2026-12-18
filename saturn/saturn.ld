@@ -83,6 +83,14 @@ SECTIONS
 
     .data : { *(.data .data.*) } > HWRAM
 
+    /* the frame's height in the code (renderer/resfix.inc) */
+    .resfix : {
+        . = ALIGN(4);
+        __resfix_start = .;
+        KEEP(*(.resfix))
+        __resfix_end = .;
+    } > HWRAM
+
     /* what lives from boot to power-off; the renderer's buffers come last, in .levelbss */
     .bss (NOLOAD) : {
         . = ALIGN(4);

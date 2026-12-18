@@ -20,13 +20,13 @@
 #include "screen.h"
 #include "crash.h"
 #include "hw.h"
+#include "input.h"
 #include "slave.h"
 #include "system.h"
 #include "trace.h"
 #include "vram.h"
 
-static_assert(FRAME_WIDTH == SCREEN_WIDTH && FRAME_HEIGHT == SCREEN_HEIGHT,
-              "OpenLara frame size must match the display mode");
+static_assert(FRAME_WIDTH == SCREEN_WIDTH, "OpenLara frame size must match the display mode");
 static_assert(((VIEW_MAX_F >> (FIXED_SHIFT + OT_SHIFT)) + 1) == OT_SIZE && VRAM_MAX_CMDS == MAX_CMDS,
               "the renderer's limits are the game's");
 static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == sizeof(render::Texture) &&
@@ -466,12 +466,16 @@ void renderGlyph(int32 vx, int32 vy, int32 index)
     renderScreenSprite(vx, vy, 0x10000, index, true);
 }
 
+// The 2D's lines (LAYOUT_HEIGHT, the original's) centred on the frame's
+#define LAYOUT_TOP  ((FRAME_HEIGHT - LAYOUT_HEIGHT) >> 1)
+
 // A sprite on the screen at (vx, vy), its size scale / 65536 of its own, to
 // its right and bottom (retail's S_DrawScreenSprite, 0603b3c8: the pickups);
 // a glyph to a pixel short of them (retail's text, 0603abd0), its texels one
 // to a pixel at its own size, where the other way repeats a row and a column.
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph)
 {
+    vy += LAYOUT_TOP;
     const Sprite* sprite = level.sprites + index;
     int32 l = vx + (sprite->l * scale >> 16);
     int32 r = vx + ((sprite->r - glyph) * scale >> 16);
@@ -493,7 +497,7 @@ static void renderRect(int32 x, int32 y, int32 width, int32 height, uint32 type,
     if (render::CallRecord* c = call(render::CALL_RECT, type))
     {
         c->args[0] = x;
-        c->args[1] = y;
+        c->args[1] = y + LAYOUT_TOP;
         c->args[2] = width;
         c->args[3] = height;
         c->args[4] = color;
@@ -2364,6 +2368,80 @@ void clear()
     gDrawStart = timerTicks();
 }
 
+// --- the frame's lines --------------------------------------------------------
+// 224, as the original shows, or 240 (the Graphics item's Resolution). The
+// assembly is built for 224: its places that hold the height, recorded with
+// their kinds (renderer/resfix.inc), are rewritten for the other.
+
+extern "C" const uint32 _resfix_start[], _resfix_end[];     // saturn.ld's __resfix_start, __resfix_end
+enum { RES_HALF8 = 1, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
+       RES_EDGE, RES_HALF_HIGH, RES_CENTRE };
+
+static uint32 resValue(uint32 kind, uint32 h)
+{
+    switch (kind)
+    {
+        case RES_HALF8:     return h / 2;
+        case RES_QUARTER8:  return h / 4;
+        case RES_LOW8:      return h & 0xFF;
+        case RES_HALF4_8:   return h / 2 - 4;
+        case RES_LAST8:     return (h - 1) & 0xFF;
+        case RES_WORD:      return h;
+        case RES_HALF_WORD: return h / 2;
+        case RES_HOLD_WORD: return h + 128;     // faces.cpp OFF_FRAME_MAX
+        case RES_EDGE:      return ((h + 1) << 16) - 1;
+        case RES_HALF_HIGH: return (h / 2) << 16;
+        default:            return (FRAME_WIDTH / 2) << 16 | h / 2;    // RES_CENTRE
+    }
+}
+
+// each place through the cache-through mirror, then the master's cache dropped (the slave drops its own as
+// each task starts, slave.cpp)
+static void codeLines(uint32 h)
+{
+    for (const uint32* r = _resfix_start; r < _resfix_end; r++)
+    {
+        const uint32 kind = *r >> 28;
+        uint8* at = uncached((uint8*)(*r & 0x0FFFFFFF));
+        const uint32 v = resValue(kind, h);
+        if (kind <= RES_LAST8) {
+            at[1] = uint8(v);   // an instruction's immediate, its low byte
+        } else if (kind <= RES_HOLD_WORD) {
+            *(uint16*)at = uint16(v);
+        } else {
+            *(uint32*)at = v;
+        }
+    }
+    cachePurge();
+}
+
+#ifdef HW_LOG
+// testing: every place holds 224 lines' as built, or a record is out of place
+static void codeLinesCheck()
+{
+    for (const uint32* r = _resfix_start; r < _resfix_end; r++)
+    {
+        const uint32 kind = *r >> 28;
+        const uint8* at = (const uint8*)(*r & 0x0FFFFFFF);
+        const uint32 held = kind <= RES_LAST8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
+        if (held != resValue(kind, SCREEN_LINES_LOW))
+        {
+            static const char* const labels[] = { "AT", "KIND", "HOLDS" };
+            const uint32_t values[] = { *r & 0x0FFFFFFF, kind, held };
+            crashReport(RGB(12, 0, 0), "A FRAME HEIGHT RECORD", labels, values, 3);
+        }
+    }
+}
+#endif
+
+// VDP1's system and user clips, every list's slots 0 and 1, to the frame
+static void clipSlots()
+{
+    volatile vdp1_cmd_t* cmds = (volatile vdp1_cmd_t*)VDP1_VRAM;
+    cmds[0].xc = cmds[1].xc = FRAME_WIDTH - 1;
+    cmds[0].yc = cmds[1].yc = FRAME_HEIGHT - 1;
+}
+
 void renderInit()
 {
     // The core's divide table holds 1 .. 1023 (its last entry is 0, past the
@@ -2387,17 +2465,56 @@ void renderInit()
         cmds[i].pmod = 0;
     }
     cmds[0].ctrl = CMD_SYSTEM_CLIP;
-    cmds[0].xc = FRAME_WIDTH - 1;
-    cmds[0].yc = FRAME_HEIGHT - 1;
     cmds[1].ctrl = CMD_USER_CLIP;
     cmds[1].xa = 0;
     cmds[1].ya = 0;
-    cmds[1].xc = FRAME_WIDTH - 1;
-    cmds[1].yc = FRAME_HEIGHT - 1;
+    clipSlots();
     cmds[2].ctrl = CMD_LOCAL_COORD;
     cmds[2].xa = 0;
     cmds[2].ya = 0;
     ((volatile vdp1_cmd_t*)(VDP1_VRAM + VRAM_FRAME_CMDS))->ctrl = CMD_END;
+#ifdef HW_LOG
+    codeLinesCheck();
+#endif
+}
+
+// The frame's lines, 224 or 240, between frames: the slave idle, no rooms
+// projected ahead, the last list on screen; the paused scene behind the
+// inventory drawn again at the new height.
+void renderLines(int32 lines)
+{
+    const int32 from = FRAME_HEIGHT;
+    if (lines == from)
+        return;
+    render::frameNextDrop();
+    slaveWait();
+    gAheadWalked = false;
+    vdp1WaitIdle();
+    codeLines(lines);
+    systemLines(lines);
+    clipSlots();
+    render::frameClearLines(lines);
+    planeLines();
+    padInit();
+    screenLines(from);
+#ifdef HW_LOG
+    // a plane level's trace in the bitmap's lines past those shown: the lines it leaves clear (a picture's
+    // moved over them, screenLines), its rings started again there if they were running (a video between
+    // levels has them stopped)
+    if (planeLevel())
+    {
+        const bool running = traceText() != nullptr;
+        traceStop();
+        volatile uint32* tail = (volatile uint32*)VDP2_BITMAP_TAIL(SCREEN_LINES_LOW);
+        for (int32 i = 0; screenOverlayFree() && i < (SCREEN_LINES_TALL - SCREEN_LINES_LOW) * 1024 / 4; i++) {
+            tail[i] = 0;
+        }
+        traceMove((const void*)VDP2_BITMAP_TAIL(lines), (const void*)VDP2_BANK_B);
+        if (running) {
+            traceResume();
+        }
+    }
+#endif
 }
 
 void renderFree()

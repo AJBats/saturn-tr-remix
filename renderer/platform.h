@@ -6,6 +6,10 @@
 
 #include <stdint.h>
 
+// The frame's lines, 224 or 240: the program's display mode (the game's
+// saturn/system.h). The assembly has them where renderer/resfix.inc records.
+extern "C" int32_t gFrameHeight;
+
 // This CPU's free-running timer, 16 bits at the program's rate, and the SH-2
 // cycles between two of its readings (a span shorter than its wrap).
 uint32_t ticks();

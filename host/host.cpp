@@ -103,7 +103,7 @@ static void crashed(int sig)
 
 int32 fps;
 CpuState gHostCpuState;
-extern "C" { int32 gFocalScale = 1 << 14; }
+extern "C" { int32 gFocalScale = 1 << 14, gFocalScaleY = 1 << 14; int32_t gFrameHeight = 224; }
 bool gListPending;
 
 // what newlib gives the Saturn build (host_platform.h)
@@ -341,7 +341,7 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
 void renderObjectsRoom(int32 room) {}
 void renderLevelLow() {}
 void renderGlyph(int32 vx, int32 vy, int32 index) {}
-void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index) {}
+void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph) {}
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z) {}
 void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int32 color2, int32 z) {}
 void renderBar(int32 x, int32 y, int32 width, int32 filled, BarType type) {}

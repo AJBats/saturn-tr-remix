@@ -17,6 +17,8 @@
 ! r1 the command, r3 corner A, r6 the bucket (doubled from .Llink), r7 the
 ! list, r8 the first word.
 
+    .include "renderer/resfix.inc"
+
     .equ    FACE_TYPE_SPRITE, 6
     .equ    FACE_TYPE_FILL_S, 7
     .equ    FACE_TYPE_LINE_V, 9
@@ -25,7 +27,7 @@
     .equ    PMOD_SPRITE,    0x8C        ! PMOD_ECD_OFF | PMOD_LUT16 | PMOD_GOURAUD
     .equ    PMOD_RECT,      0xC0        ! PMOD_NO_ECD_SPD
     .equ    FRAME_WIDTH,    352
-    .equ    FRAME_HEIGHT,   224
+    .equ    FRAME_HEIGHT,   224     ! the resolution's: RES
 
 ! corner k's x into r0, y into r2: then the box (r8 r9 left top, r10 r3
 ! right bottom) takes it in
@@ -241,7 +243,9 @@ _facesOtherAsm:
     cmp/gt  r0, r10
     bf      3f
     mov     r0, r10
-3:  mov     #FRAME_HEIGHT - 1 - 256, r0
+3:
+    RES     RES_LAST8
+    mov     #FRAME_HEIGHT - 1 - 256, r0
     extu.b  r0, r0
     cmp/gt  r0, r3
     bf      4f

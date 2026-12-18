@@ -20,6 +20,8 @@
 ! A sum >> n is the high longword of it times 2 ^ (32 - n) (DMULS.L): the
 ! arithmetic shift C makes of it.
 
+    .include "renderer/resfix.inc"
+
     .equ    J_PARTS,        4
     .equ    J_XFORM,        8
     .equ    J_INSIDE,       12
@@ -220,6 +222,7 @@ _verticesFeedAsm:
     ABS     r11, r0
     add     r13, r0
     shll8   r0
+    RES     RES_HALF4_8
     mov     #108, r1            ! FRAME_HEIGHT / 2 - 4
     mul.l   r9, r1
     sts     macl, r1
