@@ -236,6 +236,17 @@ if [ "${REMIX:-0}" = 1 ]; then
         ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
+# CRUNCH_SWAP=1 (with REMIX=1): the level a third time, the Remix set with the crunch lab's room textures, on the
+# disc in CRUNCH/; START+Z in the game loads it again from that set or back, the game as it stands
+swap=
+if [ "${CRUNCH_SWAP:-0}" = 1 ]; then
+    [ "${REMIX:-0}" = 1 ] || { echo "hwtest.sh: CRUNCH_SWAP=1 needs REMIX=1 (it swaps the Remix set's room textures)"; exit 1; }
+    mkdir -p build/data_crunch
+    CRUNCH_LAB=1 FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+        ${ER:-external_resources}/disc/files/DATA $level build/data_crunch/$level.PKD \
+        ${ER:-external_resources}/ps1/files/files/PSXDATA
+    swap=CRUNCH_SWAP_LEVEL=$level
+fi
 sleep 1     # make compares seconds
 touch build/data/$level.PKD
 if [ "${MEASURE:-0}" = 1 ]; then
@@ -247,7 +258,7 @@ if [ "${MEASURE:-0}" = 1 ]; then
     touch -d 2000-01-01 build/data_ps1/$level.PKD
 elif [ "${REMIX:-0}" = 1 ]; then
     touch build/data_ps1/$level.PKD
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
+    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1 $swap
     touch -d 2000-01-01 build/data_ps1/$level.PKD
 else
     make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=0

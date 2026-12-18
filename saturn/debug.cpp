@@ -162,12 +162,28 @@ static bool menuShown()
     return gPage == PAGE_MENU;
 }
 
+// The buttons that make a chord with START held: L the overlay, R flying, Z the other room textures (CRUNCH_SWAP)
+#ifdef CRUNCH_SWAP
+#define CHORD_KEYS  (IK_L | IK_R | IK_Z)
+static bool gCrunchAsk;     // START+Z pressed, for the game's update on either CPU (crunchSwapTake)
+
+bool crunchSwapTake()
+{
+    volatile bool* ask = (volatile bool*)uncached(&gCrunchAsk);
+    const bool asked = *ask;
+    *ask = false;
+    return asked;
+}
+#else
+#define CHORD_KEYS  (IK_L | IK_R)
+#endif
+
 // On either CPU (the slave takes the next frame's keys in this one's render): what the master's debugChords set,
 // read past the cache.
 uint32_t debugGameKeys(uint32_t pressed)
 {
     if (pressed & IK_SELECT) {
-        pressed &= ~(IK_L | IK_R);  // a chord's: the slave reads the pad before the master's debugChords sees it
+        pressed &= ~CHORD_KEYS;     // a chord's: the slave reads the pad before the master's debugChords sees it
     }
     pressed &= ~(IK_SELECT | *(volatile uint32*)uncached(&gKeysHeld));
     if (*(volatile uint32*)uncached(&gStartGive)) {
@@ -203,8 +219,13 @@ static void debugChords()
         if (rising & IK_R) {
             gFly = !gFly;
         }
-        chord |= (rising & (IK_L | IK_R)) != 0;
-        chordShoulders |= rising & (IK_L | IK_R);
+#ifdef CRUNCH_SWAP
+        if (rising & IK_Z) {
+            *(volatile bool*)uncached(&gCrunchAsk) = true;
+        }
+#endif
+        chord |= (rising & CHORD_KEYS) != 0;
+        chordShoulders |= rising & CHORD_KEYS;
     }
     else if (falling & IK_SELECT)
     {
@@ -1307,6 +1328,9 @@ static void drawDebug()
         // the frame rate alone, a row the bitmap takes again once a second
         int2str(fps, text);
         overlayRow(0, text, OVERLAY_RIGHT);
+#ifdef CRUNCH_SWAP
+        overlayRow(1, gCrunchLoaded ? "CRUNCH LAB" : "GAME", OVERLAY_RIGHT);
+#endif
         overlayFrame();
         return;
     }
