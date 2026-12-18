@@ -171,11 +171,14 @@
 
     #define MODEHW
     #define FRAME_WIDTH  352
-    #define FRAME_HEIGHT 224
+    #define FRAME_HEIGHT gFrameHeight   // 224 lines, as the original, or 240 (saturn/system.h)
+    #define LAYOUT_HEIGHT 224           // the 2D's (text, bars, borders, screen sprites): the original's
+                                        // lines, centred on a taller frame (saturn/render.cpp)
 
     #define USE_FMT     (LVL_FMT_PKD)
 
     #include <stdint.h>
+    extern "C" int32_t gFrameHeight;
 #else
     #error unsupported platform
 #endif
@@ -1522,9 +1525,9 @@ struct Camera {
 };
 
 // The view from where the camera is, with retail's field of view (camera.h).
-// gFocalScale, 2^14: what the view's x and y rows are scaled by
-// (renderer/draws.cpp).
-extern "C" int32 gFocalScale;
+// gFocalScale, 2^14: what the view's x row is scaled by, gFocalScaleY its y
+// row, the same at 224 lines, 240 / 224 times it at 240 (renderer/draws.cpp).
+extern "C" int32 gFocalScale, gFocalScaleY;
 void cameraView(const vec3i &pos, int32 angleX, int32 angleY);
 void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov);
 
@@ -2793,7 +2796,7 @@ struct Progress
     uint8 position;
     uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
     uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved
-    uint8 shadows;      // gShadowsOriginal as the game was saved
+    uint8 shadows;      // gShadowsOriginal (bit 0) and gResolutionTall (bit 1) as the game was saved
 };
 
 // The file in backup RAM: the level played's header (cleared at each
@@ -2848,10 +2851,11 @@ extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f
 extern uint8 gPs1ColoursWanted;
 extern uint8 gPs1Colours;
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
-// the Graphics items changed since power-on (GRAPHICS_LIGHTING, GRAPHICS_SHADOWS): a load keeps
-// the player's choice for those and takes the saved game's for the rest
+extern uint8 gResolutionTall;       // the Graphics item's Resolution: 240 lines, not the original's 224
+// the Graphics items changed since power-on (GRAPHICS_LIGHTING, GRAPHICS_SHADOWS, GRAPHICS_RESOLUTION): a load
+// keeps the player's choice for those and takes the saved game's for the rest
 extern uint8 gGraphicsChanged;
-enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2 };
+enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2, GRAPHICS_RESOLUTION = 4 };
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;

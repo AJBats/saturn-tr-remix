@@ -13,7 +13,7 @@
 namespace render {
 
 #define FRAME_WIDTH     352
-#define FRAME_HEIGHT    224
+#define FRAME_HEIGHT    gFrameHeight    // 224 or 240 lines (saturn/system.h)
 #define VDP1_COORD_MIN  -1024
 #define VDP1_COORD_MAX  1023
 #define CLIP_FRAME      0x01
@@ -1213,7 +1213,7 @@ struct NearPoint
 // x, y held near the frame; clip gains what they show.
 static inline void nearHold(const FaceRoom &room, int32_t &x, int32_t &y, uint32_t &clip)
 {
-    if (uint32_t(x) > FRAME_WIDTH || uint32_t(y) > FRAME_HEIGHT) {
+    if (uint32_t(x) > FRAME_WIDTH || uint32_t(y) > uint32_t(FRAME_HEIGHT)) {
         clip |= CLIP_FRAME;
     }
     if (x < -OFF_FRAME_MAX)

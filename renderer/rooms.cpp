@@ -28,7 +28,7 @@ static_assert(sizeof(FaceRoom) == 112 && offsetof(FaceRoom, quadsCount) == 16 &&
               offsetof(RoomCaustics, starts) == 68, "rooms.s's FaceRoom, RoomGeometry, RoomCaustics");
 
 #define FRAME_WIDTH     352
-#define FRAME_HEIGHT    224
+#define FRAME_HEIGHT    gFrameHeight    // 224 or 240 lines (saturn/system.h)
 
 static RoomsContext gCtx;
 static uint8_t gHidden[MAX_LEVEL_ROOMS];

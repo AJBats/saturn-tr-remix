@@ -782,15 +782,15 @@ struct Inventory
         char* p;
 
         // bottom up, 30 apart, centred
-        drawText(0, FRAME_HEIGHT - 150, STR[gLevelInfo[stats.level].title], TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 150, STR[gLevelInfo[stats.level].title], TEXT_ALIGN_CENTER);
 
         p = append(buf, "KILLS ");
         appendInt(p, stats.kills);
-        drawText(0, FRAME_HEIGHT - 120, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 120, buf, TEXT_ALIGN_CENTER);
 
         p = append(buf, "PICKUPS ");
         appendInt(p, stats.pickups);
-        drawText(0, FRAME_HEIGHT - 90, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 90, buf, TEXT_ALIGN_CENTER);
 
         int32 secrets = 0;
         for (int32 i = 0; i < 8; i++) {
@@ -800,7 +800,7 @@ struct Inventory
         p = appendInt(p, secrets);
         p = append(p, " of ");
         appendInt(p, gLevelInfo[stats.level].secrets);
-        drawText(0, FRAME_HEIGHT - 60, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 60, buf, TEXT_ALIGN_CENTER);
 
         // m:ss, or h:mm:ss past an hour
         int32 s = stats.time / 30;
@@ -820,7 +820,7 @@ struct Inventory
         p = append(p, ":");
         p = appendInt(p, s / 10);
         appendInt(p, s % 10);
-        drawText(0, FRAME_HEIGHT - 30, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 30, buf, TEXT_ALIGN_CENTER);
     }
 
     enum { SAVE_ASK, SAVE_RETRY, SAVE_DONE };
@@ -893,7 +893,7 @@ struct Inventory
 
     void drawSave()
     {
-        int32 y = FRAME_HEIGHT / 2;
+        int32 y = LAYOUT_HEIGHT / 2;
 
         if (savePrompt == SAVE_DONE)
         {
@@ -1493,7 +1493,9 @@ struct Inventory
     // colour offset stepped by 8 in -127..127, again every 10 vblanks held.
     // Lighting, where the disc has both sets of levels, is the Saturn's or
     // the PlayStation's: the next level loaded has it. Shadows are retail's
-    // solid black or every other pixel of it, at once.
+    // solid black or every other pixel of it, at once. Resolution is the
+    // original's 224 lines or 240, the same view over them, from the next
+    // frame (saturn/main.cpp).
     void onDetail(int32 frames)
     {
         gammaWait -= frames;    // the row is onOption's
@@ -1514,6 +1516,9 @@ struct Inventory
             if (opt.str == STR_OPT_DETAIL_LIGHTING) {
                 opt.value = gPs1ColoursWanted ^= 1;
                 gGraphicsChanged |= GRAPHICS_LIGHTING;
+            } else if (opt.str == STR_OPT_RESOLUTION) {
+                opt.value = gResolutionTall ^= 1;
+                gGraphicsChanged |= GRAPHICS_RESOLUTION;
             } else {
                 opt.value = gShadowsOriginal ^= 1;
                 gGraphicsChanged |= GRAPHICS_SHADOWS;
@@ -1888,6 +1893,7 @@ struct Inventory
             }
             case SLOT_DETAIL:
             {
+                optionsWidth = 256;     // Resolution's values the widest
                 OPTION_BAR(STR_OPT_DETAIL_GAMMA, gGamma + 128);
                 if (osPs1Colours()) {
                     optionsHeight += 18;
@@ -1895,6 +1901,8 @@ struct Inventory
                 }
                 optionsHeight += 18;
                 OPTION(OPT_VALUE, STR_OPT_DETAIL_SHADOWS, gShadowsOriginal);
+                optionsHeight += 18;
+                OPTION(OPT_VALUE, STR_OPT_RESOLUTION, gResolutionTall);
                 break;
             }
             default: ;
@@ -1911,7 +1919,7 @@ struct Inventory
 
         int32 w = optionsWidth;
         int32 h = optionsHeight;
-        int32 y = (FRAME_HEIGHT - h) / 2 - 12;
+        int32 y = (LAYOUT_HEIGHT - h) / 2 - 12;
 
         renderFill((FRAME_WIDTH - w) / 2 + 1, y + 1, w - 2, h - 2, 25, 2);
         renderBorder((FRAME_WIDTH - w) / 2, y, w, h, 14, 10, 2);
@@ -1962,11 +1970,12 @@ struct Inventory
                     break;
                 }
 
-                case OPT_VALUE:     // the Graphics item's Lighting and Shadows
+                case OPT_VALUE:     // the Graphics item's Lighting, Shadows and Resolution
                 {
                     drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
-                    drawText(44, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
-                                                                           : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
+                    drawText(60, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
+                                       : opt.str == STR_OPT_RESOLUTION ? (opt.value ? "240p" : "Original 224p")
+                                       : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
                     break;
                 }
 
@@ -2059,7 +2068,7 @@ struct Inventory
                     }
             }
             if (buf[0]) {
-                drawText(64, FRAME_HEIGHT - 56, buf, TEXT_ALIGN_CENTER);
+                drawText(64, LAYOUT_HEIGHT - 56, buf, TEXT_ALIGN_CENTER);
             }
 
             // a medipack: the health bar where the HUD has it, and kept up
@@ -2129,7 +2138,7 @@ struct Inventory
         static const char kGlyphs[] = ";<>\\^_`{=~()*";
         static const int16 kGlyphX[13] = { 210, 210, 210, 210, 210, 210, -190, 190, -210, -210, -210, -210, -204 };
         static const int8 kRows[13] = { 40, 55, 70, -20, -5, 10, -40, -40, -20, -5, 10, 25, 70 };
-        const int32 cy = FRAME_HEIGHT / 2;
+        const int32 cy = LAYOUT_HEIGHT / 2;
 
         char title[] = "Control Method 1";
         title[15] = char('1' + gControlMethod);
@@ -2182,7 +2191,7 @@ struct Inventory
 
         if (page == INV_PAGE_PRESS_START)
         {
-            drawText(0, FRAME_HEIGHT - 22, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
+            drawText(0, LAYOUT_HEIGHT - 22, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
             return;
         }
 
@@ -2215,8 +2224,8 @@ struct Inventory
 
                 if (page == INV_PAGE_MAIN || page == INV_PAGE_KEYS)
                 {
-                    drawText(4, FRAME_HEIGHT - 5, "]", TEXT_ALIGN_LEFT);
-                    drawText(-6, FRAME_HEIGHT - 5, "]", TEXT_ALIGN_RIGHT);
+                    drawText(4, LAYOUT_HEIGHT - 5, "]", TEXT_ALIGN_LEFT);
+                    drawText(-6, LAYOUT_HEIGHT - 5, "]", TEXT_ALIGN_RIGHT);
                 }
             }
 
@@ -2224,7 +2233,7 @@ struct Inventory
             {
                 const char* str = STR[getItemStr()];
 
-                drawText(0, FRAME_HEIGHT - 8, str, TEXT_ALIGN_CENTER);
+                drawText(0, LAYOUT_HEIGHT - 8, str, TEXT_ALIGN_CENTER);
             }
 
         }

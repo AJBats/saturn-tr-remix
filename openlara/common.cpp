@@ -16,6 +16,10 @@ EWRAM_DATA int32 gControlMethod;
 EWRAM_DATA uint8 gPs1ColoursWanted = START_LIGHTING;    // till a saved game's is loaded
 EWRAM_DATA uint8 gPs1Colours;
 EWRAM_DATA uint8 gShadowsOriginal;
+#ifndef START_TALL
+#define START_TALL 0        // the original's 224 lines; a test's build may start at 240 (1)
+#endif
+EWRAM_DATA uint8 gResolutionTall = START_TALL;
 EWRAM_DATA uint8 gGraphicsChanged;
 EWRAM_DATA SaveFile gSaveFile;
 
@@ -1441,7 +1445,7 @@ void matrixSetView(const vec3i &pos, int32 angleX, int32 angleY)
     gViewRotation[0] = m.e00; gViewRotation[1] = m.e01; gViewRotation[2] = m.e02;
     gViewRotation[3] = m.e10; gViewRotation[4] = m.e11; gViewRotation[5] = m.e12;
     gViewRotation[6] = m.e20; gViewRotation[7] = m.e21; gViewRotation[8] = m.e22;
-    gFocalScale = 1 << 14;
+    gFocalScale = gFocalScaleY = 1 << 14;
 }
 
 // A world direction (1 << 14 long) into the view for a mesh's light: a mesh's

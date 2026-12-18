@@ -30,6 +30,8 @@
 ! looked up, +8 the room, +12 the run's first quad (its index), +16 the
 ! run, +20 its quads.
 
+    .include "renderer/resfix.inc"
+
     .equ    CLIP_FRAME,     0x01
     .equ    CLIP_DISCARD,   0x3E
     .equ    CLIP_EDGES,     0x1E
@@ -570,7 +572,9 @@
     bt      3f
     bra     4f
     \inv    r6, r14
-3:  mov     #56, r0
+3:
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/gt  r0, r6
     bf      4f
@@ -1567,7 +1571,9 @@ _facesRoomAsm:
     cmp/gt  r0, r8
     bf      3f
     mov     r0, r8
-3:  mov     #56, r0
+3:
+    RES     RES_QUARTER8
+    mov     #56, r0
     shll2   r0
     add     #-1, r0             ! FRAME_HEIGHT - 1
     cmp/gt  r0, r14
@@ -2392,6 +2398,7 @@ _facesRoomNear:
     shll2   r0                  ! FRAME_WIDTH
     cmp/hi  r0, r6
     bt      1f
+    RES     RES_QUARTER8
     mov     #56, r0
     shll2   r0                  ! FRAME_HEIGHT
     cmp/hi  r0, r8
@@ -2434,7 +2441,8 @@ _facesRoomNear:
     add     #8, r13
 
 .LnearMaxX:     .short  480
-.LnearMaxY:     .short  352
+    RES     RES_HOLD_WORD
+.LnearMaxY:     .short  352         ! FRAME_HEIGHT + OFF_FRAME_MAX
 
     ! the point at r13 wibbled, if on the frame, r13 past it; r0, r5, r6, r8
 .LnearWibble:
@@ -2606,7 +2614,8 @@ _facesRoomNear:
     .align 2
 .LnearVoid:     .long   .Lvoid
 .LnearHoldX:    .short  480
-.LnearHoldY:    .short  352
+    RES     RES_HOLD_WORD
+.LnearHoldY:    .short  352         ! FRAME_HEIGHT + OFF_FRAME_MAX
     .align 2
 
     ! a room face, corners r1, r2, r3, r7, corner A at the shade r8 from which its

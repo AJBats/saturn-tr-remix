@@ -77,8 +77,8 @@ typedef struct {
 // back colour's at the end): a level's inventory item textures at its top
 // (os.cpp), what pictures stage between levels, the trace (HW_LOG) below
 // the item textures; on a plane level the plane's (plane.cpp), and the
-// trace in the bitmap's last 32 lines, which nothing shows
-#define VDP2_BITMAP_TAIL (VDP2_VRAM + 0x38000)
+// trace in the bitmap's lines past those shown (1 KB a line)
+#define VDP2_BITMAP_TAIL(lines) (VDP2_VRAM + (lines) * 1024)
 #define VDP2_BANK_B     (VDP2_VRAM + 0x40000)
 #define VDP2_BANK_B_END (VDP2_VRAM + 0x7FF00)
 #define VDP2_TVMD   REG16(0x25F80000)

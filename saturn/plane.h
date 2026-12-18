@@ -51,8 +51,11 @@ void planeReady();
 // Bank B the CPU's again: for pictures, videos and the next level. Safe in a crash.
 void planeOff();
 
+// The frame's lines changed (224 or 240): the screen's centre.
+void planeLines();
+
 // The view of the frame being made: the camera's place, the matrix's rows as
-// render.cpp view has them. As it has them, the x and y rows narrowed by gFocalScale.
+// render.cpp view has them. As it has them, the x row narrowed by gFocalScale, the y row by gFocalScaleY.
 // flipped: the level's flip map is on, which floods a floor that goes under.
 void planeView(const int32_t camera[3], const int32_t view[12], bool flipped);
 

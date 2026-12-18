@@ -48,7 +48,7 @@
 
 #include <stdint.h>
 
-extern "C" int32_t gFocalScale;
+extern "C" int32_t gFocalScale, gFocalScaleY;
 
 #define CELLS_AT        0x40000     // bank B0: the cells, the table, each line's line colour word, the parameters
 #define LINE_WORDS_AT   0x5FD00     // past the table: the line colour screen's word for each line, its set's colours
@@ -92,7 +92,7 @@ extern "C" int32_t gFocalScale;
 #define CCCTL_ADD_R0    0x0110      // ... added, RBG0 alone
 
 #define CENTER_X        176
-#define CENTER_Y        112
+#define CENTER_Y        (SCREEN_HEIGHT / 2)
 #define FOCAL           256
 #define LAST_LINE       (SCREEN_HEIGHT - 1)
 #define MATRIX_TIMES    4           // the matrix's 10 fraction bits go furthest big
@@ -482,7 +482,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     gColoursScale = 0;
     if (gInfo.lineSteps)
     {
-        gWordsBelow = SCREEN_HEIGHT;
+        gWordsBelow = SCREEN_LINES_TALL;   // both heights' lines: a switch leaves them as they are
         lineWordsWrite(0);
         VDP2_LCTAU = LCTAU_BY_LINE | (LINE_WORDS_AT >> 17);
         VDP2_LCTAL = (LINE_WORDS_AT >> 1) & 0xFFFF;
@@ -636,9 +636,11 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     if (!gLevel)
         return;
 
-    // the rows as if unnarrowed, and the z row times F / 256
+    // the x row as if unnarrowed, the y row as if narrowed by F / FY (its own focal length FY, longer at 240
+    // lines: a line on is less of the world), the z row times F / 256
     const int32_t scale = gFocalScale;
     const int32_t wider = (1 << 28) / scale;
+    const int32_t widerY = (1 << 28) / gFocalScaleY * scale / gFocalScaleY;
     if (scale != gFogScale) {
         fogWrite(scale);
     }
@@ -648,7 +650,7 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
         for (int32_t c = 0; c < 3; c++)
         {
             const int32_t v = view[row * 4 + c];
-            r[row * 3 + c] = row < 2 ? (v * wider) >> 14 : (v * scale) >> 14;
+            r[row * 3 + c] = row == 2 ? (v * scale) >> 14 : (v * (row ? widerY : wider)) >> 14;
         }
     }
 
@@ -729,6 +731,15 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     fogLines(f, gFog[gWater], 1, f.reads[1][0], f.reads[1][1], 0, below);
     fogLines(f, gFog[floorWet], 0, f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
     fogThin(f);
+}
+
+void planeLines()
+{
+    if (!gLevel)
+        return;
+    volatile uint32_t* a = vram32(PARAMS_AT);
+    a[13] = a[SET_B_LONGS + 13] = (CENTER_X << 16) | CENTER_Y;    // +34 Px Py
+    a[15] = a[SET_B_LONGS + 15] = (CENTER_X << 16) | CENTER_Y;    // +3C Cx Cy
 }
 
 void planeListMade()

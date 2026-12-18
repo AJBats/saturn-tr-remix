@@ -398,7 +398,7 @@ static void drawPickups()
         PickupShown &p = gPickups[i];
         p.timer -= int16(elapsed);
         if (p.timer > 0) {
-            renderScreenSprite(x, FRAME_HEIGHT - step, 0x3000, p.sprite);
+            renderScreenSprite(x, LAYOUT_HEIGHT - step, 0x3000, p.sprite);
         } else {
             p.timer = 0;
         }
