@@ -110,6 +110,7 @@ FSCTL_DISMOUNT_VOLUME = 0x00090020
 LOCK_FILE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_saturn.json')
 LOCK_GATE = LOCK_FILE + '.gate'     # held for the moment of reading and writing LOCK_FILE
 LOCK_MINUTES = 15
+TURN_MINUTES = 60   # how long a run with nobody at the machine waits for its turn
 SATURN_WRITES_S = 20    # after power-on, how long the Satiator's menu may be writing to the card
 BOOT_S = 30             # from power-on to the game's first picture
 BOOT_TRIES = 6          # the Satiator missing at power-on, how many times before giving up
@@ -207,6 +208,32 @@ def lock_needed(name):
         if who != name:
             fail(held_text(state))
         state['until'] = time.time() + state.get('minutes', LOCK_MINUTES) * 60
+
+
+def run_name(tool, tag):
+    """A run's own name to hold the Saturn under: two runs never share one, so the lock keeps them apart."""
+    return f'{tool} {tag} pid {os.getpid()}'
+
+
+@contextlib.contextmanager
+def held(name, why, wait=TURN_MINUTES):
+    """The Saturn held under name from the block's start to its end, then switched off and let go however the
+    block ends (a 30 year old machine is never left on). One hold for the whole run, so no other run gets in
+    between its steps. A step that waits calls lock_needed(name) as it goes, which keeps the hold from lapsing."""
+    if not lock_take(name, why, LOCK_MINUTES, wait):
+        fail(f'no turn on the Saturn in {wait:.0f} min')
+    try:
+        yield
+    finally:
+        with lock_state() as state:
+            ours = holder_of(state) == name
+        if ours:
+            try:
+                power_off()
+            finally:
+                lock_release(name)
+        else:
+            print(f'hw.py: the hold under {name} lapsed: the Saturn is left as it is', file=sys.stderr)
 
 
 def plug_get(host, method, query='', timeout=5):

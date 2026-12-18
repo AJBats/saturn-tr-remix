@@ -235,7 +235,14 @@ if [ "${REMIX:-0}" = 1 ]; then
 fi
 sleep 1     # make compares seconds
 touch build/data/$level.PKD
-if [ "${REMIX:-0}" = 1 ]; then
+if [ "${MEASURE:-0}" = 1 ]; then
+    # the release's own layout, measuring (tools/relmeasure.py): no test code, the boot taken to the level, Lara
+    # turned to the spot's heading; the release's lighting (Remix) only
+    [ "${REMIX:-0}" = 1 ] || { echo "hwtest.sh: MEASURE=1 needs REMIX=1 (the release starts at Remix)"; exit 1; }
+    touch build/data_ps1/$level.PKD
+    make disc MEASURE=1 MEASURE_LEVEL=$id MEASURE_YAW=$yaw OBJECT_ART=$art
+    touch -d 2000-01-01 build/data_ps1/$level.PKD
+elif [ "${REMIX:-0}" = 1 ]; then
     touch build/data_ps1/$level.PKD
     make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
     touch -d 2000-01-01 build/data_ps1/$level.PKD

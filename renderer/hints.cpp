@@ -2,6 +2,7 @@
 // matching, depthHintsPlace and rooms.cpp roomsFaceDepth.
 
 #include "hints.h"
+#include "platform.h"
 
 namespace render {
 
@@ -13,6 +14,11 @@ static uint32_t gHintCount;
 static int32_t gLara[3];            // her room and block
 static const DepthHint* gActive[MAX_ACTIVE];
 static int32_t gActiveCount;
+
+// Each active hint's bucket behind its room face (one farther than its farthest corner; 0 if the face is turned away
+// or its room not given), worked out at the frame's first held face that needs it, -1 until then: once a frame,
+// however many of the thing's faces it places
+static int32_t gBehind[MAX_ACTIVE];
 
 void hintsInit(const DepthHint* hints, uint32_t count)
 {
@@ -58,6 +64,7 @@ void hintsBegin(const uint16_t* rooms, uint32_t count)
             drawn = rooms[k] == h.behindRoom;
         }
         if (drawn) {
+            gBehind[gActiveCount] = -1;
             gActive[gActiveCount++] = &h;
         }
     }
@@ -159,10 +166,11 @@ static bool roomFaceDepth(uint32_t room, uint32_t index, bool triangle, HintRoom
     if (side >= 0)
         return false;
 
+    // the corners as projected this frame, past this CPU's cache (verticesRoomWait)
     int32_t z = 0;
     for (int32_t i = 0; i < n; i++)
     {
-        int32_t cz = ((const Vertex*)((const uint8_t*)r.vertices + corners[i]))->z;
+        int32_t cz = uncached((const Vertex*)((const uint8_t*)r.vertices + corners[i]))->z;
         z = cz > z ? cz : z;
     }
     depth = z >> OT_SHIFT;
@@ -174,11 +182,16 @@ int32_t hintsPlace(const DepthHint* hint, int32_t depth, HintRooms rooms)
     for (int32_t j = 0; j < gActiveCount; j++)
     {
         const DepthHint &h = *gActive[j];
-        int32_t behind;
-        if (sameFaces(*hint, h) &&
-            roomFaceDepth(h.behindRoom, h.behind & ~HINT_TRIANGLE, (h.behind & HINT_TRIANGLE) != 0, rooms, behind)) {
-            depth = depth > behind + 1 ? depth : behind + 1;
+        if (!sameFaces(*hint, h))
+            continue;
+        int32_t &behind = gBehind[j];
+        if (behind < 0)
+        {
+            int32_t z;
+            behind = roomFaceDepth(h.behindRoom, h.behind & ~HINT_TRIANGLE, (h.behind & HINT_TRIANGLE) != 0, rooms, z)
+                         ? z + 1 : 0;
         }
+        depth = depth > behind ? depth : behind;
     }
     return hintsBucket(depth);
 }

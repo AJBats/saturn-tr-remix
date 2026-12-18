@@ -206,6 +206,9 @@ endif
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
 	-fno-asynchronous-unwind-tables -fno-lifetime-dse -Wno-class-memaccess
 LDFLAGS := -nostdlib -T saturn/saturn.ld -Wl,--no-warn-rwx-segments -Wl,--gc-sections
+ifdef DRAW_CODE_AT
+LDFLAGS += -Wl,--defsym=DRAW_CODE_AT=$(DRAW_CODE_AT)   # testing: the per-draw C's place in the cache (saturn.ld)
+endif
 
 # sources compiled with -O2 in place of $(OPT) (touch them when it changes):
 # the renderer's, as the lab measures it; the game's logic in main.cpp
@@ -225,6 +228,12 @@ GAME_SRC := $(wildcard saturn/*.c saturn/*.cpp saturn/*.s) openlara/common.cpp \
 	$(wildcard renderer/*.cpp renderer/*.s)
 ifeq ($(FMV_PS1),)
 GAME_SRC := $(filter-out saturn/fmvplay.cpp saturn/cinepak.cpp,$(GAME_SRC))
+endif
+# MEASURE=1: the release's layout with the frame's numbers summed and shown at the end of a window
+# (saturn/measure/measure.cpp, tools/relmeasure.py, tools/hwtest.sh); a release build otherwise, no START_LEVEL
+ifeq ($(MEASURE),1)
+GAME_SRC += saturn/measure/measure.cpp
+LDFLAGS += -Wl,--wrap=vblankInHandler -Wl,--wrap=_Z10fmvPicturePKcii -Wl,--wrap=_Z7fmvPlayPKcb
 endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
@@ -329,6 +338,19 @@ endif
 %/0MAIN.BIN: %/0MAIN.elf
 	$(OBJCOPY) -O binary $< $@
 
+ifeq ($(MEASURE),1)
+MEASURE_LEVEL ?= LVL_TR1_1
+# the spot's level and heading, written when they change, so a build directory used at another spot remakes what
+# depends on them (FLAGS_FILE's way)
+MEASURE_FILE := $(BUILD)/gen/measure_spot.txt
+$(shell mkdir -p $(BUILD)/gen && echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' | cmp -s - $(MEASURE_FILE) || echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' > $(MEASURE_FILE))
+$(BUILD)/gen/measure_probe.h: saturn/measure/probe.cpp $(HEADERS) $(MEASURE_FILE) | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -DMEASURE_LEVEL=$(MEASURE_LEVEL) -S -o $(@D)/measure_probe.s $<
+	$(PY) tools/relmeasure.py probe $(@D)/measure_probe.s $@
+$(BUILD)/obj/saturn/measure/measure.cpp.o: $(BUILD)/gen/measure_probe.h $(MEASURE_FILE)
+$(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(if $(MEASURE_YAW),-DMEASURE_YAW=$(MEASURE_YAW))
+endif
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
 	$(if $(HW_BENCH_AT),NM=$(abspath $(SH_BIN))/$(SH_PREFIX)nm $(PY) tools/profile_regions.py $@)
