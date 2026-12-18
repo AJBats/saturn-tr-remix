@@ -61,6 +61,8 @@
 #               at the top left of the frame
 #   cistern-end LEVEL7A, room 60, the level's last hall (issue 439), by the shaft down to the end,
 #               looking up the hall; every creature made a small medipack, to look around in peace
+#   cistern-end-balcony LEVEL7A, room 66, in the last hall under the balcony that runs along its wall,
+#               looking along the hall (issue 441); every creature a small medipack
 #   valley      LEVEL3A, room 30, at the mouth of the valley with nothing awake:
 #               a raptor wakes at the first steps in, the T-rex further north
 #   valley-trex LEVEL3A, room 60, across the floor from the T-rex, him awake and
@@ -171,6 +173,7 @@ case "${1:-ledge}" in
     cistern-bright) level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 ;;
     cistern-dark) level=LEVEL7A id=LVL_TR1_7A start=2@38785:0:52052 yaw=0x0368 ;;
     cistern-end) level=LEVEL7A id=LVL_TR1_7A start=60@40448:-6400:24064:0x0000 yaw=0x0000 creatures=MEDIKIT_SMALL ;;
+    cistern-end-balcony) level=LEVEL7A id=LVL_TR1_7A start=66@29826:-6400:22276:0x43B9 yaw=0x43B9 creatures=MEDIKIT_SMALL ;;
     valley)     level=LEVEL3A id=LVL_TR1_3A start=30@39424:3584:42496 yaw=0x6000 ;;
     valley-trex) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 trigger=55 ;;
     valley-sky) level=LEVEL3A id=LVL_TR1_3A start=56@41167:3584:27288 yaw=0xA136 ;;
