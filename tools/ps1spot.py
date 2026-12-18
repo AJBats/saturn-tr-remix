@@ -262,6 +262,8 @@ def main():
     ap.add_argument('--light', type=int, help='every textured primitive lit alike: 128 draws its texels unchanged')
     ap.add_argument('--creatures-as', metavar='ITEM', help='every creature made this item (MEDIKIT_SMALL...), as '
                     'pack_level.py CREATURES_AS does ours')
+    ap.add_argument('--items-at', metavar='ITEM@ROOM:X:Y:Z,...', help='items moved, as pack_level.py ITEMS_AT does '
+                    'ours (a trap out of the spot\'s way)')
     a = ap.parse_args()
     room, x, y, z = map(int, re.fullmatch(r'(\d+)@(-?\d+):(-?\d+):(-?\d+)', a.spot).groups())
     yaw = int(a.yaw, 0)
@@ -309,6 +311,18 @@ def main():
                     write(f, lba, found[0], struct.pack('<H', types[a.creatures_as]))
                     swapped += 1
             print(f'{swapped} creatures made {a.creatures_as}')
+        for placed in filter(None, (a.items_at or '').split(',')):
+            # the item's record found by its type and place, as the creatures' are
+            item, at = placed.split('@')
+            it = sat.items[int(item)]
+            record = struct.pack('<HHiii', it['type'], it['room'], it['x'], it['y'], it['z'])
+            found = [m.start() for m in re.finditer(re.escape(record), level)]
+            if len(found) != 1:
+                raise SystemExit(f'item {item} found {len(found)} times')
+            write(f, lba, found[0] + 2, struct.pack('<Hiii', *(int(v) for v in at.split(':'))))
+            flags = struct.unpack_from('<H', level, found[0] + 20)[0]
+            write(f, lba, found[0] + 20, struct.pack('<H', flags & ~0x100))   # not hidden until triggered
+            print(f'item {item} to {at}')
 
         exe_lba, _ = find(f, 'SLUS_001.52')
         text = struct.unpack_from('<I', read(f, exe_lba, 0x800), 0x18)[0]
