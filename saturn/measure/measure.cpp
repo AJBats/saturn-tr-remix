@@ -38,7 +38,7 @@ static_assert(MEASURE_LEVEL_SIZE == 4, "gLevelID is an int-sized enum");
 enum
 {
     M_FRAMES, M_VBLANKS, M_MISSED, M_UPDATE, M_RENDER, M_VDP1WAIT, M_SLAVEWAIT, M_SLAVEWORK, M_SLAVEIDLE,
-    M_FACES, M_MESHES, M_ROOMS, M_MOST, M_FROM, M_MAGIC, M_COUNT
+    M_FACES, M_MESHES, M_ROOMS, M_MOST, M_LEVEL, M_MAGIC, M_COUNT
 };
 
 DATA static uint32_t gSums[M_COUNT];
@@ -61,11 +61,11 @@ CONST static const char kFaces[] = "FACES";
 CONST static const char kMeshes[] = "MESHES";
 CONST static const char kRooms[] = "ROOMS";
 CONST static const char kMost[] = "MOST";
-CONST static const char kFrom[] = "FROM";
+CONST static const char kLevel[] = "LEVEL";
 CONST static const char kMagic[] = "MAGIC";
 CONST static const char* const kLabels[M_COUNT] = {
     kFrames, kVblanks, kMissed, kUpdate, kRender, kVdp1Wait, kSlaveWait, kSlaveWork, kSlaveIdle,
-    kFaces, kMeshes, kRooms, kMost, kFrom, kMagic
+    kFaces, kMeshes, kRooms, kMost, kLevel, kMagic
 };
 CONST static const char kTitle[] = "Release layout measure";
 
@@ -136,7 +136,6 @@ CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
     if (frames == MEASURE_FROM)
     {
         gVblankFrom = gVblankCount;
-        gSums[M_FROM] = frames;
         return;
     }
     if (frames <= MEASURE_FROM)
@@ -145,6 +144,7 @@ CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
     if (frames >= MEASURE_FROM + MEASURE_FRAMES)
     {
         gSums[M_VBLANKS] = gVblankCount - gVblankFrom;
+        gSums[M_LEVEL] = uint32_t(gLevelID);    // the level measured: a check that the spot's build went where it should
         gSums[M_MAGIC] = 0x4D454153;     // "MEAS"
         crashReport(RGB(4, 10, 4), kTitle, kLabels, gSums, M_COUNT);
     }
