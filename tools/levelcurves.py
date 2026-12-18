@@ -47,7 +47,8 @@ GOTO = {"caves": [("Dark corridor (room 23)", 12800, 3840, 72192, 0xE000), ("Wol
         "colosseum": [("Arena, the far end", 42496, -768, 50000, 0x8000)],
         "pumas": [("The pumas' room, the far end", 54784, 7424, 38500, 0x8000),
                   ("Dark corridor (room 3): darker than the PS1", 26296, 3328, 15940, 0xBF77)],
-        "cistern": [("Cistern, straight down the hall", 45157, -3328, 63405, 0x81B6)]}
+        "cistern": [("Cistern, straight down the hall", 45157, -3328, 63405, 0x81B6),
+                    ("The last hall, by the shaft down to the end (issue 439)", 40448, -6400, 24064, 0x0000)]}
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
 # seen from: the distance darkness takes a light off every 256 units past 12288 (on both machines)
 DISTANCES = (0, 13312, 14336, 15360)
@@ -291,6 +292,12 @@ def build(data_dir, psx_dir, out_path, spot):
         table_sat.room_art()
     textures_sat, use_sat = make_textures(table_sat)
     shared_sat, joints_sat = palette_joints(textures_sat, use_sat, edges)
+    # the PlayStation's pictures with the crunch lab's rework, as make's CRUNCH_LAB=1 packs the Remix set
+    table_crunch = pack_level.TextureTable(lvl)
+    table_crunch.ps1_art(psx)
+    table_crunch.room_art()
+    textures_crunch, use_crunch = make_textures(table_crunch)
+    shared_crunch, joints_crunch = palette_joints(textures_crunch, use_crunch, edges)
     for x, y in zip(textures, textures_sat):
         if x["texels"] == y["texels"]:
             y["texels"] = None      # the page takes the PlayStation's
@@ -354,7 +361,10 @@ def build(data_dir, psx_dir, out_path, spot):
             "joints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints.items()],
             "texturesSat": textures_sat, "oneLumaSat": one_curve(textures_sat),
             "satPairs": {f"{a},{b}": p for (a, b), p in shared_sat.items() if p},
-            "satJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_sat.items()]}
+            "satJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_sat.items()],
+            "texturesCrunch": textures_crunch, "oneLumaCrunch": one_curve(textures_crunch),
+            "crunchPairs": {f"{a},{b}": p for (a, b), p in shared_crunch.items() if p},
+            "crunchJoints": [[a, b, list(ls), c, n] for (a, b, ls, c), n in joints_crunch.items()]}
     html = open(os.path.join(HERE, "levelcurves.html"), encoding="utf-8").read()
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html.replace("/*DATA*/null", json.dumps(data, separators=(",", ":"))))

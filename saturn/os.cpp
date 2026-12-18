@@ -43,23 +43,37 @@ uint32 osLowLeft()
 
 // A level's files but its sound are on the disc twice where its builder had the PlayStation's
 // levels: in DATA as ever, and in PS1DATA in the PlayStation's colours (tools/pack_level.py,
-// PS1_COLOURS). A level loads from the one or the other whole (gPs1Colours).
+// PS1_COLOURS); and those a third time in ANTIDATA with the crunch lab's room textures
+// (CRUNCH_LAB). A level loads from one of them whole (gLevelDir).
 #define PS1_DIR     "PS1DATA/"
+#define ANTI_DIR    "ANTIDATA/"
+static const char* gLevelDir;   // the set the level loaded came from
 
-bool osPs1Colours()
+// The second and third sets, where the disc has them: bits 0 and 1
+static int32 discSets()
 {
     static int8 have = -1;
     if (have < 0)
     {
         uint32_t lba, size;
-        have = cdFind(PS1_DIR "TITLE.PKD", &lba, &size) == 0;
+        have = (cdFind(PS1_DIR "TITLE.PKD", &lba, &size) == 0) | (cdFind(ANTI_DIR "TITLE.PKD", &lba, &size) == 0) << 1;
     }
     return have;
 }
 
+bool osPs1Colours()
+{
+    return discSets() & 1;
+}
+
+bool osAntiCrunch()
+{
+    return discSets() >> 1;
+}
+
 static void levelPath(char* path, const char* name, const char* ext)
 {
-    strcpy(path, gPs1Colours ? PS1_DIR : "DATA/");
+    strcpy(path, gLevelDir);
     strcat(path, name);
     strcat(path, ext);
 }
@@ -127,7 +141,7 @@ bool osSaveGame()
     uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
     if (used > SAVE_FILE_BYTES)
         return false;
-    gProgress.ps1Colours = gPs1ColoursWanted;
+    gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
     gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
     memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
@@ -161,6 +175,9 @@ bool osLoadGame()
 
     if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
         gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    if (!(gGraphicsChanged & GRAPHICS_ANTI_CRUNCH))
+        gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
+    gAntiCrunchWanted &= gPs1ColoursWanted;     // Off at Original, whichever choice the load kept
     if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
         gShadowsOriginal = gProgress.shadows & 1;
     if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
@@ -382,6 +399,7 @@ const void* osLoadLevel(LevelID id)
     screenShow(loadingPicture(id), id == LVL_TR1_TITLE ? 352 : 320);
     // the disc looked up here whatever is wanted, never from a menu: a lookup under CD music restarts it
     gPs1Colours = osPs1Colours() && gPs1ColoursWanted;
+    gLevelDir = !gPs1Colours ? "DATA/" : gAntiCrunchWanted && osAntiCrunch() ? ANTI_DIR : PS1_DIR;
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);

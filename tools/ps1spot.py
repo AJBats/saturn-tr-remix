@@ -4,7 +4,8 @@
 
 Copies the data track to OUT and hard-links the audio tracks. Two things change, in the copy:
 Lara's item in the level file (her room, place and heading), and the game's main loop, which
-starts the level instead of the title. Default: the Cistern (LEVEL7A, level 8).
+starts the level instead of the title. Default: the Cistern (LEVEL7A, level 8). --creatures-as
+also turns every creature into an item, to walk the level in peace.
 
 The sectors touched get their EDC and ECC again, as a drive's read checks them.
 """
@@ -259,13 +260,16 @@ def main():
     ap.add_argument('number', nargs='?', type=int, default=8)
     ap.add_argument('--unlit', action='store_true', help='every textured primitive drawn as its texels alone')
     ap.add_argument('--light', type=int, help='every textured primitive lit alike: 128 draws its texels unchanged')
+    ap.add_argument('--creatures-as', metavar='ITEM', help='every creature made this item (MEDIKIT_SMALL...), as '
+                    'pack_level.py CREATURES_AS does ours')
     a = ap.parse_args()
     room, x, y, z = map(int, re.fullmatch(r'(\d+)@(-?\d+):(-?\d+):(-?\d+)', a.spot).groups())
     yaw = int(a.yaw, 0)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sat = trsat.Level()
     sat.name = a.level
-    trsat.read_sat(sat, open(os.path.join(root, 'external_resources/disc/files/DATA', a.level + '.SAT'), 'rb').read())
+    er = os.environ.get('ER') or os.path.join(root, 'external_resources')     # make's ER: a worktree's is the main checkout's
+    trsat.read_sat(sat, open(os.path.join(er, 'disc/files/DATA', a.level + '.SAT'), 'rb').read())
     lara = next(i for i in sat.items if i['type'] == 0)
 
     src = os.path.dirname(a.cue)
@@ -291,6 +295,20 @@ def main():
         if len(at) != 1:
             raise SystemExit(f'Lara at the level start found {len(at)} times: make a new OUT')
         write(f, lba, at[0], struct.pack('<hhiiih', 0, room, x, y, z, yaw - 65536 if yaw >= 32768 else yaw))
+        if a.creatures_as:
+            # each creature's record found by its type and place, which the Saturn's level shares with the PS1's
+            types = trsat.item_types()
+            creatures = {types[n] for n in trsat.CREATURES}
+            swapped = 0
+            for it in sat.items:
+                if it['type'] in creatures:
+                    record = struct.pack('<HHiii', it['type'], it['room'], it['x'], it['y'], it['z'])
+                    found = [m.start() for m in re.finditer(re.escape(record), level)]
+                    if len(found) != 1:
+                        raise SystemExit(f'a creature (type {it["type"]}, room {it["room"]}) found {len(found)} times')
+                    write(f, lba, found[0], struct.pack('<H', types[a.creatures_as]))
+                    swapped += 1
+            print(f'{swapped} creatures made {a.creatures_as}')
 
         exe_lba, _ = find(f, 'SLUS_001.52')
         text = struct.unpack_from('<I', read(f, exe_lba, 0x800), 0x18)[0]

@@ -80,6 +80,9 @@ CFLAGS  += -DPS1_LIGHTING=$(PS1_LIGHTING)
 ifdef START_LIGHTING
 CFLAGS  += -DSTART_LIGHTING=$(START_LIGHTING)     # testing: the Lighting choice at the start, 0 Original, 1 Remix
 endif
+ifdef START_ANTI_CRUNCH
+CFLAGS  += -DSTART_ANTI_CRUNCH=$(START_ANTI_CRUNCH)     # testing: the Anti-Crunch choice at the start, 0 Off, 1 On
+endif
 ifdef START_TALL
 CFLAGS  += -DSTART_TALL=$(START_TALL)     # testing: the Resolution choice at the start, 1 the 240 lines
 endif
@@ -371,6 +374,12 @@ ifneq ($(wildcard $(PSXDATA)/*.PSX),)
 ifneq ($(PS1_PALETTE)$(PS1_LIGHTING),00)
 GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,PS1DATA/$(l).$(e)=build/data_ps1/$(l).$(e)))
+# and a third time with the crunch lab's room textures, for the game's Anti-Crunch choice under Remix
+# (build/data_anti, below), unless every set has them already
+ifneq ($(CRUNCH_LAB),1)
+GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,ANTIDATA/$(l).$(e)=build/data_anti/$(l).$(e)))
+GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,ANTIDATA/$(l).$(e)=build/data_anti/$(l).$(e)))
+endif
 endif
 endif
 # the title and loading pictures (saturn/screen.h)
@@ -399,6 +408,7 @@ $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_
 # is packed again when they change.
 $(shell (echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) > build/data/switches))
 $(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_ps1/switches))
+$(shell mkdir -p build/data_anti && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_anti/switches || echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_anti/switches))
 # Each level keeps its own line of saturn/planes.txt (build/planes/<level>, empty if it has none) and is packed
 # again when that line changes, not another level's. A line seen for the first time takes the file's date.
 # Only the levels planes.txt names are packed again for a change to tools/planepack.py.
@@ -428,6 +438,17 @@ build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
+
+# The second set again with the crunch lab's room textures (CRUNCH_LAB=1, tools/texart.py): the game's
+# Anti-Crunch choice, on its Gamma item under Lighting at Remix (saturn/os.cpp). Each file is the size of
+# the second set's, so a level takes the same RAM and VRAM either way.
+build/data_anti/%.PKD build/data_anti/%.TEX build/data_anti/%.SUB build/data_anti/%.SFX build/data_anti/%.ITX build/data_anti/%.MSH build/data_anti/%.PLC build/data_anti/%.PLN &: \
+		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
+		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
+		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		build/data_anti/switches | check-python
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_anti/$*.PKD $(PSXDATA)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the

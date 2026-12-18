@@ -129,15 +129,7 @@ NODE_FLAG_ROTS = NODE_FLAG_ROTX | NODE_FLAG_ROTY | NODE_FLAG_ROTZ
 NODE_FLAG_STILL = 1 << 5    # renderer/pose.s: a joint the diet holds still
 
 
-def item_types():
-    """ITEM_* enum from openlara/common.h, as {name: value}."""
-    src = open(os.path.join(ROOT, "openlara", "common.h")).read()
-    block = src[src.index("#define ITEM_TYPES(E)"):src.index("#define DECL_ENUM")]
-    names = re.findall(r"E\(\s*(\w+)\s*\)", block)
-    return {name: i for i, name in enumerate(names)}
-
-
-ITEM = item_types()
+ITEM = trsat.item_types()
 LARA_SPEC_LEVELS = {"GYM", "LEVEL6", "LEVEL3A"}    # the levels that draw Lara's special model (Packer.undrawn_meshes)
 
 
@@ -2950,6 +2942,12 @@ def main():
         room, x, y, z = (int(v) for v in at.split(":"))
         lvl.items[int(item)].update(room=room, x=x, y=y, z=z)
         lvl.items[int(item)]["flags"] &= ~0x100     # not hidden until triggered
+    swap = os.environ.get("CREATURES_AS")       # a test's: every creature made this item, to walk the level in peace
+    if swap:
+        creatures = {ITEM[n] for n in trsat.CREATURES}
+        for it in lvl.items:
+            if it["type"] in creatures:
+                it["type"] = ITEM[swap]
     triggered = list(filter(None, os.environ.get("START_TRIGGER", "").split(",")))
     if triggered:
         start_trigger(lvl, [int(i) for i in triggered if i.isdigit()],

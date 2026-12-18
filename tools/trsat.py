@@ -11,8 +11,25 @@ usage: python tools/trsat.py <DATA dir> <LEVEL>   (prints a summary)
 """
 import json
 import os
+import re
 import struct
 import sys
+
+
+def item_types():
+    """ITEM_* enum from openlara/common.h, as {name: value}."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(root, "openlara", "common.h")).read()
+    block = src[src.index("#define ITEM_TYPES(E)"):src.index("#define DECL_ENUM")]
+    names = re.findall(r"E\(\s*(\w+)\s*\)", block)
+    return {name: i for i, name in enumerate(names)}
+
+
+# Every creature placed in a level, for a test that takes them out (pack_level.py CREATURES_AS,
+# ps1spot.py --creatures-as)
+CREATURES = ("WOLF", "BEAR", "BAT", "CROCODILE_LAND", "CROCODILE_WATER", "LION_MALE", "LION_FEMALE", "PUMA", "GORILLA",
+             "RAT_LAND", "RAT_WATER", "REX", "RAPTOR", "MUTANT_1", "MUTANT_2", "MUTANT_3", "CENTAUR", "MUMMY", "LARSON",
+             "PIERRE", "SKATER", "COWBOY", "MR_T", "NATLA", "ADAM", "DOPPELGANGER")
 
 
 class Reader:
