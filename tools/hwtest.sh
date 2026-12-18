@@ -170,7 +170,7 @@ case "${1:-ledge}" in
     cistern-feet-door) level=LEVEL7A id=LVL_TR1_7A start=97@50480:-3328:60035 yaw=0x31D0 trigger=25 ;;
     cistern-bright) level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 ;;
     cistern-dark) level=LEVEL7A id=LVL_TR1_7A start=2@38785:0:52052 yaw=0x0368 ;;
-    cistern-end) level=LEVEL7A id=LVL_TR1_7A start=60@40448:-6400:24064 yaw=0x0000 creatures=MEDIKIT_SMALL ;;
+    cistern-end) level=LEVEL7A id=LVL_TR1_7A start=60@40448:-6400:24064:0x0000 yaw=0x0000 creatures=MEDIKIT_SMALL ;;
     valley)     level=LEVEL3A id=LVL_TR1_3A start=30@39424:3584:42496 yaw=0x6000 ;;
     valley-trex) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 trigger=55 ;;
     valley-sky) level=LEVEL3A id=LVL_TR1_3A start=56@41167:3584:27288 yaw=0xA136 ;;
@@ -229,11 +229,15 @@ FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$star
     ${ER:-external_resources}/ps1/files/files/PSXDATA
 # REMIX=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
 # it at Original, the first set (the game's own start is Remix). Not PS1: a shell that isn't interactive
-# drops PS1, its prompt, from what it's given
+# drops PS1, its prompt, from what it's given. The third set, Remix with the crunch lab's room textures
+# (the game's Anti-Crunch choice; START_ANTI_CRUNCH=1 starts on it), has the spot too
 if [ "${REMIX:-0}" = 1 ]; then
-    make build/data_ps1/$level.PKD
+    make build/data_ps1/$level.PKD build/data_anti/$level.PKD
     FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
         ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
+        ${ER:-external_resources}/ps1/files/files/PSXDATA
+    CRUNCH_LAB=1 FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+        ${ER:-external_resources}/disc/files/DATA $level build/data_anti/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
 sleep 1     # make compares seconds
@@ -242,13 +246,13 @@ if [ "${MEASURE:-0}" = 1 ]; then
     # the release's own layout, measuring (tools/relmeasure.py): no test code, the boot taken to the level, Lara
     # turned to the spot's heading; the release's lighting (Remix) only
     [ "${REMIX:-0}" = 1 ] || { echo "hwtest.sh: MEASURE=1 needs REMIX=1 (the release starts at Remix)"; exit 1; }
-    touch build/data_ps1/$level.PKD
+    touch build/data_ps1/$level.PKD build/data_anti/$level.PKD
     make disc MEASURE=1 MEASURE_LEVEL=$id MEASURE_YAW=$yaw OBJECT_ART=$art
-    touch -d 2000-01-01 build/data_ps1/$level.PKD
+    touch -d 2000-01-01 build/data_ps1/$level.PKD build/data_anti/$level.PKD
 elif [ "${REMIX:-0}" = 1 ]; then
-    touch build/data_ps1/$level.PKD
+    touch build/data_ps1/$level.PKD build/data_anti/$level.PKD
     make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
-    touch -d 2000-01-01 build/data_ps1/$level.PKD
+    touch -d 2000-01-01 build/data_ps1/$level.PKD build/data_anti/$level.PKD
 else
     make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=0
 fi

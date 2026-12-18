@@ -33,8 +33,9 @@ WHAT YOU NEED
   in the same form. The disc then takes its sound effects, recorded at a higher rate
   than the Saturn's, and its colours: the Graphics item in the game's options ring (the
   sunglasses) gets a Lighting row, which left and right change between Original (the
-  Saturn's) and Remix (the PlayStation's). The next level you load has the choice, and
-  it is saved with your game. Without the PlayStation disc the disc keeps the Saturn's sound effects and
+  Saturn's) and Remix (the PlayStation's), and under Remix an Anti-Crunch row: On
+  draws the rooms with reworked, smoother textures (Off at first). The next level you
+  load has the choices, and they are saved with your game. Without the PlayStation disc the disc keeps the Saturn's sound effects and
   has the Saturn's colours alone. It was tested with the Rev 1 disc; the builder
   checks the level files it reads, and may refuse others.
 - About 700 MB of free space for the disc.

@@ -1492,8 +1492,10 @@ struct Inventory
     // A goes back. Gamma is retail's Option_Gamma (06027014): the screen's
     // colour offset stepped by 8 in -127..127, again every 10 vblanks held.
     // Lighting, where the disc has both sets of levels, is the Saturn's or
-    // the PlayStation's: the next level loaded has it. Shadows are retail's
-    // solid black or every other pixel of it, at once.
+    // the PlayStation's: the next level loaded has it. Anti-Crunch, shown
+    // under Remix where the disc has its levels, is the crunch lab's room
+    // textures or not, the same way. Shadows are retail's solid black or
+    // every other pixel of it, at once.
     void onDetail(int32 frames)
     {
         gammaWait -= frames;    // the row is onOption's
@@ -1514,6 +1516,11 @@ struct Inventory
             if (opt.str == STR_OPT_DETAIL_LIGHTING) {
                 opt.value = gPs1ColoursWanted ^= 1;
                 gGraphicsChanged |= GRAPHICS_LIGHTING;
+                initOptions();      // Anti-Crunch's row comes and goes with Remix
+                optionIndex = 1;
+            } else if (opt.str == STR_OPT_DETAIL_ANTI_CRUNCH) {
+                opt.value = gAntiCrunchWanted ^= 1;
+                gGraphicsChanged |= GRAPHICS_ANTI_CRUNCH;
             } else {
                 opt.value = gShadowsOriginal ^= 1;
                 gGraphicsChanged |= GRAPHICS_SHADOWS;
@@ -1892,6 +1899,10 @@ struct Inventory
                 if (osPs1Colours()) {
                     optionsHeight += 18;
                     OPTION(OPT_VALUE, STR_OPT_DETAIL_LIGHTING, gPs1ColoursWanted);
+                    if (gPs1ColoursWanted && osAntiCrunch()) {     // the Remix levels' alone
+                        optionsHeight += 18;
+                        OPTION(OPT_VALUE, STR_OPT_DETAIL_ANTI_CRUNCH, gAntiCrunchWanted);
+                    }
                 }
                 optionsHeight += 18;
                 OPTION(OPT_VALUE, STR_OPT_DETAIL_SHADOWS, gShadowsOriginal);
@@ -1962,11 +1973,12 @@ struct Inventory
                     break;
                 }
 
-                case OPT_VALUE:     // the Graphics item's Lighting and Shadows
+                case OPT_VALUE:     // the Graphics item's Lighting, Anti-Crunch and Shadows
                 {
                     drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
                     drawText(44, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
-                                                                           : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
+                                         : opt.str == STR_OPT_DETAIL_ANTI_CRUNCH ? STR[opt.value ? STR_ON : STR_OFF]
+                                         : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
                     break;
                 }
 

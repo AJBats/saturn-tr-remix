@@ -103,7 +103,9 @@ colours and its light: its pictures for the rooms, its colours for everything el
 little under full brightness so that light can add as well as take away. The options ring's
 Graphics item (the sunglasses) then has a Lighting row, Original (the Saturn's) or Remix (the
 PlayStation's), changed with left and right; the next level loaded has the choice, and it is
-saved with the game.
+saved with the game. The Remix levels are there a third time with the crunch lab's room
+textures (`tools/texart.py`), for the row under Lighting while it is Remix: Anti-Crunch, Off
+(the first choice) or On, taken and saved the same way.
 
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in
 both, as the PlayStation disc has none for them. A disc built without it has so far

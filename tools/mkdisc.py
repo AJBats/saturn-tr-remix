@@ -27,7 +27,7 @@ SYSTEM_AREA = 16
 # The data track's fixed size: the Satiator caches each disc's track layout
 # (out.desc beside the cue), so a track that changed size would need that
 # cache deleted before every hardware test. Raise it if the files outgrow it.
-DATA_SECTORS = 104000
+DATA_SECTORS = 112000
 # With a Form 2 track (the PlayStation's videos) the retail videos are not in the data track, which
 # is this long instead: the disc must still end before the security ring.
 DATA_SECTORS_FORM2 = 40000

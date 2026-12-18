@@ -13,7 +13,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-')
+# make's TOOLCHAIN where given (a worktree's is the main checkout's)
+BIN = os.path.join(os.environ.get('TOOLCHAIN') or os.path.join(ROOT, 'toolchain', 'gcc-14.2.0'), 'sh2eb-elf', 'bin', 'sh2eb-elf-')
 BUILD = 'build/size'
 HWRAM_TOP = 0x06100000
 MASTER_STACK = 8 * 1024     # os.cpp

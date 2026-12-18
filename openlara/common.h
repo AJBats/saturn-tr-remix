@@ -2506,6 +2506,7 @@ enum StringID {
     , STR_OPT_DETAIL_FPS
     , STR_OPT_DETAIL_FILTER
     , STR_OPT_DETAIL_LIGHTING
+    , STR_OPT_DETAIL_ANTI_CRUNCH
     , STR_OPT_DETAIL_SHADOWS
     , STR_OPT_DETAIL_WATER
     , STR_OPT_DETAIL_VSYNC
@@ -2792,7 +2793,7 @@ struct Progress
     StartInfo starts[LVL_MAX];
     uint8 position;
     uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
-    uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved
+    uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved, and gAntiCrunchWanted in bit 1
     uint8 shadows;      // gShadowsOriginal as the game was saved
 };
 
@@ -2847,11 +2848,14 @@ extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f
 // is the choice as it was when it loaded.
 extern uint8 gPs1ColoursWanted;
 extern uint8 gPs1Colours;
+// Anti-Crunch: the Remix levels with the crunch lab's room textures (tools/texart.py), where the disc has them
+// (osAntiCrunch): the Graphics item's choice, saved with the game, which the next Remix level loaded takes
+extern uint8 gAntiCrunchWanted;
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
-// the Graphics items changed since power-on (GRAPHICS_LIGHTING, GRAPHICS_SHADOWS): a load keeps
+// the Graphics items changed since power-on (GRAPHICS_LIGHTING, ...): a load keeps
 // the player's choice for those and takes the saved game's for the rest
 extern uint8 gGraphicsChanged;
-enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2 };
+enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2, GRAPHICS_ANTI_CRUNCH = 4 };
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
@@ -3317,6 +3321,7 @@ void osDrawDebug(); // the platform's debug menu and lines, and the fps counter,
 #endif
 void osSetGamma(int32 gamma);   // the screen's colour offsets on gGamma
 bool osPs1Colours();            // the disc has the levels in the PlayStation's colours
+bool osAntiCrunch();            // ... and those again with the crunch lab's room textures
 void osDimTitle(bool dim);      // the title's picture dimmed under the Controls page
 void osFadeOut();               // the frame shown to black, returning when it is
 bool osCheckSave();
