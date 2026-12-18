@@ -59,6 +59,8 @@
 #               Lara and the crocodiles blew out white (issue 205)
 #   cistern-dark LEVEL7A, room 2: a dark wall (room 111 q89) with bright stone behind it,
 #               at the top left of the frame
+#   cistern-end LEVEL7A, room 60, the level's last hall (issue 439), by the shaft down to the end,
+#               looking up the hall; every creature made a small medipack, to look around in peace
 #   valley      LEVEL3A, room 30, at the mouth of the valley with nothing awake:
 #               a raptor wakes at the first steps in, the T-rex further north
 #   valley-trex LEVEL3A, room 60, across the floor from the T-rex, him awake and
@@ -168,6 +170,7 @@ case "${1:-ledge}" in
     cistern-feet-door) level=LEVEL7A id=LVL_TR1_7A start=97@50480:-3328:60035 yaw=0x31D0 trigger=25 ;;
     cistern-bright) level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 ;;
     cistern-dark) level=LEVEL7A id=LVL_TR1_7A start=2@38785:0:52052 yaw=0x0368 ;;
+    cistern-end) level=LEVEL7A id=LVL_TR1_7A start=60@40448:-6400:24064 yaw=0x0000 creatures=MEDIKIT_SMALL ;;
     valley)     level=LEVEL3A id=LVL_TR1_3A start=30@39424:3584:42496 yaw=0x6000 ;;
     valley-trex) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 trigger=55 ;;
     valley-sky) level=LEVEL3A id=LVL_TR1_3A start=56@41167:3584:27288 yaw=0xA136 ;;
@@ -221,7 +224,7 @@ export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
 fine=${FINE_LIGHT:-1} steps=$([ "${FINE_EIGHTHS:-0}" = 1 ] && echo 8 || echo 4)
 
 make levels OBJECT_ART=$art     # every level in that art, before the start's
-FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
+FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
     ${ER:-external_resources}/disc/files/DATA $level build/data/$level.PKD \
     ${ER:-external_resources}/ps1/files/files/PSXDATA
 # REMIX=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
@@ -229,7 +232,7 @@ FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$star
 # drops PS1, its prompt, from what it's given
 if [ "${REMIX:-0}" = 1 ]; then
     make build/data_ps1/$level.PKD
-    FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+    FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
         ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi

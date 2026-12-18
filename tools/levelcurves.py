@@ -47,7 +47,8 @@ GOTO = {"caves": [("Dark corridor (room 23)", 12800, 3840, 72192, 0xE000), ("Wol
         "colosseum": [("Arena, the far end", 42496, -768, 50000, 0x8000)],
         "pumas": [("The pumas' room, the far end", 54784, 7424, 38500, 0x8000),
                   ("Dark corridor (room 3): darker than the PS1", 26296, 3328, 15940, 0xBF77)],
-        "cistern": [("Cistern, straight down the hall", 45157, -3328, 63405, 0x81B6)]}
+        "cistern": [("Cistern, straight down the hall", 45157, -3328, 63405, 0x81B6),
+                    ("The last hall, by the shaft down to the end (issue 439)", 40448, -6400, 24064, 0x0000)]}
 SAME, MIN_USE, MIN_SHARED = 2, 0.03, 0.10
 # seen from: the distance darkness takes a light off every 256 units past 12288 (on both machines)
 DISTANCES = (0, 13312, 14336, 15360)
