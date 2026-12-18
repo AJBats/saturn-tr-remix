@@ -177,6 +177,7 @@ bool osLoadGame()
         gPs1ColoursWanted = gProgress.ps1Colours & 1;
     if (!(gGraphicsChanged & GRAPHICS_ANTI_CRUNCH))
         gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
+    gAntiCrunchWanted &= gPs1ColoursWanted;     // Off at Original, whichever choice the load kept
     if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
         gShadowsOriginal = gProgress.shadows & 1;
     if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
