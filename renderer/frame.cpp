@@ -355,7 +355,7 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
     kept.set.triangles = 0;
     kept.set.cards = uint16_t(cards);
     kept.set.back = 0;
-    if (!frameMeshHinted(i, &kept.set, vertices, mode)) {
+    if (i < gNextHinted || !frameMeshHinted(i, &kept.set, vertices, mode)) {
         facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
     }
 }
@@ -421,7 +421,7 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
         return;
     }
     const uint32_t plain = mode & (MESH_GRID - 1);
-    if (frameMeshHinted(i, set, vertices, plain))
+    if (i >= gNextHinted && frameMeshHinted(i, set, vertices, plain))     // most draws: no call
         return;
     if (mode >> MESH_HIDDEN_SHIFT)
     {

@@ -203,6 +203,9 @@ endif
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit \
 	-fno-asynchronous-unwind-tables -fno-lifetime-dse -Wno-class-memaccess
 LDFLAGS := -nostdlib -T saturn/saturn.ld -Wl,--no-warn-rwx-segments -Wl,--gc-sections
+ifdef DRAW_CODE_AT
+LDFLAGS += -Wl,--defsym=DRAW_CODE_AT=$(DRAW_CODE_AT)   # testing: the per-draw C's place in the cache (saturn.ld)
+endif
 
 # sources compiled with -O2 in place of $(OPT) (touch them when it changes):
 # the renderer's, as the lab measures it; the game's logic in main.cpp
