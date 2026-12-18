@@ -1040,8 +1040,9 @@ def take_masks(lvl, heights, rims=0):
         print(f"{lvl.name}: {len(wanted)} of the plane's tiles also masks")
 
 
-ROOM_DOORWAY = 2        # a room's flags (types.h ROOM_DOORWAY, ROOM_UNDER)
+ROOM_DOORWAY = 2        # a room's flags (types.h ROOM_DOORWAY, ROOM_UNDER, ROOM_EMPTY)
 ROOM_UNDER = 4
+ROOM_EMPTY = 8
 
 
 def take_floor_rooms(lvl, heights):
@@ -1760,7 +1761,7 @@ class Packer:
                 out.pack("2I", xy, zf)
 
             flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0) | \
-                (ROOM_UNDER if getattr(room, "under", False) else 0)
+                (ROOM_UNDER if getattr(room, "under", False) else 0) | (ROOM_EMPTY if getattr(room, "empty", False) else 0)
             infos.append(struct.pack(">4h4H4B4B6H8I",
                 room.x // 256, room.z // 256, y_bottom, y_top,
                 len(room.quads), len(room.triangles), len(room.vertices), len(room.sprites),
@@ -2899,9 +2900,23 @@ def write_mesh_record(out, name, center, radius, vertices, normals, intensities,
         out.pack("HH", half | (length + 1) // 2 << 8, packed)
 
 
+def mark_empty(lvl):
+    """The rooms the level gives nothing to draw, faces, sprites, statics or items, room.empty: a skylight's shaft
+    (Tomb of Tihocan's 48 and 51), where only the sky would be, and with nothing drawn the frame before shows;
+    the walk paints their windows black, as retail's cleared frame has them. Read from the level as it comes,
+    before the packer moves faces out of rooms (water, floors on VDP2). Not where the frame is erased: Lost
+    Valley and the levels with floors on VDP2 (render.cpp gSceneSwept; the Cistern's 47, 52, 74 and 138 are
+    black already), nor the title, which walks no rooms."""
+    placed = {it["room"] for it in lvl.items}
+    for room in lvl.rooms:
+        room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
+    if name not in ("TITLE", "LEVEL3A") and not planepack.plan_for(name):
+        mark_empty(lvl)
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")

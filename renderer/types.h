@@ -316,6 +316,9 @@ struct RoomLevel
 // ... wholly under that floor: the walk enters it through any window, however small, as nothing would
 // show in its stead but the floor (rooms.s ROOM_PAST_FLOOR)
 #define ROOM_UNDER      4
+// ... nothing in it to draw, in a level whose frame isn't erased (a skylight's shaft, pack_level.py
+// mark_empty): its window is painted black, as retail's cleared frame shows it (rooms.cpp roomsInit)
+#define ROOM_EMPTY      8
 
 // The rooms a walk saw only through a floor's openings and doorways (rooms.h roomsUnderOnly), each with the
 // openings it was seen through, and those openings: each a room over the floor and a portal of it.

@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441-442 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -674,15 +674,6 @@ files (and PC TR1, which TRX plays) still have.
 - Reported 2026-12-17, the user: "there are also stamp opportunities throughout the Cistern": things drawn over what should hide them, of the kind a draw order hint fixes. No views recorded yet. The Cistern has no hints today (`saturn/depth_hints.txt`: the Caves 3, the Colosseum 4, Midas 8, Tihocan 2, Atlantis 4).
 - The way that worked at Midas (2026-12-16, branch `midas-stamps`, merged): a window built with `HW_LOG=1 DEPTH_STUDY=1` at the level; the user flies to each error; a state taken from their window goes to `depthsee.py state` (branch `depth-see`, not on main), which names what was painted over what. Stamp only the faces that show through: a stamp on a whole object can push it behind its own room's floor and walls. At most 32 held faces a frame (`MAX_HELD`). That window needed a smaller room block to boot at Midas (`STREAM=36864,4096,30`); check whether the Cistern needs the same.
 - Each stamp costs a wait: the slave can't start the next frame's rooms until the master has placed the stamped faces (`renderer/frame.cpp`, the slave waits on `hintsFree`). Saturn: at the ledge the slave's jobs 0.36 -> 2.13 ms with its stamps on; at the Midas walkway the master 11.12 -> 12.43 ms with six pillar stamps. The Cistern is short of CPU (440), so price its stamps on the Saturn, the slave's wait beside the master's work. An idea not built, which would remove the wait: work out each stamp's room-face depth as soon as that room is projected.
-
-### 442. Tomb of Tihocan: the skylights show the old frame (a hall of mirrors)
-*Severity: visible · Confidence: reported (the user, by eye); the rooms below found from the level's data, not yet looked at in a window · Fix: small to medium, not chosen*
-
-- Reported 2026-12-17, the user: the level after the Cistern has skylights with a hall of mirrors behind them. No spot recorded.
-- Why: Tihocan is not an erase level (`renderLevelInit` erases Lost Valley and the plane levels only), so where no face covers the frame the last frame shows. Retail clears every frame, so the same places are black there (267). The voids fills don't help: they cover only what a VDP2 plane cuts away.
-- The likely skylights (retail's data, LEVEL7B): two rooms with no faces at all, each reached by a portal in the ceiling of the room below. Room 48 (x 45056-50176, z 13312-17408, y -8192 to -7424) over room 17; room 51 (x 38912-44032, z 76800-81920, y -8704 to -8192) over room 38, the top of a tall stack of rooms (33/34, 36, 37, 38). Looking up through either portal, nothing is drawn. `tools/levelgaps.py LEVEL7B` also lists rooms 34 and 61 (one room's two states) as mostly open at the top. Which of these the user saw isn't known.
-- Ways to fix, none chosen: the packer closes each shaft with black faces, as it does for Lost Valley's gap (`GAPS` in `tools/pack_level.py`), at no per-frame cost but a face or two; or Tihocan becomes an erase level (271), each list then ending 2.47 ms sooner and paying the 0.59 ms strip.
-- Next: a window at each of the two portals looking up, to confirm these are the user's skylights and that nothing else shows the old frame there.
 
 ## Rendering: the new renderer's open work
 
@@ -1786,6 +1777,18 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 442. Tomb of Tihocan: the skylights show the old frame (a hall of mirrors)
+*Closed 2026-12-18: 889e326 (merged with branch `skylights`). The empty rooms over Tihocan's two grates marked by the packer and painted black behind the grates, as retail's cleared frame shows them; the user checked both grates against the PS1 in release builds.*
+
+*Severity: visible · Confidence: confirmed (both grates, ours and the PS1's at the same spots) · Fix: done*
+
+- Reported 2026-12-17, the user: the level after the Cistern has skylights with a hall of mirrors behind them. No spot recorded.
+- Why: Tihocan is not an erase level (`renderLevelInit` erases Lost Valley and the plane levels only), so where no face covers the frame the last frame shows. Retail clears every frame, so the same places are black there (267). The voids fills don't help: they cover only what a VDP2 plane cuts away.
+- The likely skylights (retail's data, LEVEL7B): two rooms with no faces at all, each reached by a portal in the ceiling of the room below. Room 48 (x 45056-50176, z 13312-17408, y -8192 to -7424) over room 17; room 51 (x 38912-44032, z 76800-81920, y -8704 to -8192) over room 38, the top of a tall stack of rooms (33/34, 36, 37, 38). Looking up through either portal, nothing is drawn. `tools/levelgaps.py LEVEL7B` also lists rooms 34 and 61 (one room's two states) as mostly open at the top. Which of these the user saw isn't known.
+- Ways to fix, none chosen: the packer closes each shaft with black faces, as it does for Lost Valley's gap (`GAPS` in `tools/pack_level.py`), at no per-frame cost but a face or two; or Tihocan becomes an erase level (271), each list then ending 2.47 ms sooner and paying the 0.59 ms strip.
+- Next: a window at each of the two portals looking up, to confirm these are the user's skylights and that nothing else shows the old frame there.
+- **Fixed on branch `skylights` (2026-12-18), a third way:** both skylights are grates over those empty rooms. The packer marks a room with nothing to draw (no faces, sprites, statics or items, as the level comes) `ROOM_EMPTY`, in levels whose frame isn't erased (`mark_empty`: not the title, Lost Valley or the plane levels, so of the six such rooms in the game only Tihocan's 48 and 51); `roomsInit` lists them hidden, so the walk drops them and makes each one's window a fill, black behind everything, the grate drawn over it. Mednafen, looking up through each grate (spots `17@47616:-4864:15872` and `38@39424:-5376:79360`, look held): with the debug holes view, 6,206 and 7,103 magenta pixels through the grate without the marks, 0 with them, the gaps black as retail's. A debug build's stamps hook keeps the marks (`renderRoomFilled`). Every other level packs byte for byte as before. Release code +24 bytes, the level arena unchanged (.text 32 bytes short of its next 1 KB step). Debug builds load Tihocan only with a smaller room block (`STREAM=36864,4096,30`), as on main.
 
 ### 436. Models across the water's surface from the camera don't wobble as retail's; treading, Lara should split at the waterline
 *Closed 2026-12-14: merged 9f7a2d5. Retail's wobble on every model across the water's surface from the camera, folded into meshProjectAsm; treading, Lara split at a waterline worked out as the level is packed, both ways round. Saturn, Lara treading: +0.28 ms of the master's draws, 29.9 fps.*

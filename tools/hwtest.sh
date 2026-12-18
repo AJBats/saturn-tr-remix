@@ -240,6 +240,10 @@ if [ "${REMIX:-0}" = 1 ]; then
         ${ER:-external_resources}/disc/files/DATA $level build/data_anti/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
+# RELEASE=1: the release's own program at the spot, no HW_LOG (no overlay, chords or boot log), for a level
+# a debug build can't load (Tomb of Tihocan: its high RAM)
+log=HW_LOG=1
+[ "${RELEASE:-0}" = 1 ] && log=
 sleep 1     # make compares seconds
 touch build/data/$level.PKD
 if [ "${MEASURE:-0}" = 1 ]; then
@@ -251,10 +255,10 @@ if [ "${MEASURE:-0}" = 1 ]; then
     touch -d 2000-01-01 build/data_ps1/$level.PKD build/data_anti/$level.PKD
 elif [ "${REMIX:-0}" = 1 ]; then
     touch build/data_ps1/$level.PKD build/data_anti/$level.PKD
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
+    make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=1
     touch -d 2000-01-01 build/data_ps1/$level.PKD build/data_anti/$level.PKD
 else
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=0
+    make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=0
 fi
 
 # the level packed with the test's start dated older than what it is made

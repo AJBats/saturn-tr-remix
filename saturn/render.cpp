@@ -1171,6 +1171,11 @@ void renderHideWith(RenderHide hide)
     render::roomsHideWith(hide);
 }
 
+bool renderRoomFilled(int32 room)
+{
+    return gRoomLevel[room].flags & ROOM_EMPTY;
+}
+
 int32 renderListCopy(uint16_t* out, int32 max)
 {
     return render::roomsListCopy(out, max);

@@ -66,6 +66,7 @@ void renderTexturesShifted();
 // framePaintRoom).
 typedef void (*RenderHide)(const int32_t camera[3], const int32_t view[12], uint32_t cameraRoom, uint8_t* hidden);
 void renderHideWith(RenderHide hide);
+bool renderRoomFilled(int32 room);      // the walk paints its window black: nothing in it to draw (ROOM_EMPTY)
 int32 renderListCopy(uint16_t* out, int32 max);
 void renderPaintRoom(int32 room);
 // What nothing draws in the scene shows green, not the frames before: VDP1 pays for a

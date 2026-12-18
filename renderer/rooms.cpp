@@ -111,6 +111,8 @@ void roomsInit(const RoomsLevel &level)
         gClip[i][2] = 0;
         gClip[i][3] = 0;
         gVisible[i] = 0;
+        // dropped where listed, so the walk makes its window a fill (rooms.s), as a debug build's hidden rooms
+        uncached(gHidden)[i] = level.level[i].flags & ROOM_EMPTY;
     }
     gCtx.k18 = 1 << 18;
     gCtx.k20 = 1 << 20;
