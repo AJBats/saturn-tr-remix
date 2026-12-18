@@ -1,0 +1,18 @@
+# The Cistern's face splits (tools/pack_level.py split_faces): room, quad (retail numbers), u|v, strips.
+#
+# The last hall's balcony (issue 441): room 66's ceiling squares under it (y -8448, the balcony's underside, x 31744
+# to 33792), each cut in two along x, parallel to the walls that stand on the balcony (room 67, y -8704 and up: the
+# pillars at x 32768, the back wall at x 33792). Whole, a square's farthest corner lay on the line under a wall, as
+# the wall's did, and from below the square sorted behind the wall it hides: a row of wall bottoms showed through the
+# balcony as the camera swung. Each half sorts by its own far corner. The squares' texture (44, 64 x 64) cut in two
+# gives 32 x 64 halves, their near split's tiles 8 x 16. Repainted offline over 340 views round the user's spot
+# (tools/hwtest.sh cistern-end-balcony): 123,720 wrong pixels -> 896, no view with 40 or more (cut in four: 1,983).
+66 53 u 2
+66 57 u 2
+66 59 u 2
+66 61 u 2
+66 63 u 2
+66 65 u 2
+66 69 u 2
+66 73 u 2
+66 86 u 2
