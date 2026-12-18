@@ -245,7 +245,8 @@
 ! next draw's first after), the window it's seen through (the viewport: its
 ! room's) as first x0 << 16 | x1, count y0 << 16 | y1, which a mesh's draw
 ! has no other use for (frame.cpp frameWindow), when the last sphere tested
-! reaches past it (D_WINDOWED), else none (0); r0
+! reaches past it (D_WINDOWED) and it's smaller than the frame, else none (0);
+! r0
 .Ldraw:
     mov     r4, r0
     mov.b   r0, @r12
@@ -259,7 +260,26 @@
     tst     r0, r0
     bt      1f                      ! wholly inside it: none
     mov.l   r1, @-r15
+    mov.l   @(D_VIEWPORT,gbr), r0
+    cmp/pl  r0
+    bt      3f                      ! smaller: x0 > 0 ..
+    mov.l   @(D_VIEWPORT+4,gbr), r0
+    cmp/pl  r0
+    bt      3f                      ! .. y0 > 0 ..
+    mov.w   .Lframe_last_x, r1
     mov.l   @(D_VIEWPORT+8,gbr), r0
+    cmp/ge  r1, r0
+    bf      3f                      ! .. x1 short of the last column ..
+    RES     RES_LAST8
+    mov     #224 - 1 - 256, r1      ! FRAME_HEIGHT - 1
+    extu.b  r1, r1
+    mov.l   @(D_VIEWPORT+12,gbr), r0
+    cmp/ge  r1, r0
+    bf      3f                      ! .. or y1 short of the last line
+    mov     #0, r0                  ! the whole frame: none
+    bra     1f
+    mov.l   @r15+, r1
+3:  mov.l   @(D_VIEWPORT+8,gbr), r0
     extu.w  r0, r1
     mov.l   @(D_VIEWPORT,gbr), r0
     shll16  r0
@@ -470,6 +490,7 @@
 
     .align  1
 .Ldiv_last: .word   1280
+.Lframe_last_x: .word 351           ! FRAME_WIDTH - 1
     .align  2
 
 ! ItemObj::getFrames for the item at r10, its model at r9: D_FRAME_A,
