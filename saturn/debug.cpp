@@ -679,7 +679,7 @@ static struct { int32 bx, bz, room, heading, pitch; } gHere;    // the walk's vi
 static void stampsHide(const int32_t camera[3], const int32_t view[12], uint32_t cameraRoom, uint8_t* hidden)
 {
     for (int32 i = 0; i < level.roomsCount; i++) {
-        hidden[i] = 0;
+        hidden[i] = renderRoomFilled(i);    // the rooms roomsInit marks, as a release build has them
     }
     // of eight around the circle, the forward's x and z
     int32 fx = view[8], fy = view[9], fz = view[10];
