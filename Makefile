@@ -334,11 +334,15 @@ endif
 
 ifeq ($(MEASURE),1)
 MEASURE_LEVEL ?= LVL_TR1_1
-$(BUILD)/gen/measure_probe.h: saturn/measure/probe.cpp $(HEADERS) | check-toolchain
+# the spot's level and heading, written when they change, so a build directory used at another spot remakes what
+# depends on them (FLAGS_FILE's way)
+MEASURE_FILE := $(BUILD)/gen/measure_spot.txt
+$(shell mkdir -p $(BUILD)/gen && echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' | cmp -s - $(MEASURE_FILE) || echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' > $(MEASURE_FILE))
+$(BUILD)/gen/measure_probe.h: saturn/measure/probe.cpp $(HEADERS) $(MEASURE_FILE) | check-toolchain
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -DMEASURE_LEVEL=$(MEASURE_LEVEL) -S -o $(@D)/measure_probe.s $<
 	$(PY) tools/relmeasure.py probe $(@D)/measure_probe.s $@
-$(BUILD)/obj/saturn/measure/measure.cpp.o: $(BUILD)/gen/measure_probe.h
+$(BUILD)/obj/saturn/measure/measure.cpp.o: $(BUILD)/gen/measure_probe.h $(MEASURE_FILE)
 $(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(if $(MEASURE_YAW),-DMEASURE_YAW=$(MEASURE_YAW))
 endif
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld

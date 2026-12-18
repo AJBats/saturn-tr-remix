@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 
 LABELS = ('FRAMES', 'VBLANKS', 'MISSED', 'UPDATE', 'RENDER', 'VDP1WAIT', 'SLAVEWAIT', 'SLAVEWORK', 'SLAVEIDLE',
-          'FACES', 'MESHES', 'ROOMS', 'MOST', 'FROM', 'MAGIC')
+          'FACES', 'MESHES', 'ROOMS', 'MOST', 'LEVEL', 'MAGIC')
 MAGIC = 0x4D454153
 TICK_MS = 128 / 28636.36        # an FRT tick
 VBLANK_MS = 1000 / 59.94
@@ -146,7 +146,7 @@ def summary(v):
         'vdp1 wait': vdp1, 'slave wait': slave_wait, 'spare': frame - update - render,
         'slave work': v['SLAVEWORK'] * TICK_MS / n, 'slave idle': v['SLAVEIDLE'] * TICK_MS / n,
         'most master ms': v['MOST'] * TICK_MS, 'faces': v['FACES'] / n, 'meshes': v['MESHES'] / n,
-        'rooms': v['ROOMS'] / n, 'missed': v['MISSED'],
+        'rooms': v['ROOMS'] / n, 'missed': v['MISSED'], 'level': v['LEVEL'],
     }
 
 
@@ -154,7 +154,7 @@ def show(name, s):
     print(f'{name}: {s["frames"]} frames, {s["fps"]:.1f} fps; master work {s["master work"]:.2f} ms (update '
           f'{s["update"]:.2f} render {s["render"]:.2f} less waits: VDP1 {s["vdp1 wait"]:.2f}, slave {s["slave wait"]:.2f}); '
           f'spare {s["spare"]:.2f}; slave work {s["slave work"]:.2f} idle {s["slave idle"]:.2f}; '
-          f'scene {s["rooms"]:.1f} rooms {s["meshes"]:.1f} meshes {s["faces"]:.0f} faces; missed {s["missed"]}', flush=True)
+          f'level {s["level"]}, scene {s["rooms"]:.1f} rooms {s["meshes"]:.1f} meshes {s["faces"]:.0f} faces; missed {s["missed"]}', flush=True)
 
 
 def save(out, values, source):
