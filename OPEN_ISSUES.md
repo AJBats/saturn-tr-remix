@@ -43,8 +43,8 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
-| 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
+| 205-218, 389, 392, 395, 426-428, 439, 441 | Scene look: lighting and effects |
+| 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
 
@@ -660,6 +660,21 @@ files (and PC TR1, which TRX plays) still have.
 - **What the game uses a frame** (a `VRAM_STUDY` soak of the bot's chain from `../trs_gaps`, Caves to Atlantis, every frame; that build gave every level the copies off its full-res pool, so the seven above ran 8 slots short there): commands at most 1,726 of 1,792 (Sanctuary), so the list stays; full-res slots at most 41-50; far pools at most 64 of 64 in the Cistern, the Folly and Khamoon, so they stay too. The shaded copies were refused (both slots of a pair live) in 4-40% of frames (the Colosseum 40%, the Caves 39%, Midas 32%): such a face falls back to gouraud alone that frame, a step back on a deep face. Not yet split into deep and plain refusals; a bigger cache (16 KB more fits every level now) is the open question.
 - **Checked in the game, every level, 2026-12-13:** a `VRAM_STUDY` build reports how rebaseInit left each room texture (`gRebaseReport`); each level of the chain loaded from its carry (`build/ps_check`), the Gym and the Pyramid from spot discs, Remix lighting. All 16: every room texture its own curve (none left on the level's shades for want of tables, high RAM or slots; the most tables 144 of 192, Khamoon), the copies in VRAM, the far pools 64 + 64. With Original lighting the rebase is off by design (rebaseInit returns: the Saturn's own shading).
 
+### 439. The Cistern's last rooms: the light doesn't look good, a hand tweak could help
+*Severity: visible · Confidence: reported (the user, by eye), not looked at yet · Fix: small (hand-set lights)*
+
+- Reported 2026-12-17, the user: the lighting at the very end of the Cistern "doesn't look super great and we could probably hand tweak this a little". No spot, picture or Lighting choice recorded with it.
+- Where the level ends (retail's data, `python -I tools/triggers.py external_resources/disc/files/DATA LEVEL7A`): the level-end trigger is in room 70 (70:1:1). The way there is the tall hall of rooms 60-67 (x 26624-48128, z 18432-37888, in storeys from y -5120 up to -14336; no flipped copies, so it is the same drained or flooded), then room 60 -> 69 -> 68, a shaft down, -> 70. Which of these rooms the user means isn't known yet.
+- The tool for it: hand-placed lights and a room's `darken` in `saturn/lights/LEVEL7A.json` (no such file yet; `tools/lightfix.py`, the curve tool's Lights row, issue 398), as Khamoon room 55 has (tag `khamoon-lights-2`). The packer applies them to the Remix set only (`PS1_LIGHTING=1`); Original keeps retail's light.
+- Next: the user saves a state at the spot in a Remix window; a PlayStation picture of the same view (`tools/ps1spot.py`) for what the artists meant; any change shown room by room before it is written, and the agreed set tagged `cistern-lights-1`.
+
+### 441. The Cistern: depth errors a stamp would fix, in many places
+*Severity: visible · Confidence: reported (the user, by eye), the places not recorded · Fix: small each (`saturn/depth_hints.txt`)*
+
+- Reported 2026-12-17, the user: "there are also stamp opportunities throughout the Cistern": things drawn over what should hide them, of the kind a draw order hint fixes. No views recorded yet. The Cistern has no hints today (`saturn/depth_hints.txt`: the Caves 3, the Colosseum 4, Midas 8, Tihocan 2, Atlantis 4).
+- The way that worked at Midas (2026-12-16, branch `midas-stamps`, merged): a window built with `HW_LOG=1 DEPTH_STUDY=1` at the level; the user flies to each error; a state taken from their window goes to `depthsee.py state` (branch `depth-see`, not on main), which names what was painted over what. Stamp only the faces that show through: a stamp on a whole object can push it behind its own room's floor and walls. At most 32 held faces a frame (`MAX_HELD`). That window needed a smaller room block to boot at Midas (`STREAM=36864,4096,30`); check whether the Cistern needs the same.
+- Each stamp costs a wait: the slave can't start the next frame's rooms until the master has placed the stamped faces (`renderer/frame.cpp`, the slave waits on `hintsFree`). Saturn: at the ledge the slave's jobs 0.36 -> 2.13 ms with its stamps on; at the Midas walkway the master 11.12 -> 12.43 ms with six pillar stamps. The Cistern is short of CPU (440), so price its stamps on the Saturn, the slave's wait beside the master's work. An idea not built, which would remove the wait: work out each stamp's room-face depth as soon as that room is projected.
+
 ## Rendering: the new renderer's open work
 
 Not differences from retail: open work on the renderer being rebuilt in the
@@ -709,6 +724,15 @@ issue says otherwise.
   Measure each at tick 345,820 on the Saturn. Bodies only pile up as a level goes on, so this is the level's worst state, not a passing one.
 - **Fixed on branch `body-poses` (2026-12-14), the design in [docs/body-poses.md](docs/body-poses.md):** a body at rest is posed at its root alone and drawn as one DSP job, meshrot.dsp placing its pieces from a record made once per death animation (every creature with 10 pieces or more, not only these); the lion's and lioness's diets (the user's viewer choices); lions, lionesses and gorillas 6 blocks off and more drawn as box silhouettes in their death pose (the user's). Saturn, the seats spot from its spot save (LOAD_SPOT, a trace): 44.1 ms a frame on main 4200a61, 33.4 on the branch, 30 fps with 3.5 to 4.3 ms of the master's to spare; the user played it there: "a huge difference", some drops here and there. Whole game in Mednafen (perfsoak, both builds): the Colosseum's frames past two vertical blanks 5.3% -> 0.7%, no level worse. Its RAM, the shipping build with Remix lighting: the box silhouettes 13.3 KB of high work RAM where all three animals are (Folly, Colosseum, Cistern), 8.6 to 8.9 where two are (Midas, Tihocan), the lion diets 3 KB back, the code 5.4 KB everywhere; Tihocan the tightest at 34 KB free (47 on main). Debug discs that replay into the Colosseum (HW_LOG with REPLAY) no longer fit its 48 KB room block: about 61.5 KB of debug code and rings on top of the game's.
 - **Over the mesh budget here (2026-12-13, branch `seam-fix`):** the scene wants more mesh vertices than gMeshOut holds (2,816; the overlay's mv 2881 at room 74). Draws that don't fit are left out; before `seam-fix` a later, smaller dieted gorilla segment could still get the last slots with its parent left out, and its seam read leftover vertices: bodies stretched up the screen, VDP1 at 8 fps, then the watchdog's blue screen (seen on the Saturn and in Mednafen, main with no fog DMA). Now a joined segment goes with its parent. What's left out is the draw list's last pieces, not the farthest, and piece by piece: the user wants objects dropped rather than RAM added; dropping whole animals or the farthest first stays open if part-drawn bodies show.
+
+### 440. The Cistern fills with creatures as the Colosseum's arena does, and the CPUs have little to spare there
+*Kind: speed · Size: not measured with the creatures about · Fix: unknown, measure first*
+
+- Reported 2026-12-17, the user: the Cistern "fills with a lot of enemies similar to the Colosseum arena, and we're deeply CPU challenged here". Said together with 439; whether they mean the last hall or the level at large isn't recorded.
+- What the level holds (retail's item list, LEVEL7A): 37 creatures, against the Colosseum's 29. The lions are all in the last hall (rooms 60-67, see 439): two lionesses in room 61, three lions in room 66. Elsewhere: 3 gorillas (rooms 15, 21, 21), 6 crocodiles (3 on land in rooms 32 and 33, 3 in the water in rooms 0, 0 and 55), 20 rats (17 on land, 3 in water, across the level), Pierre at 3 places (rooms 9, 21, 40).
+- Already on main from 431 (5595c78): a dead body of 10 pieces or more posed once and drawn as one DSP job; the lion and lioness diets; lions, lionesses and gorillas 6 blocks off or more drawn as box silhouettes. Its whole-game soak (Mednafen, the bot's route, `../trs_poses/build/b431/soak_report.txt`): the Cistern's CPU margin at the 1st percentile 6.5 -> 8.5 ms; frames over two vertical blanks 3.2% before and after.
+- Without the creatures the Cistern is close already. Saturn, standing: the hall (`cistern`) 3.7 ms a frame to spare on the master, the flooded look-down (`cistern-flood-down`) 36.4 ms frames, over (437, 2026-12-16); the release's own layout at the Cistern spot, the master's work 23.38 ms (12655ec). 255 has the long views at 20-27 fps (from before most of the CPU work).
+- Next: the user saves a state with the hall's creatures awake, and one with their bodies down; then a Saturn trace from a spot save (`LOAD_SPOT`, `HW_TRACE_AT`), the master, slave and DSP side by side, work split from waits. The creatures count as the scene's load: no fix tuned to where they happen to stand. The lever named so far for scenes full of objects is 438 (the slave builds the faces of the objects it projects; parked for its 5.1 KB of RAM).
 
 ### 430. Sample replays hang on the Saturn at Qualopec as drawing resumes after a long skip
 *Kind: test tool · Size: one sample of the 87 left out · Fix: unknown*
