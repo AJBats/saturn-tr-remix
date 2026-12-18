@@ -500,6 +500,133 @@ def cut_walls(lvl):
         print(f"{lvl.name}: {cuts} tall walls cut, {made} quads more")
 
 
+# Room quads split into strips across their texture: saturn/face_splits/<level>.txt, a line "room quad u N" (or
+# "v N"), the quad's retail number, cut into N strips along the texture's u (corner A to B) or v (A to D). Each strip
+# sorts by its own farthest corner, so a big face that ties with a face behind it on their shared far edge no longer
+# paints over it from the side (issue 441: the Cistern's balcony, its underside against the walls standing on it).
+# Each strip draws a texture of its own, cut from the quad's as derive_textures makes it: the same picture, its
+# colour tables and mip levels the parent's, whatever the art passes make of the parent. A strip's texture must
+# leave the game's near split (2x2, then 2x2 again) tiles 8 texels wide, VDP1's least: its full-res width (the cut
+# axis u) at least 32. The quad keeps its number as the first strip; the others go after the room's last quad.
+FACE_SPLIT_MIN = 32
+
+
+def face_splits(name):
+    out = []
+    for words in level_lines("face_splits", name):
+        room, quad, axis, parts = int(words[0]), int(words[1]), words[2], int(words[3])
+        if axis not in ("u", "v") or parts < 2:
+            raise ValueError(f"{name}: face split {words}: 'room quad u|v N', N 2 or more")
+        out.append((room, quad, axis, parts))
+    return out
+
+
+def split_faces(lvl):
+    """The level's face splits made: new corners on the quad's edges at whole multiples of 256 (the packed room's
+    grid), their light between the ends', shared with a neighbour's split that made the same corner; each strip
+    drawing a texture derived from the quad's (lvl.room_textures' 'derived': (parent, axis, parts, part)), its texels
+    appended to the full-res set (lvl.room_tex_sub) in the set's own quadrant order."""
+    splits = face_splits(lvl.name)
+    if not splits:
+        return
+    animated = set()
+    for first, last in lvl.anim_ranges:
+        animated.update(range(first, last + 1))
+    derived = {}                # (parent, axis, parts, part) -> texture index
+    made = 0
+    for index, number, axis, parts in splits:
+        room = next(r for r in lvl.rooms if r.index == index)
+        fine = getattr(room, "fine", None)
+        quad = room.quads[number]
+        tex, transparent = quad[4], quad[5]
+        if tex in animated or transparent:
+            raise ValueError(f"{lvl.name} room {index} quad {number}: an animated or see-through texture can't be split")
+        t = lvl.room_textures[tex]
+        full_w, full_h = t["w"] * 2, t["h"] * 2
+        size = full_w if axis == "u" else full_h
+        if size % parts or size // parts < (FACE_SPLIT_MIN if axis == "u" else 8) or (size // parts) % 8:
+            raise ValueError(f"{lvl.name} room {index} quad {number}: texture {tex} ({full_w}x{full_h}) can't be cut "
+                             f"in {parts} along {axis}: the near split's tiles would be under 8 texels")
+        v = [room.vertices[i] for i in quad[:4]]
+        # A B C D: u runs A to B (and D to C), v A to D (and B to C)
+        ends = ((0, 1), (3, 2)) if axis == "u" else ((0, 3), (1, 2))
+
+        def corner(a, b, k):
+            """The room's vertex k/parts of the way from corner a to corner b."""
+            if k == 0:
+                return quad[a]
+            if k == parts:
+                return quad[b]
+            pa, pb = v[a], v[b]
+            pos = tuple(pa[j] + (pb[j] - pa[j]) * k // parts for j in range(3))
+            if any((pb[j] - pa[j]) * k % parts for j in range(3)) or any(c % 256 for c in pos):
+                raise ValueError(f"{lvl.name} room {index} quad {number}: a cut corner off the 256 grid: {pos}")
+            for i, rv in enumerate(room.vertices):
+                if rv[:3] == pos:
+                    return i
+            f = k / parts
+            light = round((pa[3] & 31) + ((pb[3] & 31) - (pa[3] & 31)) * f)
+            room.vertices.append((*pos, (pa[3] & 0x8000) | light << 10 | light << 5 | light))
+            if fine is not None:
+                la, lb = (fine.get(c, 31 - shade_from_color16(c[3])) for c in (pa, pb))
+                fine[room.vertices[-1]] = la + (lb - la) * f
+            return len(room.vertices) - 1
+
+        pieces = []
+        for k in range(parts):
+            key = (tex, axis, parts, k)
+            if key not in derived:
+                derived[key] = derive_texture(lvl, tex, axis, parts, k)
+            (a0, a1), (b0, b1) = ends
+            p, q = corner(a0, a1, k), corner(a0, a1, k + 1)
+            r, s = corner(b0, b1, k + 1), corner(b0, b1, k)
+            pieces.append((p, q, r, s, derived[key], transparent) if axis == "u" else (p, s, r, q, derived[key], transparent))
+        room.quads[number] = pieces[0]
+        room.quads.extend(pieces[1:])
+        made += parts - 1
+    print(f"{lvl.name}: {len(splits)} faces split, {made} quads more, {len(derived)} textures derived")
+
+
+def derive_texture(lvl, parent, axis, parts, part):
+    """A room texture cut from texture parent: its part'th of parts strips along axis (u its columns, v its rows),
+    its texels appended to the full-res set in the set's quadrant order (top left, top right, bottom right, bottom
+    left), its colour tables the parent's (the same tile and clut). Its index."""
+    t = lvl.room_textures[parent]
+    w, h = t["w"] * 2, t["h"] * 2
+    whole = whole_texture(lvl.room_tex_sub, t)
+    cols = range(w * part // parts, w * (part + 1) // parts) if axis == "u" else range(w)
+    rows = range(h * part // parts, h * (part + 1) // parts) if axis == "v" else range(h)
+    dw, dh = len(cols), len(rows)
+    image = [[(whole[y * w // 2 + x // 2] >> (0 if x & 1 else 4)) & 15 for x in cols] for y in rows]
+    qw, qh = dw // 2, dh // 2
+    data = bytearray()
+    for ox, oy in ((0, 0), (1, 0), (1, 1), (0, 1)):
+        for y in range(qh):
+            row = image[oy * qh + y][ox * qw:(ox + 1) * qw]
+            data += bytes(row[x] << 4 | row[x + 1] for x in range(0, qw, 2))
+    sub = bytearray(lvl.room_tex_sub)
+    sub += bytes(-len(sub) % DETAIL_UNIT)
+    offset = len(sub)
+    sub += data
+    lvl.room_tex_sub = bytes(sub)
+    quadrant = qw * qh // 2
+    lvl.room_textures.append(dict(t, w=qw, h=qh, sub=[(offset + q * quadrant) // 8 for q in range(4)],
+                                  derived=(parent, axis, parts, part)))
+    return len(lvl.room_textures) - 1
+
+
+def cut_texels(data, w, h, axis, parts, part):
+    """A linear 4-bit picture w x h's part'th of parts strips along axis (u columns, v rows), linear too."""
+    if axis == "v":
+        rows = h // parts
+        return bytes(data[part * rows * w // 2:(part + 1) * rows * w // 2])
+    cw = w // parts
+    out = bytearray()
+    for y in range(h):
+        out += data[y * w // 2 + part * cw // 2:y * w // 2 + (part + 1) * cw // 2]
+    return bytes(out)
+
+
 # Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
 # corners in the quad's own order, each x:y:z in world units and one the room already has (a file of its own, so a
 # change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
@@ -1295,7 +1422,8 @@ class TextureTable:
         ps1 = ps1art.textures_of(psx) if psx else None
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
-            groups.setdefault(t["sub"][0] * 8, []).append(i)
+            if "derived" not in t:
+                groups.setdefault(t["sub"][0] * 8, []).append(i)
         kept, diffs = [], []
         for offset, members in groups.items():
             t = self.lvl.room_textures[members[0]]
@@ -1322,6 +1450,7 @@ class TextureTable:
                 self.sources[i] = (pixels, tuple(colors), colr, False)
                 for level in range(ROOM_TABLES):
                     struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *colors)
+        self.derived_follow()
         if ps1:
             print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
                   f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
@@ -1335,7 +1464,8 @@ class TextureTable:
         packed (faces mark textures see-through) and before pack."""
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
-            groups.setdefault(t["sub"][0] * 8, []).append(i)
+            if "derived" not in t:
+                groups.setdefault(t["sub"][0] * 8, []).append(i)
         for offset, members in groups.items():
             t = self.lvl.room_textures[members[0]]
             w, h = t["w"] * 2, t["h"] * 2
@@ -1360,6 +1490,30 @@ class TextureTable:
                 self.sources[i] = (pixels, tuple(colors), colr, False)
                 for level, table in enumerate(tables):
                     struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *table)
+        self.derived_follow()
+
+    def derived_follow(self):
+        """Each derived room texture (split_faces) as its parent now stands: its texels cut from the parent's, its
+        colour tables (every level's) the parent's, its mip levels cut from the parent's where room_art made them."""
+        for i, t in enumerate(self.lvl.room_textures):
+            if "derived" not in t:
+                continue
+            parent, axis, parts, part = t["derived"]
+            p = self.lvl.room_textures[parent]
+            po, pw, ph = p["sub"][0] * 8, p["w"] * 2, p["h"] * 2
+            offset = t["sub"][0] * 8
+            pixels = cut_texels(self.sub[po:po + pw * ph // 2], pw, ph, axis, parts, part)
+            self.sub[offset:offset + len(pixels)] = pixels
+            pixels_p, colors, colr_p, _ = self.sources[parent]
+            colr = self.sources[i][2]
+            self.sources[i] = (pixels, colors, colr, False)
+            for level in range(ROOM_TABLES):
+                at, src = colr + level * TABLE_BYTES, colr_p + level * TABLE_BYTES
+                self.blob[at:at + TABLE_BYTES] = self.blob[src:src + TABLE_BYTES]
+            for factor in (2, 4):
+                if (po, factor) in self.mips:
+                    self.mips[(offset, factor)] = cut_texels(self.mips[(po, factor)], pw // factor, ph // factor,
+                                                             axis, parts, part)
 
     def object_art(self):
         """The meshes' textures as tools/texart.py draws them: each block of
@@ -1503,7 +1657,7 @@ class TextureTable:
         done = set()
         for i, t in enumerate(self.lvl.room_textures):
             offset = t["sub"][0] * 8
-            if offset in done:
+            if offset in done or "derived" in t:
                 continue
             done.add(offset)
             w, h = t["w"] * 2, t["h"] * 2
@@ -1515,8 +1669,22 @@ class TextureTable:
                     job_of[(offset, factor)] = len(jobs)
                     jobs.append((self.sub[offset:offset + w * h // 2], self.sources[i][1], offset in see_through, w, h, factor))
         reduced = mip_textures(jobs)
+        made = {}
         for offset, factor in levels:
-            data = self.mips.get((offset, factor)) or reduced[job_of[(offset, factor)]]
+            made[(offset, factor)] = self.mips.get((offset, factor)) or reduced[job_of[(offset, factor)]]
+        # a derived texture's mip levels cut from its parent's, so the strips meet as the whole did
+        for t in self.lvl.room_textures:
+            if "derived" not in t:
+                continue
+            parent, axis, parts, part = t["derived"]
+            p = self.lvl.room_textures[parent]
+            po, pw, ph = p["sub"][0] * 8, p["w"] * 2, p["h"] * 2
+            w, h = t["w"] * 2, t["h"] * 2
+            for factor in (2, 4):
+                if w % (factor * 2) or h % factor or (po, factor) not in made:
+                    continue
+                made[(t["sub"][0] * 8, factor)] = cut_texels(made[(po, factor)], pw // factor, ph // factor, axis, parts, part)
+        for (offset, factor), data in made.items():
             out, scale = (mip1, 4) if factor == 2 else (mip2, 16)
             out[offset // scale:offset // scale + len(data)] = data
         return bytes(full + mip1 + mip2)
@@ -2522,6 +2690,19 @@ def _rgb_channels(colors):
     return [(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in colors]
 
 
+def whole_texture(sub, t):
+    """Texture t's full-res texels from the set as the level holds it (quadrants), as one picture."""
+    offset, w, h = t["sub"][0] * 8, t["w"], t["h"]
+    row = w // 2
+    out = bytearray(row * 2 * h * 2)
+    for q, (ox, oy) in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
+        for r in range(h):
+            src = offset + q * row * h + r * row
+            dst = (oy * h + r) * row * 2 + ox * row
+            out[dst:dst + row] = sub[src:src + row]
+    return bytes(out)
+
+
 def whole_textures(lvl):
     """The full-res set with each texture's four quadrants (clockwise from top
     left, as ROOMTSUB holds them) put together into one."""
@@ -2972,6 +3153,7 @@ def main():
     close_gaps(lvl)
     fix_walls(lvl)
     cut_walls(lvl)
+    split_faces(lvl)
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
     if os.environ.get("SHIMMERS") != "0":
