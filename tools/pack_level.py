@@ -110,6 +110,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FACE_TYPE_F, FACE_TYPE_FT, FACE_TYPE_FTA = 1, 2, 3
 FACE_TYPE_SHIFT = 14
+FACE_NEAREST_KEPT = 1 << 23     # a room face measured by its nearest corner (renderer/faces.cpp)
 TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
@@ -517,6 +518,10 @@ def cut_walls(lvl):
 # strip keeps the quad's number as the first strip, the others go after the room's last quad; a quad cut into
 # triangles leaves the room's quads (the room's later quads move down one) and its triangles go after the room's
 # last triangle.
+# A line "room quad near" leaves the quad whole and has the game measure it by its nearest corner, not its farthest
+# (FACE_NEAREST_KEPT in its flags): for a face whose far corner reaches past a face it stands in front of from every
+# view that sees it (the Cistern hall's arch slopes, over the walls beside them). Only a quad that lies square to no
+# axis can be marked: the game tests the mark in that run alone (renderer/facesroom.s FACES).
 FACE_SPLIT_MIN = 32
 SPLIT_DIAGONALS = ("ac", "bd")
 
@@ -525,6 +530,9 @@ def face_splits(name):
     out = []
     for words in level_lines("face_splits", name):
         room, quad, axis = int(words[0]), int(words[1]), words[2]
+        if axis == "near" and len(words) == 3:
+            out.append((room, quad, axis, None))
+            continue
         if axis == "tri":
             cuts = tuple(words[3:])
             if not cuts or any(c not in SPLIT_DIAGONALS for c in cuts):
@@ -552,12 +560,20 @@ def split_faces(lvl):
     for first, last in lvl.anim_ranges:
         animated.update(range(first, last + 1))
     derived = {}                # (parent, spec) -> texture index
-    made = triangles = 0
+    made = triangles = nearest = 0
     gone = {}                   # room -> the numbers of its quads cut into triangles
     for index, number, axis, cut in splits:
         room = next(r for r in lvl.rooms if r.index == index)
         fine = getattr(room, "fine", None)
         quad = room.quads[number]
+        if axis == "near":
+            # marked by its corners' places, which later passes keep as they renumber the room's vertices
+            if room_quad_facing([v[:3] for v in room.vertices], quad) is not None:
+                raise ValueError(f"{lvl.name} room {index} quad {number}: square to an axis, can't be measured by its "
+                                 f"nearest corner")
+            room.nearest = getattr(room, "nearest", []) + [tuple(room.vertices[i][:3] for i in quad[:4])]
+            nearest += 1
+            continue
         tex, transparent = quad[4], quad[5]
         if tex in animated or transparent:
             raise ValueError(f"{lvl.name} room {index} quad {number}: an animated or see-through texture can't be split")
@@ -626,8 +642,8 @@ def split_faces(lvl):
     for room, numbers in gone.items():
         for number in sorted(numbers, reverse=True):
             del room.quads[number]
-    print(f"{lvl.name}: {len(splits)} faces split, {made} quads more, {triangles} triangles more, "
-          f"{len(derived)} textures derived")
+    print(f"{lvl.name}: {len(splits) - nearest} faces split, {made} quads more, {triangles} triangles more, "
+          f"{len(derived)} textures derived; {nearest} measured by the nearest corner")
 
 
 def derive_texture(lvl, parent, spec):
@@ -1923,10 +1939,21 @@ class Packer:
             if len(room.vertices) * VERTEX_SIZE > 0x10000:
                 raise ValueError(f"room {room.index}: too many vertices for 16-bit corner offsets")
             quads = out.align4()
-            for v0, v1, v2, v3, tex, transp in room_quads:
+            nearest = set(getattr(room, "nearest", ()))
+            rest = range(sum(facing), len(room_quads) - len(dip_quads) - masks)     # the run facesroom.s tests it in
+            marked = 0
+            for i, (v0, v1, v2, v3, tex, transp) in enumerate(room_quads):
                 ftype = FACE_TYPE_FTA if transp else FACE_TYPE_FT
-                out.pack("I4H", (ftype << FACE_TYPE_SHIFT) | self.textures.room(tex, transp),
-                         v0 * VERTEX_SIZE, v1 * VERTEX_SIZE, v2 * VERTEX_SIZE, v3 * VERTEX_SIZE)
+                flags = (ftype << FACE_TYPE_SHIFT) | self.textures.room(tex, transp)
+                if tuple(room.vertices[v][:3] for v in (v0, v1, v2, v3)) in nearest:
+                    if i not in rest:
+                        raise ValueError(f"room {room.index}: a face measured by its nearest corner outside the run "
+                                         f"that tests for it")
+                    flags |= FACE_NEAREST_KEPT
+                    marked += 1
+                out.pack("I4H", flags, v0 * VERTEX_SIZE, v1 * VERTEX_SIZE, v2 * VERTEX_SIZE, v3 * VERTEX_SIZE)
+            if marked != len(nearest):
+                raise ValueError(f"room {room.index}: {len(nearest)} faces to measure by the nearest corner, {marked} found")
 
             triangles = out.align4()
             for v0, v1, v2, tex in [t for t in room.triangles if t not in dip_triangles] + list(dip_triangles):
