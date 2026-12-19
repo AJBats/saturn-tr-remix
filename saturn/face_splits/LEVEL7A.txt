@@ -16,3 +16,16 @@
 66 69 u 2
 66 73 u 2
 66 86 u 2
+
+# The hall's arches by the stairs (issue 441): the sloped underside of each (texture 44, 64 x 64; room 95 quad 26
+# and room 94 quad 37, the same faces in their flip rooms 125 and 119) drops 768 over 1024 to the walls beside it
+# (95 q32 and q23, 94 q33), which stand on its low edge. Whole, the slope's farthest corner lay past the wall's, and
+# the wall painted over the slope. Strips along x still reach past it, and a cut across lands off the 256 grid;
+# triangles end at the corner each shares with its wall, tie with it, and as a room's triangles come after its quads
+# they draw over it. Room 95's slope (walls at both ends) in two strips, each cut toward its outer bottom corner,
+# room 94's (a wall at one end) corner to corner. Repainted offline over 570 views round the hall: 9,516 and 3,690
+# wrong pixels -> 0, no view worse.
+95 26 tri bd ac
+125 26 tri bd ac
+94 37 tri ac
+119 37 tri ac
