@@ -13,6 +13,8 @@
 #               rooms near the start: its measurements are taken here (the
 #               user's pick, the CPU's worst they had found)
 #   cistern-straight  the same spot, Lara turned to look along the hall
+#   cistern-calm the cistern spot with every creature made a small medipack: to look round the hall in peace
+#               (and a DEPTH_STUDY window there fits its high work RAM: the creatures' bodies aren't loaded)
 #   cistern-rim LEVEL7A, room 111, on the first pool's rim: running forward
 #               from here Lara passes the corner of four rooms (issue 249)
 #   cistern-tunnel LEVEL7A, room 0, under water at the mouth of the 512 tall
@@ -146,6 +148,7 @@ case "${1:-ledge}" in
     wolves)     level=LEVEL1 id=LVL_TR1_1 start=14@28262:6656:50925 yaw=0xD257 trigger=26,27 ;;
     cistern)    level=LEVEL7A id=LVL_TR1_7A start=99@45157:-3328:63405 yaw=0x9965 ;;
     cistern-straight) level=LEVEL7A id=LVL_TR1_7A start=99@45157:-3328:63405 yaw=0x81B6 ;;
+    cistern-calm) level=LEVEL7A id=LVL_TR1_7A start=99@45157:-3328:63405 yaw=0x9965 creatures=MEDIKIT_SMALL ;;
     cistern-rim) level=LEVEL7A id=LVL_TR1_7A start=111@39375:-256:61648 yaw=0x1732 ;;
     cistern-tunnel) level=LEVEL7A id=LVL_TR1_7A start=0@43309:1183:53339 yaw=0x7A6A ;;
     cistern-look) level=LEVEL7A id=LVL_TR1_7A start=108@43468:-256:62565 yaw=0x905F trigger=0,1 ;;

@@ -1,0 +1,21 @@
+# The Cistern's static trims (tools/pack_level.py trim_statics): room, static (retail numbers), face, height.
+#
+# The stair railings from the balcony down into the hall (issue 441): static 36, a slab 1020 long and 370 tall (mesh
+# 337), two to each step, one each side, turned a quarter one way (statics 0 2 4) or the other (1 3 5); rooms 95 and
+# its flip room 125 alike. Each slab's up-stair end (face 3 turned 0x4000, face 2 turned 0xC000) stands against the
+# step above, whose floor is 256 above the slab's: the end's lower 259 lie behind that floor, yet the end sorts by its
+# mean depth into the floor's far edge's bucket, after it, and drew over it in a flickering strip coming down off
+# the balcony. Cut at the floor's height (-256 in the mesh, the end texture's top 12 rows of 40), the end keeps its
+# 111 above the floor and nothing below it.
+95 0 3 -256
+95 1 2 -256
+95 2 3 -256
+95 3 2 -256
+95 4 3 -256
+95 5 2 -256
+125 0 3 -256
+125 1 2 -256
+125 2 3 -256
+125 3 2 -256
+125 4 3 -256
+125 5 2 -256

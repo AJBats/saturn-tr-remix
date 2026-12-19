@@ -714,6 +714,15 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_TYPE_F         1
 #define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes
 #define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
+#define ROOM_FACE_KIND      0x0003FFFF  // a room face's record's texture and kind
+#define FACE_NEAREST_KEPT   (1u << 23)  // in its record: measured by its nearest corner (facesroom.s FACE_NEAREST_BYTE)
+#define FACE_NEAREST        (1u << 28)  // ... the same in the flags it's drawn with
+
+// The flags a room face is drawn with from its record's: its texture and kind, FACE_NEAREST.
+static inline uint32_t roomFlags(const RoomQuad &q)
+{
+    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_NEAREST_KEPT) ? FACE_NEAREST : 0);
+}
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
 #define TEX_ATTR_SPARSE     0       // the lab's lists are the original's
@@ -871,6 +880,17 @@ static void faceVoid(CommandList &list, const Vertex* a, const Vertex* b, const 
 static inline int32_t zMax(const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
     return max(max(a->z, b->z), max(c->z, d->z));
+}
+
+static inline int32_t zMin(const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
+{
+    return min(min(a->z, b->z), min(c->z, d->z));
+}
+
+// A room face's bucket: its farthest corner's, or with FACE_NEAREST its nearest's.
+static inline int32_t roomBucket(uint32_t flags, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
+{
+    return (flags & FACE_NEAREST ? zMin(a, b, c, d) : zMax(a, b, c, d)) >> OT_SHIFT;
 }
 
 static inline int32_t span(const Vertex* a, const Vertex* b)
@@ -1053,7 +1073,7 @@ static void roomQuarter(CommandList &list, const RoomTextures &t, uint32_t flags
         }
         return;
     }
-    roomCommand(list, t, flags, a, b, c, d, zMax(a, b, c, d) >> OT_SHIFT);
+    roomCommand(list, t, flags, a, b, c, d, roomBucket(flags, a, b, c, d));
 }
 
 // A quad crossing the near plane split 2x2 (rooms.cpp faceAddRoomQuadDetail),
@@ -1091,7 +1111,7 @@ static bool roomSplit(const FaceRoom &room, RoomTextures &t, RoomSplit &split, C
     m30->g = (v3->g + v0->g) >> 1;
     mc->g = (v0->g + v1->g + v2->g + v3->g) >> 2;
 
-    uint32_t flags = (q.flags & ROOM_QUAD_FLAGS) | room.flags | FACE_DETAIL | (uint32_t(slot) << FACE_DETAIL_SLOT_SHIFT);
+    uint32_t flags = roomFlags(q) | room.flags | FACE_DETAIL | (uint32_t(slot) << FACE_DETAIL_SLOT_SHIFT);
     roomQuarter(list, t, flags | (0 << FACE_DETAIL_QUAD_SHIFT), v0, m01, mc, m30);
     roomQuarter(list, t, flags | (1 << FACE_DETAIL_QUAD_SHIFT), m01, v1, m12, mc);
     roomQuarter(list, t, flags | (2 << FACE_DETAIL_QUAD_SHIFT), mc, m12, v2, m23);
@@ -1149,7 +1169,7 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
         return;     // wholly beyond a frame edge or behind the near plane
     if (backface(a, b, c))
         return;
-    uint32_t flags = (q.flags & ROOM_QUAD_FLAGS) | room.flags;
+    uint32_t flags = roomFlags(q) | room.flags;
     const Texture &tex = t.textures[flags & FACE_TEXTURE];
     if (clipOr & CLIP_PLANE)
     {
@@ -1166,7 +1186,7 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
     if ((tex.attr & TEX_ATTR_SPARSE) && min(along, across) >= SPARSE_LINES)
         return;
     uint32_t variant = across < along;
-    roomCommand(list, t, wholeTexture(t, flags, variant), a, b, c, d, zMax(a, b, c, d) >> OT_SHIFT);
+    roomCommand(list, t, wholeTexture(t, flags, variant), a, b, c, d, roomBucket(flags, a, b, c, d));
 }
 
 #else
@@ -1371,7 +1391,7 @@ NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
-    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, zMax(&a.v, &b.v, &c.v, &d.v) >> OT_SHIFT);
+    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, roomBucket(flags, &a.v, &b.v, &c.v, &d.v));
 }
 
 // Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
@@ -1450,7 +1470,7 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     } else {
         nearCorner(room, split, q.indices[3], d);
     }
-    uint32_t flags = (q.flags & ROOM_QUAD_FLAGS) | room.flags | FACE_DETAIL;
+    uint32_t flags = roomFlags(q) | room.flags | FACE_DETAIL;
     uint32_t w[3];
     roomMaterial(t, flags, w);
 #ifdef FINE_LIGHT
@@ -1519,7 +1539,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         faceVoid(list, a, b, c, d);
         return;
     }
-    const uint32_t flags = (q.flags & ROOM_QUAD_FLAGS) | room.flags;
+    const uint32_t flags = roomFlags(q) | room.flags;
     const uint32_t index = flags & FACE_TEXTURE;
     const Texture &tex = t.textures[index];
     const bool near = min(min(a->z, b->z), min(c->z, d->z)) < NEAR_PLANE;
@@ -1562,7 +1582,8 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         const_cast<RoomQuad &>(q).flags = (q.flags & ROOM_QUAD_FLAGS) | ((variant | 8) << 24);
     }
     uint32_t* w = list.cmd;
-    roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d, farthest >> OT_SHIFT);
+    roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d,
+                (flags & FACE_NEAREST ? zMin(a, b, c, d) : farthest) >> OT_SHIFT);
     if (farthest <= NO_FAST_NEAR && w != list.cmd) {
         w[1] &= ~(uint32_t(PMOD_HSS) << 16);    // as facesroom.s .Ltailed
     }

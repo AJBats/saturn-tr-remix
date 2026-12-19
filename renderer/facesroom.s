@@ -93,6 +93,8 @@
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
 
+    .equ    FACE_NEAREST_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): measured by its nearest corner (faces.cpp)
+
 ! the face at r4's corners: A B C to r1 r2 r3, D to r7 (a triangle's C); r0
     .macro  CORNERS tri
     mov.l   @(RUN_VERTICES, gbr), r0
@@ -368,6 +370,49 @@
 3:  shlr2   r6
     shlr2   r6
     add     r6, r6
+    .endm
+
+! r6 the bucket of the corners' smallest z, doubled, for a face measured by its nearest corner
+! (FACE_NEAREST_BYTE: one the level marks so, against a face whose far corner it reaches past); r0
+    .macro  BUCKET_NEAREST
+    .ifdef DEPTH_STUDY
+    mov.l   @(RUN_STUDY, gbr), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(4, r1), r0
+    mov.l   r0, @r14
+    mov.l   @(4, r2), r0
+    mov.l   r0, @(4, r14)
+    mov.l   @(4, r3), r0
+    mov.l   r0, @(8, r14)
+    mov.l   @(4, r7), r0
+    mov.l   r0, @(12, r14)
+    .endif
+    mov.w   @(4, r1), r0
+    mov     r0, r6
+    mov.w   @(4, r2), r0
+    cmp/gt  r0, r6
+    bf      1f
+    mov     r0, r6
+1:  mov.w   @(4, r3), r0
+    cmp/gt  r0, r6
+    bf      2f
+    mov     r0, r6
+2:  mov.w   @(4, r7), r0
+    cmp/gt  r0, r6
+    bf      3f
+    mov     r0, r6
+3:  shlr2   r6
+    shlr2   r6
+    add     r6, r6
+    .endm
+
+! T clear and on to 'to' when the face at r4 is measured by its nearest corner; r0
+    .macro  NEAREST to
+    mov.b   @(1, r4), r0
+    tst     #FACE_NEAREST_BYTE, r0
+    bf      \to
     .endm
 
 ! the command's first word r8, and the command on to the end of bucket r6's
@@ -987,6 +1032,15 @@
     bra     .Lmemo\sfx
     nop
 
+    .if (\tri + \facing) == 0
+    ! a face the level marks to be measured by its nearest corner (only in this run: no
+    ! triangle, nor a face square to an axis, is marked)
+.Lnearest\sfx:
+    BUCKET_NEAREST
+    bra     .LTailLink\sfx
+    nop
+    .endif
+
     ! the command's corners, mirrored when further off the frame on its AD
     ! side, linked, shaded
 .Ltail\sfx:                     ! r8 w0, r13 the shading
@@ -996,7 +1050,11 @@
     bsr     .Ltailed
     nop
 .LTailBucket\sfx:
-1:  BUCKET
+1:
+    .if (\tri + \facing) == 0
+    NEAREST .Lnearest\sfx
+    .endif
+    BUCKET
 .LTailLink\sfx:
     LINK
 .LTailCorners\sfx:
@@ -1918,6 +1976,7 @@ _facesRoomNear:
     shll8   r0                  ! 4096 (.LnearFastFar)
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 4096: whole with Fast, as DECIDE has it
+    NEAREST .LnearToC           ! measured by its nearest corner, it and its pieces: C's
     mov.l   @(4, r15), r0
     or      #CLIP_NO_FAST, r0
     mov.l   r0, @(4, r15)       ! the face's clip flags, under pr
@@ -2650,8 +2709,12 @@ _facesRoomNear:
     mov.l   .LblackMirror, r0
     jsr     @r0
     nop
-5:  BUCKET
-    LINK
+5:  NEAREST 41f
+    BUCKET
+    bra     42f
+    nop
+41: BUCKET_NEAREST
+42: LINK
     QUAD_CORNERS
     mov     #-64, r0
     extu.b  r0, r0
