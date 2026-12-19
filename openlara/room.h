@@ -204,8 +204,8 @@ void Sector::getTriggerFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int
 #if !defined(USE_ASM) || defined(__3DO__) // TODO for 3DO
 const Sector* Room::getSector(int32 x, int32 z) const
 {
-    int32 sx = (x - (info->x << 8)) >> 10;
-    int32 sz = (z - (info->z << 8)) >> 10;
+    int32 sx = X_ASR<10>(x - (info->x << 8));
+    int32 sz = X_ASR<10>(z - (info->z << 8));
 
     // as retail's GetFloor (0600fcc8): on the first and last rows of z the
     // corner sectors are never read
@@ -286,6 +286,7 @@ Room* Room::getRoom(int32 x, int32 y, int32 z)
         sector = room->getSector(x, z);
     }
 
+    gRoomSector = sector;
     return room;
 }
 

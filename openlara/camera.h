@@ -284,7 +284,8 @@ void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov)
 
 static bool badPosition(Room* room, int32 x, int32 y, int32 z)
 {
-    const Sector* sector = room->getRoom(x, y, z)->getSector(x, z);
+    room->getRoom(x, y, z);
+    const Sector* sector = gRoomSector;
     return y >= sector->getFloor(x, y, z) || y <= sector->getCeiling(x, y, z);
 }
 

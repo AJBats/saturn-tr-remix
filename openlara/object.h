@@ -593,7 +593,8 @@ struct Scion3 : Object
         {
             flags = (flags & ~ITEM_FLAG_STATUS) | ITEM_FLAG_STATUS_INVISIBLE;
             health = NOT_ENEMY;
-            room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+            room->getRoom(pos.x, pos.y, pos.z);
+            gRoomSector->getFloor(pos.x, pos.y, pos.z);
             checkTrigger(gLastFloorData, NULL);
             room->remove(this);
         }
@@ -1693,7 +1694,8 @@ void alterFloor(ItemObj* item, int32 offset)
         return;
 
     Sector* sector = (Sector*)room->getSector(item->pos.x, item->pos.z);
-    const Sector* top = room->getRoom(item->pos.x, item->pos.y + offset - 1024, item->pos.z)->getSector(item->pos.x, item->pos.z);
+    room->getRoom(item->pos.x, item->pos.y + offset - 1024, item->pos.z);
+    const Sector* top = gRoomSector;
 
     if (sector->floor == NO_FLOOR) {
         sector->floor = top->ceiling + (offset >> 8);
@@ -2535,7 +2537,8 @@ struct HammerHandle : Object
                 // under the handle, then the head's square raised two blocks
                 // while Lara lives (retail's kill leaves her -1 hit points,
                 // our killLara 0)
-                room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                room->getRoom(pos.x, pos.y, pos.z);
+                gRoomSector->getFloor(pos.x, pos.y, pos.z);
                 checkTrigger(gLastFloorData, NULL);
 
                 if (getLara(pos)->health > 0)

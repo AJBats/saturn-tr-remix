@@ -463,6 +463,20 @@ const AABBs& ItemObj::getBoundingBox(bool lerp) const
     return tmpBox;
 }
 
+// getBoundingBox(true).minY alone: a creature's top as it moves (Enemy::updateLocation)
+int32 ItemObj::getBoundsTop() const
+{
+    const AnimFrame *frameA, *frameB;
+
+    int32 frameRate;
+    int32 frameDelta = getFrames(frameA, frameB, frameRate);
+
+    if (!frameDelta)
+        return frameA->box.minY;
+
+    return int16(frameA->box.minY + (frameB->box.minY - frameA->box.minY) * frameDelta / frameRate);
+}
+
 void ItemObj::move()
 {
     const Anim* anim = level.anims + animIndex;
@@ -1051,6 +1065,7 @@ void ItemObj::fxSplash()
 void ItemObj::updateRoom(int32 offset)
 {
     Room* nextRoom = room->getRoom(pos.x, pos.y + offset, pos.z);
+    const Sector* sector = gRoomSector;     // the new room's, where it's added below
         
     if (room != nextRoom)
     {
@@ -1058,7 +1073,6 @@ void ItemObj::updateRoom(int32 offset)
         nextRoom->add(this);
     }
 
-    const Sector* sector = room->getSector(pos.x, pos.z);
     roomFloor = sector->getFloor(pos.x, pos.y, pos.z);
 }
 

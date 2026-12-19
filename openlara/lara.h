@@ -1556,8 +1556,8 @@ struct Lara : ItemObj
         // and that floor's triggers: one closing over her head as she drops
         // isn't under her (a shut trapdoor over lava: the lava's)
         int32 y = pos.y;
-        const Sector* sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
-        pos.y = sector->getFloor(pos.x, y - 762, pos.z);
+        room->getRoom(pos.x, y, pos.z);
+        pos.y = gRoomSector->getFloor(pos.x, y - 762, pos.z);
         roomFloor = pos.y;
 
         checkTrigger(gLastFloorData, this);
