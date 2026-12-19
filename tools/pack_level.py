@@ -84,6 +84,7 @@ table (TextureTable.object_art); they have no mip levels.
 """
 import bisect
 import collections
+import copy
 import math
 import os
 import re
@@ -645,6 +646,82 @@ def cut_texels(data, w, h, axis, parts, part):
     for y in range(h):
         out += data[y * w // 2 + part * cw // 2:y * w // 2 + (part + 1) * cw // 2]
     return bytes(out)
+
+
+# Statics with a face trimmed, in a copy of their mesh: saturn/static_trims/<level>.txt, a line "room static face y":
+# in that placement (the room's static by its retail number) the mesh's face (its number in the disc mesh, a
+# textured quad whose corners A and B share one height and D and C a lower one, its texture running down from A to
+# D) cut at the mesh's own height y, the part below taken off, and drawn with its texture's top rows alone (y must
+# fall on a row's edge: the rows are the texture's own texels, no new ones). For a face whose lower part stands
+# where something hides it from every view, yet sorts over it (issue 441: the Cistern's stair railings, their ends
+# against the step above). Placements with the same static, face and height share a copy: a static of its own (a
+# free id, the static's boxes) whose mesh is the copy.
+def static_trims(name):
+    out = []
+    for words in level_lines("static_trims", name):
+        if len(words) != 4:
+            raise ValueError(f"{name}: static trim {words}: 'room static face y'")
+        out.append(tuple(int(w) for w in words))
+    return out
+
+
+def trim_statics(lvl, meshes):
+    """The level's static trims made (static_trims): each copy of a mesh appended to meshes, its offset in
+    lvl.mesh_offsets one past the level's mesh data (so that it packs as a mesh of its own); its static appended to
+    lvl.static_meshes; the face's texture's top rows an object texture of their own ('top_of' the texture: its
+    texels and colour table); the placements turned to the copy's static."""
+    trims = static_trims(lvl.name)
+    if not trims:
+        return
+    statics = {s["id"]: s for s in lvl.static_meshes}
+    free = [i for i in range(diet.STATIC_IDS) if i not in statics]
+    copies = {}     # (static id, face, y) -> the copy's static id
+    tops = {}       # (texture, rows) -> the top rows' object texture
+    for index, number, face, y in trims:
+        room = next(r for r in lvl.rooms if r.index == index)
+        placed = room.static_meshes[number]
+        key = (placed["mesh_id"], face, y)
+        if key not in copies:
+            where = f"saturn/static_trims/{lvl.name}.txt, room {index} static {number}"
+            base = statics[placed["mesh_id"]]
+            mesh = meshes[base["mesh"]]
+            kind, idx, flags = mesh.faces[face]
+            if kind not in (trsat.MESH_R_TEX, trsat.MESH_R_TRANSP) or not mesh.intensities:
+                raise ValueError(f"{where}: face {face} isn't a textured quad, unflipped, of a mesh lit by intensities")
+            a, b, c, d = (mesh.vertices[i] for i in idx)
+            top, bottom = a[1], d[1]
+            if b[1] != top or c[1] != bottom or not top < y < bottom:
+                raise ValueError(f"{where}: face {face} doesn't run down from A B to D C across height {y}")
+            tex = flags >> 4
+            t = lvl.object_textures[tex]
+            rows, part = divmod((y - top) * t["h"], bottom - top)
+            if part:
+                raise ValueError(f"{where}: height {y} cuts texture {tex} ({t['w']} x {t['h']}) between rows")
+            if (tex, rows) not in tops:
+                tops[(tex, rows)] = len(lvl.object_textures)
+                lvl.object_textures.append(dict(t, h=rows, top_of=tex))
+            f = (y - top) / (bottom - top)
+            cut = copy.copy(mesh)
+            cut.vertices = list(mesh.vertices)
+            cut.intensities = list(mesh.intensities)
+            new = []
+            for upper, lower in ((idx[0], idx[3]), (idx[1], idx[2])):
+                p, q = mesh.vertices[upper], mesh.vertices[lower]
+                cut.vertices.append((round(p[0] + (q[0] - p[0]) * f), y, round(p[2] + (q[2] - p[2]) * f)))
+                la, lb = mesh.intensities[upper], mesh.intensities[lower]
+                cut.intensities.append(round(la + (lb - la) * f))
+                new.append(len(cut.vertices) - 1)
+            cut.faces = list(mesh.faces)
+            cut.faces[face] = (kind, (idx[0], idx[1], new[1], new[0]), (tops[(tex, rows)] << 4) | (flags & 15))
+            if not free:
+                raise ValueError(f"{where}: no static id left for a trimmed copy")
+            copies[key] = free.pop(0)
+            meshes.append(cut)
+            lvl.mesh_offsets.append(len(lvl.mesh_data) + 4 * len(copies))
+            lvl.static_meshes.append(dict(base, id=copies[key], mesh=len(meshes) - 1))
+        placed["mesh_id"] = copies[key]
+    print(f"{lvl.name}: {len(trims)} static placements with a face trimmed, {len(copies)} mesh copies, "
+          f"{len(tops)} textures of top rows")
 
 
 # Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
@@ -1548,7 +1625,9 @@ class TextureTable:
             if key[0] == "obj" and self.sources[i][0] is not None:
                 e = self.entries[i]
                 pix = (e[0] << 3) - VRAM_TEX_BASE
-                blocks.setdefault((pix, (e[2] >> 8) * 8, e[2] & 0xFF, self.sources[i][2]), []).append(i)
+                t = self.lvl.object_textures[key[1]]
+                h = self.lvl.object_textures[t["top_of"]]["h"] if "top_of" in t else e[2] & 0xFF    # a trim's top rows
+                blocks.setdefault((pix, (e[2] >> 8) * 8, h, self.sources[i][2]), []).append(i)
             elif key[0] == "turned":
                 t = self.lvl.object_textures[key[1]]
                 pix = self.obj_off + t["tile"] * 8
@@ -1798,6 +1877,7 @@ class Packer:
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
+        trim_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
             diet.vine_merge_plan(lvl, self.meshes)
