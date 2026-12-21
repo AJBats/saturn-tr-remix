@@ -455,6 +455,141 @@ static void fadeAfter(int32_t set)
     now->tick = tick;
 }
 
+#ifdef WALK_CHECK
+// Testing: each frame's rooms walked both ways, deep first and in the order come to, and what they found
+// compared. The frame's are the deep walk's with gWalkDeep set.
+extern "C" {
+volatile int32_t gWalkDeep;
+int32_t gWalkDeepNow;       // rooms.s's
+struct WalkCheck
+{
+    uint32_t walks, rooms;          // compared, the rooms they listed
+    uint32_t badRooms, badWindows, badDropped, badWays; // rooms found otherwise
+    uint32_t lostFills;             // the deep walk's not within one of the wide's
+    uint32_t newFills;              // ... and the other way round
+    uint32_t deepIn, wideIn;        // doorways entered
+    uint32_t deepAgain, wideAgain;  // ... the same one again
+    uint32_t moved;                 // rooms at another place in the list
+    uint32_t most;                  // the most doorways entered in a frame, the wide walk's
+    uint32_t firstBad;              // the walk something was found otherwise in first
+    uint32_t overFills;             // walks with more fills than are kept, either way
+} gWalkCheck;
+}
+
+struct WalkRoom
+{
+    int16_t window[4];
+    uint8_t listed, dropped, way, place;
+};
+static WalkRoom gWalkRooms[MAX_LEVEL_ROOMS];
+static int16_t gWalkFills[ROOM_FILLS][4];
+
+static int32_t entriesAgain()
+{
+    int32_t again = 0;
+    const int32_t n = gCtx.entryCount < ROOM_ENTRIES ? gCtx.entryCount : ROOM_ENTRIES;
+    for (int32_t i = 1; i < n; i++)
+    {
+        int32_t j = 0;
+        while (j < i && gEntries[j].portal != gEntries[i].portal) {
+            j++;
+        }
+        again += j < i;
+    }
+    return again;
+}
+
+static void walkCheck()
+{
+    WalkCheck &c = *uncached(&gWalkCheck);
+    const int32_t deep = *uncached(&gWalkDeep) != 0;
+    uint32_t bad = 0;
+    int32_t was = 0, fills = 0, fillsWas = 0;
+    for (int32_t pass = 0; pass < 2; pass++)
+    {
+        const int32_t way = pass ? deep : !deep;
+        gWalkDeepNow = way;
+        if (pass) {
+            fadeBefore();
+        }
+        roomsSeenAsm(&gCtx);
+        (way ? c.deepIn : c.wideIn) += gCtx.entryCount;
+        (way ? c.deepAgain : c.wideAgain) += entriesAgain();
+        if (!way && uint32_t(gCtx.entryCount) > c.most) {
+            c.most = gCtx.entryCount;
+        }
+        if (!pass)
+        {
+            memset(gWalkRooms, 0, sizeof(gWalkRooms));
+            was = gCtx.listed;
+            for (int32_t i = 0; i < gCtx.listed; i++)
+            {
+                const RoomSeen &s = gSeen[i];
+                WalkRoom &w = gWalkRooms[s.room];
+                for (int32_t k = 0; k < 4; k++) {
+                    w.window[k] = int16_t(s.window[k]);
+                }
+                w.listed = 1;
+                w.dropped = s.dropped != 0;
+                w.way = gReach[s.room];
+                w.place = uint8_t(i);
+            }
+            fillsWas = gCtx.voids;
+            fills = gCtx.voids < ROOM_FILLS ? gCtx.voids : ROOM_FILLS;
+            for (int32_t i = 0; i < fills; i++) {
+                for (int32_t k = 0; k < 4; k++) {
+                    gWalkFills[i][k] = int16_t(gCtx.fills[i][k]);
+                }
+            }
+        }
+    }
+    bad += was != gCtx.listed;
+    for (int32_t i = 0; i < gCtx.listed; i++)
+    {
+        const RoomSeen &s = gSeen[i];
+        const WalkRoom &w = gWalkRooms[s.room];
+        const bool window = w.window[0] != s.window[0] || w.window[1] != s.window[1] || w.window[2] != s.window[2] ||
+                            w.window[3] != s.window[3];
+        c.badRooms += !w.listed;
+        c.badWindows += window;
+        c.badDropped += w.dropped != (s.dropped != 0);
+        // noted clear, whether noted tiny too or not
+        const bool way = (w.way & REACH_CLEAR) != (gReach[s.room] & REACH_CLEAR);
+        c.badWays += way;
+        c.moved += w.place != i;
+        bad += !w.listed || window || w.dropped != (s.dropped != 0) || way;
+    }
+    // the fills of either within one of the other's (a room walked before its window has grown
+    // leaves lesser ones too)
+    const int32_t now = gCtx.voids < ROOM_FILLS ? gCtx.voids : ROOM_FILLS;
+    for (int32_t i = 0; i < fills + now; i++)
+    {
+        const bool first = i < fills;
+        int32_t r[4];
+        for (int32_t k = 0; k < 4; k++) {
+            r[k] = first ? gWalkFills[i][k] : gCtx.fills[i - fills][k];
+        }
+        bool found = false;
+        for (int32_t j = 0; j < (first ? now : fills) && !found; j++)
+        {
+            int32_t o[4];
+            for (int32_t k = 0; k < 4; k++) {
+                o[k] = first ? gCtx.fills[j][k] : gWalkFills[j][k];
+            }
+            found = o[0] <= r[0] && o[1] <= r[1] && o[2] >= r[2] && o[3] >= r[3];
+        }
+        (first == !deep ? c.lostFills : c.newFills) += !found;
+        bad += !found;
+    }
+    c.overFills += fillsWas > ROOM_FILLS || gCtx.voids > ROOM_FILLS;
+    c.walks++;
+    c.rooms += gCtx.listed;
+    if (bad && !c.firstBad) {
+        c.firstBad = c.walks;
+    }
+}
+#endif
+
 void roomsSeen(bool take)
 {
     int32_t set = gFrameSet ^ 1;
@@ -471,7 +606,11 @@ void roomsSeen(bool take)
     roomsBoxesAsm(&gCtx);
     gBoxCounts[set] = gCtx.boxCount;
 #endif
+#ifdef WALK_CHECK
+    walkCheck();
+#else
     roomsSeenAsm(&gCtx);
+#endif
     fadeAfter(set);
 #ifndef RENDER_LAB
     underOnly(gUnderOnly[set]);

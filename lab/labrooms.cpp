@@ -48,10 +48,9 @@ void roomsLabInit()
     roomsView(camera->pos, m, view->viewport, view->camera);
 }
 
-// Two walks' fills, the first ROOM_FILLS of each: the same rectangles,
-// however often each comes (the walk leaves out the game's repeats, from a
-// room walked again with the window it had): those of either not in the
-// other.
+// Two walks' fills, the first ROOM_FILLS of each: those of either within none
+// of the other's (the game's walk enters a room before its window has grown
+// to all it will be, and leaves the lesser fills too).
 static int32_t fillsOff(const int32_t (*a)[4], int32_t aCount, const int32_t (*b)[4], int32_t bCount)
 {
     aCount = aCount < ROOM_FILLS ? aCount : ROOM_FILLS;
@@ -62,7 +61,7 @@ static int32_t fillsOff(const int32_t (*a)[4], int32_t aCount, const int32_t (*b
         for (int32_t i = 0; i < aCount; i++)
         {
             int32_t j = 0;
-            while (j < bCount && memcmp(a[i], b[j], sizeof(a[i]))) {
+            while (j < bCount && (b[j][0] > a[i][0] || b[j][1] > a[i][1] || b[j][2] < a[i][2] || b[j][3] < a[i][3])) {
                 j++;
             }
             bad += j == bCount;
@@ -114,15 +113,26 @@ int32_t roomsSeenCheck()
     return bad + gameRoomJobsCheck(gCtx.jobs, gCtx.jobCount) + fillsCheck();
 }
 
-// Two lists of jobs: those that differ (the same caustics the same table's),
-// or lists of other lengths.
+// Two lists of jobs, each in its walk's order: a room's that differ (but for where its vertices
+// go; the same caustics the same table's), or lists of other lengths.
 static int32_t jobsOff(const FaceRoom* a, int32_t aCount, const FaceRoom* b, int32_t bCount)
 {
     int32_t bad = aCount != bCount;
-    for (int32_t i = 0; i < aCount && i < bCount; i++)
+    for (int32_t i = 0; i < aCount; i++)
     {
-        bad += memcmp(a + i, b + i, offsetof(FaceRoom, caustics)) || !a[i].caustics != !b[i].caustics ||
-               (a[i].caustics && memcmp(a[i].caustics, b[i].caustics, 32 * sizeof(int16_t)));
+        int32_t j = 0;
+        while (j < bCount && b[j].room != a[i].room) {
+            j++;
+        }
+        if (j == bCount)
+        {
+            bad++;
+            continue;
+        }
+        FaceRoom o = b[j];
+        o.vertices = a[i].vertices;
+        bad += memcmp(a + i, &o, offsetof(FaceRoom, caustics)) || !a[i].caustics != !o.caustics ||
+               (a[i].caustics && memcmp(a[i].caustics, o.caustics, 32 * sizeof(int16_t)));
     }
     return bad;
 }
@@ -248,10 +258,19 @@ int32_t roomsSeldomCheck()
         roomsSeenAsm(&ctx);
         roomsJobsAsm(&ctx);
         bad += (count != ctx.listed) + fillsOff(rects, ctx.voids, gameRects, voids);
-        for (int32_t i = 0; i < count && i < ctx.listed; i++)
+        for (int32_t i = 0; i < ctx.listed; i++)
         {
-            const RoomSeen &a = ctx.seen[i], &b = game[i];
-            bad += a.room != b.room || memcmp(a.window, b.window, sizeof(a.window)) || memcmp(a.m, b.m, sizeof(a.m));
+            int32_t j = 0;
+            while (j < count && game[j].room != ctx.seen[i].room) {
+                j++;
+            }
+            if (j == count)
+            {
+                bad++;
+                continue;
+            }
+            const RoomSeen &a = ctx.seen[i], &b = game[j];
+            bad += memcmp(a.window, b.window, sizeof(a.window)) || memcmp(a.m, b.m, sizeof(a.m));
         }
         bad += jobsOff(ctx.jobs, ctx.jobCount, gameJobs, jobCount);
         fills += voids;

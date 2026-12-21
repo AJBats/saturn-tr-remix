@@ -219,6 +219,10 @@ def worker(a):
             m.send(f'load_state {state}', 'load_state', 60)
             if looks % 50 == 0:
                 print(f'{looks} looks, {kept} kept, tick {rec[0]}, {time.time() - t0:.0f} s', flush=True)
+        if a.words:
+            name, n = a.words.split(':')
+            data = m.read(cap.symbol(raw, name) & 0x1FFFFFFF, 4 * int(n))
+            print(f'{name}:', *struct.unpack(f'>{n}I', data), flush=True)
     finally:
         m.quit()
     print(f'done: {looks} looks, {kept} kept, {time.time() - t0:.0f} s', flush=True)
@@ -271,6 +275,7 @@ p = sub.add_parser('worker')
 p.add_argument('disc'), p.add_argument('name'), p.add_argument('switch')
 p.add_argument('a', type=int), p.add_argument('b', type=int), p.add_argument('level')
 p.add_argument('--search')
+p.add_argument('--words', help='SYMBOL:COUNT, a table of the build\'s printed at the level\'s end')
 p.add_argument('--resume', action='store_true', help='on from the last look of a run whose Mednafen crashed')
 p = sub.add_parser('report')
 p.add_argument('name')

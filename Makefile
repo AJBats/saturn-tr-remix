@@ -107,6 +107,9 @@ endif
 ifdef FOG_LINE
 CFLAGS  += -DFOG_LINE=$(FOG_LINE)   # testing: every level's draw distance (saturn/render.cpp drawFar); 20480 retail's
 endif
+ifdef WALK_CHECK
+CFLAGS  += -DWALK_CHECK -Wa,--defsym,WALK_CHECK=1   # testing: the rooms walked deep first too, the two compared (rooms.cpp gWalkCheck)
+endif
 ifdef HOLD_ITEMS
 CFLAGS  += -DHOLD_ITEMS # testing: no item but Lara and the effects moves, so that two discs at a spot (LOAD_SPOT) draw one scene
 endif
