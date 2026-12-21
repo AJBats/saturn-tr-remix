@@ -895,6 +895,13 @@ static uint32_t slaveShare(int32_t &part)
     return slaveItems;
 }
 
+// The draws whose vertices are projected before their faces are made: each
+// half's code then stays in the 4 KB cache from draw to draw, where a draw's
+// two halves in turn put each other's out.
+#ifndef DRAWS_AHEAD
+#define DRAWS_AHEAD 32
+#endif
+
 // Stages 1, 2 and 3 together (calls: the draw list made and posed here, the
 // slave walking meanwhile), or 2 and 3 on draws given.
 static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* given, int32_t bias)
@@ -1040,8 +1047,20 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             facesOtherAsm(&face, v, OT_SIZE - 1, &gMeshList);
         }
     }
+    const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd, none for one without
+    uint32_t madeEnd = 0;
     for (uint32_t i = 0; i < drawCount; i++)
     {
+        if (i == madeEnd)
+        {
+            madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
+            for (uint32_t k = i; k < madeEnd; k++)
+            {
+                // none: a copy, or one past gMeshOut's end (verticesDrawsSet)
+                made[k % DRAWS_AHEAD] = draws[k].type == DRAW_COPY || (posed && verticesJobOfDraw(k) < 0)
+                                            ? nullptr : verticesDraw(k, s.masterWait);
+            }
+        }
         if (!slaveEnd && shared->roomsDone) {
             slaveEnd = ticksCycles(t0, ticks());
         }
@@ -1059,9 +1078,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             }
             continue;
         }
-        if (posed && verticesJobOfDraw(i) < 0)
-            continue;   // its vertices past gMeshOut's end (verticesDrawsSet)
-        const Vertex* vertices = verticesDraw(i, s.masterWait);
+        const Vertex* vertices = made[i % DRAWS_AHEAD];
+        if (!vertices)
+            continue;
         const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
                                                    : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
         int32_t inside = posed ? verticesInsideOf(i) : d.inside;
