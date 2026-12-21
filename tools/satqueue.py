@@ -1,0 +1,222 @@
+"""Saturn runs lined up while someone plays on it, run back to back with nobody at the machine once it's free.
+
+    python -I tools/satqueue.py add FOLDER TAG --why "..." [--kind measure|trace] [--expect NAME] [--times N]
+        FOLDER: a built disc and its program (build/X with disc/ and 0MAIN.elf, or the two side by side). The disc is
+        copied into the queue, so the tree can be built again at once.
+        measure: a MEASURE=1 disc, read by relmeasure.py sat (about 3 min); trace: an HW_TRACE_AT disc, by hwtrace.py.
+        --expect: build/satmodel/NAME.json, Mednafen's run of the same disc: the Saturn's report must show the same
+        level and, on a scene that holds still, the same rooms, meshes and faces, or the run is marked bad
+    python -I tools/satqueue.py list
+    python -I tools/satqueue.py run [--then FOLDER] [--until HH:MM]
+        every waiting run in turn, each by its own tool, which holds the Saturn from the deploy to the power-off;
+        one that fails is tried once more and the rest go on. --then: this disc (the one being played) goes back on the
+        card at the end, the Saturn left off. --until: no run starts after that time. Refuses while the Saturn is held
+    python -I tools/satqueue.py play      someone is playing: no run by any session starts till `done`
+    python -I tools/satqueue.py done
+    python -I tools/satqueue.py stop      `run` ends after the run it is in
+
+The queue is the main checkout's build/satqueue, one for every worktree. Results: each run's result.json there."""
+import argparse
+import datetime
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import hw  # noqa: E402
+
+QUEUE = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn', 'build', 'satqueue')
+PLAYER = 'someone playing'
+PLAY_MINUTES = 7 * 24 * 60
+HELD_SCENE = 0.6        # how far a still scene's rooms, meshes and faces may differ a frame
+
+
+def job_paths():
+    return sorted(glob.glob(os.path.join(QUEUE, '*', 'job.json')))
+
+
+def read_job(path):
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def write_job(path, job):
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(job, f, indent=1)
+    os.replace(path + '.tmp', path)
+
+
+def disc_of(folder):
+    folder = folder.rstrip('/\\')
+    disc = os.path.join(folder, 'disc') if os.path.isdir(os.path.join(folder, 'disc')) else folder
+    return disc, os.path.join(folder, '0MAIN.elf')
+
+
+def add(a):
+    disc, elf = disc_of(a.folder)
+    files = hw.disc_files(disc)
+    if not os.path.exists(elf):
+        sys.exit(f'{elf} is missing: the queue keeps the program with its disc')
+    expect = None
+    if a.expect:
+        with open(os.path.join(ROOT, 'build', 'satmodel', a.expect + '.json'), encoding='utf-8') as f:
+            expect = json.load(f)
+    tree = os.path.dirname(os.path.abspath(elf))
+    commit = subprocess.run(['git', '-C', tree, 'describe', '--always', '--dirty'], capture_output=True, text=True).stdout.strip()
+    os.makedirs(QUEUE, exist_ok=True)
+    for i in range(a.times):
+        n = 1 + max([int(os.path.basename(os.path.dirname(p)).split('_')[0]) for p in job_paths()], default=0)
+        tag = a.tag + (f'_{i + 1}' if a.times > 1 else '')
+        where = os.path.join(QUEUE, f'{n:04d}_{tag}')
+        os.makedirs(os.path.join(where, 'disc'))
+        for name, source in files.items():
+            target = os.path.join(where, 'disc', 'tomb.cue' if name == 'autoboot.cue' else name)
+            # the sound tracks are the same in every disc: linked; the game's own track is written over by a build
+            if name.endswith('.bin'):
+                try:
+                    os.link(source, target)
+                    continue
+                except OSError:
+                    pass
+            shutil.copy2(source, target)
+        shutil.copy2(elf, where)
+        write_job(os.path.join(where, 'job.json'), dict(
+            tag=tag, kind=a.kind, why=a.why, source=os.path.abspath(a.folder), tree=commit, expect=expect,
+            added=time.strftime('%Y-%m-%d %H:%M'), state='waiting', tries=0))
+        print(f'queued {n:04d}_{tag} ({a.kind})')
+
+
+def show(_):
+    for p in job_paths():
+        j = read_job(p)
+        print(f'{os.path.basename(os.path.dirname(p)):32} {j["state"]:8} {j["kind"]:8} {j["why"]}'
+              + (f'  [{j["note"]}]' if j.get('note') else ''))
+    with hw.lock_state() as state:
+        print(hw.held_text(state) if hw.holder_of(state) else 'the Saturn is free')
+
+
+def check(job, result):
+    """What is wrong with a measured run, or ''."""
+    want, got = (job.get('expect') or {}).get('summary'), result['summary']
+    if not want:
+        return ''
+    if want['level'] != got['level']:
+        return f'level {got["level"]}, not {want["level"]}'
+    still = job['expect'].get('still', True)
+    off = [f'{k} {got[k]:.1f}, not {want[k]:.1f}' for k in ('rooms', 'meshes', 'faces') if abs(got[k] - want[k]) > HELD_SCENE]
+    return 'another scene: ' + ', '.join(off) if still and off else ''
+
+
+def run_job(where, job):
+    """One run by its own tool; (its result or None, what went wrong)."""
+    tag = 'q_' + os.path.basename(where)
+    disc = os.path.join(where, 'disc')
+    tool = ['relmeasure.py', 'sat', disc, tag] if job['kind'] == 'measure' else ['hwtrace.py', disc, tag]
+    with open(os.path.join(where, 'log.txt'), 'a', encoding='utf-8') as log:
+        log.write(f'\n== {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
+        log.flush()
+        code = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', tool[0])] + tool[1:],
+                              cwd=ROOT, stdout=log, stderr=log).returncode
+    out = os.path.join(ROOT, 'build', 'night', tag + ('_measure.json' if job['kind'] == 'measure' else '.json'))
+    if code or not os.path.exists(out):
+        return None, f'the run failed (exit {code}): log.txt'
+    with open(out, encoding='utf-8') as f:
+        return json.load(f), ''
+
+
+def run(a):
+    stop = os.path.join(QUEUE, 'stop')
+    asked = os.path.getmtime(stop) if os.path.exists(stop) else 0
+    if a.then:
+        hw.disc_files(disc_of(a.then)[0])
+    until = None
+    if a.until:
+        at = datetime.time.fromisoformat(a.until)
+        until = datetime.datetime.combine(datetime.date.today(), at)
+        if until < datetime.datetime.now():
+            until += datetime.timedelta(days=1)
+    with hw.lock_state() as state:
+        if hw.holder_of(state):
+            sys.exit(hw.held_text(state))
+    done = bad = 0
+    ended = ''
+    for path in job_paths():
+        where, job = os.path.dirname(path), read_job(path)
+        while job['state'] == 'waiting' and not ended:
+            with hw.lock_state() as state:
+                playing = hw.holder_of(state) == PLAYER
+            if playing:
+                ended = 'someone is playing'
+            elif os.path.exists(stop) and os.path.getmtime(stop) > asked:
+                ended = 'asked to stop'
+            elif until and datetime.datetime.now() >= until:
+                ended = f'it is past {a.until}'
+            if ended:
+                break
+            job['tries'] += 1
+            result, wrong = run_job(where, job)
+            if result and job['kind'] == 'measure':
+                wrong = check(job, result)
+            if result and not wrong:
+                write_job(os.path.join(where, 'result.json'), result)
+                job.update(state='done', note='')
+                done += 1
+            else:
+                job.update(state='bad' if job['tries'] >= 2 else 'waiting', note=wrong)
+                bad += job['state'] == 'bad'
+            job['ran'] = time.strftime('%Y-%m-%d %H:%M')
+            write_job(path, job)
+            print(f'{os.path.basename(where)}: {job["state"]} {job.get("note", "")}', flush=True)
+    if a.then:
+        with hw.lock_state() as state:
+            playing = hw.holder_of(state) == PLAYER
+        if playing:
+            print('the played disc not put back: someone has the Saturn', flush=True)
+        else:
+            with hw.held(hw.run_name('satqueue', 'put back'), 'the played disc back on the card'):
+                hw.deploy(disc_of(a.then)[0], os.path.join(QUEUE, 'put_back.png'))
+            print(f'{a.then} is on the card again, the Saturn off', flush=True)
+    print(f'{done} runs done, {bad} bad' + (f'; ended early: {ended}' if ended else ''), flush=True)
+
+
+def play(_):
+    if not hw.lock_take(PLAYER, 'a person is playing on it', PLAY_MINUTES, 0):
+        sys.exit(1)
+    print('held for playing: no run starts till satqueue.py done')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('add')
+    s.add_argument('folder')
+    s.add_argument('tag')
+    s.add_argument('--why', required=True)
+    s.add_argument('--kind', choices=['measure', 'trace'], default='measure')
+    s.add_argument('--expect')
+    s.add_argument('--times', type=int, default=1)
+    sub.add_parser('list')
+    s = sub.add_parser('run')
+    s.add_argument('--then')
+    s.add_argument('--until')
+    for name in ('play', 'done', 'stop'):
+        sub.add_parser(name)
+    a = p.parse_args()
+    if a.cmd == 'done':
+        hw.lock_release(PLAYER)
+    elif a.cmd == 'stop':
+        os.makedirs(QUEUE, exist_ok=True)
+        with open(os.path.join(QUEUE, 'stop'), 'w') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S\n'))
+        print('the queue ends after the run it is in')
+    else:
+        {'add': add, 'list': show, 'run': run, 'play': play}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()
