@@ -95,7 +95,10 @@ def worker(a):
     out = os.path.join(OUT, a.name)
     pics = os.path.join(out, a.level)
     os.makedirs(pics, exist_ok=True)
-    log = open(os.path.join(out, f'{a.level}.jsonl'), 'w')
+    # on from where a worker whose Mednafen crashed left off: the level played again to there, unlooked at
+    jsonl = os.path.join(out, f'{a.level}.jsonl')
+    done = [json.loads(l)['tick'] for l in open(jsonl)] if a.resume and os.path.exists(jsonl) else []
+    log = open(jsonl, 'a' if done else 'w')
     state = perfsoak.path(os.path.join(pics, 's.mc0'))
     m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', f'px{a.name}{a.level}', fast=True, life=6 * 3600)
 
@@ -142,7 +145,7 @@ def worker(a):
 
     first_tick = carry[0] if carry else 0
     gap = ((end or sum(n for n, _ in window.pairs)) - first_tick) // LOOKS
-    looked = -gap
+    looked = max(done) if done else -gap
     looks = kept = idle = 0
     last = None
     t0 = time.time()
@@ -264,6 +267,7 @@ p = sub.add_parser('worker')
 p.add_argument('disc'), p.add_argument('name'), p.add_argument('switch')
 p.add_argument('a', type=int), p.add_argument('b', type=int), p.add_argument('level')
 p.add_argument('--search')
+p.add_argument('--resume', action='store_true', help='on from the last look of a run whose Mednafen crashed')
 p = sub.add_parser('report')
 p.add_argument('name')
 args = ap.parse_args()
