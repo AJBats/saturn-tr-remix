@@ -1563,12 +1563,13 @@ static void crystalLevel(const uint8* store, uint32 offset);
 
 // A level's draw distance with the PlayStation's light, whose fog ends in black, where that is short of DRAW_FAR:
 // the nearest, by half sectors, at which tools/picsoak.py found the bot's play of it to look as it does at
-// DRAW_FAR. The rooms, what stands in them and the planes all end there: nothing past it is left to show.
+// DRAW_FAR. The rooms, what stands in them and the planes all end there: nothing past it is left to show. None is
+// nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
 static const struct { LevelID level; int32 far; } gFogLines[] = {
     { LVL_TR1_7A, 17408 },
 };
 
-static int32 drawFar()
+int32 renderDrawFar(LevelID level)
 {
     if (!gPs1Colours || !PS1_LIGHTING)
         return DRAW_FAR;
@@ -1577,30 +1578,26 @@ static int32 drawFar()
     return line;
 #endif
     for (uint32 i = 0; i < sizeof(gFogLines) / sizeof(gFogLines[0]); i++) {
-        if (gFogLines[i].level == gLevelID)
+        if (gFogLines[i].level == level)
             return gFogLines[i].far;
     }
     return DRAW_FAR;
 }
 
+#if defined(HW_LOG) || defined(PERF_SOAK)
 static int32 gDrawFar;      // the frames' now
 
-static void drawFarSet(int32 far)
-{
-    gDrawFar = far;
-    render::frameFar(far);
-    planeFar(far);
-}
-
-#if defined(HW_LOG) || defined(PERF_SOAK)
 // Testing: the draw distance to change to at the next frame's top, 0 as it is (the debug menu, tools/picsoak.py).
 extern "C" { volatile int32 gDrawFarWanted; }
 
 void renderDrawFarStep()
 {
     const int32 far = *uncached(&gDrawFarWanted);
-    if (far && far != gDrawFar) {
-        drawFarSet(far);
+    if (far && far != gDrawFar)
+    {
+        gDrawFar = far;
+        render::frameFar(far);
+        planeFar(far);
     }
 }
 
@@ -1611,7 +1608,7 @@ bool renderFogLineOn()
 
 void renderFogLineSet(bool on)
 {
-    *uncached(&gDrawFarWanted) = on ? drawFar() : DRAW_FAR;
+    *uncached(&gDrawFarWanted) = on ? renderDrawFar(gLevelID) : DRAW_FAR;
 }
 #endif
 
@@ -1738,8 +1735,9 @@ void renderLevelInit()
         crashLog("VERTS", uint32(failed));
         while (1);  // TODO error screen
     }
-    drawFarSet(drawFar());
+    render::frameFar(renderDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
 #if defined(HW_LOG) || defined(PERF_SOAK)
+    gDrawFar = renderDrawFar(gLevelID);
     *uncached(&gDrawFarWanted) = 0;
 #endif
     render::roomsTiny(TINY_WINDOW);

@@ -108,7 +108,7 @@ ifdef FOG_LINE
 CFLAGS  += -DFOG_LINE=$(FOG_LINE)   # testing: every level's draw distance (saturn/render.cpp drawFar); 20480 retail's
 endif
 ifdef HOLD_ITEMS
-CFLAGS  += -DHOLD_ITEMS # testing: no item but Lara moves, so that two discs at a spot (LOAD_SPOT) draw one scene
+CFLAGS  += -DHOLD_ITEMS # testing: no item but Lara and the effects moves, so that two discs at a spot (LOAD_SPOT) draw one scene
 endif
 ifdef LOAD_SPOT
 CFLAGS  += -DLOAD_SPOT  # testing: the boot loads the spot file's game (with START_LEVEL: that level first)

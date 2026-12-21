@@ -342,9 +342,11 @@ void planeFar(int32_t far)
     if (far == gFar)
         return;
     gFar = far;
-    if (gLevel) {
+#if defined(HW_LOG) || defined(PERF_SOAK)
+    if (gBankOurs) {    // changed in play, for a test: the bank is the plane's by now, whatever comes of it
         depthTableWrite();
     }
+#endif
 }
 
 // The fog by depth as the renderer's shades go, for the table's depths in retail's camera's

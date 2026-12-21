@@ -796,10 +796,10 @@
     or      r0, r6
     mov.l   @(4, r7), r0
     or      r6, r0
-    tst     #CLIP_GONE, r0
-    bf      .Lnext\sfx          ! ... wound by corners that have no place
     tst     #CLIP_PLANE, r0
     bt      .Lnext\sfx
+    tst     #CLIP_GONE, r0
+    bf      .Lnext\sfx          ! a corner past the far plane as well as one behind the near
     .if \tri
     bra     .LcarefulTri\sfx
     nop

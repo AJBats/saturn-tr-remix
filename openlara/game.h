@@ -659,7 +659,7 @@ void updateItems()
         while (item)
         {
             ItemObj* next = item->nextActive;
-#ifdef HOLD_ITEMS   // testing: every creature stays where the level or the save has it
+#ifdef HOLD_ITEMS   // testing: every item but the effects stays where the level or the save has it
             if (pass == 0)
             {
                 item = next;
