@@ -61,6 +61,12 @@ void renderStreamStats(uint32 out[6]);  // renderer/roomstream.h's StreamStats, 
 void renderTexturesShifted();
 
 
+#if defined(HW_LOG) || defined(PERF_SOAK)
+// Testing: the level's draw distance (render.cpp drawFar) or retail's, from the next frame's top.
+void renderDrawFarStep();
+bool renderFogLineOn();
+void renderFogLineSet(bool on);
+#endif
 #ifdef HW_LOG
 // The debug page's stamps (renderer/rooms.h roomsHideWith, roomsListCopy, frame.h
 // framePaintRoom).

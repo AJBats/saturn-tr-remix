@@ -104,7 +104,7 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define DEPTH_K         10485760    // 2^24 / 1.6: k at entry 1
 #define DEPTH_Z         2147840     // focal length (209.75, retail's camera) x 2^14 / 1.6: a ray's depth at entry 1
 #define DEPTH_SCALE     13424       // that focal length as gFocalScale has it
-#define DEPTH_FAR       20480       // the renderer's far cut
+#define DEPTH_FAR       20480       // the renderer's farthest far cut (planeFar)
 #define DEPTH_LIMIT_SHIFT 16        // down / height no more than 8192 x 8 / 5: a height no less than down x 5 >> 16
 #define TABLE_TIMES_5   5           // entries for down / height: 5 / 8
 #define TABLE_OVER_8    8
@@ -319,6 +319,8 @@ uint8_t* planeItemsAt(uint32_t bytes)
     return nullptr;
 }
 
+static int32_t gFar = DEPTH_FAR;    // the level's far cut
+
 // The table of k, far cut and depth.
 static void depthTableWrite()
 {
@@ -326,12 +328,22 @@ static void depthTableWrite()
     for (int32_t i = 0; i < DEPTH_ENTRIES; i++)
     {
         int32_t z = i ? DEPTH_Z / i : DEPTH_FAR;
-        if (z >= DEPTH_FAR)
+        if (z >= gFar)
         {
             table[i] = 0x80000000;
             continue;
         }
         table[i] = (uint32_t(z >> DEPTH_STEP_SHIFT) << 24) | uint32_t(DEPTH_K / i);
+    }
+}
+
+void planeFar(int32_t far)
+{
+    if (far == gFar)
+        return;
+    gFar = far;
+    if (gLevel) {
+        depthTableWrite();
     }
 }
 

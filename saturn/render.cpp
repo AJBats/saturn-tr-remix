@@ -45,7 +45,7 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 #define FACE_TYPE_LINE_V    9
 #define BAR_HEIGHT      5
 #define ROOM_TEXELS     6       // room faces' mip level: 4 x 1.5 texels a pixel along their lines
-#define DRAW_FAR        (20 * 1024) // the draw distance: 20 sectors, retail's
+#define DRAW_FAR        (20 * 1024) // the draw distance: 20 sectors, retail's (drawFar)
 #define TINY_WINDOW     256     // a portal's window under so many pixels isn't entered
 #define MAX_CALLS       384         // a frame's: its draws, and a viewport for each room seen
 #define NO_INDEX        0xFFFFFFFF
@@ -1561,6 +1561,60 @@ static render::Command clearCommand()
 
 static void crystalLevel(const uint8* store, uint32 offset);
 
+// A level's draw distance with the PlayStation's light, whose fog ends in black, where that is short of DRAW_FAR:
+// the nearest, by half sectors, at which tools/picsoak.py found the bot's play of it to look as it does at
+// DRAW_FAR. The rooms, what stands in them and the planes all end there: nothing past it is left to show.
+static const struct { LevelID level; int32 far; } gFogLines[] = {
+    { LVL_TR1_7A, 17408 },
+};
+
+static int32 drawFar()
+{
+    if (!gPs1Colours || !PS1_LIGHTING)
+        return DRAW_FAR;
+#ifdef FOG_LINE     // testing: a word of the program's data, so that builds that differ in it alone lie alike
+    static volatile int32 line = FOG_LINE;
+    return line;
+#endif
+    for (uint32 i = 0; i < sizeof(gFogLines) / sizeof(gFogLines[0]); i++) {
+        if (gFogLines[i].level == gLevelID)
+            return gFogLines[i].far;
+    }
+    return DRAW_FAR;
+}
+
+static int32 gDrawFar;      // the frames' now
+
+static void drawFarSet(int32 far)
+{
+    gDrawFar = far;
+    render::frameFar(far);
+    planeFar(far);
+}
+
+#if defined(HW_LOG) || defined(PERF_SOAK)
+// Testing: the draw distance to change to at the next frame's top, 0 as it is (the debug menu, tools/picsoak.py).
+extern "C" { volatile int32 gDrawFarWanted; }
+
+void renderDrawFarStep()
+{
+    const int32 far = *uncached(&gDrawFarWanted);
+    if (far && far != gDrawFar) {
+        drawFarSet(far);
+    }
+}
+
+bool renderFogLineOn()
+{
+    return gDrawFar != DRAW_FAR;
+}
+
+void renderFogLineSet(bool on)
+{
+    *uncached(&gDrawFarWanted) = on ? drawFar() : DRAW_FAR;
+}
+#endif
+
 void renderLevelInit()
 {
     // Lost Valley stands open to the sky, where no face covers the frame and the
@@ -1684,7 +1738,10 @@ void renderLevelInit()
         crashLog("VERTS", uint32(failed));
         while (1);  // TODO error screen
     }
-    render::frameFar(DRAW_FAR);
+    drawFarSet(drawFar());
+#if defined(HW_LOG) || defined(PERF_SOAK)
+    *uncached(&gDrawFarWanted) = 0;
+#endif
     render::roomsTiny(TINY_WINDOW);
 
     uint32 hints = 0;

@@ -41,6 +41,7 @@ struct RoomProject
     const uint16_t* divide;     // +80 divTable
     const int8_t* rippleBase;   // +84 roomproject.s's own
     const int16_t* farTable;    // +88 past the far plane 0x1000000 / z by z >> 8, up to VERTICES_FAR_LAST; or none: exact
+    int32_t farGone;            // +92 a vertex past the far plane isn't projected (CLIP_GONE), as no fill wants it
 };
 
 // z >> 8 from the nearest far plane there is (12 sectors) to where the table stops.
