@@ -901,14 +901,13 @@ struct Enemy : ItemObj
         }
     }
 
+    // a dying one too, by a load: its death plays on. One dead in the water
+    // floats without a slot, left to the living.
     virtual void activate()
     {
-        if (health <= 0)
-            return;
-
         ItemObj::activate();
 
-        if (!enable(!(flags & ITEM_FLAG_STATUS))) {
+        if (health != NOT_ENEMY && !enable(!(flags & ITEM_FLAG_STATUS))) {
             flags &= ~ITEM_FLAG_STATUS;
             flags |= ITEM_FLAG_STATUS_INVISIBLE;
         }
@@ -916,6 +915,9 @@ struct Enemy : ItemObj
 
     virtual void trigger()
     {
+        if (health <= 0)
+            return;
+
         activate();
 
         if (!(flags & ITEM_FLAG_STATUS) && (flags & ITEM_FLAG_ACTIVE)) {

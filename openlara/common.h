@@ -372,6 +372,9 @@ X_INLINE int32 sar(int32 v) {
 #if defined(__WIN32__) || defined(__GBA_WIN__)
     #define ASSERT(x) { if (!(x)) { DebugBreak(); } }
     #define STATIC_ASSERT(x) typedef char static_assert_##__COUNTER__[(x) ? 1 : -1]
+#elif defined(TRS_HOST)
+    #define ASSERT(x) { if (!(x)) { hostAssert(__FILE__, __LINE__, #x); } }     // told, and the run goes on (host/host.cpp)
+    #define STATIC_ASSERT(x)
 #else
     #define ASSERT(x)
     #define STATIC_ASSERT(x)
@@ -1916,7 +1919,8 @@ struct ItemObj
 #define SAVEGAME_SIZE   (8 * 1024)  // the save buffer, in low work RAM (SAVE_AREA_ADDR)
 // The file is always this long, as retail's is always 0xD7C, so that the
 // space checked at boot is what any save takes, and a save writes over the
-// last in place: Atlantis' (LEVEL10B, 192 items) is the largest, 5,120.
+// last in place. Atlantis' (LEVEL10B, 210 items) is 5,672 and doesn't fit
+// (issue 443).
 #define SAVE_FILE_BYTES 5120
 
 struct SaveGame

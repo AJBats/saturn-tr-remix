@@ -219,15 +219,32 @@ bool osAntiCrunch() { return false; }
 void osDimTitle(bool) {}
 void osFadeOut() {}
 bool osCheckSave() { return gHostSaved; }
-bool osSaveGame() { gHostSaved = true; return true; }
-bool osLoadGame() { return false; }
-bool osReadSave() { return false; }
+static bool hostSaveWrite();     // host/savetest.h
+static bool hostSaveRead();
+bool osSaveGame() { gHostSaved = true; return hostSaveWrite(); }
+bool osLoadGame() { return hostSaveRead(); }
+bool osReadSave() { return hostSaveRead(); }
 BackupState osBackupState(int32, uint32*) { return BACKUP_READY; }
 void osBackupUse(int32) {}
 bool osBackupOn() { return true; }
 
 // sound: none; SOUNDS=1 prints what the game plays and stops, by tick
 static int32 gHostTick;
+
+// A check of the game's own (ASSERT) that failed: told the first time each does and every thousandth after.
+void hostAssert(const char* file, int line, const char* what)
+{
+    static struct { const char* file; int32 line, count; } seen[128];
+    int32 i = 0;
+    while (seen[i].line && (seen[i].line != line || seen[i].file != file)) {
+        i++;
+    }
+    seen[i].file = file;
+    seen[i].line = line;
+    if (seen[i].count++ % 1000 == 0) {
+        printf("ASSERT tick %d %s:%d %s (%d so far)\n", gHostTick, file, line, what, seen[i].count);
+    }
+}
 
 void sndInitSamples() {}
 void sndFreeSamples() {}
@@ -594,6 +611,7 @@ static void hostTick(int32 tick, uint32 k)
 }
 
 #include "bot.h"
+#include "savetest.h"
 
 static void printLara(int32 tick)
 {
@@ -879,6 +897,7 @@ int main(int argc, char** argv)
     for (int32 tick = 0; tick < ticks; tick++)
     {
         hostTick(tick, keysAt(tick));
+        saveTest(tick);
 
         // CARRY=1: each level as it loaded (a replay's carry line, its pairs from the tick after this one)
         if (carryOn && gReplayCarryTaken.on)
