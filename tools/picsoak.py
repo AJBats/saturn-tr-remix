@@ -163,6 +163,7 @@ def worker(a):
             window.fill(m, at)
         m.send('breakpoint_clear', 'breakpoint', 10)
         pairs, here = len(window.pairs), False
+        ran = 0
         while idle < IDLE:
             advance(STEP)
             idle += STEP
@@ -177,6 +178,9 @@ def worker(a):
             if not here and swept:
                 print(f'frames cleared each frame: {m.read(swept, 1)[0]}', flush=True)
             here = True
+            if end is not None and rec[0] > ran:
+                idle = 0        # a long rest in the play (the Colosseum's is 24,080 ticks): the level's end is known
+            ran = max(ran, rec[0])
             if end is not None and rec[0] >= end - 60:
                 break
             place = rec[2:7]
