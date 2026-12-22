@@ -477,7 +477,11 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
         d = colour[vd->g];
         if ((a | b | c | d) & SHADE_DEEP)
         {
-            const uint32_t e[4] = { a, b, c, d };
+            uint32_t e[4] = { a, b, c, d };
+            if (shading == SHADE_FAR && (a & b & c & d & SHADE_DEEP)
+                && max(max(a, b), max(c, d)) - min(min(a, b), min(c, d)) <= 2) {
+                e[0] = e[1] = e[2] = e[3] = (a + b + c + d + 2) >> 2;   // about a level, as below
+            }
             rebaseDeep(list.cmd, list.grd, e, list.shade);
             return;
         }
@@ -819,8 +823,8 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[4] = b->xy;
     w[5] = c->xy;
     w[6] = d->xy;
-    const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
-    Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
+    // near and far alike: corners about a level take a shaded copy (facesroom.s NEAR_LEVELS, .LfarShade)
+    Shading shading = flags & FACE_WATER ? SHADE_WATER : SHADE_FAR;
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
           flags & FACE_STEPS ? gStepShades :
