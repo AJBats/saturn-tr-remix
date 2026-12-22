@@ -53,5 +53,27 @@ by nothing, at the most by 0.34 ms. For two runs to be compared to the hundredth
 | 8 | 384 |
 | 15 | 484 |
 
-Seven other Mednafens were running during these, each count timed for 12 s. The bot's chain is 1,215,004 ticks. Fifteen
-at once take the PC from everything else, even at low priority, so start them when nothing else needs it.
+Seven other Mednafens were running during these, each count timed for 12 s, with every core in use and the
+instruction cache not modelled. The bot's chain is 1,215,004 ticks.
+
+## Leaving the PC usable
+
+The runs above took the PC from everything else, even at low priority. So `perfsoak.py run` keeps off the four fastest
+cores altogether (`--free-cores`), starts a level only while 5 GB of memory would be left (`--free-memory`), and its
+Mednafens give way to other work on the remaining cores. On the 13600K those are two fast cores and the eight slow ones.
+With the instruction cache modelled and another project's seven workers on the same cores:
+
+| at once | game ticks a second, all together |
+|---:|---:|
+| 8 | 205 |
+| 12 | 186 |
+
+So 8 is the default, and the whole game is about 1 hour 40 minutes. A normal program's waits and work took as long as
+with nothing running.
+
+    python -I tools/perfsoak.py stop NAME
+
+saves every level and ends the run, in 7 s in the trial with 8 levels; `run ... NAME --resume` goes on.
+
+A script of one's own that keeps to some cores must also call `medguard.full_speed()` for itself. Windows puts hidden
+programs on the slow cores, and one behind other work there may not run at all while they are full.
