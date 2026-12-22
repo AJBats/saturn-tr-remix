@@ -3195,7 +3195,8 @@ void renderShadows();       // the shadows drawn as gShadowsOriginal has them, f
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index);
 void renderRoomsFlipped();  // after flipMap, at levelCommit
 void renderTexturesShifted();   // after animTexturesShift
-void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room);
+enum { SPRITE_FOGGED = 1, SPRITE_ROOM = 2 };    // darkened with distance; a room's (renderer/types.h CallRecord.sprite)
+void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, uint8 kind);
 void renderGlyph(int32 vx, int32 vy, int32 index);
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph = false);
 void pickupShow(int32 type);    // a picked-up item's sprite, bottom right a while (draw.h)

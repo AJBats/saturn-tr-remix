@@ -337,7 +337,7 @@ void renderBolt(int32 x1, int32 y1, int32 z1, int32 x2, int32 y2, int32 z2, int3
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size) {}
 void renderShadows() {}
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index) {}
-void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
+void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, uint8 kind) {}
 void renderObjectsRoom(int32 room) {}
 void renderLevelLow() {}
 void renderGlyph(int32 vx, int32 vy, int32 index) {}

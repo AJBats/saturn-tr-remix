@@ -80,7 +80,7 @@ static render::CallRecord* call(uint8 kind, uint32 index)
         return nullptr;
     render::CallRecord &c = gCalls[gCallCount++];
     c.kind = kind;
-    c.room = 0;
+    c.sprite = 0;
     c.index = index;
     c.flags = gMeshFaceFlags;
     memset(c.args, 0, sizeof(c.args));
@@ -448,11 +448,13 @@ void renderObjectsRoom(int32 room)
     gObjectsRoom = room;
 }
 
-void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
+// kind 0, an item's or effect's: fogged as the PlayStation draws it (8004f548) with its colours; the original
+// Saturn game's S_DrawSprite (06038aac) has no depth in it.
+void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, uint8 kind)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
     {
-        c->room = room;
+        c->sprite = kind | gPs1Colours;     // (1: SPRITE_FOGGED)
         c->args[0] = vx;
         c->args[1] = vy;
         c->args[2] = vz;
@@ -758,9 +760,10 @@ static int32 shadeLevel(int32 shade)
 }
 
 // The objects' one curve with the PlayStation's light (tools/objectcurve.py --mean): the steps off at
-// light 0 .. PS1_BASE whose mean brightness is the PlayStation's. One for them all, as a colour that two
-// parts of a mesh share must be drawn alike on both.
-static const uint8 kObjectCurve[PS1_BASE + 1] = { 22, 15, 13, 11, 9, 8, 6, 5, 4, 4, 3, 2, 1, 0 };
+// light 0 .. 31 (negative: brighter) whose mean brightness is the PlayStation's; at light 0 every colour black,
+// as there. One for them all, as a colour that two parts of a mesh share must be drawn alike on both.
+static const int8 kObjectCurve[32] = { 31, 15, 13, 11, 9, 8, 6, 5, 4, 4, 3, 2, 1, 0,
+                                       -1, -1, -2, -3, -4, -4, -5, -6, -6, -7, -8, -8, -9, -9, -10, -10, -10, -11 };
 
 // Shade g's entry for a mesh or a sprite, now levels up.
 static uint16 objectShade(int32 g, int32 now)
@@ -768,8 +771,7 @@ static uint16 objectShade(int32 g, int32 now)
 #if !defined(NO_REBASE) && !defined(NO_OBJECT_REBASE)
     if (gPs1Colours && PS1_LIGHTING)
     {
-        const int32 light = 31 - g;
-        int32 down = (light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light])) - now;
+        int32 down = kObjectCurve[31 - g] - now;
 #ifdef OBJECT_CAP16
         down = X_MIN(down, 16);
 #endif
@@ -777,12 +779,6 @@ static uint16 objectShade(int32 g, int32 now)
     }
 #endif
     return uint16(X_MAX(shadeLevel(g) + now, 0) * 1057);
-}
-
-// The object curve's steps off at a whole light (negative: brighter).
-static int32 curveSteps(int32 light)
-{
-    return light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(kObjectCurve[light]);
 }
 
 // Shade q's entry for a mesh or a sprite, by quarter levels (0 .. 127), now levels up. With the PlayStation's
@@ -795,7 +791,7 @@ static uint16 objectShadeFine(int32 q, int32 now)
     {
         const int32 eighths = X_CLAMP(2 * q - 3, 0, 31 * 8);
         const int32 g = eighths >> 3, part = eighths & 7;
-        const int32 a = curveSteps(31 - g), b = curveSteps(31 - X_MIN(g + 1, 31));
+        const int32 a = kObjectCurve[31 - g], b = kObjectCurve[31 - X_MIN(g + 1, 31)];
         const int32 down = ((a * (8 - part) + b * part + 4) >> 3) - now;
         return down > 16 ? uint16(SHADE_DEEP | X_MIN(down, 31)) : uint16(X_MIN(16 - down, 31) * 1057);
     }

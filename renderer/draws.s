@@ -89,7 +89,8 @@
     .equ    D_REACH,        276     ! the statics reaching through a portal of their room, or none (.Lreach)
 
     .equ    CALL_BYTES,     32      ! CallRecord
-    .equ    C_ROOM,         1       ! a room's sprite
+    .equ    C_SPRITE,       1       ! SPRITE_FOGGED, SPRITE_ROOM
+    .equ    SPRITE_ROOM,    2
     .equ    C_INDEX,        2
     .equ    C_FLAGS,        4
     .equ    C_ARGS,         8
@@ -1449,8 +1450,8 @@
     SAR     r7, r0
     SAR     r2, r0
     ! a room's sprite none within 640, as retail's (0603feda: z <= near << 3)
-    mov.b   @(C_ROOM,r14), r0
-    tst     r0, r0
+    mov.b   @(C_SPRITE,r14), r0
+    tst     #SPRITE_ROOM, r0
     bt      3f
     mov.w   .Lsprite_near, r0
     cmp/gt  r0, r2
@@ -1538,8 +1539,8 @@
     add     r0, r7
     ! off its room's viewport, an item's or effect's off the frame (retail's
     ! S_DrawSprite tests the screen alone), or empty
-    mov.b   @(C_ROOM,r14), r0
-    tst     r0, r0
+    mov.b   @(C_SPRITE,r14), r0
+    tst     #SPRITE_ROOM, r0
     bt      4f
     mov.l   @(D_VIEWPORT+8,gbr), r0
     cmp/ge  r0, r4
@@ -1569,10 +1570,10 @@
     bt      .Lsprited
     cmp/eq  r5, r7
     bt      .Lsprited
-    ! the shade, a room's fogged past FOG_MIN; an item's or effect's as
-    ! given (retail's S_DrawSprite, 06038aac: no depth in it)
+    ! the shade, fogged past FOG_MIN: a room's, and with the PlayStation's
+    ! colours an item's or effect's (saturn/render.cpp renderSprite); else as given
     mov.l   @(C_ARGS+12,r14), r1
-    mov.b   @(C_ROOM,r14), r0
+    mov.b   @(C_SPRITE,r14), r0
     tst     r0, r0
     bt      2f
     mov     #3, r0
@@ -1607,8 +1608,8 @@
     ! a room's drawn in front of the geometry it stands on, max(0, z - 128)
     ! >> 4; an item's or effect's at its own depth
     mov     r2, r6
-    mov.b   @(C_ROOM,r14), r0
-    tst     r0, r0
+    mov.b   @(C_SPRITE,r14), r0
+    tst     #SPRITE_ROOM, r0
     bt      3f
     mov     #-128, r0
     add     r0, r6

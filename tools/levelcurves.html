@@ -1241,7 +1241,7 @@ function levelLabels() {
 }
 // the stand-in: a Lara-sized post where it was put, lit as an object there, the PS1's on its side by the PS1's own lights
 const STAND = [22, 16, 12];
-const standSat = lv => { const d = lv >= B ? -Math.min(lv - B, 15) : D.objectCurve[Math.floor(lv)]; return STAND.map(c => Math.max(0, Math.min(31, c - d)) / 31); };
+const standSat = lv => { const d = D.objectCurve[Math.max(0, Math.min(31, Math.floor(lv)))]; return STAND.map(c => Math.max(0, Math.min(31, c - d)) / 31); };
 const standPs1 = lv => STAND.map(c => Math.min(31, c * lv / B) / 31);
 function markStand() {
   dispose(standMarks);
