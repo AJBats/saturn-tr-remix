@@ -27,7 +27,8 @@ The rules, over the main checkout and every worktree:
     it from its commit. Only a disc that tools/mkdisc.py or tools/snapshot.sh recorded in that very place goes
     (build/made_discs, by its data track's size and time): any other, such as a copy of the test card, stays and is listed.
   - A worktree goes once it is merged (the user's rule, the same day): dropped as by drop(), if holds_tree() knows no
-    reason against it.
+    reason against it. It stays, and is listed with the reason, if no branch is checked out in it, if it was worked in
+    after its merge and within the last day, or if it holds results that drop() wouldn't save (unsaved_results).
   - A trace dump goes after MAX_AGE_DAYS: a .txt of over BIG_TRACE_MB anywhere under build/.
   - A Saturn recording goes after MAX_AGE_DAYS: build/night/TAG.mkv, once TAG.json holds what was read from it.
   - A packed level in build/shared/levels (tools/sharelevel.py) goes after a day in which no checkout linked to it.
@@ -517,7 +518,7 @@ def sweep(dry, quiet):
         if not is_finished(tree, head, main):
             continue
         name = os.path.basename(tree)
-        hold = holds_tree(tree, head, main, commands, queued)
+        hold = holds_tree(tree, head, branch, main, commands, queued)
         if not hold and dry:
             print(f'  would drop the merged worktree {name}')
         elif not hold:
@@ -679,10 +680,50 @@ def is_finished(tree, head, main):
     return not status.returncode and not status.stdout.strip()
 
 
-def holds_tree(tree, head, main, commands, queued):
+def merged_at(head, main):
+    """When head came into main: the time of the first commit of main's own line that holds it; None if git can't say."""
+    line = git('rev-list', '--first-parent', '--ancestry-path', '--reverse', '--format=%ct', f'{head}..HEAD', cwd=main)
+    times = [t for t in line.stdout.splitlines() if t.isdigit()]
+    if line.returncode:
+        return None
+    own = git('log', '-1', '--format=%ct', head, cwd=main).stdout.strip()
+    return int(times[0]) if times else int(own) if own.isdigit() else None
+
+
+def saved_by_drop(name, size):
+    """Whether keep_results takes a copy of a file of this name and size."""
+    ext = os.path.splitext(name)[1].lower()
+    return ext in RESULTS and size <= (LEFTOVER_MAX_MB if ext.startswith('.mc') else RESULT_MAX_MB) * MB
+
+
+def unsaved_results(tree):
+    """Files under the tree's build/ that would go with it: neither what a build or an emulator's own folder makes, nor
+    saved by keep_results, nor kept under another name (a hard link)."""
+    folders = [os.path.join(tree, 'build')]
+    while folders:
+        try:
+            entries = list(os.scandir(folders.pop()))
+        except OSError:
+            continue
+        for e in entries:
+            st = os.lstat(e.path)
+            if is_link(st):
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                if e.name not in NOT_RESULTS | {'disc', 'fmv', MADE} and not e.name.endswith(('_ipc', '_home')) and not is_recorded(e.path):
+                    folders.append(e.path)
+            elif (st.st_nlink == 1 and st.st_size and not e.name.startswith(('0MAIN.', 'housekeep.')) and e.name != 'disc_files.txt'
+                  and not saved_by_drop(e.name, st.st_size)):
+                yield e.path, st.st_size
+
+
+def holds_tree(tree, head, branch, main, commands, queued):
     """Why a finished worktree is not to be dropped by itself, None if it may be. A tree just made from main looks the same
     as one whose work is merged, and a session leaves no trace of itself but what it writes: so a tree with a commit made
-    in it goes QUIET_SECONDS after the last file written there, one without (made to compare with) after a day."""
+    in it goes QUIET_SECONDS after the last file written there, one without (made to compare with) after a day, and so
+    does one written to after its merge."""
+    if not branch:
+        return 'no branch is checked out in it'
     if os.path.normcase(tree) in (os.path.normcase(os.path.dirname(HERE)), os.path.normcase(os.getcwd())):
         return 'this run is in it'
     folder = git('rev-parse', '--absolute-git-dir', cwd=tree).stdout.strip()
@@ -718,8 +759,14 @@ def holds_tree(tree, head, main, commands, queued):
                       for line in f)
     except OSError:
         pass
-    if newest > time.time() - (QUIET_SECONDS if own else 86400):
-        return f'written to at {time.strftime("%m-%d %H:%M", time.localtime(newest))}'
+    merged = merged_at(head, main)
+    after = merged is None or newest > merged + 60
+    if newest > time.time() - (QUIET_SECONDS if own and not after else 86400):
+        return f'{"worked in after its merge" if own and after else "written to"} at {time.strftime("%m-%d %H:%M", time.localtime(newest))}'
+    left = sorted(unsaved_results(tree), key=lambda f: -f[1])
+    if left:
+        return (f'results saved nowhere else: {len(left)} files, {sum(s for _, s in left) / MB:.0f} MB, '
+                f'such as {os.path.relpath(left[0][0], tree)}')
     # Windows won't rename a folder in which a program works or has a file open
     try:
         os.rename(tree, tree + DELETING)
@@ -746,11 +793,9 @@ def keep_results(tree, target):
                 if e.name not in NOT_RESULTS:
                     folders.append(e.path)
                 continue
-            ext = os.path.splitext(e.name)[1].lower()
-            state = ext.startswith('.mc')
-            if ext not in RESULTS or e.name == 'disc_files.txt' or st.st_size > (LEFTOVER_MAX_MB if state else RESULT_MAX_MB) * MB:
+            if e.name == 'disc_files.txt' or not saved_by_drop(e.name, st.st_size):
                 continue
-            if ext == '.bkr':                   # every Mednafen started leaves its Saturn's save memory: each kind once
+            if e.name.lower().endswith('.bkr'):                   # every Mednafen started leaves its Saturn's save memory: each kind once
                 with open(e.path, 'rb') as f:
                     data = f.read()
                 if data in seen:
