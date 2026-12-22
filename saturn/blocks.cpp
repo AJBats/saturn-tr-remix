@@ -92,7 +92,8 @@ BLOCK_CODE static void blockRead(const ItemObj* item, BlockKept &b)
     for (int32 i = 0; i < info->meshesCount; i++)
     {
         const RoomMesh &mesh = item->room->data.meshes[i];
-        if (abs((int32(mesh.xy) >> 16) + (info->x << 8) - x) <= 16 && abs((int32(mesh.zf) >> 16) + (info->z << 8) - z) <= 16) {
+        // within 16 of it both ways: the block's box isn't quite even about it
+        if (uint32(((int32(mesh.xy) >> 16) + (info->x << 8) - x + 16) | ((int32(mesh.zf) >> 16) + (info->z << 8) - z + 16)) < 32) {
             web = STATIC_MESH_QUADRANT(mesh.zf);
         }
     }
@@ -133,7 +134,7 @@ BLOCK_CODE static void blockRead(const ItemObj* item, BlockKept &b)
         }
         const int32 over = ledge - (lower ? 512 : 0);     // what a level floor hides of the lowest quads that show
         if (crest > (lower ? 512 : 0) + 16) {
-            bits |= (crest == ledge && abs(over - 256) <= 16 ? BEHIND_CUT : BEHIND_FOOT) << (MESH_HIDDEN_BITS + 3 * s);
+            bits |= (crest == ledge && uint32(over - 256 + 16) < 32 ? BEHIND_CUT : BEHIND_FOOT) << (MESH_HIDDEN_BITS + 3 * s);
             continue;       // behind the walls at its ends too, which are no farther
         }
         const int32 ox = x + nx * 1024, oz = z + nz * 1024;
@@ -193,7 +194,7 @@ BLOCK_CODE static uint32 blockWalls(const BlockKept &b)
             continue;
         // such a wall faces along the side, away from it: it hides only from past the side's end
         const int32 along = s < 2 ? m[1] * dx + m[3] * dz : m[0] * dx + m[2] * dz;
-        if (along <= 512 && along >= -512)
+        if (uint32(along + 512) <= 1024)
             continue;
         const uint32 end = along > 0;
         const BlockSide &side = b.sides[s];

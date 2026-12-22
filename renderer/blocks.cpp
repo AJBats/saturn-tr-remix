@@ -68,7 +68,7 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
     BlockQuads __attribute__((aligned(4))) kept;
     const uint32_t behind = hidden >> MESH_HIDDEN_BITS & 0xFFF, over = hidden & MESH_HIDDEN_TOP ? 0 : hidden >> MESH_OVER & 15;
     // the sides not drawn, or made apart, by QUAD_SIDE - 1, and the top past them; their lower halves
-    const uint32_t whole = (hidden & 15) | (hidden & MESH_HIDDEN_TOP ? 16 : 0), low = whole | (hidden >> MESH_HIDDEN_LOW & 15);
+    const uint32_t whole = hidden & (MESH_HIDDEN_TOP | 15), low = whole | (hidden >> MESH_HIDDEN_LOW & 15);
     uint32_t apart = over ? 16 : 0, cut = 0;
     for (uint32_t side = 0; side < 4; side++)
     {
@@ -88,7 +88,8 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
         const FaceQuad &q = quads[i];
         const uint32_t half = q.half;
         const uint32_t side = half & QUAD_UPRIGHT ? QUAD_SIDE(half) : 5;
-        const uint32_t bit = side ? 1u << (side - 1) : 0;
+        static const uint8_t kSideBit[8] = { 0, 1, 2, 4, 8, 16 };   // a shift by a variable is a call
+        const uint32_t bit = kSideBit[side];
         const uint32_t left = (half & QUAD_LOW ? low : whole) & bit, gone = (half & QUAD_LOW ? apart : apartHigh) & bit;
         if (apart & bit)
         {
@@ -122,12 +123,12 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
         const bool isTop = side == 5;
         const uint32_t why = behind >> 3 * (side - 1) & 7;     // the top's 0
         const bool isCut = why == BEHIND_CUT;
-        const uint32_t end = why & BEHIND_HIGH ? 2 : 1;
+        const uint32_t end = 1 + (why & BEHIND_HIGH);
         Vertex corners[4 * BLOCK_APART];
         Material cuts[BLOCK_APART];
         const Vertex* foot = nullptr;       // of the side's edge at that end: its lowest corner on the frame, its highest
         const Vertex* top = nullptr;
-        int32_t far = 0;
+        int32_t far = 0, near = 0x7FFF;
         n = 0;
         for (uint32_t i = 0; i < asides && n < BLOCK_APART; i++)
         {
@@ -139,14 +140,18 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
             k.half = q.half;
             Vertex* const own = corners + 4 * n;
             uint32_t clip = 0;
-            for (uint32_t c = 0; c < 4; c++)
+            uint32_t ends = q.half;     // QUAD_END's bits, two a corner
+            for (uint32_t c = 0; c < 4; c++, ends >>= 2)
             {
                 const Vertex* v = corner(vertices, q.corners[c]);
                 own[c] = *v;
                 k.corners[c] = uint16_t((4 * n + c) * sizeof(Vertex));
                 clip |= v->clip;
-                far = (why == BEHIND_FOOT || why == BEHIND_WEB) && v->z > far ? v->z : far;
-                if (why & BEHIND_BELOW && QUAD_END(q.half, c) == end)
+                if (isCut)
+                    continue;       // sorted as it lies
+                far = max(far, v->z);
+                near = v->z < near ? v->z : near;
+                if (QUAD_END(ends, 0) == end)
                 {
                     foot = !foot || v->y > foot->y ? v : foot;
                     top = !top || v->y < top->y ? v : top;
@@ -165,34 +170,32 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
                 n++;
             }
         }
-        if (foot)
+        if (why > BEHIND_FOOT && foot)
         {
-            // the wall's farthest corner lies on the edge's line, as far past the block as the block is tall
-            const int32_t zf = foot->z, zt = top->z;
-            far = max(zf, 2 * zf - zt);
-            if (why & BEHIND_ABOVE) {
-                far = max(far, max(zt, 2 * zt - zf));
+            const int32_t zf = foot->z, zt = top->z, up = zt - zf;
+            if (why == BEHIND_WEB) {
+                // the web's own middle: three quarters of a side over this one's, and up to 98 along it
+                far = ((far + near) >> 1) + (3 * up >> 2) + 96;
+            }
+            else
+            {
+                // the wall's farthest corner lies on the edge's line, as far past the block as the block is tall
+                far = max(zf, zf - up);
+                if (why & BEHIND_ABOVE) {
+                    far = max(far, max(zt, zt + up));
+                }
             }
         }
         // the ledge's farthest corner is one of the edge it shares with the top: the upper corners of the side there
-        for (uint32_t s = 1; isTop && s <= 4; s++)
+        far = isTop ? 0 : far;
+        for (uint32_t i = 0; isTop && i < count; i++)
         {
-            const Vertex* ends[2] = {};
-            for (uint32_t i = 0; (over >> (s - 1) & 1) && i < count; i++)
-            {
-                const FaceQuad &q = quads[i];
-                for (uint32_t c = 0; (q.half & QUAD_UPRIGHT) && QUAD_SIDE(q.half) == s && c < 4; c++)
-                {
-                    const uint32_t e = QUAD_END(q.half, c);
-                    const Vertex* v = corner(vertices, q.corners[c]);
-                    if (e && (!ends[e - 1] || v->y < ends[e - 1]->y)) {
-                        ends[e - 1] = v;
-                    }
-                }
-            }
-            for (const Vertex* v : ends) {
-                far = v ? max(far, int32_t(v->z)) : far;
-            }
+            const FaceQuad &q = quads[i];
+            const uint32_t s = q.half & QUAD_UPRIGHT ? QUAD_SIDE(q.half) : 0;
+            if (!(over << 1 >> s & 1) || q.half & QUAD_LOW)
+                continue;
+            // an upper quad's A and B are its upper corners, in every level's block
+            far = max(far, max(corner(vertices, q.corners[0])->z, corner(vertices, q.corners[1])->z));
         }
         // a bucket on, and the room's own corner may round half a bucket farther. The slope before a side near enough
         // is in pieces as wide as the side's quads (NEAR_SPLIT), each sorted by its own farthest corner: the quads too
