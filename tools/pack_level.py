@@ -97,6 +97,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import itemtables  # noqa: E402
 import lightfix  # noqa: E402
 import sfx  # noqa: E402
 import texart  # noqa: E402
@@ -3093,7 +3094,10 @@ def ps1_objects(lvl, psx):
     groups = [[(t["tile"] * 8, t["w"], t["h"], t["clut"] * 8, False)] for t in lvl.sprite_textures]
     if ps1:
         lvl.sprite_tex_data, sprites = ps1art.recolour(ps1, lvl.sprite_tex_data, groups)
-    lvl.object_tex_data = ps1art.lit_tables(lvl.object_tex_data, [tile[3] for g in object_groups for tile in g], BASE_LIGHT)
+    # (a kind of item stored for the light it stands in)
+    held = itemtables.tables(lvl) if ps1 and BASE_LIGHT is not None else {}
+    lvl.object_tex_data = itemtables.store(lvl.object_tex_data, held)
+    lvl.object_tex_data = ps1art.lit_tables(lvl.object_tex_data, {tile[3] for g in object_groups for tile in g} - set(held), BASE_LIGHT)
     lvl.item_tex_data = ps1art.lit_tables(lvl.item_tex_data, [tile[3] for g in item_groups for tile in g], BASE_LIGHT)
     lvl.sprite_tex_data = ps1art.lit_tables(lvl.sprite_tex_data, [tile[3] for g in groups for tile in g], BASE_LIGHT)
     if ps1:
@@ -3360,6 +3364,7 @@ def main():
         darkened = set()
         touched = lightfix.relight_rooms(lvl, psx, rooms, darkened)   # their change on the rooms' corners
         lightfix.apply_rooms(lvl, rooms)                          # and the lists, for Lara and the objects
+        itemtables.apply(lvl)                                     # the items' own light, matched to the PlayStation's
         if os.environ.get("FINE_LIGHT") == "1":
             import cornerfit
             # the curve tool's option 3 keeps every changed corner; a darkened room's always stay
