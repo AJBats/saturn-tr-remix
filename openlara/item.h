@@ -900,7 +900,15 @@ void ItemObj::remove()
         if (playersExtra[i].armL.target == this) playersExtra[i].armL.target = NULL;
     }
 
-        nextItem = ItemObj::sFirstFree;
+    // one the level came with keeps its slot, out of play for good (retail's
+    // KillItem, 0601a764): a save goes by the slots, and would bring it back
+    if (this < items + gLevelItemsCount)
+    {
+        flags |= ITEM_FLAG_STATUS_INVISIBLE | ITEM_FLAG_ONCE;
+        return;
+    }
+
+    nextItem = ItemObj::sFirstFree;
     ItemObj::sFirstFree = this;
     ItemObj::sFreeCount++;
     gEffectsCount -= isEffectType(type);
