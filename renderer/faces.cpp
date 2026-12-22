@@ -477,7 +477,11 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
         d = colour[vd->g];
         if ((a | b | c | d) & SHADE_DEEP)
         {
-            const uint32_t e[4] = { a, b, c, d };
+            uint32_t e[4] = { a, b, c, d };
+            if (shading == SHADE_FAR && (a & b & c & d & SHADE_DEEP)
+                && max(max(a, b), max(c, d)) - min(min(a, b), min(c, d)) <= 2) {
+                e[0] = e[1] = e[2] = e[3] = (a + b + c + d + 2) >> 2;   // about a level, as below
+            }
             rebaseDeep(list.cmd, list.grd, e, list.shade);
             return;
         }
@@ -568,6 +572,13 @@ static bool unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
     }
     return false;
 }
+
+#ifdef DEPTH_STUDY
+bool facesUnlink(CommandList &list, uint32_t link, int32_t depth)
+{
+    return unlinkCommand(list, link, depth);
+}
+#endif
 
 // A mesh's faces held (facesMeshHinted): its quads as far as the last a hint names, of quads; all of them (and its
 // triangles) for a triangle or every face.
@@ -819,8 +830,8 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[4] = b->xy;
     w[5] = c->xy;
     w[6] = d->xy;
-    const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
-    Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
+    // near and far alike: corners about a level take a shaded copy (facesroom.s NEAR_LEVELS, .LfarShade)
+    Shading shading = flags & FACE_WATER ? SHADE_WATER : SHADE_FAR;
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
           flags & FACE_STEPS ? gStepShades :
@@ -1210,7 +1221,6 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 // and depths. This takes the rest, whose corners only room space can place.
 
 #define NEAR_PLANE      80      // phd_InitWindow's
-#define NEAR_SPLIT      3072    // facesroom.s .LnearSplitFar's too
 #define NO_FAST_NEAR    4096    // facesroom.s .LnearFastFar's too
 #define NEAR_CODE       __attribute__((section(".text.facesnear")))   // out of the hot code's order (saturn.ld)
 #define OFF_FRAME_MAX   128     // new corners are held this close to the frame
@@ -1385,7 +1395,7 @@ NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_
         const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
         const int32_t length = max(span(&a.v, &b.v), span(&d.v, &c.v));
-        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+        if (twice < lines || (edge == EDGE_LINES && twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     list.cmd[0] = w[0];
@@ -1575,7 +1585,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
         const int32_t length = turned ? along : across;
-        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+        if (twice < lines || (t.edgeLines == EDGE_LINES && twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     if (!coloured && cacheable(t, flags)) {
@@ -2226,7 +2236,7 @@ void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* lev
 
 #ifndef RENDER_LAB
 
-#define SHIMMER_FAR         (20 * 1024)
+#define SHIMMER_FAR         gViewFar
 #define SHIMMER_ROOM_LEFT   32      // the list's commands they leave for what's kept to a floor's openings
 #define PIECES_MAX          16
 #define SHIMMER_TABLES      12
@@ -2906,7 +2916,8 @@ static void facesRoomBoxes(const FaceRoom &room, RoomRun &run)
         n++;
     }
     run.boxCount = n;
-    run.boxNear = nearest;
+    // every face to .Lbehind, which passes the marked over (rooms.cpp jobsMake)
+    run.boxNear = room.phase < 0 ? -0x8000 : nearest;
 }
 
 void facesRoom(const FaceRoom &room, RoomRun &run)

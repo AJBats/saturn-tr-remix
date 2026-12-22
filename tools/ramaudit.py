@@ -36,9 +36,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture  # noqa: E402
+import maintree  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else maintree.MAIN
 SIZE = os.path.join(MAIN, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-size')
 KB = 1024
 HWRAM_TOP = 0x06100000

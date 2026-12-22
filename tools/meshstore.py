@@ -23,14 +23,16 @@ faces; then the crystal's section (renderer/types.h CrystalArt); then the
 distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
 (renderer/types.h MeshWaterline: tools/waterline.py's masks by record); then
 the panels drawn simpler far off (renderer/types.h MeshMip); then the trees (renderer/types.h MeshPlant); then the
-statics reaching through a portal of their room (renderer/types.h MeshStore.reach).
+statics reaching through a portal of their room (renderer/types.h MeshStore.reach); last, from a 16-byte boundary, the
+records and faces of ring's meshes (indices into meshes: those only the inventory's ring draws), which the game keeps
+away from the rest (renderer/types.h MeshStore.ring).
 """
 import struct
 
 import facepack
 
-MAGIC = 0x4D534839          # 'MSH9'
-HEADER = struct.Struct('>14I')
+MAGIC = 0x4D53483B          # 'MSH;'
+HEADER = struct.Struct('>16I')
 NO_MESH = 0xFFFF
 
 
@@ -79,7 +81,7 @@ def waterline_section(dry):
 
 
 def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b'',
-          reach=b''):
+          reach=b'', view=b'', ring=()):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -92,16 +94,23 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     sets_at = meshes_at + 4 * len(records)
     materials_at = sets_at + 4 * len(records)
     at = materials_at + len(material_bytes)
-    offsets, set_offsets, body = [], [], bytearray()
+    offsets, set_offsets = [0] * len(records), [0] * len(records)
     heads = {}      # records with the same header and corners (a tree and its small one) keep them once
-    for head, faces in records:
-        if head not in heads:
-            heads[head] = at + len(body)
-            body += head
-        offsets.append(heads[head])
-        set_offsets.append(at + len(body) - sets_at)
-        body += faces
-        body += bytes(-len(body) % 4)
+
+    def lay(which, at):
+        body = bytearray()
+        for i in which:
+            head, faces = records[i]
+            if head not in heads:
+                heads[head] = at + len(body)
+                body += head
+            offsets[i] = heads[head]
+            set_offsets[i] = at + len(body) - sets_at
+            body += faces
+            body += bytes(-len(body) % 4)
+        return body
+
+    body = lay([i for i in range(len(records)) if i not in ring], at)
     crystal_at = (at + len(body)) if crystal else 0
     crystal = crystal + bytes(-len(crystal) % 4)
     bodies_at = (at + len(body) + len(crystal)) if bodies else 0
@@ -114,9 +123,16 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     plants_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips)) if plants else 0
     plants = plants + bytes(-len(plants) % 4)
     reach_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants)) if reach else 0
+    reach = reach + bytes(-len(reach) % 4)
+    view_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) +
+               len(reach)) if view else 0
+    view = view + bytes(-len(view) % 4)
+    end = at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) + len(reach) + len(view)
+    ring_at = (end + 15) & ~15 if ring else 0
+    ring_body = lay(sorted(ring), ring_at)
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
                                 index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at,
-                                mips_at, plants_at, reach_at))
+                                mips_at, plants_at, reach_at, view_at, ring_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
@@ -129,4 +145,7 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     out += mips
     out += plants
     out += reach
+    out += view
+    if ring:
+        out += bytes(ring_at - len(out)) + ring_body
     return bytes(out)

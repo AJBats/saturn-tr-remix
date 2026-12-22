@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -680,6 +680,49 @@ files (and PC TR1, which TRX plays) still have.
 - How it was chosen: a rule drawing every room wholly above (or below) the camera room before it fixed the balcony but, over the whole game's 9,595 captured frames repainted, made room over room worse (28,800 px fixed, 110,700 made). A room face stamp (branch `cistern-stamps`, not merged) fixed it too, at 0.57 ms of the slave and 2.9 KB of code. Cut in four, rather than two, repainted worse (1,983 px against 896).
 - Each stamp costs a wait: the slave can't start the next frame's rooms until the master has placed the stamped faces (`renderer/frame.cpp`, the slave waits on `hintsFree`). Saturn: at the ledge the slave's jobs 0.36 -> 2.13 ms with its stamps on; at the Midas walkway the master 11.12 -> 12.43 ms with six pillar stamps. The Cistern is short of CPU (440), so price its stamps on the Saturn, the slave's wait beside the master's work. An idea not built, which would remove the wait: work out each stamp's room-face depth as soon as that room is projected.
 
+### 446. Items brighter than the room round them, more than on the PlayStation; a keyhole past the fog
+*Severity: visible · Confidence: confirmed (the PlayStation at the same spots) · Fix: on branch `item-light` (2026-12-22), in the level data, on main; far items left to the levels' draw distance*
+
+- Reported 2026-12-21, the user, after playing Tihocan: items generally a lot brighter than what is round them, and a keyhole drawn far beyond the fog line.
+- **The keyhole:** most likely item 48 (KEYHOLE_1, room 75, the end of the flooded corridor), seen from room 77 up to 19,486 away (the other KEYHOLE_1, item 87, room 111: 14,599). An item has a shade of its own, here 4096 (its texture's own colours), where the wall it hangs on is dark. Both darken by the same fog, so the wall is black well before the keyhole, on the PlayStation too: 15,360 off, the wall 0, the keyhole 30 of 255 there. Ours was 53, and never went black.
+- **`tools/itemlight.py` finds the class:** every item of every level (1,406) as bright as the game draws it and as the PlayStation does, against the room's faces round it on each, near and at three distances past the fog's start (only those it can be seen from). With Remix lighting.
+- **Cause, near:** the game darkens or brightens an object by the same steps on every colour, where the PlayStation multiplies: a bright texture in dim light comes out too bright, one lit past its own colours too pale.
+- **Fix, in the level data (the user, 2026-12-22: offline, not in the game; bytes, not KB):** `saturn/item_lights/<level>.txt`, written by `tools/itemlight.py --fit`, read by the packer (`tools/itemtables.py`). An item with a shade of its own gets the one that brings its colours, texel by texel, nearest the PlayStation's: a byte it already has. A kind that takes its room's light (switches, keyholes, blocks, some doors and traps) and still stood out has its colour tables stored for the light it stands in. No change to the game's code. At most 32 bytes more in a level (the Colosseum), most none. Original lighting is untouched.
+- **Counts,** items standing out from their room by more than 8 of 255 more than on the PlayStation, main -> this: near 235 -> 29 (16 of them Atlantis's eggs and the Great Pyramid's, which are creatures; then switches that stand in several lights, magnum clips); `tools/itemlight_known.txt`.
+- **Not fixed here, far:** pickups don't darken with distance (retail Saturn's S_DrawSprite, as 206 made ours; the PlayStation's do, `8004f548`): 91 at 15,360, 67 at 17,408, 47 at 19,456, as on main. The user's choice is to cut objects at each level's fog distance (the fog line work), not to darken them.
+- **Tomb of Tihocan's flooded alligator pit** (rooms 35 dry, 10 flooded), the user's worst: its magnum clips 139 of 255 on main, 75 on the PlayStation, now 74 (35 @ 42850, -256, 71000, heading F400; START_TRIGGER=flip0 floods it). The PlayStation tints an item under water with the room, ours doesn't: not touched.
+- Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
+- Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
+- Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 453. Wrong quads for one frame as the game comes back from the inventory
+*Severity: visible · Confidence: confirmed in Mednafen and on the Saturn · Fix: done, on main (2026-12-22)*
+
+- Reported in play, long standing: on unpausing, some quads drawn wrong for one frame, once or twice, then never again.
+- Cause, since b1c990c (2026-10-26): the shaded copies of colour tables were all forgotten as the first list back went to VDP1, their slots free as if never drawn. The next frame's faces then built their copies over the ones VDP1 was drawing that list from. Each slot pair fills in the order the view asks, so after an unpause or two from one view nearly every copy lands where it already was, and little or nothing shows.
+- They were forgotten in case the inventory's item textures covered them. Those can't reach them: `tools/pack_level.py` `vram_check` stops a level whose items pass the 40 slots the copies lie above. In every level at 86100bc, all three sets of data, 58,048 bytes or more lie between them (Lost Valley the closest). So they now hold for the level.
+- Mednafen, release builds, the tables the first list back draws from compared as it is plotted and once drawn. Caves ledge, four views: overwritten on the first unpause in all four (32 to 73 faces of the 478 to 1,011 drawn), 0 to 3 faces by the fourth. The same saved moments with only the clearing taken out of the running program: none, and the wrong quads gone from the picture. Rebuilt with the fix, three of the views: none. Tihocan by the last statues, three views: up to 18 faces before, none after; under water no face takes a copy, so nothing shows there.
+- The Saturn, by discs that pause and unpause themselves and count (Caves ledge, six unpauses): 51, 24, 0, 0, 0, 0 overwritten before, none at any of the six with the fix.
+
+### 449. Push blocks: sides missing beside ramps, and sides drawn over what stands before them
+*Severity: visible · Confidence: confirmed in Mednafen (the PlayStation at Atlantis's cases and Midas's ramp) · Fix: done, on main (2026-12-22); two small patches left*
+
+- A side beside a ramp was left out as hidden (a sector's floor is its slope's highest corner): City of Khamoon's block by the small sphinx, Palace Midas room 42, Natla's Mines. Since c9e6bbb (2026-12-05).
+- Sides sorted by their own depths came out over the wall, ledge or web in front: St. Francis' Folly, the Mines, the three glass cases in Atlantis room 47.
+- **Fix:** saturn/blocks.cpp reads what stands round a block (at rest every fourth frame), renderer/blocks.cpp sorts each such side past what hides it, and cuts off the strip a level ledge hides. Only for push blocks in rooms being drawn; a frame without one runs none of it.
+- Seen in Mednafen, 256 views of the blocks in six levels (`tools/depthsee.py rings --walk`). Main CPU on the Saturn, before and after: ledge 24.50 and 24.50 ms, Khamoon room 3 8.82 and 8.58, Atlantis's alcove 16.56 and 16.82. Slowed Mednafen: the Obelisk's four blocks 16.63 and 15.94, Atlantis's three cases 16.48 and 16.90. 3.2 KB of high RAM.
+- **Left:** in Midas room 42, close and low, a triangle of about 80 pixels at the far end of the side: the ramp before it and the wall behind it share their farthest corner, so nothing sorts between them (wrong before too). In Atlantis the web on one side of a case is modelled 11 units inside the block; it is drawn over the block, as on the other side.
+
+### 448. The title's items and text 64 of 255 too dark; the sunglasses black or pink in both menus
+*Severity: visible · Confidence: confirmed in Mednafen (the retail Saturn and the PlayStation on the same screen) · Fix: done, on main (2026-12-22); not looked at on the Saturn*
+
+- Seen 2026-12-21 on a release disc: the passport nearly black on the title's ring, its opened pages too. The black cover is the art's (both originals); the missing brightness is not.
+- **Cause:** `screenClosing` (saturn/screen.cpp) dims VDP1's frames to `PICTURE_DIM` as the inventory closes over the paused scene; the scene's next frame clears it. The title's backup memory and Press START pages call `closeBackground()` too and open the next page over the same picture, so colour offset B stayed at -64 on everything VDP1 draws there, the text included. Since those pages came in (3ccc2ed, e9bafec, 2026-11-18, by reading; main da1dc42 and 4bae689 both show it).
+- **Fix:** the frames are dimmed only when the picture is the paused scene (`gCaptured`). No work a frame.
+- Checked in Mednafen, main against this: the title's offset -64 -> 0, on the first boot and after the soft reset from the Caves; the Caves' inventory opening and closing with the same offsets as main's at every step.
+- **The sunglasses, in the title's ring and the game's alike:** the same model, colours and light in both, and drawn alike at the same angle. Two dark colours, which the game lights by adding and taking steps where the PlayStation multiplies (446's cause): black away from the ring's light, pale pink towards it. The boost of their light (4f12700, 586a122), put in when 448's dimming hid them on the title, traded black for pink.
+- **Fix, in the level data (`GLASSES_NORMALS`, `GLASSES_COLOURS` in tools/pack_level.py), the boost gone:** normals 0.4 as long and the two colours held as given, fitted over every side the ring shows. By calculation off the PlayStation's by 20 of 255 (root mean square) where the boost was 64 off and no boost at all 37. No byte more in any level, less code. Both lighting choices. Seen in Mednafen in both menus beside the PlayStation.
+
 ## Rendering: the new renderer's open work
 
 Not differences from retail: open work on the renderer being rebuilt in the
@@ -693,6 +736,28 @@ issue says otherwise.
 - **Size**: what it is worth or costs, and whether that was measured or
   estimated.
 - **Fix**: small / medium / large.
+
+### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
+*Kind: picture · Size: one shaft, four trapdoors · Fix: done, the trapdoors (d2cbc88) and the other holes (branch `plug-holes`), on main*
+
+- Reported 2026-12-21, the user: the big box room sand floods into; a trapdoor in the ceiling opens and there is a hall of mirrors behind it.
+- Where: LEVEL8A room 34, trapdoors 40-43 at y -1280, each opened by its own sector (1:7, 1:8, 2:7, 2:8). The shaft over them goes up to y -1536 and has sides but no top in retail's data. Khamoon isn't an erase level, so the last frame shows there (267). Flooded, room 62 takes the room's place and has a portal up, so there is no hole then.
+- Colour: black. PS1 disc in Mednafen at `34@40448:2304:44544`, trapdoor open, looking up: solid black.
+- Why 442's check missed it: `mark_empty` marks rooms with nothing in them at all. Room 34 has about 200 faces; only one is missing.
+- Fix: `BLACK_GAPS` in `tools/pack_level.py`, one quad over the shaft with four corners at no light and an all-black texture of its own, so `.Ldark` draws it as a plain black polygon in Original and in Remix. (With the room's own sand texture, Original's darkest shade would by calculation still leave it dimly lit.) No program change.
+- Checked, Mednafen: before, the last frame shows, magenta in the Holes view; with a first version of the face, 0 magenta; the final version is black in Remix and Original as on the PS1. Remix Anti-Crunch wasn't run in the game (its colours are black in the packed file).
+- Cost, Mednafen, looking straight up at the trapdoors: 0.65 ms of VDP1 (12,320 px), 0.85 ms (15,441 px) in a slightly different view, shut trapdoors included, 30 fps in both. Normal camera at the spot: no command more. The CPU's share (one face, four corners) not measured. Khamoon's Remix pack +48 bytes PKD, +96 TEX, +336 SUB. Clearing the whole frame would be 3.39 ms on the Saturn (267), all through the level.
+- Saturn, 2026-12-21, looking up at the trapdoors, one trace of 45 frames each (`trapvoid_before`, `trapvoid_after`): VDP1 13.56 -> 14.14 ms (+0.58), the master's work 9.34 -> 9.35, 29.9 fps both.
+- With main 4bae689 merged in: every level packed again in all three sets, only LEVEL8A's files differ from before the fix; the final face, Holes view on, 0 magenta (Mednafen).
+- **The rest of the game:** `tools/voidsweep.py` casts rays from all over every room with doors and trapdoors taken as open, and lists where they meet nothing. It finds this shaft, 442's two rooms and those below, in levels whose frame isn't erased. The user, 2026-12-22: plug them all, by a black face or a screen clear. All have black faces (`BLACK_GAPS`, `BLACK_BACKS`); how much play sees comes from the bot's 100% run's camera.
+  - **LEVEL8C (Sanctuary), the sky and the openings round it:** about 322 s of the run, up to 57% of a view. 99 faces: lids over rooms 3, 11 and 15, a missing piece of 11's ceiling, the openings in rooms 21 and 53, single ones in 52, 54 and 60.
+  - **The Saturn, 240p, the camera held at three of the run's views, VDP1 ms a frame (as it is / 36 of the lid's faces / the frame cleared):** the courtyard, no sky in view, 20.08 / 20.08 / 22.11; the roof 20.08 / 20.92 / 22.08; straight up at the sky 8.87 / 13.94 / 10.92. All 29.9 fps. The clear costs the same in every frame of a level, and its lists must end sooner besides; the lid costs only where sky shows, and little else is drawn there. Those runs had the first 36 faces; with all 99 (`sanct_*_full2`; not 0101-0103, Lara out of the view): 20.08, 20.96 and 13.94, 29.9 fps.
+  - **The master's 0.9 ms at the roof with the faces:** its share of the rooms' corners (`chunks`) takes 8.4 -> 9.3 ms, and its wait for the slave after that 7.0 -> 6.3; its whole render 28.66 -> 28.87, one trace each: mostly out of a wait. With all 99 the render is 29.34 (+0.68), 3.5 ms of the frame left; at the courtyard and the sky it is as before.
+  - **Looked at in the game, Holes view:** LEVEL8C from 22 places, closed but for specks of 1, 7 and 20 px, seams between the level's own faces right by the camera, nothing missing there. LEVEL10B's ten, LEVEL8B, LEVEL10A, LEVEL2 and LEVEL3B 0 px; LEVEL7B by eye. With the fog lines (ced9f65) in, the same, LEVEL7B not looked at again; five views across Sanctuary's sky from corner to corner, past its line, 1 px at most.
+  - **LEVEL8B (Obelisk):** room 59's recess over the pool (one face, +0.56 ms of VDP1 looking up from the water, Mednafen 224 lines); the tall shaft's east side, rooms 19 to 21 (10 faces); small ones in 8, 25, 28, 75, 76.
+  - **Slivers and places the run hardly sees:** LEVEL2 room 21 (the floor under a bed), the doorways behind doors with no trigger found (LEVEL8A room 12, LEVEL8B room 9, LEVEL2 room 90; two faces each, seen in the game with the doors shut only), LEVEL3B 0, 8, 18, LEVEL7B 29, 109, 112, LEVEL10A 45, 82, 90, LEVEL10B 83 and the edges of the grates in 7, 96 and 13. LEVEL10A 88 and 96 to 98: the bars' top row over four doorways, their texture's empty texels made black, so no face more.
+  - A face near the camera is cut 4 x 4 at most, so one of several sectors right by the camera shows a gap: those are a sector or two a side. The sweep takes a face turned the wrong way for rock and calls the hole closed: check the winding.
+  - Not holes: LEVEL2 room 41 (the sweep's own, 0 px in the game), the Gym's window rooms (open only on the side nobody can stand on).
 
 ### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
 *Kind: picture · Size: two places not yet looked at again (below) · Fix: small*
@@ -2053,6 +2118,27 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - **Retail:** the handle (object 44) has no floor function (its object table: initialise 06022bb0, control 06022c3c, floor and ceiling 0). The raised head square is the sector floor AlterFloorHeight leaves.
 - **Ours:** `getItemFloorCeiling` also gave the handle a floor two blocks up on the head's square. The hammer's own trigger is a pad on that square, so Lara standing there re-triggered the handle every tick (retail's TestTriggers re-activates a finished item too), and each run of its done state raised the sector floor two more blocks; the item floor kept her "on the floor" so it never stopped, and the int8 floor wrapped round. Mednafen, the head poked away so she can stand there: the square's floor 67, -127, 51, 43 ... -125, 123, a step every tick.
 - **Fix:** the handle's item floor removed, as retail.
+
+### 443. Atlantis can't be saved at a crystal: its save is longer than the file
+*Severity: blocks saving in one level · Confidence: confirmed (Mednafen, a Saturn build) · Fix: done, a packed save (branch `bot-blindspots`)*
+
+- Since 2ac568a (2026-11-30, issues 393 and 394) the 18 creatures of Atlantis' pods are saved, as retail does: 210 items, 5,660 bytes, and `SAVE_FILE_BYTES` was 5,120. `osSaveGame` refuses, and the crystal says "The file could not be saved!". The next longest is Palace Midas, 4,104.
+- Retail's file is 3,452 bytes for every level (0xD7C, 3,072 of them for items). Read from its item table in Mednafen: Atlantis takes 2,132, as each type saves only what it needs (a pickup 2 bytes, a door 8, a creature 32); ours takes 22 or more for every item.
+- Found by `tools/savesweep.py` (host/savetest.h): a save and a load in a fork of the bot's replays, all over the game, and what didn't come back.
+- **Fix:** the file holds the save packed (`saturn/savepack.h`), 3,456 bytes, 61 blocks where it took 89. The largest of 1,052 saves over Atlantis packs to 2,988, 468 to spare. A file from before loads as it is, and a save over it writes the new kind.
+- Cost: 400 bytes of code, no RAM, nothing in a frame. Saving in Atlantis packs in 14 vblanks (Mednafen), loading unpacks in under 1.
+- Mednafen, the finished build: saved at Atlantis' last crystal and loaded; a 5,120-byte Vilcabamba file loaded.
+
+### 444. After a load: rolling blocks' floors, used puzzle holes, one-time cameras, dying creatures, blocks taken away, creatures' floors
+*Severity: a creature in a wall, reading memory past the level's path data, at worst · Confidence: confirmed (the host's saves, retail's code) · Fix: done (branch `bot-blindspots`)*
+
+- Rolling blocks (Qualopec room 27, Folly room 25) left their raised floor where the level has them: `MovingBlock::load` moves it, as retail's 0602c5ac (AlterFloorHeight 0x800 either side of the position).
+- Used puzzle holes came back empty: `PuzzleHole::load`, as retail's +4 to the type.
+- Cameras that look once looked again: their flags are saved after the items, as retail's.
+- A creature saved as it died stood frozen halfway (`Enemy::activate` refused it): now only `trigger()` refuses the dead. One dead in the water takes no slot from the living.
+- An item of the level taken away for good (Natla's Mines' block 47) freed its slot, an effect took it, and a save then put the block back at the effect's place: `ItemObj::remove` keeps the slot, as retail's KillItem (0601a764).
+- Every item kept the floor height of its start in the level: a gorilla of Palace Midas saved in the middle of a step "climbed" from it on its first tick, into a wall with no path box, and the host stopped on a read past the zones. `gameLoad` reads the floor under each once all are in place, as retail's 0602c5ac does.
+- 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
 
 ### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
 *Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*

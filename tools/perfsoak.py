@@ -44,8 +44,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAIN = os.path.normpath(os.path.join(ROOT, '..', 'TombRaiderSaturn'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
+from maintree import MAIN  # noqa: E402
 import depthsoak  # noqa: E402
 import depthstudy as ds  # noqa: E402
 import replay as replay_mod  # noqa: E402

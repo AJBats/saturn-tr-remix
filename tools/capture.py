@@ -39,9 +39,10 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maintree  # noqa: E402
 import medguard  # noqa: E402
-# (a worktree has no toolchain of its own: the main checkout's beside it)
-TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+# (a worktree has no toolchain of its own: the main checkout's)
+TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else maintree.MAIN
 NM = os.path.join(TOOLS, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
 LWRAM = 0x00200000
 HWRAM = 0x06000000
@@ -112,8 +113,8 @@ class Mednafen:
         # (without sound only)
         self.name = name
         exe = os.environ.get('MEDNAFEN_EXE')     # a build of the fork other than tools/mednafen's
-        # (a worktree has no Mednafen of its own: the main checkout's beside it)
-        for root in (ROOT, os.path.join(ROOT, '..', 'TombRaiderSaturn')):
+        # (a worktree has no Mednafen of its own: the main checkout's)
+        for root in (ROOT, maintree.MAIN):
             for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
                 path = os.path.join(root, 'tools/mednafen', rel)
                 if not exe and os.path.exists(path):

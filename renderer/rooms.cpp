@@ -455,6 +455,115 @@ static void fadeAfter(int32_t set)
     now->tick = tick;
 }
 
+#ifndef RENDER_LAB
+static const ViewFaces* gViewFaces;
+#define NO_VIEW     0xFF
+static uint8_t gViewLast;       // the last walk's sector, x << 4 | z from the bounds' corner
+
+void roomsViewFaces(const ViewFaces* faces)
+{
+    *uncached(&gViewFaces) = faces;
+    *uncached(&gViewLast) = NO_VIEW;
+}
+
+#define VIEW_CODE   __attribute__((noinline, section(".text.viewfaces")))
+
+// A sector's x, 15 - x, z and 15 - z, as a rectangle has its sides, the even and the odd nibbles apart with a bit
+// set over each: it is in a rectangle if none of the four is less than the rectangle's, which would borrow the bit.
+struct ViewSector
+{
+    uint32_t even, odd;
+
+    explicit ViewSector(uint32_t sector)
+    {
+        const uint32_t x = sector >> 4, z = sector & 15, sides = x << 12 | (15 - x) << 8 | z << 4 | (15 - z);
+        even = (sides & 0x0F0F) | 0x1010;
+        odd = (sides & 0xF0F0) | 0x10100;
+    }
+    bool in(uint32_t rect) const
+    {
+        return ((even - (rect & 0x0F0F)) & 0x1010) == 0x1010 && ((odd - (rect & 0xF0F0)) & 0x10100) == 0x10100;
+    }
+};
+
+// A room's copy marked with what shows from neither sector.
+static VIEW_CODE void viewMark(const ViewFaces* v, ViewRoom* r, const FaceRoom &job, uint32_t one, uint32_t other)
+{
+    const uint16_t* face = (const uint16_t*)((const uint8_t*)v + v->facesAt) + r->first;
+    const ViewSector a(one), b(other);
+    uint32_t some = 0, set = FACE_MARKED;
+    for (uint32_t i = r->count; i; i--)
+    {
+        const uint32_t id = *face++;
+        uint32_t rects = id >> VIEW_RECTS & 7;
+        bool fromA = !rects, fromB = fromA;     // hidden from
+        for (; rects; rects--)
+        {
+            const uint32_t rect = *face++;
+            fromA = fromA || a.in(rect);
+            fromB = fromB || b.in(rect);
+        }
+        const RoomQuad* q = (id & VIEW_TRIANGLE ? job.triangles : job.quads) + (id & VIEW_PLACE);
+        uint8_t* flags = (uint8_t*)q + 1;
+        if (fromA && fromB)
+        {
+            set |= FACE_UNSEEN;
+            some++;
+        }
+        // read past the cache, as the other CPU may have written it; written through this CPU's
+        *flags = uint8_t((*uncached(flags) & ~(FACE_UNSEEN | FACE_MARKED)) | set);
+        set = 0;
+    }
+    r->some = uint16_t(some);
+    r->marked = uint16_t(one << 8 | other);
+}
+
+// roomsJobsAsm, and with this walk's camera in one of the level's sectors for it and the last's in one too, the faces that
+// show from neither marked. The frame before is still being drawn from the same copies, and as what can show
+// from its own sector is never marked, it loses nothing by it: on the way from a sector to the next, a walk draws
+// what either sees.
+static VIEW_CODE void jobsMake(RoomsContext* ctx)
+{
+    roomsJobsAsm(ctx);
+    const ViewFaces* v = *uncached(&gViewFaces);
+    if (!v)
+        return;
+    v = uncached(v);
+    const uint32_t x = (ctx->camera[0] >> 10) - v->x0, z = (ctx->camera[2] >> 10) - v->z0;
+    const int32_t y = ctx->camera[1] >> 8;
+    uint32_t now = NO_VIEW;
+    if (x < v->nx && z < v->nz && y >= v->y0 && y < v->y1 && ((const uint16_t*)((const uint8_t*)v + v->sectorsAt))[x] & 1 << z) {
+        now = x << 4 | z;
+    }
+    const uint32_t last = *uncached(&gViewLast);
+    *uncached(&gViewLast) = uint8_t(now);
+    if (now == NO_VIEW || last == NO_VIEW)
+        return;
+    ViewRoom* rooms = (ViewRoom*)((uint8_t*)v + v->roomsAt);
+    for (int32_t i = 0; i < ctx->jobCount; i++)
+    {
+        FaceRoom &job = ctx->jobs[i];
+        for (uint32_t n = 0; n < v->rooms; n++)
+        {
+            ViewRoom &r = rooms[n];
+            if (r.room != job.room)
+                continue;
+            const uint32_t id = ((const uint16_t*)((const uint8_t*)v + v->facesAt))[r.first];
+            const RoomQuad* q = (id & VIEW_TRIANGLE ? job.triangles : job.quads) + (id & VIEW_PLACE);
+            if (r.marked != (last << 8 | now) || !(uncached((const uint8_t*)q)[1] & FACE_MARKED)) {
+                viewMark(v, &r, job, last, now);
+            }
+            if (r.some) {
+                job.phase |= JOB_VIEWED;
+            }
+            break;
+        }
+    }
+}
+#else
+#define jobsMake roomsJobsAsm
+#endif
+
 void roomsSeen(bool take)
 {
     int32_t set = gFrameSet ^ 1;
@@ -477,7 +586,7 @@ void roomsSeen(bool take)
     underOnly(gUnderOnly[set]);
 #endif
     streamStep(&gCtx);
-    roomsJobsAsm(&gCtx);
+    jobsMake(&gCtx);
     if (gHide)
     {
         for (int32_t i = 0; i < gCtx.listed && i < ROOMS_LISTED; i++) {
