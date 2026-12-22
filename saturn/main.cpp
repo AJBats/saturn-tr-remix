@@ -322,6 +322,15 @@ struct PerfSoak
     uint32 tightSpare[16];
     uint32 tightTick[16];
 };
+// what each of the renderer's fixed tables had left at the least, the tick, and the frames it had none
+struct PerfTable
+{
+    int32 least;
+    uint32 tick, none;
+};
+extern PerfTable gPerfTables[PERF_TABLES] asm("_gPerfTables");
+PerfTable gPerfTables[PERF_TABLES];
+int32_t gPerfTablesLeft[PERF_TABLES];
 extern PerfSoak gPerfSoak asm("_gPerfSoak");
 PerfSoak gPerfSoak;
 
@@ -333,6 +342,21 @@ static void perfSoakFrame(uint32 spare, uint32 vdp1Wait, uint32 vblanks, uint32 
         memset(&p, 0, sizeof(p));
         memset(p.tightSpare, 0xFF, sizeof(p.tightSpare));
         p.level = gLevelID;
+        memset(gPerfTables, 0, sizeof(gPerfTables));
+        for (uint32 i = 0; i < PERF_TABLES; i++) {
+            gPerfTables[i].least = 0x7FFFFFFF;
+        }
+    }
+    for (uint32 i = 0; i < PERF_TABLES && p.frames > 1; i++)    // (the first are the frame before the level's)
+    {
+        PerfTable &t = gPerfTables[i];
+        const int32 left = gPerfTablesLeft[i];
+        t.none += left < (i < PERF_TABLES - 2 ? 1 : 0);
+        if (left < t.least)
+        {
+            t.least = left;
+            t.tick = tick;
+        }
     }
     p.frames++;
     p.spare[X_MIN(spare / 112, 71u)]++;

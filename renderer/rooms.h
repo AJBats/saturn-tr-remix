@@ -11,6 +11,11 @@
 
 namespace render {
 
+#ifdef PERF_SOAK
+// testing: the rooms dropped so far for want of vertices, and for having no copy of their geometry yet
+extern uint32_t gRoomsMadeWay, gRoomsUncopied;
+#endif
+
 // The rooms a walk may list: the game's MAX_ROOM_LIST is 32; room for more,
 // so views that see further (the lab's made-up ones) can't overrun it.
 #define ROOMS_LISTED    128
