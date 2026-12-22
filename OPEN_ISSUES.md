@@ -696,12 +696,13 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 453. Wrong quads for one frame as the game comes back from the inventory
-*Severity: visible · Confidence: confirmed in Mednafen (seen in play on the Saturn) · Fix: done, on branch `claude/project-thread-0rras0`, not looked at on the Saturn*
+*Severity: visible · Confidence: confirmed in Mednafen and on the Saturn · Fix: done, on main (2026-12-22)*
 
 - Reported in play, long standing: on unpausing, some quads drawn wrong for one frame, once or twice, then never again.
 - Cause, since b1c990c (2026-10-26): the shaded copies of colour tables were all forgotten as the first list back went to VDP1, their slots free as if never drawn. The next frame's faces then built their copies over the ones VDP1 was drawing that list from. Each slot pair fills in the order the view asks, so after an unpause or two from one view nearly every copy lands where it already was, and little or nothing shows.
-- They were forgotten in case the inventory's item textures covered them. Those can't reach them: `tools/pack_level.py` `vram_check` stops a level whose items pass the 40 slots the copies lie above. In every level at d547a79, all three sets of data, 58,048 bytes or more lie between them (Lost Valley the closest). So they now hold for the level.
+- They were forgotten in case the inventory's item textures covered them. Those can't reach them: `tools/pack_level.py` `vram_check` stops a level whose items pass the 40 slots the copies lie above. In every level at 86100bc, all three sets of data, 58,048 bytes or more lie between them (Lost Valley the closest). So they now hold for the level.
 - Mednafen, release builds, the tables the first list back draws from compared as it is plotted and once drawn. Caves ledge, four views: overwritten on the first unpause in all four (32 to 73 faces of the 478 to 1,011 drawn), 0 to 3 faces by the fourth. The same saved moments with only the clearing taken out of the running program: none, and the wrong quads gone from the picture. Rebuilt with the fix, three of the views: none. Tihocan by the last statues, three views: up to 18 faces before, none after; under water no face takes a copy, so nothing shows there.
+- The Saturn, by discs that pause and unpause themselves and count (Caves ledge, six unpauses): 51, 24, 0, 0, 0, 0 overwritten before, none at any of the six with the fix.
 
 ### 449. Push blocks: sides missing beside ramps, and sides drawn over what stands before them
 *Severity: visible · Confidence: confirmed in Mednafen (the PlayStation at Atlantis's cases and Midas's ramp) · Fix: done, on main (2026-12-22); two small patches left*
