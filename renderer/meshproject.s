@@ -547,7 +547,7 @@ _meshShadesAsm:
 .LnearLast:     .short  1023        ! the near table's last z here
 
 ! The wobble of a mesh seen across the water's surface (vertices.cpp
-! verticesDraw), as retail projects one (06041678): a vertex x << 16 | y moved
+! verticesDraws), as retail projects one (06041678): a vertex x << 16 | y moved
 ! along x by the table at its y, then along y by the table at its new x. The
 ! table is the ripple's with the frame's phase turned in (verticesWobblePhase):
 ! its entry at a coordinate's low 5 bits. r4 the vertex, r6 the table; r0 r1 r2

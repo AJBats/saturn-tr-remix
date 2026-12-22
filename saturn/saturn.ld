@@ -38,7 +38,7 @@ SECTIONS
         *(.text._ZN6render9frameMeshE*)
         *(.text._ZN6render15frameMeshHinted*)
         *(.text._ZN6renderL16frameMeshNearCut*)
-        *(.text._ZN6render12verticesDrawE*)
+        *(.text._ZN6render13verticesDrawsE*)
         *(.text._ZN6render19verticesMeshesStart*)
         *(.text._ZN6render22verticesMeshesTryStart*)
         *(.text._ZN6render18verticesMeshesFeed*)
