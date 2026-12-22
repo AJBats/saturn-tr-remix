@@ -694,6 +694,27 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
+*Kind: picture · Size: one shaft, four trapdoors · Fix: done on branch `trapdoor-void`, not merged; the other holes below are open*
+
+- Reported 2026-12-21, the user: the big box room sand floods into; a trapdoor in the ceiling opens and there is a hall of mirrors behind it.
+- Where: LEVEL8A room 34, trapdoors 40-43 at y -1280, each opened by its own sector (1:7, 1:8, 2:7, 2:8). The shaft over them goes up to y -1536 and has sides but no top in retail's data. Khamoon isn't an erase level, so the last frame shows there (267). Flooded, room 62 takes the room's place and has a portal up, so there is no hole then.
+- Colour: black. PS1 disc in Mednafen at `34@40448:2304:44544`, trapdoor open, looking up: solid black.
+- Why 442's check missed it: `mark_empty` marks rooms with nothing in them at all. Room 34 has about 200 faces; only one is missing.
+- Fix: `BLACK_GAPS` in `tools/pack_level.py`, one quad over the shaft with four corners at no light and an all-black texture of its own, so `.Ldark` draws it as a plain black polygon in Original and in Remix. (With the room's own sand texture, Original's darkest shade would by calculation still leave it dimly lit.) No program change.
+- Checked, Mednafen: before, the last frame shows, magenta in the Holes view; with a first version of the face, 0 magenta; the final version is black in Remix and Original as on the PS1. Remix Anti-Crunch wasn't run in the game (its colours are black in the packed file).
+- Cost, Mednafen, looking straight up at the trapdoors: 0.65 ms of VDP1 (12,320 px), 0.85 ms (15,441 px) in a slightly different view, shut trapdoors included, 30 fps in both. Normal camera at the spot: no command more. The CPU's share (one face, four corners) not measured. Khamoon's Remix pack +48 bytes PKD, +96 TEX, +336 SUB. Clearing the whole frame would be 3.39 ms on the Saturn (267), all through the level.
+- Saturn, 2026-12-21, looking up at the trapdoors, one trace of 45 frames each (`trapvoid_before`, `trapvoid_after`): VDP1 13.56 -> 14.14 ms (+0.58), the master's work 9.34 -> 9.35, 29.9 fps both.
+- With main 4bae689 merged in: every level packed again in all three sets, only LEVEL8A's files differ from before the fix; the final face, Holes view on, 0 magenta (Mednafen).
+- **The rest of the game:** `tools/voidsweep.py` casts rays from all over every room with doors and trapdoors taken as open, and lists where they meet nothing. It finds this shaft and 442's two rooms. The others, in levels whose frame isn't erased, sorted 2026-12-21 by the bot's 100% run's camera (each view cast offline, the seconds it shows at least 1% of nothing) and by the Holes view in Mednafen. None fixed: the user picks from the list.
+  - **LEVEL8C (Sanctuary), the sky: open.** Room 3 mostly (about 322 s of the run, up to 57% of a view), rooms 15, 21, 53, 0 and 1 less. At `3@42536:-12032:48731` facing east, looking up: 67,159 of 84,480 px with nothing drawn, the last frame's columns smeared over it, some with the normal camera too. PS1: black. Way: make it an erase level (`gSceneSwept`, one line). A trial, taken out again, matches the PS1; +0.61 ms of VDP1 there, Mednafen (3.34 -> 3.95), and every list has to end 2.47 ms sooner. In a soak of the level from 2026-12-14, 0.6% of its frames have lists within that 3.06 ms of the 30 fps line with VDP1 taken at 0.8 of Mednafen's price (5.8% at Mednafen's own). Not measured on the Saturn. A black lid would be some 300 sectors.
+  - **LEVEL8B (Obelisk) room 59, over the pool: open.** The recess in the ceiling (3 x 3 sectors, y -6912) has no top. About 9 s of the run; from the water looking up, 4,127 px. PS1: black. Way: one quad in `BLACK_GAPS`, as here; a trial, +0.56 ms of VDP1 in that view, Mednafen (19.11 -> 19.67).
+  - **LEVEL8B rooms 20 and 21, small: open.** The shaft's missing east side fills half the view with Lara put in the shaft, but the run's camera only sees it from far below, about 2 s, 1% of the view: 120 px in two small windows at `11@32869:-1536:22321`. Way: a black quad or two; not priced, the PS1 not looked at.
+  - LEVEL2 room 21: slivers, 240 px under the bed looking down; about 4 s. LEVEL10B room 7: 17 px. Left alone unless seen in play.
+  - Clean at the spots looked at: LEVEL10A rooms 72/82, 45 and 92 flipped (behind a fence texture), LEVEL10B 13/17 and 53.
+  - The sweep's other small ones (8B rooms 8, 19, 25, 28, 75, 76; LEVEL3B 18, 0, 8; LEVEL2 41; LEVEL7B 112, 109, 29; LEVEL10B 83, 96; 8A 42, 40; the Gym's windows): under half a second of the run or never. The Gym isn't in the run, so it's not known there.
+  - Behind doors with no trigger found, so harmless while they stay shut: 8A room 12, 8B room 9, LEVEL2 room 90.
+
 ### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
 *Kind: picture · Size: two places not yet looked at again (below) · Fix: small*
 
