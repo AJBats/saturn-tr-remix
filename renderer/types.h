@@ -390,30 +390,32 @@ struct RoomGeometry
 
 #define NO_GEOMETRY     0xFFFFFFFF
 
-// The faces that can't show while the camera is in a box, for each of a few boxes (saturn/view_faces/,
-// tools/viewfaces.py), in the level's file (low work RAM): some of some rooms' faces, and for each box a bit for
-// each of those, set if no camera in the box sees it. The rooms' copies of their faces (roomstream.h) are marked
-// by it, FACE_UNSEEN, and facesroom.s passes the marked over in a job with JOB_VIEWED.
-struct ViewBox
-{
-    uint8_t x0, x1, z0, z1; // in sectors, x0 <= x < x1
-};
+// The faces that can't show from where the camera is, by the square sector it is in, for some of a level's sectors
+// (saturn/view_faces/, tools/viewfaces.py), in its mesh store: each face with the rectangles of sectors it can't show
+// from. The rooms' copies of their faces (roomstream.h) are marked by it, FACE_UNSEEN, and facesroom.s passes the
+// marked over in a job with JOB_VIEWED.
 struct ViewRoom
 {
     uint16_t data;          // the room whose geometry this is, by its place in the file
     uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
-    uint16_t first, count;  // its faces in the ids
-    uint16_t marked;        // the two boxes its copy is marked for, one << 8 | the other
+    uint16_t first, count;  // its faces: where the first's words are, and how many
+    uint16_t marked;        // the two sectors its copy is marked for, one << 8 | the other
     uint16_t some;          // faces that marked
 };
 struct ViewFaces
 {
-    uint16_t boxes, rooms, words;   // words: 16 faces' bits each, a box's
-    uint16_t boxesAt, roomsAt, idsAt, bitsAt;   // bytes from here
-    int8_t y0, y1;          // the boxes' heights, in 256 world units
-                            // ids: a uint16 a face, its place in its room's quads, or VIEW_TRIANGLE | in its triangles
+    uint16_t rooms;
+    uint16_t roomsAt, sectorsAt, facesAt;   // bytes from here
+    uint8_t x0, z0, nx, nz; // the sectors' bounds, at most 15 by 16
+    int8_t y0, y1;          // the camera's heights, in 256 world units
+                            // sectors: a uint16 for each x, bit z set if the camera's sector there is one of them
+                            // faces: VIEW_TRIANGLE | rectangles << VIEW_RECTS | its place in its room's quads or
+                            // triangles, then as many rectangles, x0 << 12 | 15 - x1 << 8 | z0 << 4 | 15 - z1 from the
+                            // bounds' corner, x1 and z1 in it; no rectangles: it can't show from any of the sectors
 };
 #define VIEW_TRIANGLE   0x8000
+#define VIEW_RECTS      12
+#define VIEW_PLACE      0xFFF
 #define JOB_VIEWED      (1u << 31)      // in FaceRoom.phase, which is read by its low 5 bits
 #define FACE_UNSEEN     0x40    // in a room face's flags' byte 1: can't show from here (facesroom.s .Lbehind)
 #define FACE_MARKED     0x20    // ... in the room's first of the ids: this copy has been marked

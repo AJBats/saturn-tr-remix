@@ -10,11 +10,13 @@ The file, in world units, a box's sides multiples of 1024 and its heights of 256
     box x0 x1 y0 y1 z0 z1           a box
     cells STEP x0 x1 y0 y1 z0 z1    that box cut into boxes of STEP on x and z, those with no air left out
     rooms N ...                     the rooms that can show from them
-    most N                          at most so many faces (a 16-bit word each and a bit a box): those that bring
-                                    the views too heavy for 30 fps nearest to it. All of them without it
+    most N                          at most so many rectangles of sectors (below): those that bring the views too heavy
+                                    for 30 fps nearest to it. Without it, all that take anything off a view
 and what make wrote: "at" and the six sides, a line a box; and a line a room, its faces' checksum (the packer
 stops if they have changed since: make it again), and its faces, q its quads and t its triangles in the room's
-order, each with the boxes it can't show from, in hexadecimal, the first box the lowest bit.
+order. A face alone can't show from any of the boxes; one with rectangles of sectors from the boxes that lie in
+them, each in hexadecimal as the game has it (renderer/types.h ViewFaces). Neighbouring boxes hide much the same
+faces, so a face takes 2 bytes and about 2.5 rectangles of 2, where a bit a box took it twelve and more.
 
 A face can't show from a box if it shows in no camera of a grid over the box and five times as many anywhere in it,
 looking all round, over both states of a flip map. Only the listed rooms' own faces hide others: a door, a trapdoor
@@ -48,7 +50,7 @@ def checksum(room):
 
 
 def read(name):
-    """(the file's own lines, boxes, rooms, most, boxes made, {room: (checksum, {(kind, index): boxes' bits})}) or None."""
+    """(the file's own lines, boxes, rooms, most, boxes made, {room: (checksum, {(kind, index): rectangles})}) or None."""
     if not os.path.exists(path(name)):
         return None
     own, boxes, rooms, most, made, left = [], [], None, None, [], {}
@@ -58,8 +60,9 @@ def read(name):
             made.append([int(w) for w in words[1:]])
             continue
         if words and words[0] == "room":
-            left[int(words[1])] = int(words[2], 16), {(w[0], int(w[1:].split(":")[0])): int(w.split(":")[1], 16)
-                                                      for w in words[3:]}
+            left[int(words[1])] = int(words[2], 16), {
+                (w[0], int(w[1:].split(":")[0])): [int(v, 16) for v in w.split(":")[1].split(",")] if ":" in w else []
+                for w in words[3:]}
             continue
         own.append(line)
         if not words:
@@ -88,34 +91,44 @@ def section(lvl):
     boxes, left = spec[4:]
     if not left or len(boxes) > 254:
         raise ValueError(f"{path(lvl.name)}: python -I tools/viewfaces.py make {lvl.name}")
-    ids, masks, entries = [], [], []
+    x0, z0, nx, nz, sectors = grid(boxes)
+    words, entries, faces_in = [], [], 0
     for index, (check, faces) in sorted(left.items()):
         room = lvl.rooms[index]
         if checksum(room) != check:
             raise ValueError(f"{lvl.name} room {index}: its faces have changed since saturn/view_faces/{lvl.name}.txt "
                              f"was made: python -I tools/viewfaces.py make {lvl.name}")
-        ordered = room.packed[1]
-        place = {id(q): i for i, q in enumerate(ordered)}
-        entries.append(struct.pack(">6H", index, 0xFFFF, len(ids), len(faces), 0xFFFF, 0))
-        for (kind, i), mask in sorted(faces.items()):
-            ids.append(place[id(room.quads[i])] if kind == "q" else 0x8000 | i)
-            masks.append(mask)
-    words = (len(ids) + 15) // 16
-    boxes_at = 16
-    rooms_at = boxes_at + 4 * len(boxes)
-    ids_at = rooms_at + 12 * len(entries)
-    bits_at = ids_at + 2 * len(ids)
-    out = bytearray(struct.pack(">7H2b", len(boxes), len(entries), words, boxes_at, rooms_at, ids_at, bits_at, boxes[0][2] // 256, boxes[0][3] // 256))
-    for b in boxes:
-        out += bytes(v // 1024 for v in b[:2] + b[4:])
-    out += b"".join(entries)
-    out += struct.pack(f">{len(ids)}H", *ids)
-    for k in range(len(boxes)):
-        bits = [mask >> k & 1 for mask in masks] + [0] * 15
-        out += struct.pack(f">{words}H", *(sum(bits[16 * w + j] << (15 - j) for j in range(16)) for w in range(words)))
-    print(f"{lvl.name}: {len(ids)} faces of {len(entries)} rooms that can't show from some of {len(boxes)} boxes: "
+        place = {id(q): i for i, q in enumerate(room.packed[1])}
+        entries.append(struct.pack(">6H", index, 0xFFFF, len(words), len(faces), 0xFFFF, 0))
+        faces_in += len(faces)
+        for (kind, i), rects in sorted(faces.items()):
+            at = place[id(room.quads[i])] if kind == "q" else i
+            if at > 0xFFF or len(rects) > RECTS:
+                raise ValueError(f"{lvl.name} room {index}: face {kind}{i} doesn't fit renderer/types.h ViewFaces")
+            words += [(kind == "t") << 15 | len(rects) << 12 | at] + rects
+    rooms_at = 14
+    sectors_at = rooms_at + 12 * len(entries)
+    faces_at = sectors_at + 2 * nx
+    out = struct.pack(">4H4B2b", len(entries), rooms_at, sectors_at, faces_at, x0, z0, nx, nz, boxes[0][2] // 256,
+                      boxes[0][3] // 256) + b"".join(entries)
+    out += struct.pack(f">{nx}H", *(sum(1 << z for z in range(nz) if (x, z) in sectors) for x in range(nx)))
+    out += struct.pack(f">{len(words)}H", *words)
+    print(f"{lvl.name}: {faces_in} faces of {len(entries)} rooms that can't show from some of {len(sectors)} sectors: "
           f"{len(out)} bytes")
-    return bytes(out)
+    return out
+
+
+RECTS = 7           # the most a face has, its field's 3 bits
+
+
+def grid(boxes):
+    """The boxes' bounds in sectors, x0, z0, their extents, and {(x, z) from their corner: box}."""
+    x0, z0 = min(b[0] for b in boxes) // 1024, min(b[4] for b in boxes) // 1024
+    nx, nz = max(b[1] for b in boxes) // 1024 - x0, max(b[5] for b in boxes) // 1024 - z0
+    if nx > 15 or nz > 16 or x0 < 0 or z0 < 0 or x0 + nx > 255 or z0 + nz > 255:
+        raise ValueError("saturn/view_faces: boxes over more than 15 by 16 sectors")
+    return x0, z0, nx, nz, {(x, z): k for k, b in enumerate(boxes) for x in range(b[0] // 1024 - x0, b[1] // 1024 - x0)
+                            for z in range(b[4] // 1024 - z0, b[5] // 1024 - z0)}
 
 
 FOCAL, HALF_W, HALF_H = 210, 176, 120       # the frame's, at its tallest
@@ -123,7 +136,8 @@ NEAR = 64
 LOOKS = 16, 9, 200                          # headings a camera, cameras a box, and in all at least
 COMMAND, PIXEL = 0.015, 0.000145            # ms of VDP1 a face takes in Mednafen, and a pixel of it: fitted to 16 views
                                             # of Tihocan's lake, their rooms' faces within 3 ms of what they took
-FULL = 31                                   # ms of rooms' faces that leave a 30 fps frame room for its objects
+FULL = 24                                   # ms of rooms' faces that leave a 30 fps frame room for its objects and water:
+                                            # the lake's south side holds it on the Saturn at 25.3, not at 26
 LIGHT = 25                                  # a box none of whose views has more is left out
 
 
@@ -242,30 +256,74 @@ def loads(job):
     return out
 
 
-def choose(views, hidden, most):
-    """The faces that bring the views nearest to FULL, the best first: hidden(face, box) tells where one can go."""
+def choose(views, hidden, boxes, most):
+    """{face: rectangles}, those that bring the views nearest to FULL, the best first: hidden(face, box) tells what a
+    rectangle may hold, and sectors in no box are free, the camera never taken for one of them."""
+    import heapq
     import numpy as np
-    faces = sorted({f for k, some in views for f, _ in some if hidden(f, k)})
-    place = {f: i for i, f in enumerate(faces)}
-    cost = np.zeros((len(views), len(faces)), np.float32)
+    _, _, nx, nz, sectors = grid(boxes)
+    if len(boxes) > 1 and len(sectors) > len(boxes):
+        raise ValueError("saturn/view_faces: several boxes of more than a sector")
+    cells = {}
+    for (x, z), k in sectors.items():
+        cells.setdefault(k, []).append(x * nz + z)
+    rects = np.array([(a, b, c, d) for a in range(nx) for b in range(a, nx) for c in range(nz) for d in range(c, nz)])
+    a, b, c, d = rects.T
+    whole = int(np.flatnonzero((a == 0) & (b == nx - 1) & (c == 0) & (d == nz - 1))[0])
+
+    def held(some):
+        """What each rectangle holds of an amount a sector."""
+        p = np.zeros((nx + 1, nz + 1))
+        p[1:, 1:] = some.reshape(nx, nz).cumsum(0).cumsum(1)
+        return p[b + 1, d + 1] - p[a, d + 1] - p[b + 1, c] + p[a, c]
+    faces = {}
     for n, (k, some) in enumerate(views):
         for f, ms in some:
             if hidden(f, k):
-                cost[n, place[f]] += ms
+                faces.setdefault(f, []).append((n, ms, cells[k][0]))
+    for f, some in faces.items():
+        seen = np.zeros(nx * nz)
+        for k, of in cells.items():
+            seen[of] = not hidden(f, k)
+        allowed = held(seen) < 0.5
+        if len(boxes) == 1:         # its one box whole
+            allowed &= np.arange(len(rects)) == whole
+        n, ms, at = (np.array(v) for v in zip(*some))
+        faces[f] = n, ms, at, allowed, np.zeros(len(n), bool)
     total = np.array([sum(ms for _, ms in some) for _, some in views])
-    over = np.maximum(0, total - FULL)
-    every = 0.02 * cost.sum(0) / max(1, len(views)) * max(1, (over > 0).sum())      # then what they take in any view
-    out, left = [], np.ones(len(faces), bool)
-    for _ in range(min(most or len(faces), len(faces))):
-        gain = np.where(left, np.minimum(cost, over[:, None]).sum(0) + every, -1)
+    now, over = total.copy(), np.maximum(0, total - FULL)
+
+    def best(f):
+        n, ms, at, allowed, done = faces[f]
+        gain = np.where(done, 0, np.minimum(ms, over[n]) + 0.002 * ms)     # and a little for what it takes in any view
+        gain = np.where(allowed, held(np.bincount(at, gain, nx * nz)), 0)
         i = int(gain.argmax())
-        out.append(faces[i])
-        left[i] = False
-        over = np.maximum(0, over - cost[:, i])
-    after = total - cost[:, [place[f] for f in out]].sum(1)
+        return gain[i], i
+    queue = [(-best(f)[0], f) for f in faces]
+    heapq.heapify(queue)
+    out, count = {}, 0
+    while queue and count < (most or 1 << 30):
+        _, f = heapq.heappop(queue)
+        gain, i = best(f)
+        if gain < 1e-6 or len(out.get(f, ())) == RECTS:
+            continue
+        if queue and gain < -queue[0][0] - 1e-9:        # less than when it was put there: again in its place
+            heapq.heappush(queue, (-gain, f))
+            continue
+        n, ms, at, _, done = faces[f]
+        x, z = at // nz, at % nz
+        hit = (x >= a[i]) & (x <= b[i]) & (z >= c[i]) & (z <= d[i]) & ~done
+        done |= hit
+        now[n[hit]] -= ms[hit]
+        over[n[hit]] = np.maximum(0, over[n[hit]] - ms[hit])
+        out.setdefault(f, []).append(i)
+        count += 1
+        heapq.heappush(queue, (-best(f)[0], f))
     print(f"{len(faces)} faces can't show from some box; of {len(views)} views {(total > FULL).sum()} have more than "
-          f"{FULL} ms of rooms' faces, {(after > FULL).sum()} with {len(out)} faces left out", flush=True)
-    return out
+          f"{FULL} ms of rooms' faces, {(now > FULL).sum()} with {len(out)} faces left out by {count} rectangles; the "
+          f"heaviest hundredth {np.percentile(total, 99):.2f} ms and {np.percentile(now, 99):.2f}", flush=True)
+    return {f: [] if whole in some else
+            [int(a[i] << 12 | 15 - b[i] << 8 | c[i] << 4 | 15 - d[i]) for i in some] for f, some in out.items()}
 
 
 def floor(room, x, z):
@@ -381,14 +439,15 @@ def make(name):
     heavy = {k for k, some in views if sum(ms for _, ms in some) > LIGHT} or set(range(len(boxes)))
     views = [v for v in views if v[0] in heavy]
     print(f"{len(heavy)} boxes have a view of more than {LIGHT} ms")
-    kept = choose(views, lambda face, k: face in shown and shown[face][k] == 0, limit)
-    left = [k for k in range(len(boxes)) if k in heavy and any(shown[face][k] == 0 for face in kept)]
+    left = sorted(heavy)
+    boxes, views = [boxes[k] for k in left], [(left.index(k), some) for k, some in views]
+    kept = choose(views, lambda face, k: face in shown and shown[face][left[k]] == 0, boxes, limit)
     with open(path(name), "w", encoding="utf-8", newline="\n") as f:
         f.writelines(own)
-        for b in (boxes[k] for k in left):
+        for b in boxes:
             f.write(f"at {' '.join(map(str, b))}\n")
         for r in sorted({face[0] for face in kept}):
-            faces = [f"{kind}{i}:{sum(1 << n for n, k in enumerate(left) if not shown[(r, kind, i)][k]):x}"
+            faces = [f"{kind}{i}" + ":" * bool(kept[(r, kind, i)]) + ",".join(f"{v:04x}" for v in kept[(r, kind, i)])
                      for room, kind, i in sorted(kept) if room == r]
             print(f"room {r}: {len(faces)} faces")
             f.write(f"room {r} {checksum(lvl.rooms[r]):08x} {' '.join(faces)}\n")
