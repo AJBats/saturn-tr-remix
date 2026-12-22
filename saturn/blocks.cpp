@@ -127,7 +127,7 @@ BLOCK_CODE static void blockRead(const ItemObj* item, BlockKept &b)
         }
         const bool lower = ledge >= 512 - 16;
         bits |= lower ? 32u << s : 0;
-        if (web >= 0 && !nx == (web & 1))
+        if (web >= 0 && (!nx) == (web & 1))
         {
             bits |= BEHIND_WEB << (MESH_HIDDEN_BITS + 3 * s);
             continue;
