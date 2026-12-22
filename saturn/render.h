@@ -44,6 +44,8 @@ void renderObjectsRoom(int32 room);     // the room whose objects are drawn (-1 
 // Memory to borrow while nothing is drawn: the frame's command buffer, at
 // least size bytes. The list pending in it is dropped.
 void* renderScratch(uint32 size);
+#define RENDER_BORROW_BYTES (24 * 1024)
+void* renderBorrow();   // that much of the rooms' vertices, between frames
 
 // The renderer's buffers given up (a video takes them, saturn.ld's
 // .levelbss): the slave's rooms ahead stopped, the DSP done with them, the

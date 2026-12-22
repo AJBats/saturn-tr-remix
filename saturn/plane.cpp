@@ -319,6 +319,21 @@ uint8_t* planeItemsAt(uint32_t bytes)
     return nullptr;
 }
 
+// Room for bytes more beside the item textures at items, or none.
+uint8_t* planeRingAt(const uint8_t* items, uint32_t bytes)
+{
+    const uint32_t at = uint32_t(items) - VDP2_VRAM;
+    if (!gLevel) {
+        return at >= VDP2_BANK_B - VDP2_VRAM + bytes ? (uint8_t*)(items - bytes) : nullptr;
+    }
+    const bool high = at >= NAMES_AT;       // the textures past the names
+    if (at >= (high ? gNamesEnd : gCellsEnd) + bytes) {
+        return (uint8_t*)(items - bytes);
+    }
+    return high && gCellsEnd + bytes <= TABLE_AT ? (uint8_t*)(VDP2_VRAM + TABLE_AT - bytes)
+         : !high && gNamesEnd + bytes <= B1_END ? (uint8_t*)(VDP2_VRAM + B1_END - bytes) : nullptr;
+}
+
 static int32_t gFar = DEPTH_FAR;    // the level's far cut
 
 // The table of k, far cut and depth.

@@ -127,6 +127,10 @@ struct VerticesLevel
 };
 const char* verticesInit(const VerticesLevel &level);
 
+// The rooms' rotations (and their bytes), 16-byte aligned: free from the last room projected of a frame, and of
+// those projected ahead, to the next frame with rooms.
+void* verticesRoomsRoom(uint32_t &bytes);
+
 // A frame's rooms (the walk's jobs): where the DSP's rotations of each go,
 // their chunks (the order the DSP turns them in stays the plan's).
 void verticesRoomsSet(const FaceRoom* rooms, uint32_t count);
