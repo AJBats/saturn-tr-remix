@@ -2232,7 +2232,7 @@ void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* lev
 
 #ifndef RENDER_LAB
 
-#define SHIMMER_FAR         (20 * 1024)
+#define SHIMMER_FAR         gViewFar
 #define SHIMMER_ROOM_LEFT   32      // the list's commands they leave for what's kept to a floor's openings
 #define PIECES_MAX          16
 #define SHIMMER_TABLES      12

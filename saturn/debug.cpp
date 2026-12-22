@@ -66,13 +66,16 @@ static const Option gOptions[] = {
     { "Holes", kOnOff, 2,
         [] { return int32(gHolesShown); },
         [](int32 v) { gHolesShown = v; renderHolesShown(v); } },
+    { "Fog line", kOnOff, 2,
+        [] { return int32(renderFogLineOn()); },
+        [](int32 v) { renderFogLineSet(v); } },
     { "Invincible", kOnOff, 2,
         [] { return int32(gInvincible); },
         [](int32 v) { gInvincible = v; } },
 };
 
 enum { OPTION_STATS,
-       OPTION_TRACE, OPTION_HOLES, OPTION_INVINCIBLE,
+       OPTION_TRACE, OPTION_HOLES, OPTION_FOG_LINE, OPTION_INVINCIBLE,
        OPTION_COUNT };
 static_assert(OPTION_COUNT == sizeof(gOptions) / sizeof(gOptions[0]), "an OPTION_ for each option");
 

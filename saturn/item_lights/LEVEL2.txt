@@ -1,0 +1,32 @@
+# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
+# Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
+kind BLOCK_1 48
+kind SWITCH 72
+4 MEDIKIT_BIG 246    # (240)
+7 MEDIKIT_SMALL 136    # (128)
+23 TRAP_FLOOR 159    # (160)
+24 TRAP_FLOOR 159    # (160)
+29 MEDIKIT_SMALL 136    # (128)
+32 DOOR_4 210    # (224)
+33 MEDIKIT_SMALL 136    # (128)
+39 MEDIKIT_BIG 136    # (128)
+48 MEDIKIT_SMALL 167    # (168)
+52 AMMO_SHOTGUN 136    # (128)
+54 MEDIKIT_SMALL 136    # (128)
+64 TRAP_FLOOR 137    # (128)
+65 TRAP_FLOOR 137    # (128)
+66 TRAP_FLOOR 137    # (128)
+67 TRAP_FLOOR 181    # (192)
+68 TRAP_FLOOR 181    # (192)
+69 TRAP_FLOOR 181    # (192)
+70 TRAP_FLOOR 181    # (192)
+73 TRAP_FLOOR 137    # (128)
+74 TRAP_FLOOR 137    # (128)
+75 TRAP_FLOOR 137    # (128)
+76 TRAP_FLOOR 137    # (128)
+77 TRAP_FLOOR 137    # (128)
+87 AMMO_MAGNUMS 136    # (128)
+88 MEDIKIT_SMALL 136    # (128)
+89 AMMO_UZIS 136    # (128)

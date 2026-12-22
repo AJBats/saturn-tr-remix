@@ -634,6 +634,7 @@ static void roomProjectSet(RoomProject &rp, uint32_t i)
     rp.zExact = VIEW_EXACT << 8;
     rp.farTable = gDivFar;
 #endif
+    rp.farGone = *uncached(&gFacesVoidWay) == FACE_VOIDS_NONE;
     roomProjectReady(rp);
 }
 
