@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 448 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -679,6 +679,14 @@ files (and PC TR1, which TRX plays) still have.
 - **The stair railings coming off the balcony (2026-12-18, the user's):** each railing slab (static 36, two to a step, rooms 95 and its flip room 125, statics 0 to 5) stands with its up-stair end against the step above, whose floor is 256 above the slab's; the end's lower 259 lie behind that floor, yet the end sorts by its mean depth into the floor's far edge's bucket, after it, and two posts showed through the top step. **Fixed in the level data** (`saturn/static_trims/LEVEL7A.txt`, `tools/pack_level.py` trim_statics): those placements draw a copy of the mesh whose end is cut at the floor's height, with the end texture's top 12 rows of 40 (the same texels, no new ones); a static of its own for each turn (ids 0 and 1). Mednafen, the game's own frames: the user's two views 1,873 px -> 0; 240 views coming off the balcony down the stairs, at the balcony's camera height 15,335 px -> 0, no view worse. Left: with the camera low over the top step (130 above it, 200 below the user's), the balcony's own railings (rooms 8 and 84) show over the kerbs beside the top step, about 11,700 px over 24 of 120 such views; not reported, not touched. The Cistern's level +112 bytes, the meshes for the renderer +508, one texture entry more.
 - How it was chosen: a rule drawing every room wholly above (or below) the camera room before it fixed the balcony but, over the whole game's 9,595 captured frames repainted, made room over room worse (28,800 px fixed, 110,700 made). A room face stamp (branch `cistern-stamps`, not merged) fixed it too, at 0.57 ms of the slave and 2.9 KB of code. Cut in four, rather than two, repainted worse (1,983 px against 896).
 - Each stamp costs a wait: the slave can't start the next frame's rooms until the master has placed the stamped faces (`renderer/frame.cpp`, the slave waits on `hintsFree`). Saturn: at the ledge the slave's jobs 0.36 -> 2.13 ms with its stamps on; at the Midas walkway the master 11.12 -> 12.43 ms with six pillar stamps. The Cistern is short of CPU (440), so price its stamps on the Saturn, the slave's wait beside the master's work. An idea not built, which would remove the wait: work out each stamp's room-face depth as soon as that room is projected.
+
+### 448. The title's items and text 64 of 255 too dark
+*Severity: visible · Confidence: confirmed in Mednafen (the retail Saturn and the PlayStation on the same screen) · Fix: on branch `title-dim` (2026-12-21), unmerged; not looked at on the Saturn*
+
+- Seen 2026-12-21 on a release disc: the passport nearly black on the title's ring, its opened pages too. The black cover is the art's (both originals); the missing brightness is not.
+- **Cause:** `screenClosing` (saturn/screen.cpp) dims VDP1's frames to `PICTURE_DIM` as the inventory closes over the paused scene; the scene's next frame clears it. The title's backup memory and Press START pages call `closeBackground()` too and open the next page over the same picture, so colour offset B stayed at -64 on everything VDP1 draws there, the text included. Since those pages came in (3ccc2ed, e9bafec, 2026-11-18, by reading; main da1dc42 and 4bae689 both show it).
+- **Fix:** the frames are dimmed only when the picture is the paused scene (`gCaptured`). No work a frame.
+- Checked in Mednafen, main against this: the title's offset -64 -> 0, on the first boot and after the soft reset from the Caves; the Caves' inventory opening and closing with the same offsets as main's at every step.
 
 ## Rendering: the new renderer's open work
 
