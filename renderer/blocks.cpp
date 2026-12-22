@@ -26,6 +26,7 @@ static inline const Vertex* corner(const Vertex* vertices, uint32_t offset)
 // face, as far as that face's farthest, a bucket on.
 #define BLOCK_QUADS     48      // Atlantis's block, both ways round
 #define BLOCK_APART     16      // of a side
+#define ASIDE_DRAWN     0x80
 #define CMD_FLIP_V      (0x20u << 16)   // Material.w0: the texture's last row first
 
 struct BlockQuads
@@ -36,7 +37,11 @@ struct BlockQuads
 
 // Its lower half left out: corners C and D (its lower ones, tools/facepack.py sees to it) brought to the middle of
 // its sides, its texture's rows to match.
+#ifdef DEPTH_STUDY
+BLOCK_CODE      // this build's blockFaces is longer: no room by it
+#else
 __attribute__((section(".blockfaces"), noinline))
+#endif
 static void blockQuadCut(Vertex* v, Material &m)
 {
     for (uint32_t c = 0; c < 2; c++)
@@ -61,10 +66,10 @@ BLOCK_CODE
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden)
 {
     BlockQuads __attribute__((aligned(4))) kept;
-    const uint32_t behind = hidden >> MESH_HIDDEN_BITS, over = hidden & MESH_HIDDEN_TOP ? 0 : hidden >> MESH_OVER & 15;
-    // the sides not drawn, or made apart, by QUAD_SIDE - 1; their lower halves
-    const uint32_t whole = hidden & 15, low = whole | (hidden >> MESH_HIDDEN_LOW & 15);
-    uint32_t apart = 0, cut = 0;
+    const uint32_t behind = hidden >> MESH_HIDDEN_BITS & 0xFFF, over = hidden & MESH_HIDDEN_TOP ? 0 : hidden >> MESH_OVER & 15;
+    // the sides not drawn, or made apart, by QUAD_SIDE - 1, and the top past them; their lower halves
+    const uint32_t whole = (hidden & 15) | (hidden & MESH_HIDDEN_TOP ? 16 : 0), low = whole | (hidden >> MESH_HIDDEN_LOW & 15);
+    uint32_t apart = over ? 16 : 0, cut = 0;
     for (uint32_t side = 0; side < 4; side++)
     {
         const uint32_t why = behind >> 3 * side & 7;
@@ -73,22 +78,30 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
     }
     apart &= ~whole;
     // the quads made apart of a side: all, or the lowest that show, cut
-    const uint32_t apartLow = apart, apartHigh = apart & ~(cut & ~low);
-    apart |= over ? 16 : 0;     // the top
+    const uint32_t apartHigh = apart & ~(cut & ~low);
     const FaceQuad* const quads = faceQuads(set);
     const uint32_t count = set->quads < BLOCK_QUADS ? set->quads : BLOCK_QUADS;
-    uint32_t n = 0;
+    uint8_t aside[BLOCK_QUADS];     // the quads of the sides made apart that face the camera (facesmesh.s BACKFACE), and
+    uint32_t n = 0, asides = 0, facing = 0;     // ASIDE_DRAWN where they're made apart themselves
     for (uint32_t i = 0; i < count; i++)
     {
         const FaceQuad &q = quads[i];
         const uint32_t half = q.half;
-        if (half & QUAD_UPRIGHT)
+        const uint32_t side = half & QUAD_UPRIGHT ? QUAD_SIDE(half) : 5;
+        const uint32_t bit = side ? 1u << (side - 1) : 0;
+        const uint32_t left = (half & QUAD_LOW ? low : whole) & bit, gone = (half & QUAD_LOW ? apart : apartHigh) & bit;
+        if (apart & bit)
         {
-            const uint32_t side = QUAD_SIDE(half);
-            if (side && ((half & QUAD_LOW ? low | apartLow : whole | apartHigh) >> (side - 1) & 1))
-                continue;
+            const Vertex* a = corner(vertices, q.corners[0]);
+            const Vertex* b = corner(vertices, q.corners[1]);
+            const Vertex* c = corner(vertices, q.corners[2]);
+            if ((b->x - a->x) * (c->y - a->y) > (c->x - a->x) * (b->y - a->y))
+            {
+                aside[asides++] = uint8_t(i | (gone && !left ? ASIDE_DRAWN : 0));
+                facing |= bit;
+            }
         }
-        else if (over || (hidden & MESH_HIDDEN_TOP))
+        if (left | gone)
             continue;
         // its three longwords (a FaceQuad's fields are words: copied whole it's a call to memcpy)
         typedef uint32_t __attribute__((may_alias)) Longword;
@@ -102,12 +115,12 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
     facesMeshAsm(&kept.set, vertices, mode, list);
 
     const Material* const materials = list->materials;
-    for (uint32_t side = 1; apart; side++, apart >>= 1)
+    for (uint32_t side = 1; facing; side++, facing >>= 1)
     {
-        if (!(apart & 1))
+        if (!(facing & 1))
             continue;
         const bool isTop = side == 5;
-        const uint32_t why = isTop ? 0 : behind >> 3 * (side - 1) & 7;
+        const uint32_t why = behind >> 3 * (side - 1) & 7;     // the top's 0
         const bool isCut = why == BEHIND_CUT;
         const uint32_t end = why & BEHIND_HIGH ? 2 : 1;
         Vertex corners[4 * BLOCK_APART];
@@ -116,9 +129,9 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
         const Vertex* top = nullptr;
         int32_t far = 0;
         n = 0;
-        for (uint32_t i = 0; i < count && n < BLOCK_APART; i++)
+        for (uint32_t i = 0; i < asides && n < BLOCK_APART; i++)
         {
-            const FaceQuad &q = quads[i];
+            const FaceQuad &q = quads[aside[i] & ~ASIDE_DRAWN];
             if (q.half & QUAD_UPRIGHT ? QUAD_SIDE(q.half) != side : !isTop)
                 continue;
             FaceQuad &k = kept.quads[n];
@@ -139,8 +152,7 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
                     top = !top || v->y < top->y ? v : top;
                 }
             }
-            const bool lowest = ((q.half & QUAD_LOW) != 0) != (low >> (side - 1) & 1);
-            if (isTop || (isCut ? lowest : !(q.half & QUAD_LOW) || !(low >> (side - 1) & 1)))
+            if (aside[i] & ASIDE_DRAWN)
             {
                 if (isCut)
                 {

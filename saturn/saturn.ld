@@ -38,6 +38,7 @@ SECTIONS
         /* a function given its old size, so that what follows stays (a larger one is an error) */
         __frame_mesh = .;
         *(.text._ZN6render9frameMeshE*)
+        *(.blockflags)
         . = __frame_mesh + 0x168;
         *(.text._ZN6render15frameMeshHinted*)
         *(.text._ZN6renderL16frameMeshNearCut*)
