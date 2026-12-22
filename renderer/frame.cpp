@@ -1047,19 +1047,14 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             facesOtherAsm(&face, v, OT_SIZE - 1, &gMeshList);
         }
     }
-    const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd, none for one without
+    const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
     uint32_t madeEnd = 0;
     for (uint32_t i = 0; i < drawCount; i++)
     {
         if (i == madeEnd)
         {
             madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
-            for (uint32_t k = i; k < madeEnd; k++)
-            {
-                // none: a copy, or one past gMeshOut's end (verticesDrawsSet)
-                made[k % DRAWS_AHEAD] = draws[k].type == DRAW_COPY || (posed && verticesJobOfDraw(k) < 0)
-                                            ? nullptr : verticesDraw(k, s.masterWait);
-            }
+            verticesDraws(i, madeEnd, made, s.masterWait);
         }
         if (!slaveEnd && shared->roomsDone) {
             slaveEnd = ticksCycles(t0, ticks());

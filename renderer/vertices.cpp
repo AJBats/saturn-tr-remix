@@ -957,6 +957,10 @@ static inline uint32_t jobBytes(const MeshJob &job)
     return ((job.parts->count + 3) & ~3) * sizeof(Vertex);
 }
 
+// The jobs from the first the master knows the DSP has written. The DSP takes them in order and each one's output
+// follows the last's, so a job written has those before it written too.
+static int32_t gJobsWritten;
+
 // Job j's output all there from the DSP (the cycles waiting added to wait).
 static __attribute__((noinline)) void jobWritten(int32_t j, uint32_t &wait)
 {
@@ -1270,6 +1274,9 @@ void verticesMeshesFeed(int32_t from, int32_t to)
     if (to < 0) {
         to = gJobCount;
     }
+    if (!from) {
+        gJobsWritten = 0;
+    }
     if (from < to) {
         verticesFeedAsm(gJobs + from, to - from, gDspJobs + from, kTails);
     }
@@ -1308,9 +1315,9 @@ void verticesMeshesStart(uint32_t &wait)
     meshesDspStart();
 }
 
-const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
+// Draw draw's vertices, its job j (gJobOfDraw), for verticesDraws: last the last job of the draws made with it.
+static inline __attribute__((always_inline)) const Vertex* drawMade(uint32_t draw, int32_t j, int32_t last, uint32_t &wait)
 {
-    int32_t j = gJobOfDraw[draw];
     if (j >= BODY_PIECE) {
         return gJobs[j - BODY_PIECE].out + gDraws[draw].bucket;     // the body's, projected at its first piece
     }
@@ -1329,7 +1336,19 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
         cacheDrop(gJobs[j].out, jobBytes(gJobs[j]));
         return gJobs[j].out;
     }
-    jobWritten(j, wait);
+    if (j >= gJobsWritten)
+    {
+        // one look for them all, unless the DSP is still on them
+        if ((*jobLast(gJobs[last]) & 0xFF) != DSP_UNWRITTEN)
+        {
+            gJobsWritten = last + 1;
+        }
+        else
+        {
+            jobWritten(j, wait);
+            gJobsWritten = j + 1;
+        }
+    }
     // a mesh wholly inside the frame wobbles as it's projected; any other, and
     // Lara's split by her waterline, after (a shadow's draw names no record)
     const DrawScene &d = gDraws[draw];
@@ -1360,8 +1379,23 @@ const Vertex* verticesDraw(uint32_t draw, uint32_t &wait)
     return gJobs[j].out;
 }
 
+void verticesDraws(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait)
+{
+    int32_t last = -1;
+    for (uint32_t k = to; k > from && last < 0; ) {
+        last = gJobOfDraw[--k];
+    }
+    last &= BODY_PIECE - 1;
+    for (uint32_t k = from; k < to; k++)
+    {
+        const int32_t j = gJobOfDraw[k];
+        *made++ = j < 0 ? nullptr : drawMade(k, j, last, wait);
+    }
+}
+
 void verticesHelp(uint32_t count, uint32_t &wait)
 {
+    bool written = false;   // the first job it takes is the last of them: that one there, they all are (gJobsWritten)
     MeshProject mp = gPiecesProject;
     mp.wobble = nullptr;
     for (int32_t i = int32_t(count) - 1; i >= 0; i--)
@@ -1371,7 +1405,11 @@ void verticesHelp(uint32_t count, uint32_t &wait)
             continue;
         if (!tasClaim(uncached(gJobClaims + j)))
             return;     // the master's, and those before it
-        jobWritten(j, wait);
+        if (!written)
+        {
+            jobWritten(j, wait);
+            written = true;
+        }
         const MeshJob &job = gJobs[j];
         cacheDrop(job.out, jobBytes(job));     // as the DSP left them
         meshProject(mp, j, i, false);
