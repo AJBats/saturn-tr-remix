@@ -97,8 +97,10 @@ int32 osGetSystemTimeMS()
 // (its write, 0604605c) is "TOMBRAIDER_", comment "SAVE_FILE": ours isn't
 // retail's format, so under that name the game would read a retail save as
 // its own and overwrite it on saving.
-#if defined(SAVE_SPOT) || defined(LOAD_SPOT) || defined(TICK_REPLAY) || defined(START_LEVEL)
-#define SAVE_FILE       "TOMBRAIDSPT"   // testing (main.cpp spotSave, a replay's saves, a disc that starts in a level): a file of its own, never the player's
+#if defined(SAVE_SPOT) || defined(LOAD_SPOT) || defined(TICK_REPLAY)
+#define SAVE_FILE       "TOMBRAIDSPT"   // testing (main.cpp spotSave, a replay's saves): a file of its own, never the player's
+#elif defined(START_LEVEL)
+#define SAVE_FILE       "TOMBRAIDLVL"   // testing: a disc that starts in a level, whose saves must never go over the player's
 #else
 #define SAVE_FILE       "TOMBRAIDSAT"
 #endif
