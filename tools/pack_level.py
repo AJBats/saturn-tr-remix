@@ -3547,20 +3547,20 @@ def main():
     planepack.write_art(os.path.splitext(out_path)[0], lvl, packer.textures, plane_tiles)
     report_sounds(name, sounds, len(packer.sfx))
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    with open(out_path, "wb") as f:
+    with trsat.write_new(out_path) as f:
         f.write(data)
     tex_path = os.path.splitext(out_path)[0] + ".TEX"
-    with open(tex_path, "wb") as f:
+    with trsat.write_new(tex_path) as f:
         f.write(packer.textures.blob)
     sub_path = os.path.splitext(out_path)[0] + ".SUB"
     detail = packer.textures.detail_set()
-    with open(sub_path, "wb") as f:
+    with trsat.write_new(sub_path) as f:
         f.write(detail)
     spare = vram_check(name, len(packer.textures.blob), len(detail), len(lvl.item_tex_data))
     sfx_path = os.path.splitext(out_path)[0] + ".SFX"
-    with open(sfx_path, "wb") as f:
+    with trsat.write_new(sfx_path) as f:
         f.write(packer.sfx)
-    with open(os.path.splitext(out_path)[0] + ".ITX", "wb") as f:
+    with trsat.write_new(os.path.splitext(out_path)[0] + ".ITX") as f:
         f.write(lvl.item_tex_data)
     report = [] if os.environ.get("WATERLINE_REPORT") else None
     dry = waterline.masks(lvl, packer.records, ITEM, report)
@@ -3568,7 +3568,7 @@ def main():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
                        packer.reach, packer.view_faces, ring_meshes(lvl))
-    with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
+    with trsat.write_new(os.path.splitext(out_path)[0] + ".MSH") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
           f"{len(lvl.room_tex_sub)} bytes -> {sub_path}, {len(packer.sfx)} bytes -> {sfx_path}, "

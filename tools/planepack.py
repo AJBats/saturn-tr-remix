@@ -46,6 +46,8 @@ import struct
 
 import numpy as np
 
+import trsat
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLANES_FILE = os.path.join(ROOT, 'saturn', 'planes.txt')
 PAINT_DIR = os.path.join(ROOT, 'saturn', 'plane_paint')
@@ -777,7 +779,7 @@ def write_art(base, lvl, textures, tiled):
     VDP1 draws. Both empty for a level with no plane."""
     if tiled is None:
         for ext in ('.PLC', '.PLN'):
-            with open(base + ext, 'wb'):
+            with trsat.write_new(base + ext):
                 pass
         return
 
@@ -987,7 +989,7 @@ def write_art(base, lvl, textures, tiled):
     flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0)
     info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), flags, line_steps)
     origins = [v for kind in SETS for v in tiled['origin'].get(kind, (NO_ORIGIN, NO_ORIGIN))]
-    with open(base + '.PLC', 'wb') as f:
+    with trsat.write_new(base + '.PLC') as f:
         f.write(bytes(cells))
         f.write(struct.pack(f'>{len(cram)}H', *cram))
         f.write(info)
@@ -999,7 +1001,7 @@ def write_art(base, lvl, textures, tiled):
             raise ValueError(f'{len(dips)} rooms\' dips, room for {DIPS}')
         for room, ceiling, x0, z0, x1, z1 in dips + [(0xFF, 0, 0, 0, 0, 0)] * (DIPS - len(dips)):
             f.write(struct.pack('>2B4h', room, int(ceiling), x0 >> 3, z0 >> 3, x1 >> 3, z1 >> 3))
-    with open(base + '.PLN', 'wb') as f:
+    with trsat.write_new(base + '.PLN') as f:
         f.write(bytes(names))
     print(f'plane art: {len(images)} pictures, {len(cells) // 1024} KB cells, {pages} pages of names '
           f'({len(names) // 1024} KB), {len(palette_of)} palettes at light steps of {step}, '
