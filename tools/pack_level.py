@@ -1997,6 +1997,16 @@ def solid_boxes(meshes, skip):
             mesh.faces = [f for k, f in enumerate(mesh.faces) if k not in inside]
 
 
+# The Graphics item's sunglasses, the darkest model on the ring and nearly all of it one dark colour: the game lights
+# a colour by adding and taking the same steps on every channel, which takes such a one to black on the side away from
+# the ring's light and to a pale pink on the side towards it, where the PlayStation multiplies and it stays dark red.
+# So its normals are shorter (the light turns less on it), and its two colours, the frame's and the lenses', are given
+# as held: with both, all round the ring the nearest to the PlayStation's (issue 448). By their Saturn colour: with
+# PS1_LIGHTING=1, and without.
+GLASSES_NORMALS = 0.4
+GLASSES_COLOURS = {0x8C83: ((5, 5, 5), (8, 8, 8)), 0x8C49: ((10, 2, 4), (13, 4, 7))}
+
+
 class Packer:
     def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
@@ -2025,6 +2035,13 @@ class Packer:
                    for k in range(m["start"], m["start"] + m["count"])}
         solid_boxes(self.meshes, self.inventory_meshes | entered)
         self.undrawn = self.undrawn_meshes()
+        self.glasses = {k for m in lvl.models if m["type"] == ITEM["INV_DETAIL"] for k in range(m["start"], m["start"] + m["count"])}
+        for k in self.glasses:
+            mesh = self.meshes[k]
+            colours = {flags for ftype, _, flags in mesh.faces if ftype in (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR)}
+            if not mesh.normals or len(colours) != len(GLASSES_COLOURS) or colours != set(GLASSES_COLOURS):
+                raise ValueError(f"{lvl.name}: the sunglasses (mesh {k}) aren't the model GLASSES_COLOURS is for")
+            mesh.normals = [tuple(round(c * GLASSES_NORMALS) for c in n) for n in mesh.normals]
 
     def undrawn_meshes(self):
         """The meshes the game never draws in this level, packed without faces so that their textures
@@ -2039,8 +2056,9 @@ class Packer:
         offsets = {lvl.mesh_offsets[k] for k in range(len(lvl.mesh_offsets)) if k not in spec}
         return {k for k in spec if k < len(lvl.mesh_offsets) and lvl.mesh_offsets[k] not in offsets}
 
-    def color_index(self, color):
-        if self.ps1_art or BASE_LIGHT is not None:
+    def color_index(self, color, held=False):
+        """color's place in the level's palette; held: it is as the palette is to have it."""
+        if not held and (self.ps1_art or BASE_LIGHT is not None):
             if color not in self.face_colour:
                 if self.ps1_art and not hasattr(self, "ps1_flat"):
                     self.ps1_flat = ps1art.flat_colours(self.ps1_art)
@@ -2187,6 +2205,9 @@ class Packer:
     def mesh_face_flags(self, mesh_index, ftype, flags):
         lvl = self.lvl
         if ftype in (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR):
+            if mesh_index in self.glasses:
+                r, g, b = GLASSES_COLOURS[flags][BASE_LIGHT is None]
+                return (FACE_TYPE_F << FACE_TYPE_SHIFT) | self.color_index(0x8000 | b << 10 | g << 5 | r, held=True)
             return (FACE_TYPE_F << FACE_TYPE_SHIFT) | self.color_index(flags)
 
         transp = ftype in (trsat.MESH_T_TEX_TRANSP, trsat.MESH_R_TRANSP, trsat.MESH_R_FLIP_TRANSP)

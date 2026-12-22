@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -694,6 +694,16 @@ files (and PC TR1, which TRX plays) still have.
 - Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 448. The title's items and text 64 of 255 too dark; the sunglasses black or pink in both menus
+*Severity: visible · Confidence: confirmed in Mednafen (the retail Saturn and the PlayStation on the same screen) · Fix: done, on main (2026-12-22); not looked at on the Saturn*
+
+- Seen 2026-12-21 on a release disc: the passport nearly black on the title's ring, its opened pages too. The black cover is the art's (both originals); the missing brightness is not.
+- **Cause:** `screenClosing` (saturn/screen.cpp) dims VDP1's frames to `PICTURE_DIM` as the inventory closes over the paused scene; the scene's next frame clears it. The title's backup memory and Press START pages call `closeBackground()` too and open the next page over the same picture, so colour offset B stayed at -64 on everything VDP1 draws there, the text included. Since those pages came in (3ccc2ed, e9bafec, 2026-11-18, by reading; main da1dc42 and 4bae689 both show it).
+- **Fix:** the frames are dimmed only when the picture is the paused scene (`gCaptured`). No work a frame.
+- Checked in Mednafen, main against this: the title's offset -64 -> 0, on the first boot and after the soft reset from the Caves; the Caves' inventory opening and closing with the same offsets as main's at every step.
+- **The sunglasses, in the title's ring and the game's alike:** the same model, colours and light in both, and drawn alike at the same angle. Two dark colours, which the game lights by adding and taking steps where the PlayStation multiplies (446's cause): black away from the ring's light, pale pink towards it. The boost of their light (4f12700, 586a122), put in when 448's dimming hid them on the title, traded black for pink.
+- **Fix, in the level data (`GLASSES_NORMALS`, `GLASSES_COLOURS` in tools/pack_level.py), the boost gone:** normals 0.4 as long and the two colours held as given, fitted over every side the ring shows. By calculation off the PlayStation's by 20 of 255 (root mean square) where the boost was 64 off and no boost at all 37. No byte more in any level, less code. Both lighting choices. Seen in Mednafen in both menus beside the PlayStation.
 
 ## Rendering: the new renderer's open work
 
