@@ -473,6 +473,12 @@ struct WalkCheck
     uint32_t most;                  // the most doorways entered in a frame, the wide walk's
     uint32_t firstBad;              // the walk something was found otherwise in first
     uint32_t overFills;             // walks with more fills than are kept, either way
+    uint32_t bareWalks;             // walks where a fill of the deep walk's isn't covered by all of the wide's together
+    uint32_t barePixels, bareMost;  // its pixels left bare: in all, the most in a walk
+    uint32_t bareRoom;              // the camera's room in the worst
+    int32_t bareRect[4];            // ... and the fill
+    uint32_t lostTiny;              // the deep walk's lost fills no bigger than a tiny window
+    uint32_t lostUnseen;            // ... those not within the window of a faded room that the wide walk went into after all
 } gWalkCheck;
 }
 
@@ -497,6 +503,46 @@ static int32_t entriesAgain()
         again += j < i;
     }
     return again;
+}
+
+// The pixels of a fill that none of these fills covers.
+static uint32_t fillBare(const int32_t* r, const int32_t (*o)[4], const int16_t (*s)[4], int32_t count)
+{
+    uint32_t bare = 0;
+    for (int32_t y = r[1]; y <= r[3]; y++)
+    {
+        for (int32_t x = r[0]; x <= r[2];)
+        {
+            int32_t to = x;
+            for (int32_t j = 0; j < count; j++)
+            {
+                int32_t f[4];
+                for (int32_t k = 0; k < 4; k++) {
+                    f[k] = o ? o[j][k] : s[j][k];
+                }
+                if (f[0] <= x && f[2] >= to && f[1] <= y && f[3] >= y) {
+                    to = f[2] + 1;
+                }
+            }
+            bare += to == x;
+            x = to == x ? x + 1 : to;
+        }
+    }
+    return bare;
+}
+
+// Whether this walk went, by a window past tiny, into a room faded black whose window holds this rectangle: the
+// room itself is drawn there, where a walk that first saw it through a tiny window left a fill as well.
+static bool fillEntered(const int32_t* r)
+{
+    for (int32_t i = 0; i < gCtx.listed; i++)
+    {
+        const RoomSeen &s = gSeen[i];
+        if (gCtx.faded[s.room] == ROOM_FADE_DARK && (gReach[s.room] & REACH_CLEAR) && !s.dropped && s.window[0] <= r[0] &&
+            s.window[1] <= r[1] && s.window[2] >= r[2] && s.window[3] >= r[3])
+            return true;
+    }
+    return false;
 }
 
 static void walkCheck()
@@ -562,6 +608,7 @@ static void walkCheck()
     // the fills of either within one of the other's (a room walked before its window has grown
     // leaves lesser ones too)
     const int32_t now = gCtx.voids < ROOM_FILLS ? gCtx.voids : ROOM_FILLS;
+    uint32_t bareNow = 0;
     for (int32_t i = 0; i < fills + now; i++)
     {
         const bool first = i < fills;
@@ -579,8 +626,25 @@ static void walkCheck()
             found = o[0] <= r[0] && o[1] <= r[1] && o[2] >= r[2] && o[3] >= r[3];
         }
         (first == !deep ? c.lostFills : c.newFills) += !found;
+        if (!found && first == !deep)
+        {
+            const uint32_t bare = first ? fillBare(r, gCtx.fills, nullptr, now) : fillBare(r, nullptr, gWalkFills, fills);
+            bareNow += bare;
+            c.lostTiny += (r[2] - r[0]) * (r[3] - r[1]) < gCtx.tiny;
+            c.lostUnseen += !fillEntered(r);
+            if (bareNow > c.bareMost)
+            {
+                c.bareMost = bareNow;
+                c.bareRoom = gCtx.cameraRoom;
+                for (int32_t k = 0; k < 4; k++) {
+                    c.bareRect[k] = r[k];
+                }
+            }
+        }
         bad += !found;
     }
+    c.bareWalks += bareNow != 0;
+    c.barePixels += bareNow;
     c.overFills += fillsWas > ROOM_FILLS || gCtx.voids > ROOM_FILLS;
     c.walks++;
     c.rooms += gCtx.listed;
