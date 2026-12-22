@@ -89,11 +89,15 @@
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
     .equ    SPARSE_LINES,   64  ! faces.cpp's
-    .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on are left out
+    .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on and thin strips are left out
+    .equ    EDGE_ON,        9   ! ... whose faces seen edge on alone are
 
+    .equ    NEAR_LEVELS,    2   ! a near face or piece whose corners' shades lie at most this many levels apart takes a shaded copy
+    .equ    DEEP_LEVELS,    2   ! ... a room face, near or far, deep (SHADE_DEEP) at every corner, a darkened one
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
 
+    .equ    FACE_UNSEEN_BYTE, 0x40  ! ... can't show from the camera's box (types.h FACE_UNSEEN)
     .equ    FACE_NEAREST_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): measured by its nearest corner (faces.cpp)
 
 ! the face at r4's corners: A B C to r1 r2 r3, D to r7 (a triangle's C); r0
@@ -263,6 +267,9 @@
     neg     r6, r6
 11: cmp/hs  r8, r6
     bf      18f                 ! seen edge on
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    tst     #1, r0
+    bf      17f                 ! EDGE_ON: thin strips are kept
     mov.l   @(4, r15), r0
     cmp/gt  r8, r0
     bt      12f
@@ -1094,16 +1101,13 @@
 4:  tst     r13, r13
     bf      .LfarOrPlain\sfx
 .LTailOne\sfx:
-    cmp/eq  r1, r2              ! near: one shade, perhaps a shaded colour table
-    bf      .Ltable\sfx
-    cmp/eq  r1, r3
-    bf      .Ltable\sfx
-    cmp/eq  r1, r7
-    bf      .Ltable\sfx
-    bsr     .LshadedCopy
+    mov.w   .LnearLevels\sfx, r8
+    bsr     .LlevelShade        ! near: about one shade, perhaps a shaded colour table
     nop
-    tst     r0, r0
-    bf      .Lshaded\sfx
+    bra     .Lshaded\sfx
+    nop
+.LnearLevels\sfx:
+    .short  NEAR_LEVELS * 1057
 .Ltable\sfx:
     TABLE
 .Lshaded\sfx:
@@ -1387,10 +1391,11 @@ _facesRoomAsm:
     ! (render.cpp gShadeGouraud), a level times 1057: as their levels lie, so
     ! do they, 2 levels 2114 apart. r0, r2, r3, r6 .. r8, r13, r14
 .LfarShade:
+    mov.w   .LtwoLevels, r8
+.LlevelShade:                   ! ... at most r8 (a grey) apart
     mov.l   @(RUN_SHADE, gbr), r0
     tst     r0, r0
     bt      .LfarTable          ! no shaded copies
-    mov.w   .LtwoLevels, r8
     mov     r1, r13
     cmp/hi  r3, r1
     bf/s    1f
@@ -1563,7 +1568,42 @@ _facesRoomAsm:
     ! facesmesh.s facesDeep writes the command's colour table and its gouraud
     ! table. r0, r6 (r1 .. r5, r7 kept)
 .LdeepStub:
-    sts.l   pr, @-r15
+    mov     r1, r0
+    and     r2, r0
+    and     r3, r0
+    and     r7, r0
+    shlr8   r0
+    tst     #0x80, r0
+    bt      5f                  ! not deep at every corner
+    mov.l   r1, @-r15
+    extu.w  r1, r6              ! least
+    mov     r6, r8              ! most
+    mov     r6, r1              ! the sum
+    .irp    v, r2, r3, r7
+    extu.w  \v, r0
+    cmp/gt  r0, r6
+    bf      1f
+    mov     r0, r6
+1:  cmp/gt  r8, r0
+    bf      2f
+    mov     r0, r8
+2:  add     r0, r1
+    .endr
+    mov     r8, r0
+    sub     r6, r0
+    mov     #DEEP_LEVELS, r8
+    cmp/gt  r8, r0
+    bt      4f
+    add     #2, r1              ! about a level: every corner takes the mean, a darkened copy and no gouraud
+    shlr2   r1
+    exts.w  r1, r1
+    mov     r1, r2
+    mov     r1, r3
+    mov     r1, r7
+    bra     5f
+    add     #4, r15
+4:  mov.l   @r15+, r1
+5:  sts.l   pr, @-r15
     mov.l   r7, @-r15
     mov.l   r3, @-r15
     mov.l   r2, @-r15
@@ -2744,7 +2784,7 @@ _facesRoomNear:
     .align 2
 .LblackMirror:  .long   .Lmirror
 
-    ! the face with corners r1 r2 r3 r7 wholly behind a solid box (faces.h RoomBox): every
+    ! the face at r4 with corners r1 r2 r3 r7 wholly behind a solid box (faces.h RoomBox): every
     ! corner in the box's rectangle and past its sides that face the camera: T set.
     ! r0, r6, r8, r13, r14
     .macro  BOX_INSIDE v, miss
@@ -2786,8 +2826,17 @@ _facesRoomNear:
     .endm
 
 .Lbehind:
-    mov.l   @(RUN_BOX_COUNT, gbr), r0
-    mov     r0, r14
+    mov.b   @(1, r4), r0
+    tst     #FACE_UNSEEN_BYTE, r0
+    bt      1f
+    rts                         ! or it can't show from the camera's box (rooms.cpp jobsMake)
+    sett
+1:  mov.l   @(RUN_BOX_COUNT, gbr), r0
+    tst     r0, r0
+    bf      1f
+    rts
+    clrt
+1:  mov     r0, r14
     mov.l   @(RUN_BOXES, gbr), r0
     mov     r0, r13
 1:  BOX_INSIDE r1, 5f
@@ -2823,8 +2872,9 @@ _facesRoomNear:
     ! seen edge on or a thin strip VDP1 walks dear, as DECIDE tests a whole face, left out (T clear: the list isn't
     ! full), in a level that leaves them out. Its corners are held near the frame, so the products fit
 1:  mov.l   @(RUN_EDGE_LINES, gbr), r0
-    cmp/eq  #EDGE_LINES, r0
-    bf      9f                  ! a level that keeps every face
+    mov     #EDGE_ON, r6
+    cmp/gt  r6, r0
+    bt      9f                  ! a level that keeps every face
     mov.l   r13, @-r15
     mov.l   r5, @-r15
     mov.l   r14, @-r15
@@ -2863,6 +2913,9 @@ _facesRoomNear:
     neg     r6, r6
 4:  cmp/hs  r13, r6
     bf      6f                  ! seen edge on
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    tst     #1, r0
+    bf      3f                  ! EDGE_ON
     mov     r14, r0
     cmp/gt  r13, r0
     bt      7f
@@ -2924,18 +2977,14 @@ _facesRoomNear:
     nop
     bra     7f
     nop
-3:  cmp/eq  r1, r2
-    bf      6f
-    cmp/eq  r1, r3
-    bf      6f
-    cmp/eq  r1, r7
-    bf      6f
+3:  mov.l   r13, @-r15
+    mov.l   r14, @-r15
+    mov.w   .LpieceLevels, r8
     mov.l   .LnearShaded, r0
     jsr     @r0
     nop
-    tst     r0, r0
-    bf      7f
-6:  TABLE
+    mov.l   @r15+, r14
+    mov.l   @r15+, r13
 7:  NEXT
     lds.l   @r15+, pr
     rts
@@ -2947,8 +2996,10 @@ _facesRoomNear:
     nop
 
     .align 2
+.LpieceLevels:  .short  NEAR_LEVELS * 1057
+    .align 2
 .LnearMirror:   .long   .Lmirror
-.LnearShaded:   .long   .LshadedCopy
+.LnearShaded:   .long   .LlevelShade
     .ifdef FINE_LIGHT
 .LnearStepShades: .long _gStepShades
     .endif

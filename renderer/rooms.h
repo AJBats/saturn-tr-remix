@@ -196,6 +196,10 @@ uint32_t roomsTick();
 // frame isn't drawn: a portal isn't entered, room faces aren't made (faces.h facesRoom).
 void roomsSolidBoxes(const SolidBox* boxes, uint32_t count);
 
+// The faces that can't show from some boxes (types.h ViewFaces), or null: a walk from a camera in one marks them
+// in the rooms' copies, and they aren't drawn.
+void roomsViewFaces(const ViewFaces* faces);
+
 // The boxes of a walk, by its jobs (roomsJobs, roomsJobsAhead).
 const BoxSeen* roomsBoxes(const FaceRoom* jobs, int32_t &count);
 
