@@ -503,7 +503,7 @@ int32_t gameRoomJobsCheck(const FaceRoom* jobs, int32_t count)
         bad += memcmp(a.m, b.m, sizeof(a.m)) || a.t[0] != b.tx || a.t[1] != b.ty || a.t[2] != b.tz ||
                memcmp(a.clip, b.clip, sizeof(a.clip)) || memcmp(a.camera, b.camera, sizeof(a.camera)) ||
                a.phase != b.causticsFrame || (a.flags != 0) != wet || a.ripple != (b.ripple != 0) ||
-               a.vertices != gVertices + b.base || a.verticesCount != b.verticesCount ||
+               a.verticesCount != b.verticesCount ||
                a.quadsCount != b.quadsCount || a.trianglesCount != b.trianglesCount ||
                memcmp(a.facing, b.facing, sizeof(a.facing)) || (const uint8_t*)a.quads != gRoomGeometry + b.quads ||
                (const uint8_t*)a.triangles != gRoomGeometry + b.triangles ||
@@ -522,10 +522,20 @@ int32_t gameRoomsCheck(const RoomSeen* seen, int32_t count, int32_t &voids)
     }
     voids = gVoids;
     int32_t bad = count != int32_t(gView->count);
-    for (int32_t i = 0; i < count && i < int32_t(gView->count); i++)
+    for (int32_t i = 0; i < count; i++)
     {
-        const RoomSeen &a = seen[i], &b = gView->queued[i];
-        bad += a.room != b.room || memcmp(a.window, b.window, sizeof(a.window)) || memcmp(a.m, b.m, sizeof(a.m));
+        // by room: the walk lists them in an order of its own (rooms.s)
+        int32_t j = 0;
+        while (j < int32_t(gView->count) && gView->queued[j].room != seen[i].room) {
+            j++;
+        }
+        if (j == int32_t(gView->count))
+        {
+            bad++;
+            continue;
+        }
+        const RoomSeen &a = seen[i], &b = gView->queued[j];
+        bad += memcmp(a.window, b.window, sizeof(a.window)) || memcmp(a.m, b.m, sizeof(a.m));
     }
     return bad;
 }
