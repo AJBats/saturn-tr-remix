@@ -82,7 +82,7 @@ struct Enemy : ItemObj
         initExtra();
 
         const Sector* sector = room->getSector(pos.x, pos.z);
-        ASSERT(sector->boxIndex != NO_BOX);
+        ASSERT(sector->boxIndex != NO_BOX || type == ITEM_DOPPELGANGER);     // the double goes where Lara does, mirrored
         extraE->nav.init(sector->boxIndex);
 
         // the T-rex, the winged mutant and the centaur never path into a
@@ -181,6 +181,7 @@ struct Enemy : ItemObj
 
         tinfo.boxIndex = room->getSector(pos.x, pos.z)->boxIndex;
         tinfo.boxIndexTarget = tinfo.target->room->getSector(tinfo.target->pos.x, tinfo.target->pos.z)->boxIndex;
+        ASSERT(tinfo.boxIndex != NO_BOX);
         tinfo.zoneIndex = zones[tinfo.boxIndex];
         tinfo.zoneIndexTarget = zones[tinfo.boxIndexTarget];
 
@@ -901,14 +902,13 @@ struct Enemy : ItemObj
         }
     }
 
+    // a dying one too, by a load: its death plays on. One dead in the water
+    // floats without a slot, left to the living.
     virtual void activate()
     {
-        if (health <= 0)
-            return;
-
         ItemObj::activate();
 
-        if (!enable(!(flags & ITEM_FLAG_STATUS))) {
+        if (health != NOT_ENEMY && !enable(!(flags & ITEM_FLAG_STATUS))) {
             flags &= ~ITEM_FLAG_STATUS;
             flags |= ITEM_FLAG_STATUS_INVISIBLE;
         }
@@ -916,6 +916,9 @@ struct Enemy : ItemObj
 
     virtual void trigger()
     {
+        if (health <= 0)
+            return;
+
         activate();
 
         if (!(flags & ITEM_FLAG_STATUS) && (flags & ITEM_FLAG_ACTIVE)) {
