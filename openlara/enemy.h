@@ -82,7 +82,7 @@ struct Enemy : ItemObj
         initExtra();
 
         const Sector* sector = room->getSector(pos.x, pos.z);
-        ASSERT(sector->boxIndex != NO_BOX);
+        ASSERT(sector->boxIndex != NO_BOX || type == ITEM_DOPPELGANGER);     // the double goes where Lara does, mirrored
         extraE->nav.init(sector->boxIndex);
 
         // the T-rex, the winged mutant and the centaur never path into a
@@ -181,6 +181,7 @@ struct Enemy : ItemObj
 
         tinfo.boxIndex = room->getSector(pos.x, pos.z)->boxIndex;
         tinfo.boxIndexTarget = tinfo.target->room->getSector(tinfo.target->pos.x, tinfo.target->pos.z)->boxIndex;
+        ASSERT(tinfo.boxIndex != NO_BOX);
         tinfo.zoneIndex = zones[tinfo.boxIndex];
         tinfo.zoneIndexTarget = zones[tinfo.boxIndexTarget];
 
