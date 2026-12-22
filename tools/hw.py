@@ -43,6 +43,7 @@ needs the lock held under that name, unless test does it all for you:
         compares every file with what's on the card, redoing any that differ,
         moves the card back, powers on and saves the screen 30 s later. If the
         files won't come out right, the Saturn stays off and the card on the PC.
+        Refuses without a whole backup of the card's own disc (satqueue.py backup)
         Now and then the Satiator misses at power-on and the Saturn sits in its
         CD player with no disc: that's seen on the screen, and power cycled
     hw.py boot [--out PNG]
@@ -81,6 +82,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maintree  # noqa: E402
+
 PLUG = 'shellyplugusg4-e8f60a7d5608.local'
 PLUG_ID = 'shellyplugusg4-e8f60a7d5608'     # what the plug says it is (Shelly.GetDeviceInfo)
 PLUG_CACHE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_plug.json')   # its last address, for every project
@@ -118,6 +122,7 @@ CD_PLAYER_BAR = (600, 60, 1320, 170)    # on the capture: the BIOS CD player's t
 CD_PLAYER_SHARE = 0.5   # that much of it cyan: 0.74 on the player, 0 on every game picture so far
 COPY_CHUNK = 1 << 20
 COPY_TRIES = 3
+BACKUPS = os.path.join(maintree.MAIN, 'build')     # for every worktree
 
 
 def fail(message):
@@ -639,8 +644,45 @@ def disc_files(folder):
     return files
 
 
+def checksum(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        while chunk := f.read(COPY_CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def backup_wrong(folder):
+    """Why a folder is no backup to write over the card with, or ''."""
+    try:
+        with open(os.path.join(folder, 'KEEP'), encoding='utf-8') as f:
+            sums = json.load(f)
+        if 'autoboot.cue' not in sums or len(sums) < 2:
+            return 'its KEEP lists no disc'
+        changed = [n for n, want in sums.items() if checksum(os.path.join(folder, n)) != want]
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        return f'{e}'
+    return f'changed since it was made: {" ".join(changed)}' if changed else ''
+
+
+def card_backup():
+    """The newest backup of the card's own disc, a folder that satqueue.py backup made; None without one."""
+    marks = glob.glob(os.path.join(glob.escape(BACKUPS), 'card_*', 'KEEP'))
+    return os.path.dirname(max(marks, key=os.path.getmtime)) if marks else None
+
+
+def backup_needed():
+    """Stops unless a whole backup of the card's own disc exists: a deploy writes over that disc."""
+    folder = card_backup()
+    wrong = backup_wrong(folder) if folder else f'there is none at {BACKUPS}'
+    if wrong:
+        fail(f"nothing written to the card: no whole backup of the disc on it ({wrong}); "
+             'satqueue.py backup FOLDER makes one, a folder card_NAME there')
+
+
 def deploy(folder, out):
     files = disc_files(folder)
+    backup_needed()
     if card_side() is None:
         fail('the SD mux is not on USB')
 
@@ -701,7 +743,8 @@ def boot(out):
 
 
 def test(folder, name, why, settle, shots, every, out, wait):
-    disc_files(folder)      # a bad folder is refused before anyone waits for the Saturn
+    disc_files(folder)      # a bad folder, or no backup, is refused before anyone waits for the Saturn
+    backup_needed()
     if not lock_take(name, why, LOCK_MINUTES, wait):
         sys.exit(1)
     try:
