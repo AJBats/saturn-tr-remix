@@ -29,6 +29,8 @@
 !   +80 const uint16* divide        divTable, at .Lodd
 !   +88 const int16* farTable       past the far plane 0x1000000 / z by z >> 8;
 !                                   none in the lab, which goes by farScaled
+!   +92 int32 farGone               a vertex past the far plane isn't projected: CLIP_GONE its only
+!                                   flag, x and y without meaning. Else it is, for the fills
 !
 ! Vertex (render.h): int16 x, y; int16 z; uint8 g, clip.
 !
@@ -51,6 +53,7 @@
     .equ    CLIP_RIGHT,     4
     .equ    CLIP_TOP,       8
     .equ    CLIP_BOTTOM,    16
+    .equ    CLIP_GONE,      0x80
     .equ    R_POINTS,       0
     .equ    R_SCALED,       20
     .equ    R_ZMIN,         24
@@ -70,6 +73,7 @@
     .equ    R_DIV,          80
     .equ    R_RIPPLE,       84
     .equ    R_FAR_TABLE,    88
+    .equ    R_FAR_GONE,     92
     .equ    Z_FAST,         1024 << 8   ! from here d << 4 fits a word (d is at most 1024)
     .equ    FOG_MIN_8,      48          ! FOG_MIN >> 8
     .equ    VERTICES_FAR_LAST, 335      ! vertices.h's
@@ -240,11 +244,24 @@
     nop
 
     .if \z == 0
-8:  bsr     .Lodd
+8:  mov.l   @(R_ZMAX, gbr), r0
+    cmp/ge  r0, r11
+    bt      85f
+81: bsr     .Lodd
     nop
     mov.l   .LfrX\@, r0
     bra     2b
     nop
+    ! past the far plane: its depth, the plane's, and shade, where that will do
+85: mov     r0, r1
+    mov.l   @(R_FAR_GONE, gbr), r0
+    tst     r0, r0
+    bt      81b
+    mov     r1, r11
+    mov     #CLIP_GONE - 0x100, r14
+    shlr8   r11
+    bra     4b
+    extu.b  r14, r14
     .endif
 
     .if \c == 0

@@ -51,6 +51,10 @@ uint8_t* planeRingAt(const uint8_t* items, uint32_t bytes);
 // stays the screen's (screen.cpp).
 void planeReady();
 
+// The far cut, in world units: the planes end there as the rooms do (renderer/frame.h frameFar). Before
+// planeLoaded, which writes it to the table while bank B is the CPU's.
+void planeFar(int32_t far);
+
 // Bank B the CPU's again: for pictures, videos and the next level. Safe in a crash.
 void planeOff();
 

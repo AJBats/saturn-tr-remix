@@ -385,11 +385,94 @@ def water_art(lvl, sparse, sub):
 GAPS = {
     "LEVEL1": [(30, ((44032, 1792, 66560), (44032, 2304, 66560), (44800, 2304, 66560)), 92)],   # issue 294
 }
-# ... and those with nothing to carry on, closed in black: room, four corners wound as a quad's.
+def gap_face(axis, at, first, second, into):
+    """A BLACK_GAPS rectangle's corners: flat on `axis` ("x", "y", "z") at `at`, over the ranges `first` and `second`
+    of the other two axes in their order, seen from the side `into` (1: from greater values, -1: from lesser)."""
+    a, b = "xyz".index(axis), [i for i in range(3) if "xyz"[i] != axis]
+    corners = []
+    for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+        corner = [0, 0, 0]
+        corner[a], corner[b[0]], corner[b[1]] = at, first[u], second[v]
+        corners.append(tuple(corner))
+    # a face is wound against the side it is seen from; round x, y, z in turn, y's rectangle goes the other way
+    return tuple(corners if (into < 0) != (axis == "y") else corners[::-1])
+
+
+# LEVEL10B rooms 7 and 96's floor: grates over the grates of the ceiling below, 256 apart with nothing round the edge.
+GRATE_SIDES = [*(gap_face("x", at, (7680, 7936), (z, z + 1024), into) for at, into in ((56320, 1), (63488, -1))
+                 for z in range(19456, 35840, 1024)),
+               *(gap_face("z", at, along, (7680, 7936), into) for at, into in ((19456, 1), (35840, -1))
+                 for along in ((x, x + 1024) for x in range(56320, 63488, 1024)))]
+
+
+def sky_lid(room, y, x0, x1, z0, z1, size=4096):
+    """Black over a room open to the sky, faces of up to `size` a side."""
+    return [(room, gap_face("y", y, (x, min(x + size, x1)), (z, min(z + size, z1)), 1))
+            for x in range(x0, x1, size) for z in range(z0, z1, size)]
+
+
+# LEVEL8C rooms 21 and 53 (the same room, dry and flooded): the sectors its ceiling leaves open, x and z.
+SANCTUARY_CEILING = [((26624, 27648), (44032, 45056)), ((28672, 29696), (47104, 48128)), ((29696, 30720), (46080, 47104)),
+                     ((32768, 33792), (43008, 44032)), ((33792, 34816), (44032, 45056)), ((34816, 35840), (45056, 47104)),
+                     ((36864, 37888), (51200, 53248)), ((38912, 40960), (48128, 49152)), ((38912, 40960), (50176, 51200)),
+                     ((39936, 40960), (46080, 48128)), ((39936, 41984), (49152, 50176))]
+# ... and those with nothing to carry on, closed in black: room, corners wound as a quad's or a triangle's.
 BLACK_GAPS = {
-    # the sand room's shaft over its four trapdoors, which has no top (issue 447)
-    "LEVEL8A": [(34, ((41984, -1536, 45056), (39936, -1536, 45056), (39936, -1536, 43008), (41984, -1536, 43008)))],
+    "LEVEL2": [(21, gap_face("y", -1024, (68608, 69632), (18432, 19456), -1)),      # the floor under a bed
+               *((90, gap_face("z", 10240, (x, x + 1024), (-3072, -1024), 1)) for x in (76800, 77824))],     # a doorway
+    "LEVEL3B": [(18, gap_face("z", 59392, (43008, 44032), (3584, 4864), 1)),
+                (0, gap_face("z", 67584, (31744, 32768), (-1280, -256), -1)),
+                (8, ((37888, 3840, 30720), (37888, 4864, 30720), (37888, 4864, 31488))),
+                (8, ((33792, 3328, 30720), (33792, 4864, 31744), (33792, 4864, 30720)))],
+    "LEVEL7B": [(112, gap_face("y", -2048, (31744, 32768), (100352, 101376), 1)),
+                (109, gap_face("y", 0, (29696, 30720), (77824, 78848), 1)),
+                (29, gap_face("x", 44032, (-1280, -256), (13312, 14336), -1))],
+    "LEVEL8A": [(34, ((41984, -1536, 45056), (39936, -1536, 45056), (39936, -1536, 43008), (41984, -1536, 43008))),
+                *((12, gap_face("x", 23552, (-2304, -256), (z, z + 1024), 1)) for z in (31744, 32768))],     # a doorway
+    "LEVEL8B": [(59, gap_face("y", -6912, (34816, 37888), (41984, 45056), 1)),      # the recess over the pool
+                *((room, gap_face("x", 52224, y, (z, z + 1024), -1)) for z in (21504, 22528, 23552)    # the tall
+                  for room, y in ((20, (-3840, -2304)), (21, (-5120, -3840)), (21, (-6400, -5120)))),  # shaft's side
+                (19, gap_face("x", 52224, (-1280, 0), (22528, 23552), -1)),
+                *((9, gap_face("x", 19456, (-512, 1280), (z, z + 1024), 1)) for z in (20480, 21504)),     # a doorway
+                *((8, gap_face("x", 44032, (-3584, -3072), (z, z + 1024), -1)) for z in (15360, 19456, 25600)),
+                *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28)),
+                (75, gap_face("x", 63488, (-4096, -3072), (61440, 62464), 1)),
+                (76, gap_face("x", 63488, (-4096, -3072), (61440, 62464), -1))],
+    "LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
+                *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048),
+                *((15, gap_face("z", 39936, x, (-13312, -13056), -1)) for x in ((43008, 47104), (47104, 51200), (51200, 53248))),
+                (15, gap_face("x", 53248, (-13312, -12544), (35840, 39936), -1)),
+                (11, ((52224, -12544, 58368), (53248, -12544, 58368), (53248, -12032, 59392), (52224, -12032, 59392))),
+                (11, gap_face("x", 54272, (-13056, -12800), (57344, 59392), -1)),
+                *((room, gap_face("y", 2816, x, z, 1)) for room in (21, 53) for x, z in SANCTUARY_CEILING),
+                *((room, face) for room in (21, 53) for face in (
+                    ((27648, 2816, 48128), (28672, 3072, 48128), (28672, 3072, 49152), (27648, 2816, 49152)),
+                    ((28672, 3072, 48128), (29696, 3584, 48128), (29696, 3584, 49152), (28672, 3072, 49152)),
+                    ((32768, 2816, 54272), (33792, 2816, 54272), (33792, 3072, 54272)),
+                    ((28672, 3072, 54272), (29696, 2816, 54272), (29696, 3072, 54272), (28672, 4864, 54272)),
+                    ((29184, 3072, 53248), (29696, 2816, 53248), (29696, 3072, 53248)),
+                    ((28672, 3072, 53248), (28672, 3328, 53248), (29184, 3072, 53248)),
+                    ((32768, 3584, 47104), (32768, 4608, 48128), (32768, 5888, 48128), (32768, 3840, 47104)))),
+                (54, ((27648, 8960, 43008), (27648, 12544, 41984), (27648, 8960, 41984))),
+                (60, gap_face("x", 6144, (-3072, -1024), (48128, 50176), 1)),
+                *((52, tuple((x, y, z) for y, z in corners)) for x, corners in (
+                    (23552, ((2816, 52224), (3072, 52224), (2816, 51200))),
+                    (23552, ((3072, 53248), (3584, 53248), (3072, 52224), (2816, 52224))),
+                    (22528, ((2816, 51200), (3072, 51200), (2816, 50176))),
+                    (22528, ((3072, 52224), (3328, 52224), (3072, 51200), (2816, 51200))),
+                    (22528, ((3584, 53248), (4352, 53248), (3328, 52224), (3072, 52224)))))],
+    "LEVEL10A": [(82, ((25600, -8960, 93184), (25600, -9216, 92160), (25600, -10496, 92160), (25600, -10752, 93184))),
+                 (82, ((25600, -9216, 94208), (25600, -8960, 93184), (25600, -10752, 93184), (25600, -10496, 94208))),
+                 *((room, gap_face("z", 44032, (77824, 78848), (-6912, -6656), -1)) for room in (45, 90))],
+    "LEVEL10B": [(83, gap_face("x", 57344, (-11008, -9216), (54272, 55296), 1)),
+                 (83, gap_face("x", 60416, (-9984, -8960), (54272, 55296), -1)),
+                 *((room, face) for room in (7, 96) for face in GRATE_SIDES),
+                 (13, gap_face("x", 66560, (10240, 10496), (43008, 44032), 1)),      # and room 13's
+                 (13, gap_face("z", 43008, (66560, 68608), (10240, 10496), 1)),
+                 (13, gap_face("z", 52224, (67584, 68608), (10240, 10496), -1))],
 }
+# See-through room textures with nothing behind them anywhere: their empty texels drawn black, the face solid.
+BLACK_BACKS = {"LEVEL10A": (132,)}      # the bars' top row over the doorways between rooms 88 and 96 to 98
 BLACK_CORNER = 0x8000   # a room vertex's colour at no light
 BLACK_SIDE = 8          # their texture's quadrants, texels each way
 
@@ -1051,18 +1134,27 @@ def close_gaps(lvl):
 
 
 def close_black_gaps(lvl):
-    """BLACK_GAPS: a quad each, on corners of its own at no light, its texture all black, so that the game draws a
+    """BLACK_GAPS: a face each, on corners of its own at no light, its texture all black, so that the game draws a
     plain black polygon in either lighting (facesroom.s .Ldark; at no light a bright texture still shows). Call
-    after split_faces, whose files number the level's own faces."""
+    after split_faces, whose files number the level's own faces. BLACK_BACKS too."""
+    for texture in BLACK_BACKS.get(lvl.name, ()):
+        table = lvl.room_textures[texture]["clut"] * 8
+        lvl.room_tex_qtr = bytes(lvl.room_tex_qtr[:table]) + struct.pack(">H", 0x8000) + \
+            bytes(lvl.room_tex_qtr[table + 2:])
+        for room in lvl.rooms:
+            room.quads = [(*q[:5], False) if q[4] == texture else q for q in room.quads]
     gaps = BLACK_GAPS.get(lvl.name)
     if not gaps:
         return
     black = black_texture(lvl)
     for index, corners in gaps:
         room = lvl.rooms[index]
-        at = range(len(room.vertices), len(room.vertices) + 4)
+        at = range(len(room.vertices), len(room.vertices) + len(corners))
         room.vertices += [(x - room.x, y, z - room.z, BLACK_CORNER) for x, y, z in corners]
-        room.quads.append((*at, black, False))
+        if len(corners) == 4:
+            room.quads.append((*at, black, False))
+        else:
+            room.triangles.append((*at, black))
 
 
 def black_texture(lvl):
