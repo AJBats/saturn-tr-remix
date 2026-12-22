@@ -323,23 +323,9 @@
 ! (filled after); r0 .. r6
 .Lcopy:
     sts.l   pr, @-r15
-    mov.l   @(D_FACE_COUNT,gbr), r0
-    mov     r0, r1
-    add     #1, r0
-    mov.l   r0, @(D_FACE_COUNT,gbr)
-    mov     r1, r2
-    shll2   r2
-    shll2   r2                      ! 16 bytes a face, and its 2 vertices of 8
-    mov.l   @(D_FACES,gbr), r0
-    add     r2, r0
-    mov.l   r5, @r0
-    mov     #0, r3
-    mov.l   r3, @(4,r0)
-    mov.l   r3, @(8,r0)
-    mov.l   r3, @(12,r0)
-    mov.l   @(D_VERTICES,gbr), r0
-    add     r2, r0
-    mov.l   r0, @-r15               ! its vertices
+    bsr     .Lface
+    nop
+    mov.l   r7, @-r15               ! its vertices
     mov.l   r6, @-r15
     mov.l   r1, @-r15
     mov     #DRAW_COPY, r4
@@ -359,6 +345,27 @@
     lds.l   @r15+, pr
     rts
     nop
+
+! a face of flags r5, no draw: its place r1, its two vertices at r7; r0 r2 r3
+.Lface:
+    mov.l   @(D_FACE_COUNT,gbr), r0
+    mov     r0, r1
+    add     #1, r0
+    mov.l   r0, @(D_FACE_COUNT,gbr)
+    mov     r1, r2
+    shll2   r2
+    shll2   r2                      ! 16 bytes a face, and its 2 vertices of 8
+    mov.l   @(D_FACES,gbr), r0
+    add     r2, r0
+    mov.l   r5, @r0
+    mov     #0, r3
+    mov.l   r3, @(4,r0)
+    mov.l   r3, @(8,r0)
+    mov.l   r3, @(12,r0)
+    mov.l   @(D_VERTICES,gbr), r0
+    add     r2, r0
+    rts
+    mov     r0, r7
 
 ! sphereIsVisible_c: centre r4 r5 r6, radius r7 from the camera, under the
 ! viewport -> T; r0 .. r7
@@ -1682,20 +1689,42 @@
 .LfocalScale: .long _gFocalScale
 .LfocalScaleY: .long _gFocalScaleY
 
-! renderRect: the call at r14 (x y width height, colour, bucket; its type)
+! renderRect: the call at r14 (x y width height, colour, bucket; its type).
+! One more face of the draw before when that is a copy in the same bucket: a
+! bar's 14 take one of the list's places
 .Lrect:
     ROOM    D_FACE_COUNT, MAX_DRAW_FACES
-    ROOM    D_DRAW_COUNT, MAX_DRAWS
-    sts.l   pr, @-r15
     mov.w   @(C_INDEX,r14), r0
     extu.w  r0, r5
     shll8   r5
     shll2   r5
     shll2   r5
     shll2   r5                      ! type << FACE_TYPE_SHIFT
-    bsr     .Lcopy
     mov.l   @(C_ARGS+20,r14), r6
-    mov.l   @(C_ARGS,r14), r0
+    mov.l   @(D_DRAW_COUNT,gbr), r0
+    tst     r0, r0
+    bt      1f
+    mov     r12, r2
+    add     #-DRAW_BYTES, r2
+    mov.b   @r2, r0
+    cmp/eq  #DRAW_COPY, r0
+    bf      1f
+    mov.l   @(20,r2), r0
+    cmp/eq  r0, r6
+    bf      1f
+    mov.l   @(16,r2), r0
+    add     #1, r0
+    mov.l   r0, @(16,r2)
+    sts.l   pr, @-r15
+    bsr     .Lface
+    nop
+    bra     2f
+    nop
+1:  ROOM    D_DRAW_COUNT, MAX_DRAWS
+    sts.l   pr, @-r15
+    bsr     .Lcopy
+    nop
+2:  mov.l   @(C_ARGS,r14), r0
     mov.w   r0, @r7
     mov.l   @(C_ARGS+4,r14), r0
     mov.w   r0, @(2,r7)

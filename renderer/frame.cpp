@@ -123,7 +123,7 @@ void frameSplit(const DrawScene* draws, uint32_t count, int32_t fills)
 {
     int32_t meshes = verticesFaces() + fills, rooms = verticesRoomFaces(), slots = MAX_CMDS - 2;
     for (uint32_t i = 0; i < count; i++) {
-        meshes += draws[i].type == DRAW_COPY;
+        meshes += draws[i].type == DRAW_COPY ? draws[i].count : 0;
     }
     gMeshFirst = rooms + meshes <= slots ? MAX_CMDS - 1 - meshes : 1 + int32_t(int64_t(slots) * rooms / (rooms + meshes));
 }
@@ -1059,9 +1059,11 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
 #endif
         if (d.type == DRAW_COPY)
         {
-            // a sprite's or rectangle's face: the draw list's made, or given
+            // a sprite's face or a run of rectangles: the draw list's made, or given
             if (posed) {
-                facesOtherAsm(list.faces + d.first, list.vertices + 2 * d.first, d.bucket, &gMeshList);
+                for (int32_t f = d.first, end = d.first + d.count; f < end; f++) {
+                    facesOtherAsm(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
+                }
             } else {
                 facesOtherAsm(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
             }
