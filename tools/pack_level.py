@@ -496,7 +496,94 @@ def level_lines(folder, name):
 
 
 def wall_cuts(name):
-    return [(int(room), int(quad)) for room, quad in level_lines("wall_cuts", name)]
+    return [(int(words[0]), int(words[1])) for words in level_lines("wall_cuts", name) if len(words) == 2]
+
+
+# A line "room quad[,quad...] N [texture ...]" of the same file cuts a wall evenly: the quads, stacked one above the
+# other between the same two upright edges, made again as N, each edge in N equal parts (so a wall that runs down a
+# slope is cut along the slope). Each has the whole texture of the first quad named, or, top to bottom, the textures
+# listed: for a wall whose texture has a trim at one end, which only the end piece keeps.
+def even_cuts(name):
+    out = []
+    for words in level_lines("wall_cuts", name):
+        if len(words) == 2:
+            continue
+        quads, parts, textures = [int(q) for q in words[1].split(",")], int(words[2]), [int(t) for t in words[3:]]
+        if parts < len(quads) or textures and len(textures) != parts:
+            raise ValueError(f"{name}: wall cut {words}: 'room quad[,quad...] N [N textures]', N the quads named or more")
+        out.append((int(words[0]), quads, parts, textures))
+    return out
+
+
+def drop_corners(lvl, room, corners):
+    """The corners of these that no face of the room uses any more left out."""
+    used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
+           {vertex for vertex, _ in room.sprites}
+    gone = corners - used
+    if gone:
+        renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
+        room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
+        room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
+        room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
+        room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
+        print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
+
+
+def cut_walls_evenly(lvl):
+    """The level's even wall cuts made: the quads keep their numbers as the first pieces from the top, the others are
+    added after the room's last. A new corner's light is taken along the old corners of its edge."""
+    made = 0
+    for index, numbers, parts, textures in even_cuts(lvl.name):
+        room = next(r for r in lvl.rooms if r.index == index)
+        fine = getattr(room, "fine", None)
+        where = f"{lvl.name} room {index} quads {numbers}"
+        quads = [room.quads[n] for n in numbers]
+        edges = {}          # x, z: the stack's corners on that upright edge, by height
+        for q in quads:
+            for i in q[:4]:
+                x, y, z, _ = room.vertices[i]
+                edges.setdefault((x, z), {})[y] = i
+        if len(edges) != 2 or any(len(ys) != len(quads) + 1 for ys in edges.values()):
+            raise ValueError(f"{where}: not upright walls stacked between the same two edges")
+
+        def corner(at, k):
+            """The room's vertex k parts of N down the upright edge at."""
+            ys = sorted(edges[at])
+            drop = (ys[-1] - ys[0]) * k
+            y = ys[0] + drop // parts
+            if drop % parts or y % 256:
+                raise ValueError(f"{where}: a cut corner off the 256 grid")
+            if y in edges[at]:
+                return edges[at][y]
+            above, below = max(h for h in ys if h < y), min(h for h in ys if h > y)
+            a, b = (room.vertices[edges[at][h]] for h in (above, below))
+            t = (y - above) / (below - above)
+            light = round((a[3] & 31) + ((b[3] & 31) - (a[3] & 31)) * t)
+            new = (at[0], y, at[1], (a[3] & 0x8000) | light << 10 | light << 5 | light)
+            for i, v in enumerate(room.vertices):       # another wall's cut made it, or the level has it
+                if v[:3] == new[:3] and abs((v[3] & 31) - light) <= 1:
+                    return i
+            room.vertices.append(new)
+            if fine is not None:
+                la, lb = (fine.get(c, 31 - shade_from_color16(c[3])) for c in (a, b))
+                fine[new] = la + (lb - la) * t
+            return len(room.vertices) - 1
+
+        # each corner of the texture's place: which edge, and the top or the bottom
+        first = [room.vertices[i] for i in quads[0][:4]]
+        places = []
+        for x, y, z, _ in first:
+            heights = [c[1] for c in first if (c[0], c[2]) == (x, z)]
+            places.append(((x, z), y == max(heights)))
+        pieces = [(*[corner(at, k + low) for at, low in places], textures[k] if textures else quads[0][4], *quads[0][5:])
+                  for k in range(parts)]
+        for n, piece in zip(numbers, pieces):
+            room.quads[n] = piece
+        room.quads.extend(pieces[len(numbers):])
+        drop_corners(lvl, room, {i for q in quads for i in q[:4]})
+        made += parts - len(numbers)
+    if made:
+        print(f"{lvl.name}: walls cut evenly, {made} quads more")
 
 
 # Object textures drawn without the fast shrink: saturn/no_fast/<level>.txt, object texture numbers as the level
@@ -837,16 +924,7 @@ def fix_walls(lvl):
         room.quads[number] = (*at, *room.quads[number][4:])
         print(f"{lvl.name}: room {index} quad {number} given the corners {words[2:6]}")
     for room, corners in left.items():
-        used = {i for q in room.quads for i in q[:4]} | {i for t in room.triangles for i in t[:3]} | \
-               {vertex for vertex, _ in room.sprites}
-        gone = corners - used
-        if gone:
-            renumber = {old: new for new, old in enumerate(i for i in range(len(room.vertices)) if i not in gone)}
-            room.vertices = [v for i, v in enumerate(room.vertices) if i not in gone]
-            room.quads = [(*[renumber[v] for v in q[:4]], *q[4:]) for q in room.quads]
-            room.triangles = [(*[renumber[v] for v in t[:3]], *t[3:]) for t in room.triangles]
-            room.sprites = [(renumber[vertex], tex) for vertex, tex in room.sprites]
-            print(f"{lvl.name}: room {room.index}, {len(gone)} corners no face uses now left out")
+        drop_corners(lvl, room, corners)
 
 
 # The PlayStation's level where it differs from the Saturn's and the user chose it (OPEN_ISSUES.md 402-409, 378,
@@ -3441,6 +3519,7 @@ def main():
     close_gaps(lvl)
     fix_walls(lvl)
     cut_walls(lvl)
+    cut_walls_evenly(lvl)
     split_faces(lvl)
     close_black_gaps(lvl)
     plan = planepack.plan_for(name)
