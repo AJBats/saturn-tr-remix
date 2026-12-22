@@ -16,6 +16,9 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import retailrun  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'build', 'retailmonkey')
 LEAD = 60
@@ -60,9 +63,8 @@ def cut(path, ticks):
 
 def play(a, state, seed, worker):
     tick = int(re.search(r'_(\d+)\.mcs$', state).group(1))
-    # (the states are named by game ticks; the inventory's are the replay's too)
     replay, name = f'{OUT}/{tick}_{seed}.rpl', f'{tick}_{seed}'
-    head = cut(a.replay, tick + a.stays.get(tick, 0) + LEAD)
+    head = cut(a.replay, a.host_tick(tick + LEAD))
     if head is None:
         return name, 'past the end of the replay'
     with open(replay, 'w', newline='\n') as f:
@@ -89,15 +91,15 @@ def main():
     ap.add_argument('--workers', type=int, default=2)
     ap.add_argument('--only')
     ap.add_argument('--retailrun', default=os.path.join(ROOT, 'tools', 'retailrun.py'))
-    ap.add_argument('--stays', type=int, default=0, help='replay ticks over game ticks, for a head cut long enough')
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     states = sorted(glob.glob(a.states), key=lambda s: int(re.search(r'_(\d+)\.mcs$', s).group(1)))
     if a.only:
         states = [s for s in states if re.search(r'_(\d+)\.mcs$', s).group(1) in a.only.split(',')]
-    stays, a.stays = a.stays, {}
-    for s in states:
-        a.stays[int(re.search(r'_(\d+)\.mcs$', s).group(1))] = stays
+    # the states are named by retail's game ticks; the replay has the inventory's between them
+    _, keys = retailrun.read_replay(a.replay)
+    kept, _ = retailrun.split_inventory(keys, retailrun.host_records(a.replay, len(keys), f'{OUT}/hostrun.txt'))
+    a.host_tick = lambda t: kept[min(t, len(kept) - 1)]
     jobs = [(s, a.first_seed + k) for k in range(a.seeds) for s in states]
     free = list(range(a.workers))
 
