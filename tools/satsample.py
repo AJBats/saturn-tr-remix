@@ -162,7 +162,7 @@ def capture_module():
     sys.modules['capture'] = cap
     spec.loader.exec_module(cap)
     if not os.path.exists(cap.NM):
-        cap.NM = os.path.join(ROOT, '..', 'TombRaiderSaturn', 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm.exe')
+        cap.NM = os.path.join(cap.maintree.MAIN, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm.exe')
     return cap
 
 

@@ -14,7 +14,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAIN = os.environ.get('TRS_MAIN', r'C:\Users\albat\Projects\TombRaiderSaturn')
+sys.path.insert(0, os.path.join(HERE, 'tools'))
+from maintree import MAIN  # noqa: E402
 sys.path.insert(0, os.path.join(MAIN, 'tools'))
 from capture import Mednafen  # noqa: E402
 

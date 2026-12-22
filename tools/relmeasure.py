@@ -164,9 +164,11 @@ def save(out, values, source):
 
 
 def tool(name):
-    # a worktree has no toolchain of its own: the main checkout's beside it
+    # a worktree has no toolchain of its own: the main checkout's
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import maintree
     return next(p for p in (os.path.join(r, 'toolchain', 'gcc-14.2.0', 'sh2eb-elf', 'bin', 'sh2eb-elf-' + name)
-                            for r in (ROOT, os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn')))
+                            for r in (ROOT, maintree.MAIN))
                 if os.path.exists(p + '.exe') or os.path.exists(p))
 
 

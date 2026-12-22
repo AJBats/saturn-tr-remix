@@ -34,8 +34,10 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maintree  # noqa: E402
 # the data a make in the main checkout uses (a worktree has none of its own)
-MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'external_resources', 'disc')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+MAIN = ROOT if os.path.exists(os.path.join(ROOT, 'external_resources', 'disc')) else maintree.MAIN
 DATA = os.path.join(MAIN, 'external_resources', 'disc', 'files', 'DATA')
 PSXDATA = os.path.join(MAIN, 'external_resources', 'ps1', 'files', 'files', 'PSXDATA')
 
