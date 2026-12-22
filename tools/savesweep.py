@@ -12,6 +12,7 @@ import argparse, collections, concurrent.futures, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = os.environ.get('HOST_LOGIC', 'build/host/logic')
+DATA = os.environ.get('HOST_DATA', 'build/hostdata')
 
 # (kind, field): why a difference there is no loss
 IGNORE = {
@@ -51,7 +52,7 @@ def run(args):
         for k in range(shards):
             step = every * shards
             cmd = (f'SAVETEST={step} SAVESHARD={every * k + every // 3} REPLAY=build/bot/{name}.rpl EVERY=100000000 '
-                   f'qemu-ppc {HOST} build/hostdata - 0 2>&1 | grep "^sv\\|ticks a second\\|signal"')
+                   f'qemu-ppc {HOST} {DATA} - 0 2>&1 | grep "^sv\\|ticks a second\\|signal"')
             todo.append((cmd, os.path.join(out, f'{name}_{k}.txt')))
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
         list(ex.map(lambda t: wsl(*t), todo))

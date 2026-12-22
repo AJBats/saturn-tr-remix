@@ -69,9 +69,13 @@ def play(a, state, seed, worker):
         return name, 'past the end of the replay'
     with open(replay, 'w', newline='\n') as f:
         f.writelines(head + [f'{n} {k}\n' for n, k in tail(seed, a.ticks)])
-    run = subprocess.run([sys.executable, '-I', a.retailrun, replay, f'{OUT}/{name}.txt', '--name', f'rmonk{worker}',
+    # each worker's records over its last try's (the host's whole run is 25 MB), the try's own kept
+    run = subprocess.run([sys.executable, '-I', a.retailrun, replay, f'{OUT}/w{worker}.txt', '--name', f'rmonk{worker}',
                           '--state', os.path.abspath(state)], cwd=ROOT, capture_output=True, text=True, errors='replace')
     log = run.stdout + run.stderr
+    for end in ('.txt', '_host.txt', '_held.png'):
+        if os.path.exists(f'{OUT}/w{worker}{end}'):
+            os.replace(f'{OUT}/w{worker}{end}', f'{OUT}/{name}{end}')
     open(f'{OUT}/{name}.log', 'w').write(log)
     said = [s for s in log.splitlines() if re.search(r'ALIKE|PART|LOST|no game tick since|rror:', s)]
     if said and 'no game tick since' in said[0] and 'PART' not in log:
