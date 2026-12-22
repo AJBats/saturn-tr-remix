@@ -40,7 +40,7 @@ struct RoomsContext
     int32_t camera[3];          // +12
     const int32_t* view;        // +24 the view's matrix (12 int32, no translation)
     int32_t (*clip)[4];         // +28 each room's window, x0 y0 x1 y1 (empty between frames)
-    uint8_t* visible;           // +32 each room's listing (0 between frames)
+    uint8_t* visible;           // +32 each room's listing: due, walked (0 between frames)
     uint16_t* list;             // +36 the rooms listed, in order
     int32_t listed;             // +40
     RoomSeen* seen;             // +44 their windows and matrices, as queued
