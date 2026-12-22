@@ -237,6 +237,8 @@ export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
 # the game reads them in: the spot's level packed here too
 fine=${FINE_LIGHT:-1} steps=$([ "${FINE_EIGHTHS:-0}" = 1 ] && echo 8 || echo 4)
 
+# the game's files: this checkout's own, or the main one's
+[ -d external_resources ] || ER=${ER:-$(python -I tools/maintree.py)/external_resources}
 make levels OBJECT_ART=$art     # every level in that art, before the start's
 FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
     ${ER:-external_resources}/disc/files/DATA $level build/data/$level.PKD \
@@ -246,7 +248,7 @@ FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$star
 # drops PS1, its prompt, from what it's given. The third set, Remix with the crunch lab's room textures
 # (the game's Anti-Crunch choice; START_ANTI_CRUNCH=1 starts on it), has the spot too
 if [ "${REMIX:-0}" = 1 ]; then
-    make build/data_ps1/$level.PKD build/data_anti/$level.PKD
+    make build/data_ps1/$level.made build/data_anti/$level.made
     FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
         ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
@@ -259,22 +261,22 @@ fi
 log=HW_LOG=1
 [ "${RELEASE:-0}" = 1 ] && log=
 sleep 1     # make compares seconds
-touch build/data/$level.PKD
+touch build/data/$level.made
 if [ "${MEASURE:-0}" = 1 ]; then
     # the release's own layout, measuring (tools/relmeasure.py): no test code, the boot taken to the level, Lara
     # turned to the spot's heading; the release's lighting (Remix) only
     [ "${REMIX:-0}" = 1 ] || { echo "hwtest.sh: MEASURE=1 needs REMIX=1 (the release starts at Remix)"; exit 1; }
-    touch build/data_ps1/$level.PKD build/data_anti/$level.PKD
+    touch build/data_ps1/$level.made build/data_anti/$level.made
     make disc MEASURE=1 MEASURE_LEVEL=$id MEASURE_YAW=$yaw OBJECT_ART=$art
-    touch -d 2000-01-01 build/data_ps1/$level.PKD build/data_anti/$level.PKD
+    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made
 elif [ "${REMIX:-0}" = 1 ]; then
-    touch build/data_ps1/$level.PKD build/data_anti/$level.PKD
+    touch build/data_ps1/$level.made build/data_anti/$level.made
     make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=1
-    touch -d 2000-01-01 build/data_ps1/$level.PKD build/data_anti/$level.PKD
+    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made
 else
     make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=0
 fi
 
 # the level packed with the test's start dated older than what it is made
 # from, so that no later build takes it for the game's
-touch -d 2000-01-01 build/data/$level.PKD
+touch -d 2000-01-01 build/data/$level.made

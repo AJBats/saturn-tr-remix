@@ -343,7 +343,9 @@ FRAMES_OFFSET = 24      # FrameStats.frames (system.h)
 def capture(cue, frame, keys, name, fps_window=0, shots=0, playback=0, record=0):
     # the binary the MCP server picks (mednafen_bot.py): the calibrated fork
     exe = None
-    for root in (ROOT, os.path.join(ROOT, '..', 'TombRaiderSaturn')):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import maintree
+    for root in (ROOT, maintree.MAIN):
         for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
             path = os.path.join(root, 'tools/mednafen', rel)
             if not exe and os.path.exists(path):

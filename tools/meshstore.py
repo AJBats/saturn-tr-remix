@@ -31,8 +31,8 @@ import struct
 
 import facepack
 
-MAGIC = 0x4D53483A          # 'MSH:'
-HEADER = struct.Struct('>15I')
+MAGIC = 0x4D53483B          # 'MSH;'
+HEADER = struct.Struct('>16I')
 NO_MESH = 0xFFFF
 
 
@@ -81,7 +81,7 @@ def waterline_section(dry):
 
 
 def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b'',
-          reach=b'', ring=()):
+          reach=b'', view=b'', ring=()):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -124,12 +124,15 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     plants = plants + bytes(-len(plants) % 4)
     reach_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants)) if reach else 0
     reach = reach + bytes(-len(reach) % 4)
-    end = at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) + len(reach)
+    view_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) +
+               len(reach)) if view else 0
+    view = view + bytes(-len(view) % 4)
+    end = at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) + len(reach) + len(view)
     ring_at = (end + 15) & ~15 if ring else 0
     ring_body = lay(sorted(ring), ring_at)
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
                                 index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at,
-                                mips_at, plants_at, reach_at, ring_at))
+                                mips_at, plants_at, reach_at, view_at, ring_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
@@ -142,6 +145,7 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     out += mips
     out += plants
     out += reach
+    out += view
     if ring:
         out += bytes(ring_at - len(out)) + ring_body
     return bytes(out)

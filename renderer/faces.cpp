@@ -477,7 +477,11 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
         d = colour[vd->g];
         if ((a | b | c | d) & SHADE_DEEP)
         {
-            const uint32_t e[4] = { a, b, c, d };
+            uint32_t e[4] = { a, b, c, d };
+            if (shading == SHADE_FAR && (a & b & c & d & SHADE_DEEP)
+                && max(max(a, b), max(c, d)) - min(min(a, b), min(c, d)) <= 2) {
+                e[0] = e[1] = e[2] = e[3] = (a + b + c + d + 2) >> 2;   // about a level, as below
+            }
             rebaseDeep(list.cmd, list.grd, e, list.shade);
             return;
         }
@@ -826,8 +830,8 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[4] = b->xy;
     w[5] = c->xy;
     w[6] = d->xy;
-    const uint32_t far = FACE_DETAIL | FACE_DETAIL_WHOLE | FACE_DETAIL_MIP;
-    Shading shading = flags & FACE_WATER ? SHADE_WATER : (flags & far) == far ? SHADE_FAR : SHADE_NEAR;
+    // near and far alike: corners about a level take a shaded copy (facesroom.s NEAR_LEVELS, .LfarShade)
+    Shading shading = flags & FACE_WATER ? SHADE_WATER : SHADE_FAR;
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
           flags & FACE_STEPS ? gStepShades :
@@ -1391,7 +1395,7 @@ NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_
         const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
         const int32_t length = max(span(&a.v, &b.v), span(&d.v, &c.v));
-        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+        if (twice < lines || (edge == EDGE_LINES && twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     list.cmd[0] = w[0];
@@ -1581,7 +1585,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
         const int32_t length = turned ? along : across;
-        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+        if (twice < lines || (t.edgeLines == EDGE_LINES && twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     if (!coloured && cacheable(t, flags)) {
@@ -2912,7 +2916,8 @@ static void facesRoomBoxes(const FaceRoom &room, RoomRun &run)
         n++;
     }
     run.boxCount = n;
-    run.boxNear = nearest;
+    // every face to .Lbehind, which passes the marked over (rooms.cpp jobsMake)
+    run.boxNear = room.phase < 0 ? -0x8000 : nearest;
 }
 
 void facesRoom(const FaceRoom &room, RoomRun &run)
