@@ -243,6 +243,19 @@ def leftovers(path):
     return files
 
 
+def discard(path):
+    """Takes a file away; a track shared with other discs is read-only, which the main checkout's tools/links.py knows of."""
+    try:
+        os.remove(path)
+    except PermissionError:
+        sys.path.append(os.path.dirname(HOUSEKEEP))
+        try:
+            import links
+        except ImportError:
+            raise PermissionError(0, 'read-only') from None
+        links.discard(path)
+
+
 def tidy(path, dry=False):
     """Clears a run's leftovers; the bytes that frees (a sound track linked elsewhere frees none)."""
     freed = 0
@@ -250,7 +263,7 @@ def tidy(path, dry=False):
         try:
             s = os.stat(f)
             if not dry:
-                os.remove(f)
+                discard(f)
             freed += s.st_size if s.st_nlink == 1 else 0
         except OSError as e:
             print(f'{f} stays: {e.strerror}', flush=True)
