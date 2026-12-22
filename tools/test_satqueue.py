@@ -50,8 +50,8 @@ def fake_run(where, job):
 q.run_job = fake_run
 
 
-def add(tag, times=1, expect=None):
-    q.add(types.SimpleNamespace(folder=build, tag=tag, why='test', kind='measure', expect=None, times=times))
+def add(tag, times=1, expect=None, first=False):
+    q.add(types.SimpleNamespace(folder=build, tag=tag, why='test', kind='measure', expect=None, times=times, first=first))
     if expect:
         for p in q.job_paths():
             j = q.read_job(p)
@@ -99,6 +99,27 @@ run()
 s = states()
 check('another scene than Mednafen saw is marked bad', s['scene'] == 'bad')
 check('another level is marked bad', s['level'] == 'bad')
+add('unknown', expect=dict(SCENE, level=0))
+run()
+check('a level Mednafen did not see is not held against the run', states()['unknown'] == 'done')
+
+events.clear()
+add('waits')
+add('waits_too')
+answers['waits'] = [SCENE]
+plain = q.run_job
+
+
+def another_comes(where, job):
+    if job['tag'] == 'waits':
+        add('ahead', first=True)
+    return plain(where, job)
+
+
+q.run_job = another_comes
+run()
+q.run_job = plain
+check('a run added with first while the queue runs goes next', [e for e in events if e.startswith('run ')] == ['run waits', 'run ahead', 'run waits_too'])
 
 events.clear()
 add('late')

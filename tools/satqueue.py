@@ -1,11 +1,12 @@
 """Saturn runs lined up while someone plays on it, run back to back with nobody at the machine once it's free.
 
-    python -I tools/satqueue.py add FOLDER TAG --why "..." [--kind measure|trace] [--expect NAME] [--times N]
+    python -I tools/satqueue.py add FOLDER TAG --why "..." [--kind measure|trace] [--expect NAME] [--times N] [--first]
         FOLDER: a built disc and its program (build/X with disc/ and 0MAIN.elf, or the two side by side). The disc is
         copied into the queue, so the tree can be built again at once.
         measure: a MEASURE=1 disc, read by relmeasure.py sat (about 3 min); trace: an HW_TRACE_AT disc, by hwtrace.py.
         --expect: build/satmodel/NAME.json, Mednafen's run of the same disc: the Saturn's report must show the same
         level and, on a scene that holds still, the same rooms, meshes and faces, or the run is marked bad
+        --first: before the runs already waiting, a queue that is running too
     python -I tools/satqueue.py list
     python -I tools/satqueue.py run [--then FOLDER] [--until HH:MM]
         every waiting run in turn, each by its own tool, which holds the Saturn from the deploy to the power-off;
@@ -43,6 +44,12 @@ def job_paths():
 def read_job(path):
     with open(path, encoding='utf-8') as f:
         return json.load(f)
+
+
+def next_job():
+    """The waiting run whose turn it is, those added with --first before the rest; None with none left."""
+    waiting = [p for p in job_paths() if read_job(p)['state'] == 'waiting']
+    return min(waiting, key=lambda p: (not read_job(p).get('first'), p), default=None)
 
 
 def write_job(path, job):
@@ -87,7 +94,7 @@ def add(a):
         shutil.copy2(elf, where)
         write_job(os.path.join(where, 'job.json'), dict(
             tag=tag, kind=a.kind, why=a.why, source=os.path.abspath(a.folder), tree=commit, expect=expect,
-            added=time.strftime('%Y-%m-%d %H:%M'), state='waiting', tries=0))
+            added=time.strftime('%Y-%m-%d %H:%M'), state='waiting', tries=0, first=a.first))
         print(f'queued {n:04d}_{tag} ({a.kind})')
 
 
@@ -105,7 +112,7 @@ def check(job, result):
     want, got = (job.get('expect') or {}).get('summary'), result['summary']
     if not want:
         return ''
-    if want['level'] != got['level']:
+    if want['level'] and want['level'] != got['level']:      # 0: Mednafen's run was read before the disc set it
         return f'level {got["level"]}, not {want["level"]}'
     still = job['expect'].get('still', True)
     off = [f'{k} {got[k]:.1f}, not {want[k]:.1f}' for k in ('rooms', 'meshes', 'faces') if abs(got[k] - want[k]) > HELD_SCENE]
@@ -145,33 +152,32 @@ def run(a):
             sys.exit(hw.held_text(state))
     done = bad = 0
     ended = ''
-    for path in job_paths():
+    while path := next_job():       # looked up each time: runs may be added while others go
         where, job = os.path.dirname(path), read_job(path)
-        while job['state'] == 'waiting' and not ended:
-            with hw.lock_state() as state:
-                playing = hw.holder_of(state) == PLAYER
-            if playing:
-                ended = 'someone is playing'
-            elif os.path.exists(stop) and os.path.getmtime(stop) > asked:
-                ended = 'asked to stop'
-            elif until and datetime.datetime.now() >= until:
-                ended = f'it is past {a.until}'
-            if ended:
-                break
-            job['tries'] += 1
-            result, wrong = run_job(where, job)
-            if result and job['kind'] == 'measure':
-                wrong = check(job, result)
-            if result and not wrong:
-                write_job(os.path.join(where, 'result.json'), result)
-                job.update(state='done', note='')
-                done += 1
-            else:
-                job.update(state='bad' if job['tries'] >= 2 else 'waiting', note=wrong)
-                bad += job['state'] == 'bad'
-            job['ran'] = time.strftime('%Y-%m-%d %H:%M')
-            write_job(path, job)
-            print(f'{os.path.basename(where)}: {job["state"]} {job.get("note", "")}', flush=True)
+        with hw.lock_state() as state:
+            playing = hw.holder_of(state) == PLAYER
+        if playing:
+            ended = 'someone is playing'
+        elif os.path.exists(stop) and os.path.getmtime(stop) > asked:
+            ended = 'asked to stop'
+        elif until and datetime.datetime.now() >= until:
+            ended = f'it is past {a.until}'
+        if ended:
+            break
+        job['tries'] += 1
+        result, wrong = run_job(where, job)
+        if result and job['kind'] == 'measure':
+            wrong = check(job, result)
+        if result and not wrong:
+            write_job(os.path.join(where, 'result.json'), result)
+            job.update(state='done', note='')
+            done += 1
+        else:
+            job.update(state='bad' if job['tries'] >= 2 else 'waiting', note=wrong)
+            bad += job['state'] == 'bad'
+        job['ran'] = time.strftime('%Y-%m-%d %H:%M')
+        write_job(path, job)
+        print(f'{os.path.basename(where)}: {job["state"]} {job.get("note", "")}', flush=True)
     if a.then:
         with hw.lock_state() as state:
             playing = hw.holder_of(state) == PLAYER
@@ -200,6 +206,7 @@ def main():
     s.add_argument('--kind', choices=['measure', 'trace'], default='measure')
     s.add_argument('--expect')
     s.add_argument('--times', type=int, default=1)
+    s.add_argument('--first', action='store_true')
     sub.add_parser('list')
     s = sub.add_parser('run')
     s.add_argument('--then')

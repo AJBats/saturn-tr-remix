@@ -74,6 +74,7 @@ def run(folder, name, count):
         def values():
             v = dict(zip(relmeasure.LABELS, struct.unpack(f'>{n_labels}I', m.read(sums, 4 * n_labels))))
             v['VBLANKS'] = m.word(sym['_gVblankCount'])     # the disc sums it only when its window ends
+            v['LEVEL'] = m.word(sym['_gLevelID'])           # so too
             return v
         m.send('run_to_frame 1500', 'done run_to_frame', 900)
         frame, v = 1500, values()
