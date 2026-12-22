@@ -96,6 +96,18 @@ try:
     check('with every file of it', read(pb) == read(pa) and read(pb[:-4] + '.TEX').startswith('.TEX'))
     check('make has a file of its own to go by', os.stat(pb[:-4] + '.made').st_nlink == 1)
 
+    # the main checkout holds the game's files itself and names them from there; a worktree by their whole path
+    keeper = checkout('keeper')
+    shutil.copytree(game, os.path.join(keeper, 'game'), copy_function=shutil.copy2)
+    held = os.path.join(root, 'shared2')
+    packed = []
+    for tree, named in ((keeper, 'game'), (a, os.path.join(keeper, 'game'))):
+        r = subprocess.run([sys.executable, '-I', 'tools/sharelevel.py', held, 'build/other/L1.PKD', named + '/data', named + '/psx', named,
+                            'tools/pack_level.py', 'tools/helper.py', 'tools/links.py', 'edits.txt', named + '/psx/L1.PSX'],
+                           cwd=tree, capture_output=True, text=True)
+        packed.append('PACKED' in r.stdout and 'not shared' not in r.stdout)
+    check("a worktree links to what the game files' own checkout packed", packed == [True, False])
+
     # whatever it is made from
     def changes(what, path, text, **env):
         old, when = read(path), os.stat(path)
