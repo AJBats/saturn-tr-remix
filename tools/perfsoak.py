@@ -238,6 +238,12 @@ def worker(a):
                     step = STEP // 4
             m.send(f'frame_advance {step}', 'done frame_advance', 3600)
             frame += step
+            if a.save_at and newest_tick() >= a.save_at:
+                state = os.path.join(out, f'{a.level}_{a.save_at}.mcs').replace(os.sep, '/')
+                window.fill(m, m.word(cursor))
+                m.send(f'save_state {state}', 'ok save_state', 120)
+                print(f'saved a state at tick {newest_tick()}: {state}', flush=True)
+                return
             at = m.word(cursor)
             if at >= pairs or m.word(syms['gLevelID']) != mine:
                 break
@@ -316,7 +322,8 @@ def run(a):
             time.sleep(10)
             running = [p for p in running if p.poll() is None]
         running.append(subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures),
-                                              '--picture-run', str(a.picture_run)] + ['--untimed'] * a.untimed,
+                                              '--picture-run', str(a.picture_run)] + ['--untimed'] * a.untimed + \
+            ['--save-at', str(a.save_at)] * bool(a.save_at),
                                         stdout=open(f'{logs}/{k}.txt', 'w'), stderr=subprocess.STDOUT))
         print(f'worker for {k} ({lengths[k]} ticks)', flush=True)
     for p in running:
@@ -427,6 +434,7 @@ def main():
     p.add_argument('name')
     p.add_argument('--workers', type=int, default=8)
     p.add_argument('--levels', help='only these levels (names as the chain\'s carries have them, LEVEL1 the first)')
+    p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
     p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
     p.add_argument('--picture-run', type=int, default=6, help='this many vertical blanks\' pictures each time')
     p.add_argument('--pictures', type=int, default=0, help='pictures at every Nth tick of the chain, to '
@@ -437,6 +445,7 @@ def main():
     p.add_argument('name')
     p.add_argument('level')
     p.add_argument('--pictures', type=int, default=0)
+    p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
     p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
     p.add_argument('--picture-run', type=int, default=6)
     p = sub.add_parser('report')

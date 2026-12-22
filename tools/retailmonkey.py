@@ -71,7 +71,11 @@ def play(a, state, seed, worker):
                           '--state', os.path.abspath(state)], cwd=ROOT, capture_output=True, text=True, errors='replace')
     log = run.stdout + run.stderr
     open(f'{OUT}/{name}.log', 'w').write(log)
-    said = [s for s in log.splitlines() if re.search(r'ALIKE|PART|LOST|held|Error|rror:', s)]
+    said = [s for s in log.splitlines() if re.search(r'ALIKE|PART|LOST|no game tick since|rror:', s)]
+    if said and 'no game tick since' in said[0] and 'PART' not in log:
+        last = [r for r in open(f'{OUT}/{name}.txt') if r.startswith('rec ')][-1:] if os.path.exists(f'{OUT}/{name}.txt') else []
+        dead = last and int(last[0].split(' health ')[1].split()[0]) <= 0
+        return name, 'alike till ' + ('she died' if dead else 'retail held in a menu') + ': ' + said[0].strip()[:40]
     return name, said[0].strip() if said else 'no verdict: ' + log[-200:]
 
 

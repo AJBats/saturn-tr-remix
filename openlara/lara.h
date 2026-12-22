@@ -1922,7 +1922,6 @@ struct Lara : ItemObj
         cinfo.gapPos      = -WALL;
         cinfo.gapNeg      = -512;
         cinfo.gapCeiling  = 0;
-        cinfo.stopOnSlant = true;
 
         collideRoom(LARA_HEIGHT, 0);
 

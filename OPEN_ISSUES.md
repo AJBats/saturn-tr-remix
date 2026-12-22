@@ -2075,6 +2075,14 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Every item kept the floor height of its start in the level: a gorilla of Palace Midas saved in the middle of a step "climbed" from it on its first tick, into a wall with no path box, and the host stopped on a read past the zones. `gameLoad` reads the floor under each once all are in place, as retail's 0602c5ac does.
 - 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
 
+### 448. Lost Valley: Lara freezes in mid-slide on a slope beside another
+*Severity: she hangs on the slope, the slide starting again every tick · Confidence: confirmed (retail played beside the host) · Fix: done (branch `bot-blindspots`)*
+
+- Room 35, sliding at 29797, 1279, 9676: where one steep slope meets the next, the slide took the next for a wall (`cinfo.stopOnSlant`), was put back, stopped and started again, tick after tick. Retail slides on, turning to the new slope's way.
+- Retail's LaraSlideSlope (0601d658) sets none of the collision's slope flags (+0x68), as walk, run, roll and the rest do; `c_slide` set it since OpenLara. The other handlers' flags read beside retail's: none other differs in what it does.
+- **Fix:** the line removed. The 2,400 random ticks that found it now run as retail to the last. Every level's own route plays as before.
+- Found by `tools/retailmonkey.py`: random play off the bot's route, on the host and on retail, tick for tick.
+
 ### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
 *Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
 
