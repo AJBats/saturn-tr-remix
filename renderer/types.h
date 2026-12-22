@@ -390,6 +390,25 @@ struct RoomGeometry
 
 #define NO_GEOMETRY     0xFFFFFFFF
 
+// The faces that can show while the camera is in a box, for some of the level's rooms (saturn/view_faces/,
+// tools/viewfaces.py): what no camera in the box can see is left out of these lists. They stay in the level's
+// file (low work RAM); a room's vertices are its own.
+struct ViewRoom
+{
+    uint16_t data;          // the room whose geometry this is, by its place in the file
+    uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
+    uint32_t quads, triangles;      // where they lie, from the ViewFaces
+    uint16_t quadsCount, trianglesCount;
+    uint16_t facing[6];     // as RoomInfo.facing
+};
+struct ViewFaces
+{
+    int32_t lo[3], hi[3];   // the box, world units, both ends in it
+    uint32_t count;
+    ViewRoom rooms[1];      // count of them
+};
+#define NO_VIEW_ROOM    0xFFFF
+
 // The caustics under water: a vertex's shade offset is the wave at its start
 // (its index's) plus the frame's phase.
 struct RoomCaustics

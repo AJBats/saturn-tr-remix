@@ -455,6 +455,51 @@ static void fadeAfter(int32_t set)
     now->tick = tick;
 }
 
+#ifndef RENDER_LAB
+static const ViewFaces* gViewFaces;
+
+void roomsViewFaces(const ViewFaces* faces)
+{
+    *uncached(&gViewFaces) = faces;
+}
+
+// roomsJobsAsm, and from a camera in the level's box, the lists of what can show from there. Out of the hot
+// code's order (saturn.ld).
+static __attribute__((noinline, section(".text.viewfaces"))) void jobsMake(RoomsContext* ctx)
+{
+    roomsJobsAsm(ctx);
+    const ViewFaces* v = *uncached(&gViewFaces);
+    if (!v)
+        return;
+    for (int32_t k = 0; k < 3; k++)
+    {
+        if (ctx->camera[k] < v->lo[k] || ctx->camera[k] > v->hi[k])
+            return;
+    }
+    const ViewRoom* rooms = uncached(v->rooms);
+    for (int32_t i = 0; i < ctx->jobCount; i++)
+    {
+        FaceRoom &job = ctx->jobs[i];
+        for (uint32_t n = 0; n < v->count; n++)
+        {
+            const ViewRoom &r = rooms[n];
+            if (r.room != job.room)
+                continue;
+            job.quads = (RoomQuad*)(uint32_t(v) + r.quads);
+            job.triangles = (const RoomQuad*)(uint32_t(v) + r.triangles);
+            job.quadsCount = r.quadsCount;
+            job.trianglesCount = r.trianglesCount;
+            for (int32_t k = 0; k < 6; k++) {
+                job.facing[k] = r.facing[k];
+            }
+            break;
+        }
+    }
+}
+#else
+#define jobsMake roomsJobsAsm
+#endif
+
 void roomsSeen(bool take)
 {
     int32_t set = gFrameSet ^ 1;
@@ -477,7 +522,7 @@ void roomsSeen(bool take)
     underOnly(gUnderOnly[set]);
 #endif
     streamStep(&gCtx);
-    roomsJobsAsm(&gCtx);
+    jobsMake(&gCtx);
     if (gHide)
     {
         for (int32_t i = 0; i < gCtx.listed && i < ROOMS_LISTED; i++) {

@@ -105,6 +105,7 @@ import meshstore  # noqa: E402
 import planepack  # noqa: E402
 import ps1art  # noqa: E402
 import trsat  # noqa: E402
+import viewfaces  # noqa: E402
 import waterline  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2041,6 +2042,7 @@ class Packer:
 
             flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0) | \
                 (ROOM_UNDER if getattr(room, "under", False) else 0) | (ROOM_EMPTY if getattr(room, "empty", False) else 0)
+            room.packed = quads, room_quads, facing, triangles
             infos.append(struct.pack(">4h4H4B4B6H8I",
                 room.x // 256, room.z // 256, y_bottom, y_top,
                 len(room.quads), len(room.triangles), len(room.vertices), len(room.sprites),
@@ -2530,6 +2532,7 @@ class Packer:
         out.raw(getattr(lvl, "water_art", bytes(4)))
 
         rooms = self.write_rooms(out)
+        view = viewfaces.write(lvl, out)
         shared = self.textures.share_see_through(lvl.anim_ranges)
         if shared:
             print(f"{lvl.name}: animated room textures {', '.join(shared)} see-through in every frame")
@@ -2687,7 +2690,7 @@ class Packer:
             len(lvl.sprite_sequences), len(lvl.sound_sources), len(lvl.boxes), textures_count,
             len(lvl.sprite_textures), len(lvl.items), len(lvl.cameras), len(lvl.camera_frames), len(offsets) // 2)
         header += struct.pack(">35I",
-            palette, 0, water_art, rooms, floors, mesh_base, mesh_offsets_pos, anims, states, ranges,
+            palette, view, water_art, rooms, floors, mesh_base, mesh_offsets_pos, anims, states, ranges,
             commands, nodes, frames, models, static_meshes, textures, sprites, sprite_sequences,
             cameras, sound_sources, boxes, overlaps, *zones, anim_tex, items,
             camera_frames, sound_map, sound_infos, 0, sound_offsets)
