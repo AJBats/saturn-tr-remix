@@ -1,11 +1,24 @@
-# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
-# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
 # Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
-BLOCK_1 200
-DOOR_6 48
-DOOR_8 48
-MOVING_BLOCK 160
-SWITCH 16
-TRAP_BOULDER 176
-TRAP_CEILING 216
-TRAP_FLOOR 120
+1 TRAP_FLOOR 133    # (128)
+3 TRAP_FLOOR 133    # (128)
+4 TRAP_FLOOR 133    # (128)
+5 TRAP_FLOOR 133    # (128)
+6 TRAP_FLOOR 133    # (128)
+7 TRAP_FLOOR 133    # (128)
+8 TRAP_FLOOR 133    # (128)
+9 TRAP_FLOOR 133    # (128)
+10 TRAP_FLOOR 133    # (128)
+19 AMMO_MAGNUMS 136    # (128)
+20 SCION_PICKUP_QUALOPEC 96    # (64)
+21 DOOR_4 211    # (200)
+27 AMMO_MAGNUMS 136    # (128)
+28 MEDIKIT_BIG 136    # (128)
+29 SHOTGUN 136    # (128)
+31 MEDIKIT_BIG 136    # (128)
+57 TRAP_FLOOR 133    # (128)
+61 MEDIKIT_SMALL 136    # (128)
+64 MEDIKIT_SMALL 167    # (168)
+73 DOOR_5 134    # (128)

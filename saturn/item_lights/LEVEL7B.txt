@@ -1,15 +1,39 @@
-# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
-# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
 # Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
-CENTAUR_STATUE 104
-DOOR_1 160
-DOOR_2 112
-DOOR_3 200
-DOOR_4 216
-KEYHOLE_3 152
-SWITCH 72
-TRAP_BOULDER 32
-TRAP_FLOOR 240
-TRAP_SLAM 192
-TRAP_SPIKES 144
-TRAP_SWING_BLADE 32
+kind SWITCH 72
+0 MEDIKIT_BIG 136    # (128)
+1 AMMO_SHOTGUN 136    # (128)
+7 AMMO_MAGNUMS 136    # (128)
+8 AMMO_UZIS 136    # (128)
+9 AMMO_SHOTGUN 167    # (168)
+10 MEDIKIT_BIG 136    # (128)
+12 DOOR_1 135    # (128)
+17 SWITCH_WATER 133    # (128)
+21 MEDIKIT_SMALL 136    # (128)
+26 AMMO_SHOTGUN 136    # (128)
+27 AMMO_SHOTGUN 120    # (96)
+28 AMMO_MAGNUMS 112    # (48)
+35 SWITCH_WATER 133    # (128)
+38 TRAP_SPIKES 116    # (128)
+39 TRAP_SPIKES 116    # (128)
+47 MEDIKIT_SMALL 136    # (128)
+49 MEDIKIT_SMALL 167    # (176)
+51 DOOR_1 221    # (224)
+52 DOOR_1 221    # (224)
+53 DOOR_1 226    # (232)
+54 DOOR_1 135    # (128)
+55 DOOR_1 151    # (144)
+57 KEYHOLE_3 126    # (120)
+58 KEYHOLE_3 134    # (128)
+59 MEDIKIT_SMALL 72    # (8)
+63 MEDIKIT_BIG 96    # (56)
+68 AMMO_SHOTGUN 136    # (128)
+70 AMMO_SHOTGUN 96    # (56)
+71 AMMO_MAGNUMS 120    # (64)
+77 DOOR_3 143    # (128)
+83 DOOR_2 137    # (128)
+84 AMMO_MAGNUMS 136    # (128)
+85 AMMO_MAGNUMS 136    # (128)
+86 MEDIKIT_BIG 136    # (128)

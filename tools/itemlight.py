@@ -17,7 +17,8 @@ Not modelled: poses (each mesh as it is modelled, turned by the item's yaw alone
         build/itemlight/<LEVEL>.json, each item's numbers; prints the items past the limit (of 255, 8 by default),
         far ones only at distances they can be seen from; exits 1 if any isn't in tools/itemlight_known.txt.
         --accept writes that file for the levels given (one run at a time).
-        --fit: writes saturn/item_lights/<LEVEL>.txt for them instead (tools/itemtables.py), about 2 minutes a level.
+        --fit: writes saturn/item_lights/<LEVEL>.txt for them instead (tools/itemtables.py).
+        --plain: as if there were no such files (NO_ITEM_LIGHTS=1 for the packer).
 """
 import concurrent.futures
 import json
@@ -46,8 +47,9 @@ from texart import texels_of  # noqa: E402
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "build", "itemlight")
 KNOWN = os.path.join(HERE, "itemlight_known.txt")
-HEAD = """# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
-# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+HEAD = """# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
 # Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
 """
 LEVELS = ["GYM"] + [n for n, _, _ in darkspots.LEVELS]
@@ -86,6 +88,15 @@ class Texture:
         if key not in self.cache:
             e = np.minimum(255, self.theirs * 8 * int(light) // 128)
             self.cache[key] = float(((np.clip(e[..., None] + DITHER, 0, 255) >> 3).mean(-1) @ Y) @ self.use) * 255 / 31
+        return self.cache[key]
+
+    def apart(self, steps, light):
+        """How far the texels' colours are from the PlayStation's: the mean square over them and their channels, of 255."""
+        key = ("a", int(steps), int(light))
+        if key not in self.cache:
+            e = np.minimum(255, self.theirs * 8 * int(light) // 128)
+            there = (np.clip(e[..., None] + DITHER, 0, 255) >> 3).mean(-1)
+            self.cache[key] = float(((np.clip(self.ours - steps, 0, 31) - there) ** 2).mean(-1) @ self.use) * (255 / 31) ** 2
         return self.cache[key]
 
 
@@ -198,8 +209,10 @@ def shades(mesh, light, yaw):
     return ambient + reach * (n @ np.array([x * c - z * s, y, x * s + z * c]))
 
 
-def measure(items, it, steps, fogged, own, theirs):
-    """The item's brightness at each of DISTANCES, the game's and the PlayStation's, or None if nothing is drawn."""
+def measure(items, it, steps, fogged, own, theirs, ours=None, distances=DISTANCES, apart=False):
+    """The item's brightness at each of the distances, the game's (ours: its shade there, if not the PlayStation's)
+    and the PlayStation's, or None if nothing is drawn. apart: Texture.apart instead of the PlayStation's (models)."""
+    ours = it["intensity"] if ours is None else ours
     faces = items.faces(it["type"])
     if faces is None:
         return None
@@ -208,7 +221,7 @@ def measure(items, it, steps, fogged, own, theirs):
     out = []
     lit = it["intensity"] >= 0
     if lit:
-        sat, ps1 = ((it["intensity"] >> 5) << 5, 0, None), (it["intensity"], 0, None)
+        sat, ps1 = ((ours >> 5) << 5, 0, None), (it["intensity"], 0, None)
         if (it["intensity"] >> 5) == 0:
             lit = False         # packed 0: the game takes it for its room's light
     if it["intensity"] < 0 or not lit:
@@ -217,13 +230,14 @@ def measure(items, it, steps, fogged, own, theirs):
         off = 0
     else:
         off = 4096
-    for d in DISTANCES:
+    for d in distances:
         fog = max(0, d - FOG)
         if isinstance(faces, Texture):
-            s = (it["intensity"] >> 5 << 5) if it["intensity"] >= 0 else 0
+            s = (ours >> 5 << 5) if it["intensity"] >= 0 else 0
             s = min(8191, s + fog) if fogged else s
             light = (8191 - it["intensity"]) // 32 - fog // 32
-            out.append((faces.sat(steps[min(127, max(0, s >> 6))]), faces.ps1(max(0, min(255, light)))))
+            at, light = steps[min(127, max(0, s >> 6))], max(0, min(255, light))
+            out.append((faces.sat(at), faces.apart(at, light) if apart else faces.ps1(light)))
             continue
         a = min(8191, sat[0] - off + fog) if fog else sat[0] - off
         b = min(8191, ps1[0] - off + fog) if fog else ps1[0] - off
@@ -234,7 +248,8 @@ def measure(items, it, steps, fogged, own, theirs):
                 seen[id(mesh)] = (np.clip(shades(mesh, (a, sat[1], sat[2]), it["rotation"]) // 64, 0, 127).astype(int),
                                   255 - np.clip(shades(mesh, (b, ps1[1], ps1[2]), it["rotation"]) // 32, 0, 255).astype(int))
             q, l = seen[id(mesh)]
-            got += area * np.array([np.mean([tex.sat(steps[q[i]]) for i in idx]), np.mean([tex.ps1(l[i]) for i in idx])])
+            got += area * np.array([np.mean([tex.sat(steps[q[i]]) for i in idx]),
+                                    np.mean([tex.apart(steps[q[i]], l[i]) if apart else tex.ps1(l[i]) for i in idx])])
             total += area
         out.append(tuple(got / total))
     return out
@@ -345,13 +360,18 @@ def opened(data_dir, psx_dir, name):
 
 def level(data_dir, psx_dir, name):
     lvl, rooms, items, own, theirs = opened(data_dir, psx_dir, name)
+    given = [it["intensity"] for it in lvl.items]
+    itemtables.apply(lvl)
+    ours = [it["intensity"] for it in lvl.items]
+    for it, shade in zip(lvl.items, given):
+        it["intensity"] = shade
     steps, fogged, sight = np.array(itemtables.object_steps()), sprite_fogs(), Sight(lvl)
     out = []
     for i, it in enumerate(lvl.items):
         kind = NAMES.get(it["type"], str(it["type"]))
         if kind in UNSEEN:
             continue
-        got = measure(items, it, steps, fogged, own, theirs)
+        got = measure(items, it, steps, fogged, own, theirs, ours[i])
         if got is None:
             continue
         p = np.array([it["x"], it["y"], it["z"]], float)
@@ -374,69 +394,79 @@ def over(row):
 
 
 def fit(data_dir, psx_dir, name):
-    """{type: light} for saturn/item_lights/<level>.txt: each kind of item that stays where it is (models; types that share a
-    colour table together) at the light that brings its brightness nearest the PlayStation's, near and at the
-    distances it can be seen from; none where that gains little or puts an item past the limit that wasn't."""
+    """The lines of saturn/item_lights/<level>.txt, each the light that brings the colours of what it is for, texel by
+    texel, nearest the PlayStation's up close (their mean alone would turn a dark hole and a bright rim grey). An item
+    with a shade of its own: that shade. A kind that takes its room's light, if an item of it still stands out by more
+    than 8 of 255: the light its colours are stored for. The save crystal has a shine of its own, which the user
+    chose."""
     lvl, rooms, items, own, theirs = opened(data_dir, psx_dir, name)
-    steps, fogged, sight = np.array(itemtables.object_steps()), sprite_fogs(), Sight(lvl)
-    types = trsat.item_types()
-    moving = {types[n] for n in trsat.CREATURES} | {types["CRYSTAL"]}
+    steps, types = np.array(itemtables.object_steps()), trsat.item_types()
+    kinds = lambda t: NAMES.get(t, str(t))
+    gap = lambda it, ours=None: (lambda got: None if got is None else got[0][0] - got[0][1])(
+        measure(items, it, steps, False, own, theirs, ours, (0,)))
     placed = {}
     for it in lvl.items:
-        if it["type"] not in moving and it["type"] in items.models and NAMES.get(it["type"]) not in UNSEEN and items.faces(it["type"]):
+        if kinds(it["type"]) not in UNSEEN | {"CRYSTAL"} and items.faces(it["type"]):
             placed.setdefault(it["type"], []).append(it)
-    group = {t: {t} for t in placed}
-    users = {lut: who for lut, who in itemtables.users(lvl).items() if who <= set(placed)}
-    for who in users.values():
-        joined = set().union(*(group[t] for t in who))
-        for t in joined:
-            group[t] = joined
-    tables = lambda blob, lut: list(struct.unpack_from(">16H", blob, lut))
-    plain = {lut: [ps1art.lit(c, pack_level.BASE_LIGHT) for c in tables(items.objects1, lut)] for lut in users}
 
-    def draw(luts, light):
-        """The group's tables stored for light (None: as any object's), and its items' numbers."""
-        blob = bytearray(items.objects)
-        for lut in luts:
-            struct.pack_into(">16H", blob, lut, *(plain[lut] if light is None else
-                                                  [itemtables.stored(c, light, steps) for c in tables(items.objects1, lut)]))
+    # the kinds' colours
+    still = lambda t: t in items.models and t not in {types[n] for n in trsat.CREATURES}
+    lit = {t for t, its in placed.items() if still(t) and all(it["intensity"] < 0 for it in its)}
+    users = {lut: who for lut, who in itemtables.users(lvl).items() if who <= lit}
+    blob0 = items.objects
+    tables = lambda lut: struct.unpack_from(">16H", items.objects1, lut)
+    chosen = {}
+
+    def draw(at):
+        blob = bytearray(blob0)
+        for lut, who in users.items():
+            if len({at.get(t) for t in who}) == 1 and None not in {at.get(t) for t in who}:
+                struct.pack_into(">16H", blob, lut, *[itemtables.stored(c, at[next(iter(who))], steps) for c in tables(lut)])
         items.objects = bytes(blob)
         items.tex = {key: t for key, t in items.tex.items() if key[0] != "object"}
 
-    out = {}
-    for joined in {id(g): g for g in group.values()}.values():
-        luts = [lut for lut, who in users.items() if who <= joined]
-        its = [it for t in joined for it in placed[t]]
-        if not luts:
+    for t in sorted(lit):
+        # (with the kinds it shares a table with, together)
+        joined, grown = {t}, True
+        while grown:
+            more = set().union(joined, *(who for who in users.values() if who & joined))
+            grown, joined = more != joined, more
+        if joined & set(chosen) or not any(who <= joined for who in users.values()):
             continue
-        around = []
-        for it in its:
-            p = np.array([it["x"], it["y"], it["z"]], float)
-            r = [rooms.round(it["room"], p, d) for d in DISTANCES]
-            far = sight.farthest(p)[0]
-            around.append([(v[0] - v[1]) if v is not None else 0.0 for v, d in zip(r, DISTANCES) if d <= max(far, 1)])
+        its = [it for k in joined for it in placed[k]]
+        round_it = [rooms.round(it["room"], np.array([it["x"], it["y"], it["z"]], float), 0) for it in its]
 
         def judge(light):
-            draw(luts, light)
-            cost, past = 0.0, set()
-            for n, (it, off) in enumerate(zip(its, around)):
-                got = measure(items, it, steps, fogged, own, theirs)
-                for (a, b), r in zip(got, off):
-                    cost += max(0.0, abs(a - b) - 1) ** 2
-                    if a - b - r > 8:
-                        past.add(n)
-            return cost, past
+            draw({**chosen, **({} if light is None else {k: light for k in joined})})
+            gaps = [gap(it) for it in its]
+            return (sum(measure(items, it, steps, False, own, theirs, None, (0,), True)[0][1] for it in its),
+                    {n for n, (g, r) in enumerate(zip(gaps, round_it)) if g - (0 if r is None else r[0] - r[1]) > 8})
         before, was = judge(None)
-        best, at = before, None
-        for light in range(16, 256, 8):
-            cost, past = judge(light)
-            if cost < best and past <= was:
-                best, at = cost, light
-        if at is not None and best < 0.7 * before and before - best > 4 * len(its):
-            out.update({t: at for t in joined})
-        else:
-            at = None
-        draw(luts, at)
+        if not was:
+            continue
+        tried = [(judge(light), light) for light in range(16, 256, 8)]
+        cost, at = min(((c, light) for (c, past), light in tried if past <= was), default=(before, None))
+        if at is not None and cost < 0.7 * before:
+            chosen.update({k: at for k in joined})
+    draw(chosen)
+    out = [f"kind {kinds(t)} {light}" for t, light in sorted(chosen.items(), key=lambda p: kinds(p[0]))]
+
+    # the items' own shades
+    done = {}
+    for i, it in enumerate(lvl.items):
+        t, has = it["type"], it["intensity"] >> 5
+        if t not in placed or has <= 0:
+            continue
+        key = (t, it["intensity"])              # (a shade of its own lights it alike wherever it stands and turns)
+        if key not in done:
+            done[key], apart = has, lambda light: measure(items, it, steps, False, own, theirs, light << 5, (0,), True)[0][1]
+            before = apart(has)
+            if before >= 1:
+                best = min(range(1, 256), key=lambda light: (round(apart(light), 2), abs(light - has)))
+                if apart(best) < 0.9 * before:
+                    done[key] = best
+        if done[key] != has:
+            out.append(f"{i} {kinds(t)} {done[key]}    # ({has})")
     return out
 
 
@@ -446,8 +476,8 @@ def fit_all(data_dir, psx_dir, names):
     with concurrent.futures.ProcessPoolExecutor(3) as pool:
         for name, lights in zip(names, pool.map(fit, [data_dir] * len(names), [psx_dir] * len(names), names)):
             with open(os.path.join(itemtables.LIGHTS, name + ".txt"), "w", encoding="utf-8", newline="\n") as f:
-                f.write(HEAD + "".join(f"{NAMES[t]} {light}\n" for t, light in sorted(lights.items(), key=lambda p: NAMES[p[0]])))
-            print(name, {NAMES[t]: light for t, light in lights.items()}, flush=True)
+                f.write(HEAD + "".join(line + "\n" for line in lights))
+            print(name, len(lights), "lines", [line for line in lights if line.startswith("kind")], flush=True)
     return 0
 
 
@@ -473,9 +503,11 @@ def main():
         k = args.index("--limit")
         limit = float(args[k + 1])
         del args[k:k + 2]
-    accept, fitted = "--accept" in args, "--fit" in args
-    args = [a for a in args if a not in ("--accept", "--fit")]
+    accept, fitted, plain = "--accept" in args, "--fit" in args, "--plain" in args
+    args = [a for a in args if a not in ("--accept", "--fit", "--plain")]
     data_dir, psx_dir, names = args[0], args[1], args[2:] or LEVELS
+    if fitted or plain:
+        os.environ["NO_ITEM_LIGHTS"] = "1"
     if fitted:
         return fit_all(data_dir, psx_dir, names)
     os.makedirs(OUT, exist_ok=True)
@@ -483,7 +515,7 @@ def main():
     new = 0
     for name in names:
         got = level(data_dir, psx_dir, name)
-        with open(os.path.join(OUT, name + ".json"), "w") as f:
+        with open(os.path.join(OUT, name + ("_plain" if plain else "") + ".json"), "w") as f:
             json.dump(dict(distances=DISTANCES, items=got), f, indent=0)
         # (the save crystal has a shine of its own, which the user chose)
         judged = [g for g in got if g["kind"] != "CRYSTAL"]

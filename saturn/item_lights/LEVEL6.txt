@@ -1,11 +1,69 @@
-# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
-# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
 # Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
-BLOCK_1 48
-DOOR_1 48
-DOOR_2 48
-DOOR_3 48
-DOOR_4 48
-DOOR_6 200
-DOOR_7 168
-TRAP_FLOOR 96
+kind BLOCK_1 48
+kind DOOR_1 48
+kind DOOR_2 48
+kind DOOR_3 48
+kind DOOR_4 48
+4 TRAP_SPIKES 116    # (128)
+5 TRAP_FLOOR 190    # (184)
+6 MEDIKIT_SMALL 136    # (128)
+7 AMMO_SHOTGUN 136    # (128)
+8 MAGNUMS 144    # (128)
+16 MEDIKIT_BIG 136    # (128)
+17 DOOR_6 209    # (216)
+22 LEADBAR 88    # (64)
+29 DOOR_6 135    # (128)
+40 LEADBAR 136    # (128)
+44 TRAP_SPIKES 116    # (128)
+45 TRAP_SPIKES 116    # (128)
+46 TRAP_SPIKES 116    # (128)
+47 TRAP_SPIKES 116    # (128)
+48 TRAP_SPIKES 116    # (128)
+49 TRAP_SPIKES 116    # (128)
+50 TRAP_SPIKES 116    # (128)
+51 TRAP_SPIKES 116    # (128)
+52 TRAP_SPIKES 116    # (128)
+53 TRAP_SPIKES 116    # (128)
+54 TRAP_SPIKES 116    # (128)
+55 TRAP_SPIKES 116    # (128)
+56 TRAP_SPIKES 116    # (128)
+57 TRAP_SPIKES 116    # (128)
+58 TRAP_SPIKES 116    # (128)
+59 TRAP_SPIKES 116    # (128)
+60 TRAP_SPIKES 116    # (128)
+61 TRAP_SPIKES 116    # (128)
+62 TRAP_SPIKES 116    # (128)
+63 TRAP_SPIKES 116    # (128)
+64 TRAP_SPIKES 116    # (128)
+65 TRAP_SPIKES 116    # (128)
+66 LEADBAR 80    # (48)
+78 MEDIKIT_SMALL 136    # (128)
+81 SWITCH 137    # (128)
+82 SWITCH 137    # (128)
+83 SWITCH 137    # (128)
+84 SWITCH 137    # (128)
+85 SWITCH 137    # (128)
+86 SWITCH 137    # (128)
+87 MEDIKIT_BIG 136    # (128)
+90 MEDIKIT_SMALL 136    # (128)
+91 AMMO_MAGNUMS 136    # (128)
+93 AMMO_SHOTGUN 136    # (128)
+95 SWITCH 137    # (128)
+100 AMMO_MAGNUMS 136    # (128)
+101 AMMO_MAGNUMS 136    # (128)
+112 AMMO_UZIS 136    # (128)
+113 AMMO_SHOTGUN 136    # (128)
+114 MEDIKIT_SMALL 136    # (128)
+117 AMMO_MAGNUMS 136    # (128)
+118 MEDIKIT_SMALL 136    # (128)
+119 TRAP_FLOOR 231    # (224)
+120 TRAP_FLOOR 223    # (216)
+121 TRAP_FLOOR 208    # (200)
+122 MEDIKIT_BIG 136    # (128)
+124 DOOR_7 159    # (128)
+128 DOOR_7 159    # (128)
+129 MEDIKIT_BIG 136    # (128)
+132 SWITCH 137    # (128)

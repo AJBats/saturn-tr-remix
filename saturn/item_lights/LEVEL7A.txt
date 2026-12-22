@@ -1,11 +1,50 @@
-# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
-# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
 # Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
-BLOCK_2 120
-DOOR_1 168
-DOOR_2 208
-DOOR_3 200
-KEYHOLE_1 96
-KEYHOLE_3 208
-SWITCH 88
-TRAP_DOOR_1 56
+kind SWITCH 80
+2 MEDIKIT_BIG 112    # (80)
+3 AMMO_SHOTGUN 96    # (56)
+4 MEDIKIT_SMALL 112    # (96)
+6 DOOR_1 135    # (128)
+9 TRAP_DOOR_1 192    # (200)
+10 TRAP_DOOR_1 192    # (200)
+15 DOOR_1 135    # (128)
+16 DOOR_1 135    # (128)
+17 KEYHOLE_2 117    # (128)
+18 KEYHOLE_2 117    # (128)
+25 DOOR_3 143    # (128)
+26 KEYHOLE_3 110    # (88)
+32 MAGNUMS 144    # (128)
+33 MEDIKIT_BIG 136    # (128)
+34 DOOR_1 135    # (128)
+40 MEDIKIT_BIG 112    # (88)
+42 TRAP_SPIKES 201    # (192)
+45 DOOR_3 143    # (128)
+52 SWITCH_WATER 133    # (128)
+54 MEDIKIT_SMALL 128    # (112)
+55 SHOTGUN 88    # (32)
+56 MEDIKIT_BIG 104    # (72)
+60 DOOR_3 143    # (128)
+62 DOOR_3 143    # (128)
+63 KEYHOLE_3 110    # (88)
+64 TRAP_SPIKES 116    # (128)
+66 MEDIKIT_SMALL 159    # (160)
+70 DOOR_2 135    # (128)
+74 TRAP_FLOOR 121    # (112)
+78 AMMO_MAGNUMS 136    # (128)
+79 AMMO_MAGNUMS 136    # (128)
+80 MEDIKIT_BIG 112    # (88)
+83 DOOR_1 135    # (128)
+88 TRAP_SPIKES 116    # (128)
+89 MEDIKIT_BIG 136    # (128)
+90 AMMO_MAGNUMS 136    # (128)
+91 AMMO_MAGNUMS 136    # (128)
+92 AMMO_MAGNUMS 104    # (32)
+94 AMMO_SHOTGUN 128    # (112)
+95 AMMO_SHOTGUN 136    # (128)
+96 AMMO_SHOTGUN 136    # (128)
+99 AMMO_SHOTGUN 136    # (128)
+101 DOOR_3 143    # (128)
+103 DOOR_3 143    # (128)
+107 MEDIKIT_BIG 136    # (128)

@@ -1,14 +1,21 @@
-"""The colour tables of what stands still, stored for the light it stands in (OPEN_ISSUES 446). For the levels'
-second set (Remix colours, PS1_LIGHTING=1).
+"""The items' own light, matched to the PlayStation's in the level data (OPEN_ISSUES 446). For the levels' second
+set (Remix colours, PS1_LIGHTING=1).
 
 The game darkens an object by taking the same steps off every colour (saturn/render.cpp kObjectCurve), where the
-PlayStation multiplies: over all textures the mean is the PlayStation's, but a bright texture in a dim room comes out
-too bright. An item that never moves to another light can have what the game will take off added to its colours first:
-at that light every texel is then the PlayStation's, and near it, close. No work in the game.
+PlayStation multiplies: over all textures the mean is the PlayStation's, but one bright texture in a dim place comes
+out too bright, one dark texture too dark. Every item with a shade of its own holds it in a byte (1 .. 255, 128 the
+texture's own colours; 0: its room's light): here that byte is the one that draws the item's colours
+nearest the PlayStation's. The byte is there already: no more level data, and no work in the game.
 
-saturn/item_lights/<level>.txt says which: an item's type, the light (the PlayStation's vertex colour, 128 the
-texture's own colours). tools/itemlight.py --fit writes it: run it again after a change to kObjectCurve.
-A table is stored so only if every model and static mesh drawing from it is of a type listed at the same light.
+An item without one (a switch, a keyhole, a block) takes its room's light, and has no byte to set. Where one still
+stands out, its kind's colour tables are stored for the light it stands in instead: what the game will take off is
+added to its colours first. That costs a table of 32 bytes where the kind had shared one. Only a table that no
+static mesh and no kind not listed at the same light draws from is stored so.
+
+saturn/item_lights/<level>.txt, written by tools/itemlight.py --fit (run it again after a change to kObjectCurve or
+to the objects' colours); a line can be changed or taken out by hand:
+    <item index> <its kind> <the byte>
+    kind <kind> <the light, as the PlayStation's vertex colour: 128 the texture's own colours>
 """
 import collections
 import os
@@ -25,16 +32,37 @@ DITHER = (-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2)      # the Pla
 def object_steps():
     """render.cpp's steps off (negative: brighter) for a mesh's or a sprite's shade in quarter levels, 0 .. 127."""
     with open(os.path.join(ROOT, "saturn", "render.cpp"), encoding="utf-8") as f:
-        found = re.search(r"kObjectCurve\[[^\]]*\] = \{([^}]*)\}", f.read())
-    at = [int(v) for v in found.group(1).split(",") if v.strip()]       # by light 0 .. 31
-    if len(at) != 32:
-        raise ValueError("render.cpp's kObjectCurve isn't a step for each of 32 lights")
+        found = re.search(r"kObjectCurve\[PS1_BASE \+ 1\] = \{([^}]*)\}", f.read())
+    curve = [int(v) for v in found.group(1).split(",") if v.strip()]
+    base = len(curve) - 1
+    at = [curve[light] if light < base else -min(light - base, 15) for light in range(32)]
     out = []
     for q in range(128):
         e = max(0, min(31 * 8, 2 * q - 3))
         g, part = e >> 3, e & 7
         out.append((at[31 - g] * (8 - part) + at[31 - min(g + 1, 31)] * part + 4) >> 3)
     return out
+
+
+def lines(name):
+    """The words of each line of a level's file."""
+    path = os.path.join(LIGHTS, name + ".txt")
+    if not os.path.exists(path) or os.environ.get("NO_ITEM_LIGHTS") == "1":
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [w for w in (line.split("#")[0].split() for line in f) if w]
+
+
+def apply(lvl):
+    """The level's items given the light of saturn/item_lights/."""
+    types = trsat.item_types()
+    for w in lines(lvl.name):
+        if w[0] == "kind":
+            continue
+        it, light = lvl.items[int(w[0])], int(w[2])
+        if it["type"] != types[w[1]] or it["intensity"] >> 5 <= 0 or not 1 <= light <= 255:
+            raise ValueError(f"{lvl.name}: {' '.join(w)}: not a {w[1]} with a shade of its own, or a light out of 1 .. 255")
+        it["intensity"] = light << 5
 
 
 def stored(c, light, steps):
@@ -86,18 +114,9 @@ def users(lvl):
 
 
 def listed(name):
-    """{type: light} of a level."""
-    types, out = trsat.item_types(), {}
-    path = os.path.join(LIGHTS, name + ".txt")
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                w = line.split("#")[0].split()
-                if w and w[0] not in types:
-                    raise ValueError(f"{path}: no item type {w[0]}")
-                if w:
-                    out[types[w[0]]] = int(w[1])
-    return out
+    """{type: light} of a level's kinds."""
+    types = trsat.item_types()
+    return {types[w[1]]: int(w[2]) for w in lines(name) if w[0] == "kind"}
 
 
 def tables(lvl, lights=None):

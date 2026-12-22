@@ -4,7 +4,7 @@ room textures' rule before 2026-12-09, planepack.rebase_curve_channels). Remix c
 
 --mean: instead the steps off whose mean brightness as the eye sees it (luma) is nearest the PlayStation's
 at the middle of each of our light steps (an object's light is the shade >> 8, eight of the PlayStation's
-steps of 255 - shade >> 5), light 0 .. 31 (past PS1_BASE negative: brighter; black at light 0), never lighter as the light falls.
+steps of 255 - shade >> 5), never lighter as the light falls.
 
 usage: python tools/objectcurve.py <DATA dir> <PSXDATA dir> [--mean] [LEVEL ...]
 """
@@ -70,26 +70,18 @@ def ps1_mid(v, light):
     """A channel of v (of 31) as the PlayStation draws it at the middle of our light step (its vertex colour
     8 x light + 4 of 128; our colours held at PS1_BASE x 8), the mean over its dither, in 1/16 steps."""
     lit = v * 8 * (8 * light + 4) // (8 * planepack.PS1_BASE)
-    return sum(min(255, max(min(lit, 255) + d, 0)) >> 3 for d in planepack.PS1_DITHER)
+    return sum(max(lit + d, 0) >> 3 for d in planepack.PS1_DITHER)
 
 
 def mean_curve(rgb):
-    """The steps off at light 0 .. 31 (negative: brighter) whose mean luma is nearest the PlayStation's, never
-    lighter as the light falls."""
+    """The steps off at light 0 .. PS1_BASE whose mean luma is nearest the PlayStation's, never lighter as the
+    light falls."""
     luma = planepack.LUMA
-    base = planepack.PS1_BASE
-
-    def off(light, choices):
+    curve, last = [0] * (planepack.PS1_BASE + 1), 0
+    for light in range(planepack.PS1_BASE - 1, -1, -1):
         want = sum(y * rgb[k][v] * ps1_mid(v, light) for k, y in enumerate(luma) for v in range(32))
-        return min(choices, key=lambda d: abs(
-            sum(y * rgb[k][v] * min(max(v - d, 0), 31) * 16 for k, y in enumerate(luma) for v in range(32)) - want))
-
-    curve = [0] * 32
-    for light in range(base - 1, -1, -1):
-        curve[light] = off(light, range(curve[light + 1], 32))
-    for light in range(base + 1, 32):
-        curve[light] = off(light, range(curve[light - 1], -16, -1))
-    curve[0] = 31           # black, every colour, as the PlayStation's: the mean alone leaves the brightest showing
+        last = curve[light] = min(range(last, 32), key=lambda d: abs(
+            sum(y * rgb[k][v] * max(v - d, 0) * 16 for k, y in enumerate(luma) for v in range(32)) - want))
     return curve
 
 

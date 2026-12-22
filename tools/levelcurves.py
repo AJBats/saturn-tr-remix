@@ -344,8 +344,8 @@ def build(data_dir, psx_dir, out_path, spot):
                    for r in lvl.rooms if r.index not in spare}
     ps1_lights = {p.index: {"ambient": p.ambient, "lights": [dict(x=l[0], y=l[1], z=l[2], intensity=signed(l[3]), radius=l[4]) for l in p.lights]}
                   for p in psx.rooms if p.index not in spare}
-    curve_line = next(line for line in open(os.path.join(os.path.dirname(HERE), "saturn", "render.cpp")) if "kObjectCurve[32] =" in line)
-    object_curve = [int(v) for v in curve_line.split("{")[1].split("}")[0].split(",") if v.strip()]
+    curve_line = next(line for line in open(os.path.join(os.path.dirname(HERE), "saturn", "render.cpp")) if "kObjectCurve[PS1_BASE + 1] =" in line)
+    object_curve = [int(v) for v in curve_line.split("{")[1].split("}")[0].split(",")]
     data = {"goto": GOTO.get(spot, []), "dark": dark, "bright": bright, "level": LEVEL, "vroom": vroom,
             "openings": {r.index: [[o, *[sum(r.x * (k == 0) + r.z * (k == 2) + v[k] for v in verts) / len(verts) for k in range(3)],
                                     [[r.x + v[0], v[1], r.z + v[2]] for v in verts]] for o, _, verts in r.portals]

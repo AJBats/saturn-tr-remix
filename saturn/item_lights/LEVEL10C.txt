@@ -1,12 +1,54 @@
-# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
-# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
+# item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
+# takes its room's light, the light its colours are stored for.
 # Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
-BLOCK_1 32
-SCION_TARGET 72
-SWITCH 72
-TRAP_DOOR_1 80
-TRAP_FLOOR 128
-TRAP_LAVA 104
-TRAP_SLAM 16
-TRAP_SPIKES 32
-TRAP_SWING_BLADE 96
+kind LIGHTNING 176
+kind TRAP_SLAM 72
+kind TRAP_SPIKES 216
+2 TRAP_FLOOR 143    # (128)
+8 DOOR_1 135    # (128)
+15 TRAP_LAVA 145    # (136)
+16 TRAP_LAVA 145    # (136)
+17 TRAP_LAVA 145    # (136)
+18 TRAP_LAVA 153    # (152)
+19 DOOR_1 220    # (208)
+21 MEDIKIT_SMALL 136    # (128)
+37 AMMO_UZIS 136    # (128)
+41 TRAP_FLOOR 143    # (128)
+42 TRAP_FLOOR 143    # (128)
+48 TRAP_FLOOR 143    # (128)
+49 MEDIKIT_BIG 136    # (128)
+50 AMMO_UZIS 136    # (128)
+51 MEDIKIT_BIG 136    # (128)
+52 MEDIKIT_BIG 136    # (128)
+55 TRAP_FLOOR 143    # (128)
+56 TRAP_FLOOR 143    # (128)
+57 TRAP_FLOOR 143    # (128)
+64 MEDIKIT_SMALL 136    # (128)
+80 AMMO_UZIS 136    # (128)
+81 AMMO_UZIS 136    # (128)
+83 AMMO_UZIS 136    # (128)
+84 AMMO_UZIS 136    # (128)
+85 AMMO_UZIS 136    # (128)
+86 DOOR_2 143    # (128)
+88 AMMO_UZIS 136    # (128)
+89 AMMO_UZIS 136    # (128)
+90 AMMO_UZIS 136    # (128)
+91 AMMO_UZIS 136    # (128)
+92 AMMO_UZIS 136    # (128)
+93 AMMO_UZIS 136    # (128)
+95 AMMO_UZIS 136    # (128)
+96 AMMO_UZIS 136    # (128)
+97 AMMO_UZIS 136    # (128)
+98 AMMO_UZIS 136    # (128)
+99 AMMO_UZIS 136    # (128)
+100 AMMO_UZIS 136    # (128)
+102 TRAP_FLOOR 207    # (224)
+116 DOOR_2 159    # (152)
+119 AMMO_UZIS 136    # (128)
+122 MEDIKIT_BIG 136    # (128)
+123 AMMO_SHOTGUN 136    # (128)
+124 AMMO_MAGNUMS 136    # (128)
+126 AMMO_UZIS 136    # (128)
+127 AMMO_UZIS 136    # (128)
+128 MEDIKIT_BIG 136    # (128)
