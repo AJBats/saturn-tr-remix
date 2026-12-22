@@ -2,6 +2,7 @@
 A throwaway queue and lock file; the measuring tools stood in for by a function that takes the hold as they do."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -23,7 +24,7 @@ root = tempfile.mkdtemp(prefix='test_satqueue_')
 hw.LOCK_FILE = os.path.join(root, 'lock.json')
 hw.LOCK_GATE = hw.LOCK_FILE + '.gate'
 hw.power_off = lambda: events.append('off')
-hw.deploy = lambda folder, out: events.append(f'deploy {os.path.basename(os.path.dirname(folder))}')
+hw.deploy = lambda folder, out: events.append(f'deploy {os.path.basename(folder)}')
 q.QUEUE = os.path.join(root, 'queue')
 
 build = os.path.join(root, 'build')
@@ -64,8 +65,42 @@ def states():
     return {q.read_job(p)['tag']: q.read_job(p)['state'] for p in q.job_paths()}
 
 
-def run(then=None):
+card, saved = os.path.join(root, 'card'), os.path.join(root, 'saved')
+os.makedirs(card)
+for name, text in (('autoboot.cue', 'FILE "tomb_track01.iso" BINARY\nFILE "tomb_track02.bin" BINARY\n'),
+                   ('tomb_track01.iso', 'played'), ('tomb_track02.bin', 'two'), ('another game.bin', 'his')):
+    with open(os.path.join(card, name), 'w') as f:
+        f.write(text)
+q.copy_card(card, saved, lambda: card)
+
+
+def run(then=saved):
     q.run(types.SimpleNamespace(then=then, until=None))
+
+
+def refuses(then):
+    """No run made and nothing deployed, with this as the backup."""
+    before, was = list(events), states()
+    try:
+        run(then)
+    except SystemExit:
+        return events == before and states() == was
+    return False
+
+
+check('a backup holds the disc on the card, no other game, and its KEEP',
+      sorted(os.listdir(saved)) == ['KEEP', 'autoboot.cue', 'tomb_track01.iso', 'tomb_track02.bin'] and not q.backup_wrong(saved))
+card2 = os.path.join(root, 'card2')
+shutil.copytree(card, card2)
+with open(os.path.join(card2, 'tomb_track01.iso'), 'w') as f:
+    f.write('plaYed')
+try:
+    q.copy_card(card, os.path.join(root, 'unequal'), lambda: card2)
+    refused = False
+except SystemExit:
+    refused = True
+check('a copy that differs from the card is refused and gets no KEEP',
+      refused and not os.path.exists(os.path.join(root, 'unequal', 'KEEP')))
 
 
 add('a', times=2)
@@ -73,9 +108,18 @@ with open(os.path.join(build, 'disc', 'tomb_track01.iso'), 'w') as f:
     f.write('built again')
 kept = os.path.join(os.path.dirname(q.job_paths()[0]), 'disc', 'tomb_track01.iso')
 check("a build after queueing doesn't change the queued disc", open(kept).read() == 'one')
-run(then=build)
+check('no run with no backup', refuses(os.path.join(root, 'gone')))
+check('nor with a disc that is not marked as one', refuses(os.path.join(build, 'disc')))
+broken = os.path.join(root, 'broken')
+shutil.copytree(saved, broken)
+with open(os.path.join(broken, 'tomb_track01.iso'), 'w') as f:
+    f.write('plaYed')
+check('nor with one that has changed', refuses(broken))
+os.remove(os.path.join(broken, 'tomb_track01.iso'))
+check('nor with one missing a file', refuses(broken))
+run()
 check('every run done, in turn', states() == {'a_1': 'done', 'a_2': 'done'})
-check('the played disc back last, the Saturn off after it', events[-2:] == ['deploy build', 'off'])
+check('the played disc back last, the Saturn off after it', events[-2:] == ['deploy saved', 'off'])
 check('the results kept', all(os.path.exists(os.path.join(os.path.dirname(p), 'result.json')) for p in q.job_paths()))
 
 events.clear()
@@ -154,11 +198,32 @@ def takes_over(where, job, real=fake_run):
 
 q.run_job = takes_over
 events.clear()
-run(then=build)
+run()
 check('someone starting to play stops the queue after the run it is in',
       states()['late'] == 'done' and states()['later'] == 'waiting')
 check('and nothing is put on the card under them', not any(e.startswith('deploy') for e in events))
 
+
+hw.lock_release(q.PLAYER)
+lost = os.path.join(root, 'lost')
+shutil.copytree(saved, lost)
+
+
+def loses_it(where, job, real=fake_run):
+    os.remove(os.path.join(lost, 'tomb_track01.iso'))
+    return real(where, job)
+
+
+q.run_job = loses_it
+add('one_more')
+events.clear()
+try:
+    run(lost)
+    told = False
+except SystemExit as e:
+    told = 'NOT BACK' in str(e)
+check('a backup lost during the runs stops them before the next, and says the card is not put back',
+      told and [e for e in events if e != 'off'] == ['run later'] and states()['one_more'] == 'waiting')
 
 
 def has_disc(tag):
@@ -175,7 +240,7 @@ check('the disc it was copied from is untouched', len(os.listdir(os.path.join(bu
       and open(os.path.join(build, 'disc', 'tomb_track02.bin')).read() == 'two')
 check('a run that failed without a result keeps its disc', has_disc('fails'))
 check('a bad run with its result recorded does not', not has_disc('scene'))
-check('a waiting run keeps its disc', has_disc('later'))
+check('a waiting run keeps its disc', has_disc('one_more'))
 
 add('held')
 add('keep')

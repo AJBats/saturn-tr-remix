@@ -8,10 +8,14 @@
         level and, on a scene that holds still, the same rooms, meshes and faces, or the run is marked bad
         --first: before the runs already waiting, a queue that is running too
     python -I tools/satqueue.py list
-    python -I tools/satqueue.py run [--then FOLDER] [--until HH:MM]
+    python -I tools/satqueue.py backup FOLDER
+        the disc on the card, copied to a new folder with nothing written to the card, compared with the card and marked
+        KEEP, which also holds each file's checksum
+    python -I tools/satqueue.py run --then FOLDER [--until HH:MM]
         every waiting run in turn, each by its own tool, which holds the Saturn from the deploy to the power-off;
-        one that fails is tried once more and the rest go on. --then: this disc (the one being played) goes back on the
-        card at the end, the Saturn left off. --until: no run starts after that time. Refuses while the Saturn is held
+        one that fails is tried once more and the rest go on. --then: this disc, a `backup` of the one being played, goes
+        back on the card at the end, the Saturn left off; nothing is written to the card unless it is whole. --until: no run starts
+        after that time. Refuses while the Saturn is held
     python -I tools/satqueue.py play      someone is playing: no run by any session starts till `done`
     python -I tools/satqueue.py done
     python -I tools/satqueue.py stop      `run` ends after the run it is in
@@ -23,8 +27,10 @@ The queue is the main checkout's build/satqueue, one for every worktree. Results
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -158,11 +164,70 @@ def run_job(where, job):
         return json.load(f), ''
 
 
+def checksum(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        while chunk := f.read(hw.COPY_CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def backup_wrong(folder):
+    """Why a folder is no backup to write over the card with, or ''."""
+    try:
+        with open(os.path.join(folder, 'KEEP'), encoding='utf-8') as f:
+            sums = json.load(f)
+        if 'autoboot.cue' not in sums or len(sums) < 2:
+            return 'its KEEP lists no disc'
+        changed = [n for n, want in sums.items() if checksum(os.path.join(folder, n)) != want]
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        return f'{e}'
+    return f'changed since it was made: {" ".join(changed)}' if changed else ''
+
+
+def copy_card(root, folder, reread):
+    """The disc at the card's root copied to a new folder, compared with the card read afresh (reread gives its root
+    again), then marked KEEP with the files' checksums. Only reads the card."""
+    os.makedirs(folder)
+    shutil.copy2(os.path.join(root, 'autoboot.cue'), folder)
+    with open(os.path.join(folder, 'autoboot.cue')) as f:
+        names = ['autoboot.cue'] + re.findall(r'FILE "([^"]+)"', f.read())
+    for name in names[1:]:
+        shutil.copy2(os.path.join(root, name), folder)
+    root = reread()
+    different = [n for n in names if not hw.same_bytes(os.path.join(root, n), os.path.join(folder, n))]
+    if different or len(names) < 2:
+        sys.exit(f'{folder} is no backup, and has no KEEP: {len(names)} files, different from the card: {different}')
+    sums = {n: checksum(os.path.join(folder, n)) for n in names}
+    with open(os.path.join(folder, 'KEEP'), 'w', encoding='utf-8') as f:
+        json.dump(sums, f, indent=1)
+    return names
+
+
+def backup(a):
+    def reread():
+        with hw.card_released(hw.card_root()[0]):
+            pass
+        return hw.card_root()
+
+    if os.path.exists(a.folder):
+        sys.exit(f'{a.folder} is there already')
+    with hw.held(hw.run_name('satqueue', 'backup'), "a copy of the card's disc, only reading the card", 0):
+        hw.power_off()
+        hw.card('pc')
+        try:
+            names = copy_card(hw.card_root(), a.folder, reread)
+        finally:
+            hw.card('saturn')
+    print(f'{a.folder}: {len(names)} files, all equal to the card')
+
+
 def run(a):
     stop = os.path.join(QUEUE, 'stop')
     asked = os.path.getmtime(stop) if os.path.exists(stop) else 0
-    if a.then:
-        hw.disc_files(disc_of(a.then)[0])
+    if wrong := backup_wrong(a.then):
+        sys.exit(f'nothing written to the card: {a.then} is no whole backup of its disc ({wrong}); '
+                 'satqueue.py backup FOLDER makes one')
     until = None
     if a.until:
         at = datetime.time.fromisoformat(a.until)
@@ -184,6 +249,8 @@ def run(a):
             ended = 'asked to stop'
         elif until and datetime.datetime.now() >= until:
             ended = f'it is past {a.until}'
+        elif wrong := backup_wrong(a.then):
+            ended = f'the backup is no longer whole ({wrong})'
         if ended:
             break
         job['tries'] += 1
@@ -203,15 +270,16 @@ def run(a):
         write_job(path, job)
         print(f'{os.path.basename(where)}: {job["state"]} {job.get("note", "")}', flush=True)
         tidy(path)
-    if a.then:
-        with hw.lock_state() as state:
-            playing = hw.holder_of(state) == PLAYER
-        if playing:
-            print('the played disc not put back: someone has the Saturn', flush=True)
-        else:
-            with hw.held(hw.run_name('satqueue', 'put back'), 'the played disc back on the card'):
-                hw.deploy(disc_of(a.then)[0], os.path.join(QUEUE, 'put_back.png'))
-            print(f'{a.then} is on the card again, the Saturn off', flush=True)
+    with hw.lock_state() as state:
+        playing = hw.holder_of(state) == PLAYER
+    if playing:
+        print('the played disc not put back: someone has the Saturn', flush=True)
+    elif wrong := backup_wrong(a.then):
+        sys.exit(f'THE PLAYED DISC IS NOT BACK ON THE CARD: {a.then} is no longer whole ({wrong})')
+    else:
+        with hw.held(hw.run_name('satqueue', 'put back'), 'the played disc back on the card'):
+            hw.deploy(a.then, os.path.join(QUEUE, 'put_back.png'))
+        print(f'{a.then} is on the card again, the Saturn off', flush=True)
     print(f'{done} runs done, {bad} bad' + (f'; ended early: {ended}' if ended else ''), flush=True)
 
 
@@ -283,8 +351,10 @@ def main():
     s.add_argument('--first', action='store_true')
     sub.add_parser('list')
     s = sub.add_parser('run')
-    s.add_argument('--then')
+    s.add_argument('--then', required=True)
     s.add_argument('--until')
+    s = sub.add_parser('backup')
+    s.add_argument('folder')
     s = sub.add_parser('tidy')
     s.add_argument('--dry-run', action='store_true')
     for name in ('play', 'done', 'stop'):
@@ -298,7 +368,7 @@ def main():
             f.write(time.strftime('%Y-%m-%d %H:%M:%S\n'))
         print('the queue ends after the run it is in')
     else:
-        {'add': add, 'list': show, 'run': run, 'play': play, 'tidy': tidy_all}[a.cmd](a)
+        {'add': add, 'list': show, 'run': run, 'backup': backup, 'play': play, 'tidy': tidy_all}[a.cmd](a)
 
 
 if __name__ == '__main__':
