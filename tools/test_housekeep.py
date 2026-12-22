@@ -188,10 +188,10 @@ try:
     listed = run()
     due = run('--if-due')
     os.remove(os.path.join(b, 'housekeep.stamp'))
-    check('without build/housekeep.auto a run only lists', os.path.exists(os.path.join(b, 'disc_old', 'tomb.cue')) and 'would remove' in listed.stdout
+    check('without build/housekeep.on a run only lists', os.path.exists(os.path.join(b, 'disc_old', 'tomb.cue')) and 'would remove' in listed.stdout
           and 'would remove' in due.stdout and not os.path.exists(os.path.join(b, 'housekeep.log')))
     check('a disc nothing recorded is named', any('card_copy' in line and 'would' not in line for line in listed.stdout.splitlines()))
-    write(os.path.join(b, 'housekeep.auto'))
+    write(os.path.join(b, 'housekeep.on'))
 
     held = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', os.path.join(b, 'disc_running', 'tomb.cue').replace('\\', '/')])
     held3 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', '--cue', 'build/disc_running_today/tomb.cue'])
@@ -278,6 +278,16 @@ try:
     quiet = run('--if-due')
     check('--if-due waits an hour', e('disc_due2', 'tomb.cue') and not quiet.stdout.strip())
 
+    # a worktree's older copy of the script: the run it starts goes by the main checkout's
+    older = os.path.join(wt, 'tools', 'housekeep.py')
+    with open(older, encoding='utf-8') as f:
+        text = f.read()
+    write(older, text.replace("def sweep(dry, quiet):", "def sweep(dry, quiet):\n    print('THE OLD RULES')"), None)
+    disc(os.path.join(b, 'disc_due3'))
+    by_tree = subprocess.run([sys.executable, '-I', older], capture_output=True, text=True, cwd=wt)
+    check("a worktree's run goes by the main checkout's rules", 'THE OLD RULES' not in by_tree.stdout and not e('disc_due3') and not by_tree.returncode)
+    git('checkout', '--', 'tools/housekeep.py', cwd=wt)
+
     # drop
     check('drop refuses the main checkout', run('drop', 'repo').returncode != 0 and os.path.exists(os.path.join(repo, 'code.txt')))
     write(os.path.join(wt, 'code.txt'), 'one\nchanged\n', None)
@@ -340,6 +350,19 @@ try:
 
     trees = {n: tree(n) for n in ('gone', 'busy', 'changed', 'staged', 'newfile', 'named', 'inside', 'open', 'keep', 'queued', 'merging')}
     trees['unmerged'] = tree('unmerged', merge=False)
+    # paused by its session: on no branch; merged three hours ago and worked in since; with results nothing else holds
+    for n in ('nobranch', 'shots', 'capture', 'elsewhere'):
+        trees[n] = tree(n)
+    git('checkout', '-q', '--detach', cwd=trees['nobranch'])
+    write(os.path.join(trees['shots'], 'build', 'look', 'hall.png'), 'a picture')
+    write(os.path.join(trees['capture'], 'build', 'bot', 'run.txt'), 'x' * (3 * 1024 * 1024))
+    write(os.path.join(trees['elsewhere'], 'build', 'look', 'hall.png'), 'a picture')
+    os.link(os.path.join(trees['elsewhere'], 'build', 'look', 'hall.png'), os.path.join(root, 'hall.png'))
+    write(os.path.join(trees['elsewhere'], 'build', 'try_home', 'firmware', 'bios.rom'), 'the emulator\'s own')
+    disc(os.path.join(trees['elsewhere'], 'build', 'try', 'disc'))
+    os.environ['GIT_COMMITTER_DATE'] = f'{int(time.time()) - 10800} +0000'
+    trees['paused'] = tree('paused')
+    del os.environ['GIT_COMMITTER_DATE']
     trees['new'] = tree('new', commit=False)
     trees['old_base'] = tree('old_base', commit=False)
     write(os.path.join(trees['changed'], 'code.txt'), 'one\nnot committed\n', None)
@@ -353,6 +376,9 @@ try:
     write(os.path.join(git('rev-parse', '--absolute-git-dir', cwd=trees['merging']).stdout.strip(), 'MERGE_HEAD'), 'x')
     for n, path in trees.items():
         quiet_for(path, {'busy': 1800, 'old_base': 90000}.get(n, 4000))
+    # its files' dates were just changed: recorded again, the record itself as old
+    housekeep.record_disc(os.path.join(trees['elsewhere'], 'build', 'try', 'disc'))
+    os.utime(os.path.join(trees['elsewhere'], 'build', 'made_discs', 'try~disc.json'), (time.time() - 4000,) * 2)
     sleeper = 'import time; time.sleep(120)'
     programs = [subprocess.Popen([sys.executable, '-c', sleeper, trees['named']]), subprocess.Popen([sys.executable, '-c', sleeper], cwd=trees['inside'])]
     handle = open(os.path.join(trees['open'], 'build', 'notes.txt'))
@@ -373,11 +399,18 @@ try:
     check('its results and save states are kept, its objects not', os.path.exists(os.path.join(kept, 'build', 'notes.txt'))
           and os.path.exists(os.path.join(kept, 'build', 'spot.mc0')) and os.path.exists(os.path.join(kept, 'run.log'))
           and not os.path.exists(os.path.join(kept, 'build', 'obj')))
+    if 'elsewhere' in there:
+        print([line for line in would.stdout.splitlines() if 'elsewhere' in line])
+    check('by itself: one with only build output and files kept elsewhere goes', 'elsewhere' not in there and os.path.exists(os.path.join(root, 'hall.png')))
+    check('each tree that stays is listed with the reason', all(f'hka_{n}: {why}' in would.stdout for n, why in (
+        ('nobranch', 'no branch is checked out'), ('paused', 'worked in after its merge'), ('shots', 'results saved nowhere else: 1 files'),
+        ('capture', 'results saved nowhere else: 1 files'))))
     check('its branch is kept', 'a_gone' in git('branch', '--list', 'a_gone').stdout)
     for n, why in (('unmerged', 'commits not in main'), ('changed', 'an uncommitted change'), ('staged', 'a staged change'),
                    ('newfile', 'a new file never added'), ('busy', 'a file written within the hour'), ('new', 'no work in it yet'),
                    ('named', 'a program that names it'), ('keep', 'a disc marked KEEP'), ('queued', 'a run queued for the Saturn'),
-                   ('merging', 'a merge under way')):
+                   ('merging', 'a merge under way'), ('nobranch', 'no branch checked out'), ('paused', 'work done after its merge'),
+                   ('shots', 'a picture saved nowhere else'), ('capture', 'a result too big to be saved')):
         check(f'by itself: a tree with {why} stays', n in there)
     if os.name == 'nt':
         check('by itself: a tree a program works in stays', 'inside' in there)
