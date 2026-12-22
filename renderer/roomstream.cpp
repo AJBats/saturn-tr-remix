@@ -1,10 +1,17 @@
 // The rooms' geometry in high work RAM while a view wants it (roomstream.h).
 
 #include "roomstream.h"
+#ifdef PERF_SOAK
+#include "platform.h"
+#endif
 
 #include <string.h>
 
 namespace render {
+
+#ifdef PERF_SOAK
+uint32_t gRoomsUncopied;
+#endif
 
 #define UNIT        16          // the block is counted in these bytes
 #define NOWHERE     0xFFFF
@@ -294,6 +301,9 @@ void streamStep(RoomsContext* ctx)
         if (s.dropped || !level[s.room].vertices || gRooms[s.room].at != NOWHERE)
             continue;
         s.dropped = 1;
+#ifdef PERF_SOAK
+        (*uncached(&gRoomsUncopied))++;
+#endif
         if (ctx->voids < ROOM_FILLS)
         {
             for (int32_t k = 0; k < 4; k++) {

@@ -42,6 +42,11 @@ struct FrameStats
 
 extern FrameStats gStats;
 
+#ifdef PERF_SOAK
+#define PERF_TABLES     15
+extern int32_t gPerfTablesLeft[PERF_TABLES];    // the last frame's: what it left of each fixed table (render.cpp)
+#endif
+
 void systemInit();
 void waitVblank();
 
