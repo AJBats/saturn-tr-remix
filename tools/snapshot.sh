@@ -23,5 +23,6 @@ cp "$src/tomb.cue" "$src/tomb_track01.iso" "$dst/"
 for f in "$src"/tomb_track*.bin; do
     ln -f "$f" "$dst/$(basename "$f")"
 done
+python -I tools/housekeep.py made "$dst"
 echo "$dst: $(du -sh "$dst/tomb_track01.iso" | cut -f1) data track, audio linked"
 python -I tools/housekeep.py --if-due || true

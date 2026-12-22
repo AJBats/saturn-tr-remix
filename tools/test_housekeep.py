@@ -12,6 +12,8 @@ import time
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'housekeep.py')
 OLD = time.time() - 5 * 86400
 failures = []
+sys.path.insert(0, os.path.dirname(TOOL))
+import housekeep  # noqa: E402
 
 
 def check(what, ok):
@@ -28,7 +30,7 @@ def write(path, text='x', age=OLD):
         os.utime(path, (age, age))
 
 
-def disc(folder, age=OLD, extra=()):
+def disc(folder, age=OLD, extra=(), recorded=True):
     """A disc folder as tools/snapshot.sh leaves it, its audio hard-linked from AUDIO."""
     write(os.path.join(folder, 'tomb_track01.iso'), 'data', age)
     write(os.path.join(folder, 'tomb.cue'), 'cue', age)
@@ -36,6 +38,8 @@ def disc(folder, age=OLD, extra=()):
     os.link(AUDIO, os.path.join(folder, 'tomb_track02.bin'))
     for name in extra:
         write(os.path.join(folder, name), 'x', age)
+    if recorded:
+        housekeep.record_disc(folder)
 
 
 def link_dir(link, target):
@@ -109,6 +113,11 @@ try:
     write(os.path.join(b, 'x', 'obj', 'a.o'))
     disc(os.path.join(b, 'soak', 'disc'))
     write(os.path.join(b, 'soak', 'KEEP'))
+    disc(os.path.join(b, 'card_copy'), recorded=False)
+    disc(os.path.join(b, 'swapped'))
+    write(os.path.join(b, 'swapped', 'tomb_track01.iso'), 'another disc', OLD)
+    disc(os.path.join(b, 'original'))
+    shutil.copytree(os.path.join(b, 'original'), os.path.join(b, 'backup'))
     write(os.path.join(b, 'disc_nocue', 'tomb_track01.iso'), 'data')
     disc(os.path.join(b, 'disc_linked'))
     link_dir(os.path.join(b, 'disc_linked', 'res'), res)
@@ -176,6 +185,14 @@ try:
     check('dry run links nothing', ino(os.path.join(b, 'disc_copied', 'tomb_track02.bin')) != ino(TRACK2)
           and 'would make' in dry.stdout)
 
+    listed = run()
+    due = run('--if-due')
+    os.remove(os.path.join(b, 'housekeep.stamp'))
+    check('without build/housekeep.auto a run only lists', os.path.exists(os.path.join(b, 'disc_old', 'tomb.cue')) and 'would remove' in listed.stdout
+          and 'would remove' in due.stdout and not os.path.exists(os.path.join(b, 'housekeep.log')))
+    check('a disc nothing recorded is named', any('card_copy' in line and 'would' not in line for line in listed.stdout.splitlines()))
+    write(os.path.join(b, 'housekeep.auto'))
+
     held = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', os.path.join(b, 'disc_running', 'tomb.cue').replace('\\', '/')])
     held3 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', '--cue', 'build/disc_running_today/tomb.cue'])
     held2 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'hw.py', 'test', os.path.relpath(os.path.join(b, 'disc_running2'), root)])
@@ -204,6 +221,9 @@ try:
     check('a disc whose run is done goes', not e('disc_qdone'))
     check("the queue's own copies are its own to clear", all(e('satqueue', '0001_' + n, 'disc', 'tomb.cue') for n in ('waiting', 'held', 'done')))
     check('KEEP holds a disc', e('disc_marked', 'tomb.cue'))
+    check('a disc no build tool recorded stays', e('card_copy', 'tomb_track01.iso'))
+    check('a recorded disc with another put in its place stays', e('swapped', 'tomb_track01.iso'))
+    check('a whole copy of a recorded disc stays, the recorded one goes', e('backup', 'tomb_track01.iso') and not e('original'))
     check("KEEP beside a build's disc folder holds the disc", e('soak', 'disc', 'tomb_track01.iso'))
     check('a save state holds a disc', e('disc_state', 'fight.mc0') and e('disc_state', 'tomb_track01.iso'))
     check('a disc named by a running program stays', e('disc_running', 'tomb.cue'))
