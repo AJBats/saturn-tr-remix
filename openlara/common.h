@@ -1919,9 +1919,9 @@ struct ItemObj
 #define SAVEGAME_SIZE   (8 * 1024)  // the save buffer, in low work RAM (SAVE_AREA_ADDR)
 // The file is always this long, as retail's is always 0xD7C, so that the
 // space checked at boot is what any save takes, and a save writes over the
-// last in place. Atlantis' (LEVEL10B, 210 items) is 5,672 and doesn't fit
-// (issue 443).
-#define SAVE_FILE_BYTES 5120
+// last in place. It holds the save packed (saturn/savepack.h): Atlantis'
+// (LEVEL10B, 210 items), the largest, is 5,672 bytes and packs to 2,988.
+#define SAVE_FILE_BYTES 3456
 
 struct SaveGame
 {

@@ -10,7 +10,9 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 
-static uint8 gHostSaveFile[SAVEGAME_SIZE];
+#include "../saturn/savepack.h"
+
+static uint8 gHostSaveFile[SAVE_FILE_BYTES];
 static bool gHostSaveReal;      // a save is kept and loads (SAVETEST, SAVEAT); without, as a Saturn with nothing to load
 
 static bool hostSaveWrite()
@@ -44,12 +46,19 @@ static bool hostSaveWrite()
             fclose(f);
         }
     }
-    if (used > SAVE_FILE_BYTES) {    // the Saturn's save fails there: loaded all the same here, to see the rest
+    // as osSaveGame and osReadSave (saturn/os.cpp)
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    uint8* top = area + SAVEGAME_SIZE;
+    memcpy(area, &gSaveFile, sizeof(SaveFile));
+    memmove(top - used, area, used);
+    used = savePack(top - used, top, area) - area;
+    printf("svpacked %s %u\n", (const char*)gLevelInfo[gLevelID].data, used);
+    if (used > SAVE_FILE_BYTES) {
         printf("sv %d %s game 0 - toolong %u %u\n", gHostTick, (const char*)gLevelInfo[gLevelID].data, used, SAVE_FILE_BYTES);
+        return false;
     }
-    memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
-    memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVEGAME_SIZE - used);
-    memcpy(gHostSaveFile, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE);
+    memset(area + used, 0, SAVE_FILE_BYTES - used);
+    memcpy(gHostSaveFile, area, SAVE_FILE_BYTES);
     return true;
 }
 
@@ -57,8 +66,12 @@ static bool hostSaveRead()
 {
     if (!gHostSaveReal)
         return false;
-    memcpy((void*)SAVE_AREA_ADDR, gHostSaveFile, SAVEGAME_SIZE);
-    memcpy(&gSaveFile, (void*)SAVE_AREA_ADDR, sizeof(SaveFile));
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    uint8* top = area + SAVEGAME_SIZE;
+    memset(area, 0xA5, SAVEGAME_SIZE);
+    memcpy(top - SAVE_FILE_BYTES, gHostSaveFile, SAVE_FILE_BYTES);
+    saveUnpack(top - SAVE_FILE_BYTES, top, area);
+    memcpy(&gSaveFile, area, sizeof(SaveFile));
     return true;
 }
 

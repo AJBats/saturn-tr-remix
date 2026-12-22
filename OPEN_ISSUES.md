@@ -2055,21 +2055,25 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - **Fix:** the handle's item floor removed, as retail.
 
 ### 443. Atlantis can't be saved at a crystal: its save is longer than the file
-*Severity: blocks saving in one level · Confidence: confirmed (Mednafen, a Saturn build) · Fix: open, the file's size or a packed save, the user's choice*
+*Severity: blocks saving in one level · Confidence: confirmed (Mednafen, a Saturn build) · Fix: done, a packed save (branch `bot-blindspots`)*
 
 - Since 2ac568a (2026-11-30, issues 393 and 394) the 18 creatures of Atlantis' pods are saved, as retail does: 210 items, 5,660 bytes, and `SAVE_FILE_BYTES` was 5,120. `osSaveGame` refuses, and the crystal says "The file could not be saved!". The next longest is Palace Midas, 4,104.
 - Retail's file is 3,452 bytes for every level (0xD7C, 3,072 of them for items). Read from its item table in Mednafen: Atlantis takes 2,132, as each type saves only what it needs (a pickup 2 bytes, a door 8, a creature 32); ours takes 22 or more for every item.
 - Found by `tools/savesweep.py` (host/savetest.h): a save and a load in a fork of the bot's replays, all over the game, and what didn't come back.
+- **Fix:** the file holds the save packed (`saturn/savepack.h`), 3,456 bytes, 61 blocks where it took 89. The largest of 1,052 saves over Atlantis packs to 2,988, 468 to spare. A file from before loads as it is, and a save over it writes the new kind.
+- Cost: 400 bytes of code, no RAM, nothing in a frame. Saving in Atlantis packs in 14 vblanks (Mednafen), loading unpacks in under 1.
+- Mednafen, the finished build: saved at Atlantis' last crystal and loaded; a 5,120-byte Vilcabamba file loaded.
 
-### 444. After a load: rolling blocks' floors, used puzzle holes, one-time cameras, dying creatures, blocks taken away
-*Severity: visible, a floor in the wrong place at worst · Confidence: confirmed (the host's saves, retail's code) · Fix: done (branch `bot-blindspots`)*
+### 444. After a load: rolling blocks' floors, used puzzle holes, one-time cameras, dying creatures, blocks taken away, creatures' floors
+*Severity: a creature in a wall, reading memory past the level's path data, at worst · Confidence: confirmed (the host's saves, retail's code) · Fix: done (branch `bot-blindspots`)*
 
 - Rolling blocks (Qualopec room 27, Folly room 25) left their raised floor where the level has them: `MovingBlock::load` moves it, as retail's 0602c5ac (AlterFloorHeight 0x800 either side of the position).
 - Used puzzle holes came back empty: `PuzzleHole::load`, as retail's +4 to the type.
 - Cameras that look once looked again: their flags are saved after the items, as retail's.
 - A creature saved as it died stood frozen halfway (`Enemy::activate` refused it): now only `trigger()` refuses the dead. One dead in the water takes no slot from the living.
 - An item of the level taken away for good (Natla's Mines' block 47) freed its slot, an effect took it, and a save then put the block back at the effect's place: `ItemObj::remove` keeps the slot, as retail's KillItem (0601a764).
-- 455 saves over every level but the Pyramid's few: none of these left. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing.
+- Every item kept the floor height of its start in the level: a gorilla of Palace Midas saved in the middle of a step "climbed" from it on its first tick, into a wall with no path box, and the host stopped on a read past the zones. `gameLoad` reads the floor under each once all are in place, as retail's 0602c5ac does.
+- 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
 
 ### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
 *Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
