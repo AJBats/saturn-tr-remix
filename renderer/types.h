@@ -135,7 +135,7 @@ struct DetailSlot
 // a face's table with a gouraud value added to its colours draws as gouraud
 // would, all corners taking that value, without its cost. Two-way set
 // associative by table and value, in VDP1 VRAM. A key 0 holds nothing: the
-// keys and frames are cleared when the copies go stale.
+// keys and frames are cleared as a level starts, and only then.
 struct ShadeCache
 {
     uint32_t frame;         // the frame being built
@@ -390,6 +390,37 @@ struct RoomGeometry
 
 #define NO_GEOMETRY     0xFFFFFFFF
 
+// The faces that can't show from where the camera is, by the square sector it is in, for some of a level's sectors
+// (saturn/view_faces/, tools/viewfaces.py), in its mesh store: each face with the rectangles of sectors it can't show
+// from. The rooms' copies of their faces (roomstream.h) are marked by it, FACE_UNSEEN, and facesroom.s passes the
+// marked over in a job with JOB_VIEWED.
+struct ViewRoom
+{
+    uint16_t data;          // the room whose geometry this is, by its place in the file
+    uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
+    uint16_t first, count;  // its faces: where the first's words are, and how many
+    uint16_t marked;        // the two sectors its copy is marked for, one << 8 | the other
+    uint16_t some;          // faces that marked
+};
+struct ViewFaces
+{
+    uint16_t rooms;
+    uint16_t roomsAt, sectorsAt, facesAt;   // bytes from here
+    uint8_t x0, z0, nx, nz; // the sectors' bounds, at most 15 by 16
+    int8_t y0, y1;          // the camera's heights, in 256 world units
+                            // sectors: a uint16 for each x, bit z set if the camera's sector there is one of them
+                            // faces: VIEW_TRIANGLE | rectangles << VIEW_RECTS | its place in its room's quads or
+                            // triangles, then as many rectangles, x0 << 12 | 15 - x1 << 8 | z0 << 4 | 15 - z1 from the
+                            // bounds' corner, x1 and z1 in it; no rectangles: it can't show from any of the sectors
+};
+#define VIEW_TRIANGLE   0x8000
+#define VIEW_RECTS      12
+#define VIEW_PLACE      0xFFF
+#define JOB_VIEWED      (1u << 31)      // in FaceRoom.phase, which is read by its low 5 bits
+#define FACE_UNSEEN     0x40    // in a room face's flags' byte 1: can't show from here (facesroom.s .Lbehind)
+#define FACE_MARKED     0x20    // ... in the room's first of the ids: this copy has been marked
+#define NO_VIEW_ROOM    0xFFFF
+
 // The caustics under water: a vertex's shade offset is the wave at its start
 // (its index's) plus the frame's phase.
 struct RoomCaustics
@@ -547,7 +578,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D53483A  // 'MSH:'
+#define MESH_STORE_MAGIC    0x4D53483B  // 'MSH;'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -569,6 +600,7 @@ struct MeshStore
                                 // static_reaches_out): a count and a pad, then for each room beyond, the static's
                                 // room << 8 | its index there and that room (REACH_SEEN while in view, draws.cpp),
                                 // uint16 pairs in order; 0: none
+    uint32_t view;              // the ViewFaces' offset; 0: none
     uint32_t ring;              // the records and faces only the inventory's ring draws, to the store's end
                                 // (saturn/render.cpp ringLevel); 0: none
 };

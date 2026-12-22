@@ -15,6 +15,24 @@ import re
 import struct
 import sys
 
+import links
+
+
+class write_new:
+    """open(path, "wb") for a packed level's file: a new file in the old one's place, never the old one written over.
+    That may be a link to a copy other checkouts share (tools/sharelevel.py)."""
+    def __init__(self, path):
+        self.path, self.temp = path, f"{path}.{os.getpid()}.tmp"
+
+    def __enter__(self):
+        self.file = open(self.temp, "wb")
+        return self.file
+
+    def __exit__(self, kind, *_):
+        self.file.close()
+        if kind is None:
+            links.put(self.temp, self.path)
+
 
 def item_types():
     """ITEM_* enum from openlara/common.h, as {name: value}."""

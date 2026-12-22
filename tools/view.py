@@ -16,8 +16,10 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from maintree import MAIN  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAIN = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn')
 EXE = os.path.join(MAIN, 'tools', 'mednafen', 'src', 'mednafen.exe')
 SHARED_HOME = os.path.join(MAIN, 'build', 'mednafen_home')
 

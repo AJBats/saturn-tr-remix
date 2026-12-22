@@ -1,0 +1,14 @@
+# Tomb of Tihocan's narrow swimming tunnels, the walls few and tall (as in the PlayStation's data too).
+# Room 3, the tunnel running down a slope: its side walls one quad 2560 high a section, cut in two of 1280, as the
+# walls of room 68 below it are
+3 6 2
+3 9 2
+3 12 2
+3 14 2
+3 15 2
+3 16 2
+# Room 22, the shaft 3072 deep: three walls made squares of 1024. Their textures 25 and 27 have a blue trim on the
+# shaft's top and bottom edges, so the pieces between take 4, the same bricks plain. The fourth wall has a picture (40)
+22 2,1 3 25 4 27
+22 7,6 3 25 4 27
+22 3 2 27 4
