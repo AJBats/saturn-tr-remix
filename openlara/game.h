@@ -289,6 +289,9 @@ bool gameSave()
     {
         ptr = item->save(ptr);
     }
+    for (int32 i = 0; i < level.camerasCount; i++, ptr += 2) {
+        *(uint16*)ptr = level.cameras[i].flags;
+    }
     gSaveGame.dataSize = ptr - gSaveData;
 
     return osSaveGame();
@@ -331,6 +334,18 @@ bool gameLoad()
             item->flags &= ~ITEM_FLAG_ACTIVE;
             item->activate();
         }
+    }
+
+    // the floor under each, now all are in place, as init() takes it: a
+    // creature's next step follows it (with its start's, one stepped down
+    // or up and "climbed" into a wall, off the path boxes)
+    for (item = items; item < items + gLevelItemsCount; item++) {
+        item->roomFloor = item->room->getSector(item->pos.x, item->pos.z)->getFloor(item->pos.x, item->pos.y, item->pos.z);
+    }
+
+    // the cameras that look once and have
+    for (int32 i = 0; i < level.camerasCount; i++, ptr += 2) {
+        level.cameras[i].flags |= *(uint16*)ptr;
     }
 
     return true;
