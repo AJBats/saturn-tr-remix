@@ -9,6 +9,10 @@
 
 namespace render {
 
+#ifdef PERF_SOAK
+uint32_t gRoomsMadeWay;
+#endif
+
 static_assert(offsetof(RoomsContext, camera) == 12 && offsetof(RoomsContext, view) == 24 &&
               offsetof(RoomsContext, seen) == 44 && offsetof(RoomsContext, viewport) == 48 &&
               offsetof(RoomsContext, cameraRoom) == 64 && offsetof(RoomsContext, listEnd) == 72 &&
@@ -782,6 +786,9 @@ extern "C" void roomsMakeWay(RoomsContext* ctx, int32_t over)
             if (seen[i].room == room && !seen[i].dropped)
             {
                 seen[i].dropped = 1;
+#ifdef PERF_SOAK
+                (*uncached(&gRoomsMadeWay))++;
+#endif
                 over -= size;
             }
         }
