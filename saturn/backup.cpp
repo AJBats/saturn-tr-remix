@@ -123,7 +123,7 @@ BackupState backupState(int32_t device, const char* name, uint32_t size, uint32_
     // the blocks a file takes: each holds its block size less a 4-byte mark;
     // the first also the 30-byte entry, and the list of them, 2 bytes each
     // and 2 to end it. Retail counts size / 64, about 6% short in the
-    // system memory, where 5,120 bytes take 89.
+    // system memory, where 3,456 bytes take 61.
     uint32_t room = stat.blockSize - 6;
     *blocks = (size + 32 + room - 1) / room;
 
