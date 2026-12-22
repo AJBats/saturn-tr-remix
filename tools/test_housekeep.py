@@ -342,6 +342,108 @@ try:
     if merged.returncode:
         print(merged.stdout, merged.stderr)
     check('drop --branch takes a merged branch with its tree', not os.path.exists(wt8) and not git('branch', '--list', 'merged').stdout.strip())
+
+    # The project's limit, lowered to 0.05 GB in the copy under test: check, usage, and what counts how.
+    tool = os.path.join(repo, 'tools', 'housekeep.py')
+    text = open(tool, encoding='utf-8').read()
+    check('the limits are where the test looks for them', all(text.count(t) == 1 for t in ('LIMIT_GB = 100 ', 'WARN_GB = 80 ', 'TREE_GB = 1.5 ')))
+    open(tool, 'w', encoding='utf-8').write(text.replace('LIMIT_GB = 100 ', 'LIMIT_GB = 0.05 ').replace('WARN_GB = 80 ', 'WARN_GB = 0.0001 '))
+
+    def sized(path, mb):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(os.urandom(1024) * 1024 * mb)
+
+    def total():
+        return float(run('usage').stdout.strip().splitlines()[-1].split()[0])
+
+    for name in ('young.trace.txt',):
+        with open(os.path.join(b, 'night', name), 'wb'):
+            pass
+    wt9 = os.path.join(root, 'hkwt_nine')
+    git('worktree', 'add', '-q', '--detach', wt9)
+    check('check passes below the limit', run('check', '--adds', '0.01').returncode == 0)
+    link_dir(os.path.join(wt9, 'build', 'far'), outside)
+    check('usage enters no link', total() < 0.1)
+    sized(os.path.join(wt9, 'build', 'big.bin'), 100)
+    os.link(os.path.join(wt9, 'build', 'big.bin'), os.path.join(b, 'big_too.bin'))
+    check('usage counts a file with two names once', total() == 0.1)
+    full = run('check')
+    check('check refuses at the limit and says what is largest', full.returncode == 1 and 'refused' in full.stderr and 'hkwt_nine' in full.stdout)
+    disc(os.path.join(b, 'disc_again'))
+    over = run('check', '--over', os.path.join(b, 'disc_again'))
+    check('check lets a disc be written over', over.returncode == 0 and 'going on' in over.stdout)
+    check('check refuses a new disc folder', run('check', '--over', os.path.join(b, 'disc_brand_new')).returncode == 1)
+    nested = os.path.join(b, 'inner')
+    git('worktree', 'add', '-q', '--detach', nested)
+    sized(os.path.join(nested, 'build', 'more.bin'), 100)
+    check('a worktree inside a checkout counts once', total() == 0.2)
+    sized(os.path.join(wt9, 'build', 'big.bin'), 0)
+    sized(os.path.join(nested, 'build', 'more.bin'), 0)
+    run('usage')
+    near = run('check', '--adds', '0.001')
+    check('close to the limit, check passes with a warning', near.returncode == 0 and 'warning: the project' in near.stdout)
+    run('usage')
+    for _ in range(4):
+        added = run('check', '--adds', '0.02')
+    check('discs passed one after another add up without a new measurement', added.returncode == 1)
+    own_tool = os.path.join(wt9, 'tools', 'housekeep.py')
+    os.makedirs(os.path.dirname(own_tool), exist_ok=True)
+    open(own_tool, 'w', encoding='utf-8').write(text.replace('TREE_GB = 1.5 ', 'TREE_GB = 0.01 '))
+    sized(os.path.join(wt9, 'build', 'big.bin'), 20)
+    run('usage')
+    fat = subprocess.run([sys.executable, '-I', own_tool, 'check'], capture_output=True, text=True)
+    check('a worktree over its share is told', fat.returncode == 0 and 'hkwt_nine takes' in fat.stdout)
+    sized(os.path.join(wt9, 'build', 'big.bin'), 0)
+    plain = os.path.join(root, 'plain', 'tools')
+    os.makedirs(plain)
+    shutil.copy(tool, plain)
+    alone = subprocess.run([sys.executable, '-I', os.path.join(plain, 'housekeep.py'), 'check'], capture_output=True, text=True)
+    check('check passes outside a git checkout', alone.returncode == 0)
+
+    # The videos' shared track: a copy links to it only in a tree whose mkdisc.py won't write over a link.
+    track = os.path.join(b, 'shared', 'track_x.bin')
+    unused = os.path.join(b, 'shared', 'track_unused.bin')
+    fresh = os.path.join(b, 'shared', 'track_fresh.bin')
+    write(track, 'the videos, all of them')
+    write(unused, 'videos of an old build')
+    write(fresh, 'videos packed just now, no disc yet', None)
+    mine, theirs = os.path.join(b, 'v', 'tomb_track58.bin'), os.path.join(wt9, 'build', 'v', 'tomb_track58.bin')
+    for p in (mine, theirs):
+        write(p, 'the videos, all of them', time.time())
+    write(os.path.join(repo, 'tools', 'mkdisc.py'), 'def place_track(): pass')
+    run()
+    check("a disc's copy of the videos becomes a link to the shared one", ino(mine) == ino(track))
+    check('not in a tree whose mkdisc.py writes over it', ino(theirs) != ino(track))
+    check('a shared track no disc uses goes after a day', not os.path.exists(unused) and os.path.exists(fresh) and os.path.exists(track))
+
+    # tools/sharefmv.py: a worktree with the main checkout's video tools links to its videos.
+    SHARE = os.path.join(os.path.dirname(TOOL), 'sharefmv.py')
+    fmv, out = os.path.join(b, 'fmv'), os.path.join(wt9, 'build', 'fmv')
+    write(os.path.join(repo, 'pack.py'), 'pack\n')
+    with open(os.path.join(wt9, 'pack.py'), 'wb') as f:
+        f.write(b'pack\n')
+    write(os.path.join(fmv, 'FMV.TRK'), 'pictures', OLD + 60)
+    write(os.path.join(fmv, 'INDEX.BIN'), 'index', OLD + 60)
+    share = lambda tree, to: subprocess.run([sys.executable, '-I', SHARE, fmv, to, 'pack.py'], cwd=tree).returncode
+    kept = lambda: open(os.path.join(fmv, 'FMV.TRK')).read() == 'pictures'
+    check('a worktree with the same tools links to the videos', share(wt9, out) == 0
+          and ino(os.path.join(out, 'FMV.TRK')) == ino(os.path.join(fmv, 'FMV.TRK')) and os.path.exists(os.path.join(out, 'INDEX.BIN')))
+    check('make finds them up to date', os.path.getmtime(os.path.join(out, 'FMV.TRK')) > os.path.getmtime(os.path.join(wt9, 'pack.py')))
+    own = lambda to: subprocess.run([sys.executable, '-I', SHARE, '--own', to]).returncode
+    check('the main checkout packs its own', share(repo, fmv) == 1 and kept())
+    write(os.path.join(wt9, 'pack.py'), 'pack better', time.time())
+    check('other tools: packed here, the link left until then', share(wt9, out) == 1 and os.stat(os.path.join(out, 'FMV.TRK')).st_nlink == 2)
+    check('a file of its own to pack into, older than any tool', own(out) == 0 and os.path.getmtime(os.path.join(out, 'FMV.TRK')) == 0)
+    write(os.path.join(out, 'FMV.TRK'), 'new pictures', None)
+    check("packing here leaves the main checkout's videos alone", kept())
+    check('a file with no other name is left as it is', own(out) == 0 and open(os.path.join(out, 'FMV.TRK')).read() == 'new pictures')
+    with open(os.path.join(wt9, 'pack.py'), 'wb') as f:
+        f.write(b'pack\n')
+    share(wt9, out)
+    own(fmv)
+    check('the main checkout packing again leaves the worktree its videos', open(os.path.join(out, 'FMV.TRK')).read() == 'pictures')
+    check('nothing links to videos being packed', share(wt9, out) == 1)
 finally:
     if os.name == 'nt':
         for dp, dn, _ in os.walk(root):

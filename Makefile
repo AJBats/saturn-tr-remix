@@ -250,14 +250,19 @@ endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
 
+# The main checkout's build/, which every worktree on this drive can share from: the videos' track of their discs
+# (build/shared, tools/mkdisc.py) and the videos themselves (build/fmv, tools/sharefmv.py). Empty outside git.
+MAIN_BUILD := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed -n 's,/\.git$$,/build,p')
+
 # $(call DISC_RULE,dir,extra entries[,form2 file]): dir/disc/tomb.cue holding dir/0MAIN.BIN, and a last
 # track of the form2 file's bytes in Mode 2 Form 2 sectors if one is given
 # (its files' list goes by a file: with two sets of levels it is too long for a Windows command line)
 define DISC_RULE
 $(if $(strip $(2)),$$(shell mkdir -p $(1))$$(file >$(1)/disc_files.txt,$(2)))
 $(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(foreach e,$(2),$(lastword $(subst =, ,$(e)))) $(3)
+	@$$(PY) tools/housekeep.py check --over $(1)/disc
 	$$(PY) tools/mkdisc.py --ip $(DISC)/IP.BIN --cue "$(ORIGCUE)" --out $(1)/disc --name tomb \
-		$(if $(3),--form2 $(3)) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(if $(strip $(2)),@$(1)/disc_files.txt)
+		$(if $(3),--form2 $(3) $(if $(MAIN_BUILD),--share "$(MAIN_BUILD)/shared")) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(if $(strip $(2)),@$(1)/disc_files.txt)
 	-@$$(PY) tools/housekeep.py --if-due
 endef
 
@@ -473,9 +478,13 @@ GAME_FMV       := FMV/INDEX.BIN=$(FMVPACK)/INDEX.BIN
 GAME_FMV_TRACK := $(FMVPACK)/FMV.TRK
 endif
 
-$(FMVPACK)/FMV.TRK: tools/fmvpack.py tools/cinepak.py tools/fmvplan.py tools/lossless.py tools/mdec.py | check-python
-	@"$(FFMPEG)" -version >/dev/null 2>&1 || { echo "error: the PlayStation's videos need ffmpeg, on the PATH or in FFMPEG_DIR (README.md); FMV=saturn builds with the retail videos"; exit 1; }
-	$(PY) -I tools/fmvpack.py build "$(PS1TRACK)" $(DISC)/files/FMV $(FMVPACK) $(if $(FFMPEG_DIR),--ffmpeg "$(FFMPEG_DIR)")
+# A worktree whose video tools are the main checkout's links to the main checkout's videos instead.
+FMV_TOOLS := tools/fmvpack.py tools/cinepak.py tools/fmvplan.py tools/lossless.py tools/mdec.py
+$(FMVPACK)/FMV.TRK: $(FMV_TOOLS) | check-python
+	@$(if $(MAIN_BUILD),$(PY) tools/sharefmv.py "$(MAIN_BUILD)/fmv" $(FMVPACK) $(FMV_TOOLS) ||) { \
+	"$(FFMPEG)" -version >/dev/null 2>&1 || { echo "error: the PlayStation's videos need ffmpeg, on the PATH or in FFMPEG_DIR (README.md); FMV=saturn builds with the retail videos"; exit 1; }; \
+	$(PY) tools/sharefmv.py --own $(FMVPACK) && \
+	$(PY) -I tools/fmvpack.py build "$(PS1TRACK)" $(DISC)/files/FMV $(FMVPACK) $(if $(FFMPEG_DIR),--ffmpeg "$(FFMPEG_DIR)"); }
 $(FMVPACK)/INDEX.BIN: $(FMVPACK)/FMV.TRK
 
 disc: $(BUILD)/disc/tomb.cue

@@ -17,6 +17,7 @@ name=${1:?usage: tools/snapshot.sh NAME}
 src=build/disc
 dst=build/disc_$name
 
+python -I tools/housekeep.py check --over "$dst"
 mkdir -p "$dst"
 cp "$src/tomb.cue" "$src/tomb_track01.iso" "$dst/"
 for f in "$src"/tomb_track*.bin; do

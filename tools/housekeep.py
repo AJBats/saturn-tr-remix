@@ -8,6 +8,15 @@
                    main, and untracked files too big to keep aside go with it (named in the log)
         --branch   its branch goes too, if merged (git branch -d); an unmerged branch stays: deleting
                    one is git branch -D, which nothing here runs (git safety, the user's rule)
+    python -I tools/housekeep.py usage        what every checkout takes on the drive now, measured afresh
+    python -I tools/housekeep.py check        exit 1 if the project is at its limit, a warning from WARN_GB on and for
+                                              a worktree over TREE_GB: a disc build runs it first
+        --adds GB  what is about to be written (a disc's own files if not given)
+        --over DIR the disc about to be written over: writing it again adds nothing, so it passes
+
+The whole project, every worktree and Mednafen fork counted, stays under LIMIT_GB (the user's rule, 2026-12-22: ask
+them for more, don't raise it). Each checkout's size is kept in build/usage of the main checkout, a file each: `check`
+measures its own checkout again after OWN_FRESH_SECONDS and the others after OTHERS_FRESH_SECONDS (all of them: 45 s). A file with several names counts once, shared out over its names; a compressed one as stored.
 
 The rules, over the main checkout and every worktree, for anything older than MAX_AGE_DAYS:
   - A test disc goes: build/NAME holding a data track and cue, or the disc/ folder of a build
@@ -18,6 +27,8 @@ The rules, over the main checkout and every worktree, for anything older than MA
 
 At any age, a copy of one of the retail disc's audio tracks under build/ becomes a hard link to the retail track
 (its bytes compared first): a disc folder copied whole costs its data track alone, as tools/snapshot.sh makes it.
+The videos' track, kept once in build/shared (tools/mkdisc.py --share), is linked to the same way, in the trees whose
+mkdisc.py knows not to write over a link. One no disc uses any more goes after a day.
 
 What always stays:
   - build/disc itself, each tree's current disc.
@@ -32,7 +43,10 @@ Every removal is written to build/housekeep.log in the main checkout. No link is
 worktrees hold junctions into the main checkout, including the retail discs.
 """
 import argparse
+import concurrent.futures
+import ctypes
 import glob
+import json
 import os
 import re
 import shlex
@@ -42,6 +56,12 @@ import subprocess
 import sys
 import time
 
+LIMIT_GB = 100                  # the whole project, in units of 10^9 bytes
+WARN_GB = 80                    # from here on every check says so
+TREE_GB = 1.5                   # a worktree's share: its build, one disc and a few to compare
+DISC_GB = 0.25                  # what a disc of its own takes: its data track and program
+OWN_FRESH_SECONDS = 600
+OTHERS_FRESH_SECONDS = 7200
 MAX_AGE_DAYS = 2
 BIG_TRACE_MB = 100
 DUE_SECONDS = 3600
@@ -262,16 +282,22 @@ class Relinker:
                 continue
             self.anchors.setdefault(st.st_size, []).append([path])
             self.retail.add((st.st_dev, st.st_ino))
+        self.video = {}
+        for path in glob.glob(os.path.join(glob.escape(main), 'build', 'shared', 'track_*.bin')):
+            st = os.stat(path)
+            self.video.setdefault(st.st_size, []).append([path])
+            self.retail.add((st.st_dev, st.st_ino))
         self.done = set()
         self.files = 0
         self.size = 0
 
-    def offer(self, path, st, dry):
-        """Links path to its retail track if it is a copy of one; True if it was (or would be, in a dry run)."""
-        if (not path.lower().endswith('.bin') or st.st_size not in self.anchors or not stat.S_ISREG(st.st_mode)
+    def offer(self, path, st, dry, video=False):
+        """Links path to its retail track, or with video to the videos' shared one, if it is a copy of one; True if it was (or would be, in a dry run)."""
+        pool = self.video if video and st.st_size in self.video else self.anchors
+        if (not path.lower().endswith('.bin') or st.st_size not in pool or not stat.S_ISREG(st.st_mode)
                 or is_link(st) or (st.st_dev, st.st_ino) in self.retail):
             return False
-        for anchors in self.anchors[st.st_size]:
+        for anchors in pool[st.st_size]:
             stats = [os.stat(a) for a in anchors]
             if (st.st_dev, st.st_ino) in {(a.st_dev, a.st_ino) for a in stats}:
                 return False
@@ -351,11 +377,16 @@ def sweep(dry, quiet):
             walkable = not is_link(os.lstat(build))
         except OSError:
             walkable = False
+        try:
+            with open(os.path.join(tree, 'tools', 'mkdisc.py'), encoding='utf-8') as f:
+                video = 'def place_track' in f.read()
+        except OSError:
+            video = False
         for path, st in (walk(build) if walkable else ()):
             if path.endswith(LINKING) and not dry:
                 os.remove(path)
                 continue
-            if relinker.offer(path, st, dry):
+            if relinker.offer(path, st, dry, video):
                 continue
             if (path.endswith('.txt') and st.st_size > BIG_TRACE_MB * MB and st.st_mtime < cutoff
                     and stat.S_ISREG(st.st_mode) and not is_link(st) and not named_by(commands, path)):
@@ -365,6 +396,16 @@ def sweep(dry, quiet):
                     gone(path, st.st_size, 'old trace dump')
                 except OSError:
                     pass
+
+    for path in glob.glob(os.path.join(glob.escape(main), 'build', 'shared', 'track_*.bin')):
+        st = os.lstat(path)
+        if st.st_nlink == 1 and st.st_mtime < time.time() - 86400 and not is_link(st):
+            try:
+                if not dry:
+                    os.remove(path)
+                gone(path, st.st_size, 'shared track no disc uses')
+            except OSError:
+                pass
 
     for path in glob.glob(os.path.join(glob.escape(main), 'build', 'night', '*.mkv')):
         st = os.lstat(path)
@@ -407,6 +448,125 @@ def sweep(dry, quiet):
         print(f'worktrees finished, their commit in main and nothing uncommitted (housekeep.py drop NAME, at once): {" ".join(finished)}')
     if idle:
         print(f'worktrees with work not in main and no file written in {IDLE_DAYS} days: {" ".join(idle)}')
+
+
+def stored_size(path, size):
+    """The bytes a file takes: fewer than its size if Windows keeps it compressed (compact.exe)."""
+    if os.name != 'nt':
+        return size
+    high = ctypes.c_ulong(0)
+    ask = ctypes.windll.kernel32.GetCompressedFileSizeW
+    ask.restype = ctypes.c_ulong
+    low = ask(ctypes.c_wchar_p(path), ctypes.byref(high))
+    return size if low == 0xFFFFFFFF and ctypes.windll.kernel32.GetLastError() else (high.value << 32) + low
+
+
+def measure(root, others):
+    """The bytes under root, no link entered and no checkout of others inside it counted."""
+    total = 0
+    folders = [root]
+    while folders:
+        try:
+            entries = list(os.scandir(folders.pop()))
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                st = e.stat(follow_symlinks=False)
+                if is_link(st):
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    if os.path.normcase(e.path) not in others:
+                        folders.append(e.path)
+                elif st.st_size < MB:
+                    total += st.st_size
+                else:
+                    total += stored_size(e.path, st.st_size) // max(1, os.lstat(e.path).st_nlink)
+            except OSError:
+                continue
+    return total
+
+
+def checkouts():
+    """Every folder that counts: the main checkout first, its worktrees, and the Mednafen submodule's."""
+    trees = [t[0] for t in worktrees()]
+    if trees:
+        listed = git('worktree', 'list', '--porcelain', cwd=trees[0] + '/tools/mednafen').stdout
+        trees += [os.path.normpath(line[9:]) for line in listed.splitlines() if line.startswith('worktree ')]
+    return [t for t in dict.fromkeys(trees) if os.path.isdir(t)]
+
+
+def usage_file(main, tree):
+    return os.path.join(main, 'build', 'usage', re.sub(r'[^A-Za-z0-9]+', '_', os.path.normcase(tree)) + '.json')
+
+
+def write_usage(main, tree, size):
+    path = usage_file(main, tree)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp = f'{path}.{os.getpid()}'
+    with open(temp, 'w') as f:
+        json.dump({'tree': tree, 'bytes': size}, f)
+    try:
+        os.replace(temp, path)
+    except OSError:             # another build is reading it: its own figure will do
+        os.remove(temp)
+
+
+def usage(main, trees, fresh_seconds):
+    """Each checkout's bytes; those last measured longer ago than fresh_seconds(tree) says are measured now."""
+    sizes, old = {}, []
+    for tree in trees:
+        path = usage_file(main, tree)
+        try:
+            if time.time() - os.path.getmtime(path) > fresh_seconds(tree):
+                raise OSError
+            with open(path) as f:
+                sizes[tree] = json.load(f)['bytes']
+        except (OSError, ValueError, KeyError):
+            old.append(tree)
+    names = {os.path.normcase(t) for t in trees}
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for tree, size in zip(old, pool.map(lambda t: measure(t, names), old)):
+            sizes[tree] = size
+            write_usage(main, tree, size)
+    return sizes
+
+
+def show_usage(sizes, count):
+    for tree, size in sorted(sizes.items(), key=lambda kv: -kv[1])[:count]:
+        print(f'{size / 1e9:8.1f} GB  {tree}')
+    print(f'{sum(sizes.values()) / 1e9:8.1f} GB  in all, of {LIMIT_GB}')
+
+
+def check(adds, over):
+    trees = checkouts()
+    if not trees:
+        return
+    main = trees[0]
+    own = next((t for t in trees if os.path.normcase(t) == os.path.normcase(os.path.dirname(HERE))), main)
+    if over and glob.glob(os.path.join(glob.escape(over), '*_track01.iso')):
+        adds = 0
+    sizes = usage(main, trees, lambda t: OWN_FRESH_SECONDS if t == own else OTHERS_FRESH_SECONDS)
+    total = sum(sizes.values()) + adds * 1e9
+    if total <= LIMIT_GB * 1e9:
+        if adds:
+            age = os.path.getmtime(usage_file(main, own))
+            write_usage(main, own, sizes[own] + int(adds * 1e9))
+            os.utime(usage_file(main, own), (age, age))     # still measured when it was
+        if own != main and sizes[own] > TREE_GB * 1e9:
+            print(f'housekeep: warning: {os.path.basename(own)} takes {sizes[own] / 1e9:.1f} GB, a worktree\'s share is '
+                  f'{TREE_GB}. Keep the results and build over the discs you are done with')
+        if total > WARN_GB * 1e9:
+            print(f'housekeep: warning: the project takes {total / 1e9:.0f} GB, and discs are refused at {LIMIT_GB}; the largest:')
+            show_usage(sizes, 4)
+        return
+    print(f'housekeep: the project is at its limit of {LIMIT_GB} GB; the largest:')
+    show_usage(sizes, 8)
+    if over and not adds:
+        print('housekeep: going on, as this disc is written over the one there')
+        return
+    sys.exit('housekeep: refused. Build over a disc you no longer need, drop finished worktrees (housekeep.py drop NAME), '
+             'or ask the user; then run housekeep.py usage to measure again')
 
 
 def is_finished(tree, head, main):
@@ -515,13 +675,22 @@ def main():
     ap.add_argument('--if-due', action='store_true')
     ap.add_argument('--asked', action='store_true')
     ap.add_argument('--branch', action='store_true')
-    ap.add_argument('command', nargs='?', choices=['drop'])
+    ap.add_argument('--adds', type=float, default=DISC_GB)
+    ap.add_argument('--over')
+    ap.add_argument('command', nargs='?', choices=['drop', 'usage', 'check'])
     ap.add_argument('name', nargs='?')
     args = ap.parse_args()
     if args.command == 'drop':
         if not args.name:
             ap.error('drop needs a worktree name')
         drop(args.name, args.asked, args.branch)
+        return
+    if args.command == 'check':
+        check(args.adds, args.over)
+        return
+    if args.command == 'usage':
+        trees = checkouts()
+        show_usage(usage(trees[0], trees, lambda t: -1), len(trees))
         return
     if args.asked or args.branch:
         ap.error('--asked and --branch go with drop')

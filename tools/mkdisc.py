@@ -14,13 +14,20 @@ them (another drive).
 --form2 FILE adds a last track after the audio: FILE's bytes in Mode 2 Form 2
 sectors (2324 bytes of data each, the last padded with zeros), raw 2352-byte
 sectors (MODE2/2352), as video CDs carry their pictures.
+
+--share DIR keeps that track once for every disc on this drive: DIR holds it
+under its SHA-1, and a disc gets a hard link to it. Without it each disc has
+its own copy, 214 MB with the PlayStation's videos.
 """
 import argparse
+import hashlib
 import os
 import re
 import shutil
 import struct
 import sys
+
+import numpy as np
 
 SECTOR = 2048
 SYSTEM_AREA = 16
@@ -129,18 +136,18 @@ def _edc_table():
         for _ in range(8):
             e = (e >> 1) ^ (0xD8018001 if e & 1 else 0)
         t.append(e)
-    return t
+    return np.array(t, np.uint32)
 
 
 EDC_TABLE = _edc_table()
 
 
-def edc(data):
-    """The CD-ROM error detection code (ECMA-130 14.3), as stored: little-endian."""
-    e = 0
-    for b in data:
-        e = EDC_TABLE[(e ^ b) & 0xFF] ^ (e >> 8)
-    return struct.pack("<I", e)
+def edc(sectors):
+    """The CD-ROM error detection code (ECMA-130 14.3) of each row, as stored: little-endian. All rows a byte at a time."""
+    e = np.zeros(len(sectors), np.uint32)
+    for column in np.ascontiguousarray(sectors.T):
+        e = EDC_TABLE[(e ^ column) & 0xFF] ^ (e >> 8)
+    return e.astype("<u4").view(np.uint8).reshape(-1, 4)
 
 
 def bcd(v):
@@ -149,13 +156,55 @@ def bcd(v):
 
 def form2_track(payload, first_lba):
     """payload in raw Mode 2 Form 2 sectors, the first at first_lba on the disc."""
-    out = bytearray()
-    for k in range(0, max(1, len(payload)), FORM2_DATA):
-        data = payload[k:k + FORM2_DATA].ljust(FORM2_DATA, b"\x00")
-        fad = first_lba + k // FORM2_DATA + 150
-        header = bytes([bcd(fad // 4500), bcd(fad // 75 % 60), bcd(fad % 75), 2])
-        out += SYNC + header + SUBHEADER + data + edc(SUBHEADER + data)
-    return out
+    count = max(1, -(-len(payload) // FORM2_DATA))
+    sectors = np.zeros((count, RAW), np.uint8)
+    head, body = len(SYNC) + 4, len(SYNC) + 4 + len(SUBHEADER)
+    sectors[:, :len(SYNC)] = np.frombuffer(SYNC, np.uint8)
+    fads = first_lba + 150 + np.arange(count)
+    for at, v in enumerate((fads // 4500, fads // 75 % 60, fads % 75)):
+        sectors[:, len(SYNC) + at] = bcd(v)
+    sectors[:, head - 1] = 2
+    sectors[:, head:body] = np.frombuffer(SUBHEADER, np.uint8)
+    data = np.frombuffer(payload, np.uint8)
+    whole = len(data) // FORM2_DATA
+    sectors[:whole, body:-4] = data[:whole * FORM2_DATA].reshape(-1, FORM2_DATA)
+    sectors[whole:, body:body + len(data) - whole * FORM2_DATA] = data[whole * FORM2_DATA:]
+    sectors[:, -4:] = edc(sectors[:, head:-4])
+    return sectors.tobytes()
+
+
+def same_bytes(path, data):
+    return os.path.exists(path) and os.path.getsize(path) == len(data) and open(path, "rb").read() == data
+
+
+def write_new(path, data):
+    """data as a file of its own: other names of the file that was there keep the old bytes."""
+    temp = f"{path}.{os.getpid()}.tmp"
+    with open(temp, "wb") as f:
+        f.write(data)
+    os.replace(temp, path)
+
+
+def place_track(path, track, share):
+    """track at path, as a link to the one copy in the folder share where that can be."""
+    if share:
+        try:
+            os.makedirs(share, exist_ok=True)
+            kept = os.path.join(share, f"track_{hashlib.sha1(track).hexdigest()}.bin")
+            # (compared, not trusted: an older mkdisc.py writes over a linked track in place)
+            if not same_bytes(kept, track):
+                write_new(kept, track)
+            temp = f"{path}.{os.getpid()}.tmp"
+            os.link(kept, temp)
+            try:
+                os.replace(temp, path)
+            except OSError:
+                os.remove(temp)
+                raise
+            return
+        except OSError:
+            pass
+    write_new(path, track)
 
 
 def main():
@@ -168,6 +217,7 @@ def main():
     ap.add_argument("--name", required=True)
     ap.add_argument("--volume", default="TOMBRAIDER")
     ap.add_argument("--form2", help="a last track of this file's bytes in Mode 2 Form 2 sectors")
+    ap.add_argument("--share", help="the folder where discs keep that track once, linked to by each")
     ap.add_argument("entries", nargs="+")
     args = ap.parse_args()
 
@@ -305,9 +355,8 @@ def main():
         track = form2_track(open(args.form2, "rb").read(), disc_lba)
         path = os.path.join(args.out, name)
         # an unchanged track keeps its file and time, so a copy to the Saturn's card can pass it by
-        if not (os.path.exists(path) and os.path.getsize(path) == len(track) and open(path, "rb").read() == track):
-            with open(path, "wb") as f:
-                f.write(track)
+        if not same_bytes(path, track):
+            place_track(path, track, args.share)
         out.append(f'FILE "{name}" BINARY\n  TRACK {number:02d} MODE2/2352\n    INDEX 01 00:00:00\n')
         print(f"track {number}: Mode 2 Form 2, {len(track) // RAW} sectors from LBA {disc_lba}")
         disc_lba += len(track) // RAW
