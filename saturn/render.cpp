@@ -1037,6 +1037,13 @@ static uint16 roomBlack(const Room &room)
     return uint16(FOG_MIN + (31 - (brightest >> SHADE_FINE)) * 256);
 }
 
+// What can't show from some boxes in the level (tools/viewfaces.py), null for none.
+static render::ViewFaces* viewFaces()
+{
+    const render::MeshStore* store = (const render::MeshStore*)osMeshStore();
+    return store->index < sizeof(render::MeshStore) || !store->view ? NULL : (render::ViewFaces*)((uint8*)store + store->view);
+}
+
 // The rooms' tables from rooms[] as they stand (again after a flip map).
 static void roomTables()
 {
@@ -1079,6 +1086,19 @@ static void roomTables()
         g.water = after[0] | after[1] | after[2] | after[3] ? uint32(after) : 0;
     }
     render::roomsPortalsPrepare(gPortals, portals);
+
+    render::ViewFaces* v = viewFaces();
+    for (uint32 k = 0; v && k < v->rooms; k++)
+    {
+        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
+        r.room = NO_VIEW_ROOM;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            if (rooms[i].info == level.roomsInfo + r.data) {
+                r.room = i;
+            }
+        }
+    }
 }
 
 // A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
@@ -1749,6 +1769,7 @@ void renderLevelInit()
         }
     }
     render::roomsSolidBoxes(gLevelBoxes, boxes);
+    render::roomsViewFaces(viewFaces());
 
     // the room textures: those the rooms' faces take
     uint32 roomTextures = 0;
@@ -1778,8 +1799,9 @@ void renderLevelInit()
     f.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_HSS;
     f.lod = ROOM_TEXELS;
     // room faces seen edge on, and thin strips VDP1 walks dear, left out (faces.h EDGE_LINES) where VDP1 needs it:
-    // Palace Midas's garden (OPEN_ISSUES 437). Every other level draws every face, and the test costs it nothing
-    f.edges = gLevelID == LVL_TR1_6;
+    // Palace Midas's garden (OPEN_ISSUES 437). Tihocan leaves out the faces edge on alone: a thin strip there is the
+    // statues' platform's top. Every other level draws every face, and the test costs it nothing
+    f.edges = gLevelID == LVL_TR1_6 ? 2 : gLevelID == LVL_TR1_7B;
     for (int32 l = 0; l < 3; l++) {
         f.pools[l] = gDetailPoolVram[l];
     }
