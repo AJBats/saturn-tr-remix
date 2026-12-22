@@ -135,7 +135,7 @@ struct DetailSlot
 // a face's table with a gouraud value added to its colours draws as gouraud
 // would, all corners taking that value, without its cost. Two-way set
 // associative by table and value, in VDP1 VRAM. A key 0 holds nothing: the
-// keys and frames are cleared when the copies go stale.
+// keys and frames are cleared as a level starts, and only then.
 struct ShadeCache
 {
     uint32_t frame;         // the frame being built
