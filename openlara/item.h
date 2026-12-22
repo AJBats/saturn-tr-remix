@@ -1417,12 +1417,113 @@ void ItemObj::update()
     //
 }
 
+// Whether the solid floor an item stands over hides it whole: the camera under that floor, and every line from it
+// to the item through floor that is rock. The renderer's order can't tell: a ledge's underside sorts by its farthest
+// corner, so what stands on it was drawn over it, and a ceiling on VDP2 (saturn/planes.txt) lies behind all that's
+// drawn. Yes only where it's sure: not over a slope, a trapdoor or an opening's edge.
+#define ITEM_SIGHT __attribute__((noinline, section(".itemsight")))     // after all the other code (saturn.ld)
+
+#ifdef DEPTH_STUDY
+int32 gFloorShows;  // a test: set, nothing is left out; the items left out counted after it
+int32 gFloorHid;
+#endif
+
+// Asked only of an item with its foot above the camera.
+ITEM_SIGHT static bool floorHides(const ItemObj* item)
+{
+#ifdef DEPTH_STUDY
+    if (*(volatile int32*)(uintptr_t(&gFloorShows) | 0x20000000))
+        return false;
+#endif
+    const vec3i &cam = gCameraViewPos;
+    if (item->angle.x || item->angle.z)
+        return false;
+    // its own sector first: most of what isn't hidden stops here
+    const RoomInfo* info = item->room->info;
+    const Sector* sectors = item->room->data.sectors;
+    const int32 rx = info->x << 8, rz = info->z << 8;
+    const Sector* own = sectors + ((item->pos.x - rx) >> 10) * info->zSectors + ((item->pos.z - rz) >> 10);
+    const int32 floor = own->floor << 8;
+    if (own->roomBelow != NO_ROOM || cam.y <= floor || item->pos.y > floor)
+        return false;
+
+    int32 across, top;
+    bool set = false;   // set in a wall, as doors and keyholes are: a room behind the wall can show it
+    if (level.models[item->type].count > 0)
+    {
+        set = item->type > ITEM_ADAM;
+        const AABBs &box = item->getBoundingBox(false);
+        across = X_MAX(X_MAX(-box.minX, box.maxX), X_MAX(-box.minZ, box.maxZ));
+        across += across >> 1;      // turned any way
+        top = box.minY;
+    }
+    else
+    {
+        const Sprite* sprite = level.sprites + level.models[item->type].start + item->frameIndex;
+        across = X_MAX(-sprite->l, sprite->r);
+        top = sprite->t;
+    }
+    top = floor - item->pos.y - top;
+    if (top < 0) {
+        top = 0;
+    }
+
+    // where the lines to its top cross the floor: that much of the way to the camera; those to the rest of it
+    // cross between there and right under it
+    const int32 way = (top << 12) / (top + cam.y - floor);
+    int32 x0 = item->pos.x - across, x1 = item->pos.x + across;
+    int32 z0 = item->pos.z - across, z1 = item->pos.z + across;
+    x0 = X_MIN(x0, x0 + ((cam.x - x0) * way >> 12));
+    x1 = X_MAX(x1, x1 + ((cam.x - x1) * way >> 12));
+    z0 = X_MIN(z0, z0 + ((cam.z - z0) * way >> 12));
+    z1 = X_MAX(z1, z1 + ((cam.z - z1) * way >> 12));
+
+    const int32 sx0 = (x0 - rx) >> 10, sx1 = (x1 - rx) >> 10, sz0 = (z0 - rz) >> 10, sz1 = (z1 - rz) >> 10;
+    if (sx0 < 0 || sz0 < 0 || sx1 >= info->xSectors || sz1 >= info->zSectors || (sx1 - sx0 + 1) * (sz1 - sz0 + 1) > 12)
+        return false;
+    for (int32 sx = sx0; sx <= sx1; sx++)
+    {
+        for (int32 sz = sz0; sz <= sz1; sz++)
+        {
+            const Sector* s = sectors + sx * info->zSectors + sz;
+            if (s->floorIndex)
+            {
+                if (Room* next = s->getNextRoom()) {
+                    s = next->getSector(rx + (sx << 10) + 512, rz + (sz << 10) + 512);
+                }
+                if (s->floorIndex && FD_FLOOR_TYPE(level.floors[s->floorIndex]) == FLOOR_TYPE_FLOOR)
+                    return false;   // a slope
+            }
+            if (s->roomBelow != NO_ROOM || (s->floor << 8) > floor || (set && s->floor == NO_FLOOR))
+                return false;
+        }
+    }
+#ifdef DEPTH_STUDY
+    gFloorHid++;
+#endif
+    return true;
+}
+
+ITEM_SIGHT static void drawModelSeen(const ItemObj* item)
+{
+    if (gCameraViewPos.y <= item->pos.y || !floorHides(item)) {
+        drawModel(item);
+    }
+}
+
+ITEM_SIGHT static void drawSpriteSeen(const ItemObj* item)
+{
+    if (gCameraViewPos.y <= item->pos.y || !floorHides(item)) {
+        drawSprite(item);
+    }
+}
+
 void ItemObj::draw()
 {
     if (level.models[type].count > 0) {
-        drawModel(this);
+        drawModelSeen(this);
     } else {
-        drawSprite(this);
+        drawSpriteSeen(this);
     }
 }
 
