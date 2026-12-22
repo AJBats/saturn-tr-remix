@@ -13,6 +13,8 @@
 //   fmvPlay           the title's videos, skipped
 //   padButtons        MEASURE_PAD only: the pad held for her, so that a spot she must swim to is measured (kPad)
 // MEASURE_TALL (0 or 1) sets the Graphics item's Resolution, whatever the player's save says.
+// MEASURE_NODRAW=1: VDP1 stops at each list's first command from MEASURE_FROM - 100 on, everything else as it was: the
+// CPUs' own times, whole, where VDP1 is what holds the frame back.
 // Lara's heading is set once her first frame is drawn (MEASURE_YAW, as START_YAW does before it).
 //
 // gStats holds a frame's numbers from its end (main.cpp gStats.frames++) until the next frame's flush starts, far
@@ -213,6 +215,11 @@ CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
         gSums[M_MISSED] += frames - gLast - 1;
     }
     gLast = frames;
+#ifdef MEASURE_NODRAW
+    if (frames >= MEASURE_FROM - 100) {
+        ((volatile vdp1_cmd_t*)VDP1_VRAM)[2].ctrl = CMD_END;    // the local coordinates' slot (render.cpp renderInit)
+    }
+#endif
     if (frames == MEASURE_FROM)
     {
         gVblankFrom = gVblankCount;
