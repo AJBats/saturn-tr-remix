@@ -15,6 +15,9 @@
     python -I tools/satqueue.py play      someone is playing: no run by any session starts till `done`
     python -I tools/satqueue.py done
     python -I tools/satqueue.py stop      `run` ends after the run it is in
+    python -I tools/satqueue.py tidy [--dry-run]
+        the disc copies of the runs whose result is recorded, cleared (`run` does it after each run by itself). Its
+        program, job, log and result stay, and the pictures; a file called KEEP beside job.json keeps the disc too
 
 The queue is the main checkout's build/satqueue, one for every worktree. Results: each run's result.json there."""
 import argparse
@@ -188,6 +191,7 @@ def run(a):
         job['ran'] = time.strftime('%Y-%m-%d %H:%M')
         write_job(path, job)
         print(f'{os.path.basename(where)}: {job["state"]} {job.get("note", "")}', flush=True)
+        tidy(path)
     if a.then:
         with hw.lock_state() as state:
             playing = hw.holder_of(state) == PLAYER
@@ -198,6 +202,55 @@ def run(a):
                 hw.deploy(disc_of(a.then)[0], os.path.join(QUEUE, 'put_back.png'))
             print(f'{a.then} is on the card again, the Saturn off', flush=True)
     print(f'{done} runs done, {bad} bad' + (f'; ended early: {ended}' if ended else ''), flush=True)
+
+
+def leftovers(path):
+    """The files a run no longer needs: its disc's copy, and its recording in this tree, once its result is recorded."""
+    where = os.path.dirname(path)
+    result = os.path.join(where, 'result.json')
+    if read_job(path)['state'] not in ('done', 'bad') or os.path.exists(os.path.join(where, 'KEEP')):
+        return []
+    try:
+        with open(result, encoding='utf-8') as f:
+            if not json.load(f):
+                return []
+    except (OSError, ValueError):
+        return []
+    disc = os.path.join(where, 'disc')
+    files = []
+    if os.path.isdir(disc) and not getattr(os.lstat(disc), 'st_reparse_tag', 0):     # never through a link or junction
+        files = [e.path for e in os.scandir(disc) if e.is_file(follow_symlinks=False)
+                 and os.path.splitext(e.name)[1] in ('.cue', '.iso', '.bin')]
+    night = os.path.join(ROOT, 'build', 'night', 'q_' + os.path.basename(where))
+    if os.path.exists(night + '.json') and os.path.exists(night + '.mkv'):
+        files.append(night + '.mkv')
+    return files
+
+
+def tidy(path, dry=False):
+    """Clears a run's leftovers; the bytes that frees (a sound track linked elsewhere frees none)."""
+    freed = 0
+    for f in leftovers(path):
+        try:
+            s = os.stat(f)
+            if not dry:
+                os.remove(f)
+            freed += s.st_size if s.st_nlink == 1 else 0
+        except OSError as e:
+            print(f'{f} stays: {e.strerror}', flush=True)
+    disc = os.path.join(os.path.dirname(path), 'disc')
+    if not dry and os.path.isdir(disc) and not os.listdir(disc):
+        os.rmdir(disc)
+    return freed
+
+
+def tidy_all(a):
+    total = 0
+    for p in job_paths():
+        if freed := tidy(p, a.dry_run):
+            total += freed
+            print(f'{os.path.basename(os.path.dirname(p)):32} {freed / 1e6:6.0f} MB')
+    print(f'{total / 1e9:.1f} GB ' + ('would go' if a.dry_run else 'freed'))
 
 
 def play(_):
@@ -221,6 +274,8 @@ def main():
     s = sub.add_parser('run')
     s.add_argument('--then')
     s.add_argument('--until')
+    s = sub.add_parser('tidy')
+    s.add_argument('--dry-run', action='store_true')
     for name in ('play', 'done', 'stop'):
         sub.add_parser(name)
     a = p.parse_args()
@@ -232,7 +287,7 @@ def main():
             f.write(time.strftime('%Y-%m-%d %H:%M:%S\n'))
         print('the queue ends after the run it is in')
     else:
-        {'add': add, 'list': show, 'run': run, 'play': play}[a.cmd](a)
+        {'add': add, 'list': show, 'run': run, 'play': play, 'tidy': tidy_all}[a.cmd](a)
 
 
 if __name__ == '__main__':

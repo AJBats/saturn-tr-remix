@@ -159,5 +159,56 @@ check('someone starting to play stops the queue after the run it is in',
       states()['late'] == 'done' and states()['later'] == 'waiting')
 check('and nothing is put on the card under them', not any(e.startswith('deploy') for e in events))
 
+
+
+def has_disc(tag):
+    return [os.path.isdir(os.path.join(os.path.dirname(p), 'disc')) for p in q.job_paths() if q.read_job(p)['tag'] == tag][0]
+
+
+def folder(tag):
+    return [os.path.dirname(p) for p in q.job_paths() if q.read_job(p)['tag'] == tag][0]
+
+
+check("a finished run's disc copy is gone, its program, job and result kept",
+      not has_disc('a_1') and all(os.path.exists(os.path.join(folder('a_1'), n)) for n in ('0MAIN.elf', 'job.json', 'result.json')))
+check('the disc it was copied from is untouched', len(os.listdir(os.path.join(build, 'disc'))) == 3
+      and open(os.path.join(build, 'disc', 'tomb_track02.bin')).read() == 'two')
+check('a run that failed without a result keeps its disc', has_disc('fails'))
+check('a bad run with its result recorded does not', not has_disc('scene'))
+check('a waiting run keeps its disc', has_disc('later'))
+
+add('held')
+add('keep')
+add('notes')
+add('recorded')
+add('linked')
+q.ROOT = root
+os.makedirs(os.path.join(root, 'build', 'night'))
+for tag, state in (('held', 'held'), ('keep', 'done'), ('notes', 'done'), ('recorded', 'done'), ('linked', 'done')):
+    where = folder(tag)
+    q.write_job(os.path.join(where, 'job.json'), dict(q.read_job(os.path.join(where, 'job.json')), state=state))
+    if tag != 'held':
+        q.write_job(os.path.join(where, 'result.json'), dict(summary=SCENE))
+open(os.path.join(folder('keep'), 'KEEP'), 'w').close()
+with open(os.path.join(folder('notes'), 'disc', 'notes.txt'), 'w') as f:
+    f.write('mine')
+night = os.path.join(root, 'build', 'night', 'q_' + os.path.basename(folder('recorded')))
+for end in ('.mkv', '.json', '.png'):
+    open(night + end, 'w').close()
+elsewhere = os.path.join(root, 'elsewhere')
+os.rename(os.path.join(folder('linked'), 'disc'), elsewhere)
+import subprocess
+subprocess.run(['cmd', '/c', 'mklink', '/J', os.path.join(folder('linked'), 'disc').replace('/', '\\'), elsewhere.replace('/', '\\')],
+               check=True, capture_output=True)
+q.tidy_all(types.SimpleNamespace(dry_run=True))
+check('a dry run removes nothing', has_disc('recorded') and os.path.exists(night + '.mkv'))
+q.tidy_all(types.SimpleNamespace(dry_run=False))
+check('a held run keeps its disc', has_disc('held'))
+check('a run with a KEEP file keeps its disc', len(os.listdir(os.path.join(folder('keep'), 'disc'))) == 3)
+check('a file that is not part of the disc stays', os.listdir(os.path.join(folder('notes'), 'disc')) == ['notes.txt'])
+check('its recording goes, the numbers and the picture stay', not has_disc('recorded') and not os.path.exists(night + '.mkv')
+      and os.path.exists(night + '.json') and os.path.exists(night + '.png'))
+check('nothing goes through a junction', len(os.listdir(elsewhere)) == 3)
+
 print(f'{len(failures)} failures')
 sys.exit(1 if failures else 0)
