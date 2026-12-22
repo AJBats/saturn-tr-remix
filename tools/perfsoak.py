@@ -26,6 +26,10 @@ LEVEL_frames.npy, every frame of the level (saturn/main.cpp PerfFrame, read from
 the frame's length, the master's wait for the tick, its waits on VDP1 and on the slave, VDP1's list, the slave's
 work, in FRT ticks (tools/satsample.py sets them beside the Saturn's).
 
+The workers run a Mednafen that draws only the frames a picture is taken of (capture.py soak; --plain: the everyday one),
+after the PC's other work. 2026-12-22, a 13600K with seven other Mednafens going: 15 at once play 480 ticks a second
+in all, 8 play 384, and the bot's chain is 1.2 million. A worker whose Mednafen crashes is started again.
+
 Mednafen's VDP1 runs slower than the Saturn's (memory: review-spots, the Saturn's 0.8 of Mednafen's), so frames
 held up by VDP1 look tighter than they are; the CPUs' margin leaves VDP1 out. Speeds from here are Mednafen's:
 the places it finds go to the Saturn to be measured.
@@ -57,6 +61,7 @@ if not os.path.exists(ds.NM):
 
 OUT = os.path.join(ROOT, 'build', 'perfsoak')
 STEP = 240
+TRIES = 3               # a level whose worker fails (its Mednafen crashed) is played again, this many times in all
 IDLE = 30000            # a worker with no frame counted for this long ends
 # the renderer's fixed tables (saturn/render.cpp gPerfTablesLeft, in its order) and their sizes; the last two are no
 # tables but rooms left out of a frame, for want of vertices or of a copy of their geometry (fewest left: minus how many)
@@ -179,7 +184,7 @@ def worker(a):
         t += n
     tag = f'ps{a.name}W{a.level}'
     timed_home(tag, a.untimed)
-    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True, life=12 * 3600)     # a level, under load
+    m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True, life=12 * 3600, soak=not a.plain)     # a level, under load
     out = os.path.join(OUT, a.name)
     os.makedirs(out, exist_ok=True)
     try:
@@ -316,19 +321,28 @@ def run(a):
     me = [sys.executable, '-I', os.path.abspath(__file__)]
     logs = os.path.join(OUT, a.name, 'logs')
     os.makedirs(logs, exist_ok=True)
-    running = []
-    for k in levels:
-        while len(running) >= a.workers:
-            time.sleep(10)
-            running = [p for p in running if p.poll() is None]
-        running.append(subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures),
-                                              '--picture-run', str(a.picture_run)] + ['--untimed'] * a.untimed + \
+    begun, waiting, running, failed = time.time(), [(k, 1) for k in levels], {}, []
+    while waiting or running:
+        for k, (p, go) in list(running.items()):
+            if p.poll() is None:
+                continue
+            del running[k]
+            ok = p.returncode == 0
+            print(f'{(time.time() - begun) / 60:5.1f} min: {k} ' + ('done' if ok else f'failed (try {go}): {logs}/{k}.txt'), flush=True)
+            if not ok:
+                (waiting if go < TRIES else failed).append((k, go + 1))
+        if not waiting or len(running) >= a.workers:
+            time.sleep(2)
+            continue
+        k, go = waiting.pop(0)
+        running[k] = (subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures),
+                                              '--picture-run', str(a.picture_run)] + ['--untimed'] * a.untimed + ['--plain'] * a.plain + \
             ['--save-at', str(a.save_at)] * bool(a.save_at),
-                                        stdout=open(f'{logs}/{k}.txt', 'w'), stderr=subprocess.STDOUT))
+                                        stdout=open(f'{logs}/{k}.txt', 'w'), stderr=subprocess.STDOUT), go)
         print(f'worker for {k} ({lengths[k]} ticks)', flush=True)
-    for p in running:
-        p.wait()
-    print('all levels done', flush=True)
+    if failed:
+        sys.exit('levels that never finished: ' + ', '.join(k for k, _ in failed))
+    print(f'all levels done in {(time.time() - begun) / 60:.1f} min', flush=True)
 
 
 def percentile(counts, q):
@@ -432,10 +446,11 @@ def main():
     p.add_argument('disc')
     p.add_argument('replay')
     p.add_argument('name')
-    p.add_argument('--workers', type=int, default=8)
+    p.add_argument('--workers', type=int, default=15)
     p.add_argument('--levels', help='only these levels (names as the chain\'s carries have them, LEVEL1 the first)')
     p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
     p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
+    p.add_argument('--plain', action='store_true', help='the everyday Mednafen, drawing every frame (capture.py soak)')
     p.add_argument('--picture-run', type=int, default=6, help='this many vertical blanks\' pictures each time')
     p.add_argument('--pictures', type=int, default=0, help='pictures at every Nth tick of the chain, to '
                    'build/perfsoak/NAME/replaycheck_pictures (tools/replaypics.py sets two soaks\' side by side)')
@@ -447,6 +462,7 @@ def main():
     p.add_argument('--pictures', type=int, default=0)
     p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
     p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
+    p.add_argument('--plain', action='store_true', help='the everyday Mednafen, drawing every frame (capture.py soak)')
     p.add_argument('--picture-run', type=int, default=6)
     p = sub.add_parser('report')
     p.add_argument('names', nargs='+')
