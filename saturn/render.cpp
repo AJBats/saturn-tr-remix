@@ -1075,6 +1075,13 @@ static uint16 roomBlack(const Room &room)
     return uint16(FOG_MIN + (31 - (brightest >> SHADE_FINE)) * 256);
 }
 
+// The level's lists of what shows from a box (pack_level.py view_faces), null for none: the packer leaves the
+// file's word for them 0, as it does the sound data's.
+static render::ViewFaces* viewFaces()
+{
+    return level.lightmap == level.soundData ? NULL : (render::ViewFaces*)level.lightmap;
+}
+
 // The rooms' tables from rooms[] as they stand (again after a flip map).
 static void roomTables()
 {
@@ -1117,6 +1124,19 @@ static void roomTables()
         g.water = after[0] | after[1] | after[2] | after[3] ? uint32(after) : 0;
     }
     render::roomsPortalsPrepare(gPortals, portals);
+
+    render::ViewFaces* v = viewFaces();
+    for (uint32 k = 0; v && k < v->count; k++)
+    {
+        render::ViewRoom &r = *uncached(&v->rooms[k]);
+        r.room = NO_VIEW_ROOM;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            if (rooms[i].info == level.roomsInfo + r.data) {
+                r.room = i;
+            }
+        }
+    }
 }
 
 // A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
@@ -1715,6 +1735,7 @@ void renderLevelInit()
         }
     }
     render::roomsSolidBoxes(gLevelBoxes, boxes);
+    render::roomsViewFaces(viewFaces());
 
     // the room textures: those the rooms' faces take
     uint32 roomTextures = 0;
