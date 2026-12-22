@@ -9,6 +9,7 @@
         --branch   its branch goes too, if merged (git branch -d); an unmerged branch stays: deleting
                    one is git branch -D, which nothing here runs (git safety, the user's rule)
     python -I tools/housekeep.py usage        what every checkout takes on the drive now, measured afresh
+    python -I tools/housekeep.py made DIR     records DIR as a disc a build tool just made: only such a disc may ever go
     python -I tools/housekeep.py check        exit 1 if the project is at its limit, a warning from WARN_GB on and for
                                               a worktree over TREE_GB: a disc build runs it first
         --adds GB  what is about to be written (a disc's own files if not given)
@@ -23,7 +24,8 @@ The rules, over the main checkout and every worktree:
     disc/ folder of a build in build/NAME (its objects stay, and make remakes the disc). Over means that no program names
     it or has it open, that no run queued for the Saturn was made from it, and that it wasn't written in the last
     QUIET_SECONDS: one just built has its test still to come. A disc is a build output: to see an old one again, rebuild
-    it from its commit.
+    it from its commit. Only a disc that tools/mkdisc.py or tools/snapshot.sh recorded in that very place goes
+    (build/made_discs, by its data track's size and time): any other, such as a copy of the test card, stays and is listed.
   - A worktree goes once it is merged (the user's rule, the same day): dropped as by drop(), if holds_tree() knows no
     reason against it.
   - A trace dump goes after MAX_AGE_DAYS: a .txt of over BIG_TRACE_MB anywhere under build/.
@@ -37,13 +39,15 @@ mkdisc.py knows not to write over a link. One no disc uses any more goes after a
 
 What always stays:
   - build/disc itself, each tree's current disc.
-  - A folder with a file called KEEP in it: `touch build/disc_NAME/KEEP`; for a build's disc, build/NAME/disc, one in
-    build/NAME will do.
+  - A folder with a file called KEEP in it or beside it: `touch build/disc_NAME/KEEP`; for a build's disc,
+    build/NAME/disc, one in build/NAME will do.
   - A folder holding anything a build can't remake, such as save states or pictures.
   - Anything a running program names on its command line or has open. A log watcher (tail -f) doesn't count:
     sessions start them to follow a log and on Windows they outlive the session by days, so they say nothing
     about what is in use. They stay running, harmless, until the PC restarts; housekeep works around them.
   - builds/ (the video's discs) and everything outside build/.
+
+Nothing is removed unless the main checkout has a file build/housekeep.auto: without it every run only lists what would go.
 
 Every removal is written to build/housekeep.log in the main checkout. No link is ever followed:
 worktrees hold junctions into the main checkout, including the retail discs.
@@ -84,6 +88,8 @@ NOT_RESULTS = {'obj', 'gen', 'data', 'data_ps1', 'data_anti', 'planes', 'site-pa
 DISC_FILES = {'.iso', '.bin', '.cue', '.elf', '.map'}
 RETAIL_CUE = ('external_resources', 'tomb_raider_usa', 'Tomb Raider (USA).cue')
 MAX_NAMES = 1023                # names NTFS allows one file
+MADE = 'made_discs'
+UNKNOWN = 'no build tool recorded it'
 DELETING = '.housekeep-del'
 LINKING = '.housekeep-link'
 WATCHERS = {'tail'}             # programs a session starts to follow a log as it grows
@@ -241,6 +247,34 @@ def disc_folders(tree):
                 pass
 
 
+def record_of(folder):
+    """(where the record of a disc made in folder belongs, what it says of the data track there now), or None."""
+    folder = os.path.abspath(folder)
+    tree, build, name = folder.replace(os.sep, '/').rpartition('/build/')
+    tracks = glob.glob(os.path.join(glob.escape(folder), '*_track01.iso'))
+    if not build or len(tracks) != 1:
+        return None
+    st = os.stat(tracks[0])
+    return os.path.join(tree, 'build', MADE, name.replace('/', '~') + '.json'), {'bytes': st.st_size, 'written': st.st_mtime_ns}
+
+
+def record_disc(folder):
+    record = record_of(folder)
+    if record:
+        os.makedirs(os.path.dirname(record[0]), exist_ok=True)
+        with open(record[0], 'w') as f:
+            json.dump(record[1], f)
+
+
+def is_recorded(folder):
+    record = record_of(folder)
+    try:
+        with open(record[0]) as f:
+            return json.load(f) == record[1]
+    except (TypeError, OSError, ValueError):
+        return False
+
+
 def queued_sources(main):
     """The folders that runs still to come on the Saturn were queued from (tools/satqueue.py), as win_path spells them;
     None if a job can't be read."""
@@ -260,7 +294,7 @@ def disc_verdict(folder, cutoff, commands, queued=frozenset()):
     """(size of the data track, None if it may go or why it stays)."""
     newest = size = 0
     hold = None
-    if os.path.basename(folder) == 'disc' and os.path.exists(os.path.join(os.path.dirname(folder), 'KEEP')):
+    if os.path.exists(os.path.join(os.path.dirname(folder), 'KEEP')):
         hold = 'marked KEEP'            # the mark on a build, build/NAME/KEEP, holds its disc
     for path, st in walk(folder):
         name = os.path.basename(path)
@@ -274,6 +308,8 @@ def disc_verdict(folder, cutoff, commands, queued=frozenset()):
                 size += st.st_size
     if not hold and not glob.glob(os.path.join(glob.escape(folder), '*.cue')):
         hold = 'has no cue'
+    if not hold and not is_recorded(folder):
+        hold = UNKNOWN
     if not hold and newest > cutoff:
         hold = 'recent'
     if not hold and named_by(commands, folder):
@@ -392,6 +428,7 @@ def sweep(dry, quiet):
             f.write(f'{time.strftime("%Y-%m-%d %H:%M")}  {size / MB:6.0f} MB  {why}  {path}\n')
 
     stock = {}
+    unknown = []
     for tree, _, _ in trees:
         total = count = kept = 0
         build = os.path.join(tree, 'build')
@@ -403,6 +440,8 @@ def sweep(dry, quiet):
             if not hold and (dry or remove_unless_open(folder)):
                 gone(folder, size, 'test disc')
                 continue
+            if hold == UNKNOWN:
+                unknown.append(f'  {size / MB:6.0f} MB  {folder}')
             total += size
             count += 1
             kept += hold == 'marked KEEP'
@@ -492,6 +531,9 @@ def sweep(dry, quiet):
             waiting.append(f'  {name}: {hold}')
     if quiet:
         return
+    if unknown:
+        print('discs left alone, as no build tool recorded them there:')
+        print('\n'.join(unknown))
     if waiting:
         print('worktrees whose commit is in main, and why they stay (housekeep.py drop NAME takes one at once):')
         print('\n'.join(waiting))
@@ -659,6 +701,9 @@ def holds_tree(tree, head, main, commands, queued):
     here = win_path(tree) + '/'
     if queued is None or any(q.startswith(here) for q in queued):
         return 'a run queued for the Saturn was made from it'
+    strange = [f for f in disc_folders(tree) if not is_recorded(f)]
+    if strange:
+        return f'a disc in it that no build tool recorded: {os.path.relpath(strange[0], tree)}'
     newest = 0
     for path, st in walk(tree):
         if os.path.basename(path) == 'KEEP':
@@ -821,7 +866,7 @@ def main():
     ap.add_argument('--branch', action='store_true')
     ap.add_argument('--adds', type=float, default=DISC_GB)
     ap.add_argument('--over')
-    ap.add_argument('command', nargs='?', choices=['drop', 'usage', 'check'])
+    ap.add_argument('command', nargs='?', choices=['drop', 'usage', 'check', 'made'])
     ap.add_argument('name', nargs='?')
     args = ap.parse_args()
     if args.command == 'drop':
@@ -830,6 +875,11 @@ def main():
         if args.dry_run:
             ap.error('drop has no dry run')
         drop(args.name, args.asked, args.branch)
+        return
+    if args.command == 'made':
+        if not args.name:
+            ap.error('made needs the disc\'s folder')
+        record_disc(args.name)
         return
     if args.command == 'check':
         check(args.adds, args.over)
@@ -850,7 +900,10 @@ def main():
         os.makedirs(os.path.dirname(stamp), exist_ok=True)
         with open(stamp, 'w'):
             pass
-    sweep(args.dry_run, args.if_due)
+    auto = os.path.exists(os.path.join(worktrees()[0][0], 'build', 'housekeep.auto'))
+    if not auto and not args.dry_run:
+        print('housekeep: only listing, as the main checkout has no build/housekeep.auto')
+    sweep(args.dry_run or not auto, args.if_due)
 
 
 if __name__ == '__main__':
