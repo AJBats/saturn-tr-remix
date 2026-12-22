@@ -64,6 +64,7 @@ SECTIONS
         *gamexform.s.o(.text)
         __hot_end = .;
         *(.text .text.*)
+        *(.itemsight)                    /* openlara/item.h floorHides: no code that runs each frame moved */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;
     } > HWRAM
