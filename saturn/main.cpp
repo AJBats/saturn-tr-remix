@@ -843,6 +843,9 @@ int main()
 #else
         updateInput();
 #endif
+#if defined(HW_LOG) || defined(PERF_SOAK)
+        renderDrawFarStep();
+#endif
 #ifdef HW_LOG
         debugUpdate();
         if (debugHeld())
