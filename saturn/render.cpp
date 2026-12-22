@@ -1561,12 +1561,27 @@ static render::Command clearCommand()
 
 static void crystalLevel(const uint8* store, uint32 offset);
 
-// A level's draw distance with the PlayStation's light, whose fog ends in black, where that is short of DRAW_FAR:
-// the nearest, by half sectors, at which tools/picsoak.py found the bot's play of it to look as it does at
-// DRAW_FAR. The rooms, what stands in them and the planes all end there: nothing past it is left to show. None is
-// nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
+// A level's draw distance with the PlayStation's light, whose fog ends in black, where that is short of DRAW_FAR: the
+// rooms, what stands in them and the planes all end there, nothing past it left to show but a save crystal's speck.
+// By half sectors, the farther of what the bot's play of the level needs to look as it does at DRAW_FAR
+// (tools/picsoak.py) and what the light and the open space let be seen from anywhere she can stand (tools/fogsight.py,
+// its worst places looked at). The Colosseum has none: from its stands the arena's sand and pillars show to DRAW_FAR.
+// None is nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
 static const struct { LevelID level; int32 far; } gFogLines[] = {
-    { LVL_TR1_7A, 17408 },
+    { LVL_TR1_1,   17408 },
+    { LVL_TR1_2,   17408 },
+    { LVL_TR1_3A,  19968 },
+    { LVL_TR1_3B,  17408 },
+    { LVL_TR1_4,   16384 },
+    { LVL_TR1_6,   18432 },
+    { LVL_TR1_7A,  17408 },
+    { LVL_TR1_7B,  17408 },
+    { LVL_TR1_8A,  18944 },
+    { LVL_TR1_8B,  17920 },
+    { LVL_TR1_8C,  19968 },
+    { LVL_TR1_10A, 17408 },
+    { LVL_TR1_10B, 16896 },
+    { LVL_TR1_10C, 16896 },
 };
 
 int32 renderDrawFar(LevelID level)
