@@ -2,7 +2,7 @@
 
 What Mednafen can say about the Saturn's speed, checked 2026-12-21 against the Saturn's own saved reports: 27 measuring
 discs (`make MEASURE=1`, the release's exact layout), 9 builds from d073e9d to 7013d02, held scenes at 30 fps, the same
-disc on both. The Saturn then ran eleven new pairs of builds, priced in Mednafen first ("Put to the test" below).
+disc on both. The Saturn then ran fifteen new pairs of builds, priced in Mednafen first ("Put to the test" below).
 
 ## What was wrong with Mednafen
 
@@ -35,6 +35,10 @@ The changes ran from -0.55 to +0.97 ms. Every one of 0.1 ms or more had the righ
 |---|---|---|---|
 | draw-halves, prediction written down first | ledge | -0.59 / -0.69 | -0.43 / -0.35 |
 | | Cistern | -0.66 / -0.77 | -0.14 / -0.21 |
+| draw-halves, its first step alone | ledge | -0.30 / -0.42 | -0.19 / -0.12 |
+| | Cistern | -0.17 / -0.29 | -0.02 / -0.06 |
+| draw-halves, its first two steps | ledge | -0.37 / -0.51 | -0.29 / -0.21 |
+| | Cistern | -0.35 / -0.44 | -0.08 / -0.12 |
 | ceiling-items | dry Cistern walkway | +0.29 / +0.18 | +0.10 / +0.15 |
 | item-light | ledge | +0.20 / +0.21 | +0.21 / +0.22 |
 | | Cistern | +0.09 / +0.06 | -0.05 / -0.06 |
@@ -45,8 +49,8 @@ The changes ran from -0.55 to +0.97 ms. Every one of 0.1 ms or more had the righ
 | | Cistern | -0.78 / -1.04 | -0.25 / -0.33 |
 | block-draw | Atlantis alcove | +0.25 / +0.33 | **+0.60 / +0.02** |
 
-The master is within 0.12 ms in ten pairs, and 0.26 out in one (the Cistern, one run each). The slave is within 0.09 in ten.
-In the last, at the Atlantis alcove, the master waits 10 ms a frame
+The master is within 0.14 ms in fourteen pairs, and 0.26 out in one (the Cistern, one run each). The slave is within 0.09 in
+fourteen. In the last, at the Atlantis alcove, the master waits 10 ms a frame
 for VDP1 on the Saturn and none in satmodel.py, whose VDP1 is free, and the slave's count of work ahead goes with that wait.
 Don't price the slave in Mednafen for a scene where the Saturn waits for VDP1.
 
