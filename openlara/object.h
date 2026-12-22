@@ -1377,6 +1377,16 @@ struct PuzzleHole : Hole
 
         apply(327, lara, Lara::STATE_USE_PUZZLE);
     }
+
+    // a used one filled again
+    virtual uint8* load(uint8* data)
+    {
+        data = ItemObj::load(data);
+        if (flags & ITEM_FLAG_STATUS) {
+            type = ItemType(type + (ITEM_PUZZLEHOLE_DONE_1 - ITEM_PUZZLEHOLE_1));
+        }
+        return data;
+    }
 };
 
 
@@ -2329,6 +2339,23 @@ struct MovingBlock : Object
             pos.x = (pos.x & ~1023) + 512;
             pos.z = (pos.z & ~1023) + 512;
         }
+    }
+
+    // its floor moved from where the level has it to where it was saved, but
+    // for one saved on the move: it raises none until it stops
+    virtual uint8* load(uint8* data)
+    {
+        if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE) {
+            alterFloor(this, 2048);
+        }
+
+        data = ItemObj::load(data);
+
+        if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE && state != STATE_MOVE) {
+            alterFloor(this, -2048);
+        }
+
+        return data;
     }
 };
 

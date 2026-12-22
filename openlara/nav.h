@@ -49,7 +49,7 @@ void Nav::init(uint32 boxIndex)
         }
     }
 
-    ASSERT(cellsCount > 0);
+    ASSERT(cellsCount > 0 || boxIndex == NO_BOX);
 }
 
 vec3i Nav::getWaypoint(uint32 boxIndex, const vec3i &from, bool* none)

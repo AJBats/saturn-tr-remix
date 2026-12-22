@@ -372,6 +372,9 @@ X_INLINE int32 sar(int32 v) {
 #if defined(__WIN32__) || defined(__GBA_WIN__)
     #define ASSERT(x) { if (!(x)) { DebugBreak(); } }
     #define STATIC_ASSERT(x) typedef char static_assert_##__COUNTER__[(x) ? 1 : -1]
+#elif defined(TRS_HOST)
+    #define ASSERT(x) { if (!(x)) { hostAssert(__FILE__, __LINE__, #x); } }     // told, and the run goes on (host/host.cpp)
+    #define STATIC_ASSERT(x)
 #else
     #define ASSERT(x)
     #define STATIC_ASSERT(x)
@@ -1771,13 +1774,12 @@ struct ExtraInfoEnemy
 #define LOW_RAM_TOP         (0x00300000 - 256)  // the trace's header above (saturn/trace.cpp)
 
 // Low work RAM from the top down: the trace's header, the creatures' AI
-// slots, the save library's work area (saturn/backup.cpp, only while it's
-// used), the saved game's file (SAVE_AREA_ADDR: written as the game saves,
-// read as it loads, kept through the level's load between), then what the
-// level's pack and texture set leave (osLowAlloc), up to LOW_LEVEL_TOP.
-#define BACKUP_WORK_BYTES   (24 * 1024)
-#define BACKUP_WORK_ADDR    (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - BACKUP_WORK_BYTES)
-#define SAVE_AREA_ADDR      (BACKUP_WORK_ADDR - SAVEGAME_SIZE)
+// slots, the saved game's file (SAVE_AREA_ADDR: written as the game saves,
+// read as it loads, kept through the level's load between; a demo's input
+// while one plays), then what the level's pack and texture set leave
+// (osLowAlloc), up to LOW_LEVEL_TOP. The save library's own 24 KB are
+// borrowed from the renderer at each use (saturn/backup.cpp).
+#define SAVE_AREA_ADDR      (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - SAVEGAME_SIZE)
 #define LOW_LEVEL_TOP       SAVE_AREA_ADDR
 
 struct ItemObj
@@ -1916,8 +1918,9 @@ struct ItemObj
 #define SAVEGAME_SIZE   (8 * 1024)  // the save buffer, in low work RAM (SAVE_AREA_ADDR)
 // The file is always this long, as retail's is always 0xD7C, so that the
 // space checked at boot is what any save takes, and a save writes over the
-// last in place: Atlantis' (LEVEL10B, 192 items) is the largest, 5,120.
-#define SAVE_FILE_BYTES 5120
+// last in place. It holds the save packed (saturn/savepack.h): Atlantis'
+// (LEVEL10B, 210 items), the largest, is 5,672 bytes and packs to 2,988.
+#define SAVE_FILE_BYTES 3456
 
 struct SaveGame
 {
@@ -3374,6 +3377,7 @@ extern Nav::Cell* gLaraNavCells;
 extern int32 dynSectorsCount;
 extern int32 dynSectorsMax;
 const void* osMeshStore();
+const void* osRingMeshes(uint32 &bytes);
 const uint8* osLevelFile();
 #endif
 

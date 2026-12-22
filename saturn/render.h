@@ -44,6 +44,8 @@ void renderObjectsRoom(int32 room);     // the room whose objects are drawn (-1 
 // Memory to borrow while nothing is drawn: the frame's command buffer, at
 // least size bytes. The list pending in it is dropped.
 void* renderScratch(uint32 size);
+#define RENDER_BORROW_BYTES (24 * 1024)
+void* renderBorrow();   // that much of the rooms' vertices, between frames
 
 // The renderer's buffers given up (a video takes them, saturn.ld's
 // .levelbss): the slave's rooms ahead stopped, the DSP done with them, the
@@ -61,6 +63,15 @@ void renderStreamStats(uint32 out[6]);  // renderer/roomstream.h's StreamStats, 
 void renderTexturesShifted();
 
 
+// A level's draw distance, in world units, with the lighting it loads with.
+int32 renderDrawFar(LevelID level);
+
+#if defined(HW_LOG) || defined(PERF_SOAK)
+// Testing: the level's draw distance or retail's, from the next frame's top.
+void renderDrawFarStep();
+bool renderFogLineOn();
+void renderFogLineSet(bool on);
+#endif
 #ifdef HW_LOG
 // The debug page's stamps (renderer/rooms.h roomsHideWith, roomsListCopy, frame.h
 // framePaintRoom).

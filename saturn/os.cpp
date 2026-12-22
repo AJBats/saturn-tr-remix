@@ -2,6 +2,7 @@
 
 #include "common.h"
 #include "backup.h"
+#include "savepack.h"
 #include "cd.h"
 #include "crash.h"
 #include "detail.h"
@@ -137,14 +138,19 @@ bool osCheckSave()
 bool osSaveGame()
 {
     // the file: the game's header and progress, then its items, there
-    // already (gSaveData), the rest to SAVE_FILE_BYTES zeros
+    // already (gSaveData), packed, the rest to SAVE_FILE_BYTES zeros
     uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
-    if (used > SAVE_FILE_BYTES)
-        return false;
     gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
     gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
-    memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
+    // moved to the buffer's end, and packed from there to its start
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    uint8* top = area + SAVEGAME_SIZE;
+    memmove(top - used, area, used);
+    used = savePack(top - used, top, area) - area;
+    if (used > SAVE_FILE_BYTES)
+        return false;
+    memset(area + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
 }
 
@@ -193,7 +199,14 @@ bool osReadSave()
 {
     if (!backupRead(SAVE_FILE, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE))
         return false;
-    memcpy(&gSaveFile, (const void*)SAVE_AREA_ADDR, sizeof(SaveFile));
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    if (*area)      // packed (a plain file, from an older build, is as it is)
+    {
+        uint8* top = area + SAVEGAME_SIZE;
+        memmove(top - SAVE_FILE_BYTES, area, SAVE_FILE_BYTES);
+        saveUnpack(top - SAVE_FILE_BYTES, top, area);
+    }
+    memcpy(&gSaveFile, area, sizeof(SaveFile));
     return true;
 }
 
@@ -226,17 +239,16 @@ const void* osPressStart()
     return &gTitlePicture;
 }
 
-// Into the save library's work area: nothing saves or loads in a demo, and
-// the library is copied in again at each use (saturn/backup.cpp). The words
-// are little-endian on the disc.
+// Into the saved game's area: nothing saves or loads in a demo. The words are
+// little-endian on the disc.
 const int32* osLoadDemo(LevelID id)
 {
     char path[32] = "DEMODATA/";
     strcat(path, (const char*)gLevelInfo[id].data);
     strcat(path, ".DEM");
 
-    uint32* words = (uint32*)BACKUP_WORK_ADDR;
-    int32 size = cdLoadFile(path, words, BACKUP_WORK_BYTES);
+    uint32* words = (uint32*)SAVE_AREA_ADDR;
+    int32 size = cdLoadFile(path, words, SAVEGAME_SIZE);
     if (size < int32(8 * sizeof(int32)))
         return NULL;
     for (int32 i = 0; i < size / 4; i++) {
@@ -246,11 +258,11 @@ const int32* osLoadDemo(LevelID id)
 }
 
 #ifndef NO_LEVEL_STARTS
-// Into the save library's work area too, read as the level starts.
+// Into the saved game's area too, read as the level starts.
 const void* osLoadStarts(int32 &size)
 {
-    size = cdLoadFile("DATA/STARTS.DAT", (void*)BACKUP_WORK_ADDR, BACKUP_WORK_BYTES);
-    return size > 0 ? (const void*)BACKUP_WORK_ADDR : nullptr;
+    size = cdLoadFile("DATA/STARTS.DAT", (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE);
+    return size > 0 ? (const void*)SAVE_AREA_ADDR : nullptr;
 }
 #endif
 
@@ -358,6 +370,16 @@ const void* osMeshStore()
     return gMeshStore;
 }
 
+// The meshes only the inventory's ring draws, in VDP2's VRAM, and their bytes; none: they're in the store.
+static uint8* gRingMeshes;
+static uint32 gRingBytes;
+
+const void* osRingMeshes(uint32 &bytes)
+{
+    bytes = gRingBytes;
+    return gRingMeshes;
+}
+
 // The level's file as it loaded, in low work RAM (osLoadLevel).
 const uint8* osLevelFile()
 {
@@ -407,7 +429,8 @@ const void* osLoadLevel(LevelID id)
     // high work RAM: the meshes as the renderer reads them, first
     highReset();
     gMeshStore = gHighFree;
-    osHighAlloc(loadOrHalt(name, ".MSH", gHighFree, highLeft()));
+    const uint32 storeSize = loadOrHalt(name, ".MSH", gHighFree, highLeft());
+    osHighAlloc(storeSize);
 
     // low work RAM: the level, then the full-res room texture set, which the
     // CPU reads only to upload, as the original lays them out
@@ -433,6 +456,7 @@ const void* osLoadLevel(LevelID id)
         loadOrHalt(name, ".PLC", planeCellsAt(), planeCells);
         planeNames = loadOrHalt(name, ".PLN", planeNamesAt(), fileSize(name, ".PLN"));
     }
+    planeFar(renderDrawFar(id));
     planeLoaded(planeCells, planeNames);
 
     // VDP2's VRAM past the bitmap, at its top (hw.h): the inventory's item
@@ -456,10 +480,29 @@ const void* osLoadLevel(LevelID id)
 
     levelPath(path, name, ".ITX");
     detailItemInit(items, X_MAX(0, cdLoadFile(path, items, itemSize)));
+
+    // the meshes only the inventory's ring draws, the store's last, beside them: their high work RAM is the
+    // level's (saturn/render.cpp ringLevel). Without the room there (Caves) they stay with the others
+    gRingMeshes = nullptr;
+    const uint32 ring = ((const render::MeshStore*)gMeshStore)->ring;
+    if (ring)
+    {
+        gRingBytes = (storeSize - ring + 15) & ~15;
+        gRingMeshes = planeRingAt(items, gRingBytes);
+    }
+    if (gRingMeshes)
+    {
+        const uint32* from = (const uint32*)((const uint8*)gMeshStore + ring);
+        for (uint32 i = 0; i < gRingBytes / 4; i++) {
+            ((volatile uint32*)gRingMeshes)[i] = from[i];
+        }
+        gHighFree = (uint8*)from;
+    }
+
     if (planeLevel()) {
         traceLevel((const void*)VDP2_BITMAP_TAIL(SCREEN_HEIGHT), (const void*)VDP2_BANK_B);
     } else {
-        traceLevel((const void*)VDP2_BANK_B, items);
+        traceLevel((const void*)VDP2_BANK_B, gRingMeshes ? gRingMeshes : items);
     }
 
     planeReady();
