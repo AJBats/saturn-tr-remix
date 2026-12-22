@@ -2,7 +2,7 @@
 
     python -I tools/satqueue.py add FOLDER TAG --why "..." [--kind measure|trace] [--expect NAME] [--times N] [--first]
         FOLDER: a built disc and its program (build/X with disc/ and 0MAIN.elf, or the two side by side). The disc is
-        copied into the queue, so the tree can be built again at once.
+        copied into the queue, so the tree can be built again at once; refused past QUEUE_MAX_GB of copies.
         measure: a MEASURE=1 disc, read by relmeasure.py sat (about 3 min); trace: an HW_TRACE_AT disc, by hwtrace.py.
         --expect: build/satmodel/NAME.json, Mednafen's run of the same disc: the Saturn's report must show the same
         level and, on a scene that holds still, the same rooms, meshes and faces, or the run is marked bad
@@ -37,6 +37,7 @@ import hw  # noqa: E402
 QUEUE = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn', 'build', 'satqueue')
 PLAYER = 'someone playing'
 PLAY_MINUTES = 7 * 24 * 60
+QUEUE_MAX_GB = 5     # of disc copies waiting: 20 to 60 runs
 SLIP_MS, SLIP_SPARE_MS = 1.0, 3.4
 SLIPPED = 'out of step with VDP1'
 HELD_SCENE = dict(rooms=0.6, meshes=0.6, faces=1.5)  # how far a still scene's may differ a frame (faces: the water's
@@ -70,11 +71,21 @@ def disc_of(folder):
     return disc, os.path.join(folder, '0MAIN.elf')
 
 
+def queue_bytes():
+    """What the queue's folders take on the drive (a sound track linked elsewhere takes nothing here)."""
+    return sum(s.st_size for d, _, names in os.walk(QUEUE) for s in (os.lstat(os.path.join(d, n)) for n in names)
+               if s.st_nlink == 1)
+
+
 def add(a):
     disc, elf = disc_of(a.folder)
     files = hw.disc_files(disc)
     if not os.path.exists(elf):
         sys.exit(f'{elf} is missing: the queue keeps the program with its disc')
+    more = a.times * sum(os.path.getsize(f) for n, f in files.items() if not n.endswith('.bin'))
+    if queue_bytes() + more > QUEUE_MAX_GB * 1e9:
+        sys.exit(f'the queue holds {queue_bytes() / 1e9:.1f} GB and these runs {more / 1e9:.1f} more, over its '
+                 f'{QUEUE_MAX_GB} GB: let the waiting ones run first')
     expect = None
     if a.expect:
         with open(os.path.join(ROOT, 'build', 'satmodel', a.expect + '.json'), encoding='utf-8') as f:

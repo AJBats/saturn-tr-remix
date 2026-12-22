@@ -210,5 +210,17 @@ check('its recording goes, the numbers and the picture stay', not has_disc('reco
       and os.path.exists(night + '.json') and os.path.exists(night + '.png'))
 check('nothing goes through a junction', len(os.listdir(elsewhere)) == 3)
 
+before, q.QUEUE_MAX_GB = len(q.job_paths()), 0
+try:
+    add('over')
+    refused = False
+except SystemExit:
+    refused = True
+check("a run past the queue's room is refused, nothing copied", refused and len(q.job_paths()) == before
+      and len(os.listdir(q.QUEUE)) == before)
+q.QUEUE_MAX_GB = 5
+add('fits')
+check('one that fits is taken', len(q.job_paths()) == before + 1)
+
 print(f'{len(failures)} failures')
 sys.exit(1 if failures else 0)
