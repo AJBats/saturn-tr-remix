@@ -44,6 +44,9 @@ const PlaneDip* planeDips(int32_t &count);
 // names, or between the cells and the table in B0, whichever holds them. Null: neither does.
 uint8_t* planeItemsAt(uint32_t bytes);
 
+// Room for bytes more there, beside the textures at items or in the other place. Null: none.
+uint8_t* planeRingAt(const uint8_t* items, uint32_t bytes);
+
 // Bank B RBG0's, from the coming vertical blank: for the level once its files are in. BGON
 // stays the screen's (screen.cpp).
 void planeReady();

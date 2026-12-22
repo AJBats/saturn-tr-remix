@@ -5,6 +5,7 @@
 // back to check it (BUP_Verify) and dated from the clock.
 
 #include "backup.h"
+#include "render.h"
 #include "system.h"
 #include "common.h"
 
@@ -71,16 +72,17 @@ struct BupStub
     uint32_t (*setDate)(const BupDate* in);
 };
 
-// The library's 16 KB and its 8 KB of work, at the top of low work RAM
-// (common.h BACKUP_WORK_ADDR): copied there at each use, as a video between
-// levels may have been there since.
+// The library's 16 KB and its 8 KB of work, in the renderer's room vertices
+// (renderBorrow), which no frame needs while the game saves or loads: copied
+// there at each use, as the rooms drawn since took its place.
+static_assert(RENDER_BORROW_BYTES >= 24 * 1024, "the library and its work");
 static BupStub* gStub;
 static BupConfig gConfig[3];
 static int32_t gDevice;         // the device files go to; -1: none (saving off)
 
 static void init()
 {
-    uint32_t* area = (uint32_t*)BACKUP_WORK_ADDR;
+    uint32_t* area = (uint32_t*)renderBorrow();
     smpcCommand(SMPC_RESDISA);
     BUP_INIT(area, area + 4096, gConfig);
     smpcCommand(SMPC_RESENAB);

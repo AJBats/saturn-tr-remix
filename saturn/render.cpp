@@ -16,6 +16,7 @@
 
 #include "render.h"
 #include "detail.h"
+#include "dsp.h"
 #include "plane.h"
 #include "screen.h"
 #include "crash.h"
@@ -1559,6 +1560,7 @@ static render::Command clearCommand()
     return c;
 }
 
+static void ringLevel(uint8* store);
 static void crystalLevel(const uint8* store, uint32 offset);
 
 void renderLevelInit()
@@ -1631,6 +1633,7 @@ void renderLevelInit()
         while (1);  // TODO error screen
     }
     const uint8* storeBytes = (const uint8*)store;
+    ringLevel((uint8*)store);
     crystalLevel(storeBytes, store->crystal);
     render::bodiesFar(store->bodies ? (const uint16_t*)(storeBytes + store->bodies) : nullptr);
     gMips = store->mips ? storeBytes + store->mips : nullptr;
@@ -1824,6 +1827,61 @@ static int32 gCrystalNearest;           // its, -1: none yet
 static bool gCrystalColours;            // its colours to VDP1 with the faces
 static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
 static bool gCrystalStaged;
+
+// --- the inventory ring's meshes ----------------------------------------------
+
+// Those only the ring draws lie in VDP2's VRAM (os.cpp osRingMeshes), and are read in the rooms' rotations
+// (verticesRoomsRoom), which the ring's frames don't use: copied there before the first of them, and again
+// after any frame with rooms (the scene behind the ring drawn again).
+static const void* gRing;       // none: with the level's others
+static uint32 gRingBytes;
+static bool gRingIn;            // they're in the rooms' rotations
+
+static void ringCopy()
+{
+    uint32_t room;
+    uint32* out = (uint32*)render::verticesRoomsRoom(room);
+    const volatile uint32* in = (const volatile uint32*)gRing;
+    for (uint32 i = 0; i < gRingBytes / 4; i += 4)
+    {
+        out[i] = in[i];
+        out[i + 1] = in[i + 1];
+        out[i + 2] = in[i + 2];
+        out[i + 3] = in[i + 3];
+    }
+    gRingIn = true;
+}
+
+// The level's store with the ring's records where they're read, copied there for the renderer's tables (verticesInit).
+static void ringLevel(uint8* store)
+{
+    const render::MeshStore* s = (const render::MeshStore*)store;
+    gRing = osRingMeshes(gRingBytes);
+    gRingIn = false;
+    if (!gRing)
+        return;
+    uint32_t room;
+    const uint32 at = uint32(render::verticesRoomsRoom(room));
+    if (gRingBytes > room)
+    {
+        crashLog("RING", gRingBytes);
+        while (1);  // TODO error screen
+    }
+    ringCopy();
+    // an offset from the store, past its end or before its start
+    const uint32 move = at - (uint32(store) + s->ring);
+    uint32* records = (uint32*)(store + s->records);
+    uint32* sets = (uint32*)(store + s->faceSets);
+    for (uint32 i = 0; i < s->recordCount; i++)
+    {
+        if (records[i] >= s->ring) {
+            records[i] += move;
+        }
+        if (sets[i] + s->faceSets >= s->ring) {
+            sets[i] += move;
+        }
+    }
+}
 
 static void crystalLevel(const uint8* store, uint32 offset)
 {
@@ -2104,8 +2162,25 @@ void* renderScratch(uint32 size)
     return render::gFrameCmds;
 }
 
+// The rooms' vertices, for what runs between two frames (the save library):
+// the slave and the DSP done with them, no room projected ahead, and this
+// CPU's cache without them. The next frame with rooms writes them anew.
+static_assert(sizeof(gVertices) >= RENDER_BORROW_BYTES, "what the renderer lends");
+void* renderBorrow()
+{
+    render::frameNextDrop();
+    slaveWait();
+    gAheadWalked = false;
+    while (dspBusy()) {
+        busPause();
+    }
+    cachePurge();
+    return gVertices;
+}
+
 void renderStop()
 {
+    gRingIn = false;
     render::frameNextDrop();
     gAheadWalked = false;
     gListPending = false;
@@ -2211,6 +2286,18 @@ void flush_c()
         render::roomsNone();
         render::frameNextDrop();
         gAheadWalked = false;
+        if (gInventoryFrame && gRing && !gRingIn)
+        {
+            slaveWait();
+            while (dspBusy()) {
+                busPause();
+            }
+            ringCopy();
+        }
+    }
+    else
+    {
+        gRingIn = false;    // the rooms' again
     }
     int32_t fills;
     render::roomsFills(fills);

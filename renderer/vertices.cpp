@@ -447,6 +447,12 @@ int32_t verticesCardShade(uint32_t draw)
     return (((x.range * x.light[2]) >> 14) * 23) >> 12;     // 23 / 64 of the range, in quarter levels (<< 6)
 }
 
+void* verticesRoomsRoom(uint32_t &bytes)
+{
+    bytes = sizeof(gRoomRotated);
+    return gRoomRotated;
+}
+
 const char* verticesInit(const VerticesLevel &level)
 {
     gStore = (const uint8_t*)level.store;
