@@ -25,6 +25,15 @@ hw.LOCK_GATE = hw.LOCK_FILE + '.gate'
 hw.power_off = lambda: events.append('off')
 hw.deploy = lambda folder, out: events.append(f'deploy {os.path.basename(os.path.dirname(folder))}')
 q.QUEUE = os.path.join(root, 'queue')
+q.HOUSEKEEP = os.path.join(root, 'housekeep.py')
+
+
+def room(code):
+    with open(q.HOUSEKEEP, 'w') as f:
+        f.write(f'import sys; assert sys.argv[1:3] == ["check", "--adds"]; sys.exit({code})')
+
+
+room(0)
 
 build = os.path.join(root, 'build')
 os.makedirs(os.path.join(build, 'disc'))
@@ -62,6 +71,18 @@ def add(tag, times=1, expect=None, first=False):
 
 def states():
     return {q.read_job(p)['tag']: q.read_job(p)['state'] for p in q.job_paths()}
+
+
+for code, text, queued in ((1, 'no room in the project: nothing is queued', []), (2, 'no check to ask: queued', ['room'])):
+    room(code)
+    try:
+        add('room')
+    except SystemExit:
+        pass
+    check(text, list(states()) == queued)
+for p in q.job_paths():
+    os.rename(os.path.dirname(p), os.path.join(root, 'aside'))
+room(0)
 
 
 def run(then=None):
