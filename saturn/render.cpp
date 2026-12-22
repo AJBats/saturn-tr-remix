@@ -40,7 +40,6 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
-#define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
 #define FACE_TYPE_FILL_S    7       // render::facesOther's 2D faces
 #define FACE_TYPE_LINE_H    8
 #define FACE_TYPE_LINE_V    9
@@ -120,45 +119,7 @@ void setSceneClear(bool clear)
     gSceneClear = clear;
 }
 
-// What of a push block nothing can see: a side standing against a wall, a ledge or another block at least as
-// tall, both ends of the side (a block on its way between two squares has a side against two neighbours), or
-// its lower half against one half as tall; and its top, where the ceiling over every corner of it is no
-// higher (a block that fills a passage).
-// Where it is drawn is its frame's box, which a push carries along the way the block is turned.
-static uint32 blockHidden(const ItemObj* item)
-{
-    const AABBs &box = item->getBoundingBox(true);
-    const int32 bx = (box.minX + box.maxX) >> 1, bz = (box.minZ + box.maxZ) >> 1;
-    const uint32 turn = uint16(item->angle.y + 0x2000) >> 14;
-    static const int8 across[4][4] = { { 1, 0, 0, 1 }, { 0, 1, -1, 0 }, { -1, 0, 0, -1 }, { 0, -1, 1, 0 } };    // the mesh's x, z in the level
-    const int8* m = across[turn];
-    const int32 x = item->pos.x + m[0] * bx + m[1] * bz, z = item->pos.z + m[2] * bx + m[3] * bz;
-    const int32 floor = item->pos.y + box.maxY, top = floor - 1024 + 16;
-    static const int8 sides[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };     // the mesh's -x +x -z +z
-    uint32 hidden = 0;
-    for (int32 s = 0; s < 4; s++)
-    {
-        const int32 nx = m[0] * sides[s][0] + m[1] * sides[s][1], nz = m[2] * sides[s][0] + m[3] * sides[s][1];
-        int32 ledge = 1024;     // how far up the side the lower of its two neighbours stands
-        for (int32 end = -1; end <= 1; end += 2)
-        {
-            const int32 px = x + nx * 640 - nz * end * 448, pz = z + nz * 640 + nx * end * 448;
-            const Sector* sector = item->room->getRoom(px, floor - 512, pz)->getSector(px, pz);
-            if (sector->floor != NO_FLOOR) {
-                ledge = X_MIN(ledge, floor - (sector->floor << 8));
-            }
-        }
-        hidden |= ledge >= 1024 - 16 ? 1u << s : ledge >= 512 - 16 ? 32u << s : 0;
-    }
-    bool open = false;
-    for (int32 corner = 0; corner < 4 && !open; corner++)
-    {
-        const int32 px = x + (corner & 1 ? 448 : -448), pz = z + (corner & 2 ? 448 : -448);
-        const Sector* sector = item->room->getRoom(px, floor - 512, pz)->getSector(px, pz);
-        open = sector->roomAbove != NO_ROOM || (sector->ceiling << 8) < top - 32;
-    }
-    return hidden | (open ? 0 : 16);
-}
+uint32 blockFaces(const ItemObj* item);     // blocks.cpp
 
 // --- things under the floor on VDP2, named by hand ------------------------------
 
@@ -281,7 +242,7 @@ void renderModel(const ItemObj* item)
         c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
     }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
-        c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
+        c->flags |= FACE_GRID | blockFaces(item);
     }
 }
 
@@ -2282,7 +2243,7 @@ void stageEnd(uint32_t stage)
 
 #ifdef DEPTH_STUDY
 // tools/depthsee.py's views: while the first word is set, the game's frames are drawn from this room, place,
-// tilt and turn in place of the camera's (game.h gameRender)
+// tilt and turn in place of the camera's (game.h gameRender); 2: with the push blocks whole (blockFaces)
 int32 gStudyView[7];
 #endif
 

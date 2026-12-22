@@ -422,11 +422,9 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
     const uint32_t plain = mode & (MESH_GRID - 1);
     if (i >= gNextHinted && frameMeshHinted(i, set, vertices, plain))     // most draws: no call
         return;
-    if (mode >> MESH_HIDDEN_SHIFT)
+    if (mode & MESH_GRID)
     {
-        HintFaces block = {};
-        block.hidden = mode >> MESH_HIDDEN_SHIFT;
-        facesMeshHinted(set, vertices, plain, gMeshList, block, gHeld, gHeldCount, MAX_HELD);
+        facesMeshBlock(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
         return;
     }
     facesMeshAsm(set, vertices, plain, &gMeshList);

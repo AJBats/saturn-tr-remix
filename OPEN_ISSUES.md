@@ -695,6 +695,15 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 449. Push blocks: sides missing beside ramps, and sides drawn over what stands before them
+*Severity: visible · Confidence: confirmed in Mednafen (the PlayStation at Atlantis's cases and Midas's ramp) · Fix: done, on main (2026-12-22); two small patches left*
+
+- A side beside a ramp was left out as hidden (a sector's floor is its slope's highest corner): City of Khamoon's block by the small sphinx, Palace Midas room 42, Natla's Mines. Since c9e6bbb (2026-12-05).
+- Sides sorted by their own depths came out over the wall, ledge or web in front: St. Francis' Folly, the Mines, the three glass cases in Atlantis room 47.
+- **Fix:** saturn/blocks.cpp reads what stands round a block (at rest every fourth frame), renderer/blocks.cpp sorts each such side past what hides it, and cuts off the strip a level ledge hides. Only for push blocks in rooms being drawn; a frame without one runs none of it.
+- Seen in Mednafen, 256 views of the blocks in six levels (`tools/depthsee.py rings --walk`). Main CPU on the Saturn, before and after: ledge 24.50 and 24.50 ms, Khamoon room 3 8.82 and 8.58, Atlantis's alcove 16.56 and 16.82. Slowed Mednafen: the Obelisk's four blocks 16.63 and 15.94, Atlantis's three cases 16.48 and 16.90. 3.2 KB of high RAM.
+- **Left:** in Midas room 42, close and low, a triangle of about 80 pixels at the far end of the side: the ramp before it and the wall behind it share their farthest corner, so nothing sorts between them (wrong before too). In Atlantis the web on one side of a case is modelled 11 units inside the block; it is drawn over the block, as on the other side.
+
 ### 448. The title's items and text 64 of 255 too dark; the sunglasses black or pink in both menus
 *Severity: visible · Confidence: confirmed in Mednafen (the retail Saturn and the PlayStation on the same screen) · Fix: done, on main (2026-12-22); not looked at on the Saturn*
 

@@ -149,6 +149,8 @@ void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius);
 int32_t verticesInsideOf(uint32_t draw);
 // A draw's vertices (its mesh's, or its shadow's): 0 for a draw left out.
 int32_t verticesCountOf(uint32_t draw);
+// ... and its flags
+uint32_t verticesFlagsOf(uint32_t draw);
 
 // What a draw's cards' shades take for the side of their segments the camera
 // sees: a box's visible side's normals lean to the camera by 0.36 of a whole

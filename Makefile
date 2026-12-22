@@ -222,7 +222,7 @@ endif
 # sources compiled with -O2 in place of $(OPT) (touch them when it changes):
 # the renderer's, as the lab measures it; the game's logic in main.cpp
 # would overflow high work RAM
-O2_SRC  ?= saturn/render.cpp openlara/common.cpp $(wildcard renderer/*.cpp)
+O2_SRC  ?= saturn/render.cpp openlara/common.cpp $(filter-out renderer/blocks.cpp,$(wildcard renderer/*.cpp))
 $(patsubst %,$(BUILD)/obj/%.o,$(O2_SRC)): CXXFLAGS := $(subst $(OPT),-O2,$(CXXFLAGS))
 
 ORIG    := $(ER)/tomb_raider_usa
