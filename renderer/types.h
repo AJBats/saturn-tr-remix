@@ -390,23 +390,33 @@ struct RoomGeometry
 
 #define NO_GEOMETRY     0xFFFFFFFF
 
-// The faces that can show while the camera is in a box, for some of the level's rooms (saturn/view_faces/,
-// tools/viewfaces.py): what no camera in the box can see is left out of these lists. They stay in the level's
-// file (low work RAM); a room's vertices are its own.
+// The faces that can't show while the camera is in a box, for each of a few boxes (saturn/view_faces/,
+// tools/viewfaces.py), in the level's file (low work RAM): some of some rooms' faces, and for each box a bit for
+// each of those, set if no camera in the box sees it. The rooms' copies of their faces (roomstream.h) are marked
+// by it, FACE_UNSEEN, and facesroom.s passes the marked over in a job with JOB_VIEWED.
+struct ViewBox
+{
+    uint8_t x0, x1, z0, z1; // in sectors, x0 <= x < x1
+};
 struct ViewRoom
 {
     uint16_t data;          // the room whose geometry this is, by its place in the file
     uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
-    uint32_t quads, triangles;      // where they lie, from the ViewFaces
-    uint16_t quadsCount, trianglesCount;
-    uint16_t facing[6];     // as RoomInfo.facing
+    uint16_t first, count;  // its faces in the ids
+    uint16_t marked;        // the two boxes its copy is marked for, one << 8 | the other
+    uint16_t some;          // faces that marked
 };
 struct ViewFaces
 {
-    int32_t lo[3], hi[3];   // the box, world units, both ends in it
-    uint32_t count;
-    ViewRoom rooms[1];      // count of them
+    uint16_t boxes, rooms, words;   // words: 16 faces' bits each, a box's
+    uint16_t boxesAt, roomsAt, idsAt, bitsAt;   // bytes from here
+    int8_t y0, y1;          // the boxes' heights, in 256 world units
+                            // ids: a uint16 a face, its place in its room's quads, or VIEW_TRIANGLE | in its triangles
 };
+#define VIEW_TRIANGLE   0x8000
+#define JOB_VIEWED      (1u << 31)      // in FaceRoom.phase, which is read by its low 5 bits
+#define FACE_UNSEEN     0x40    // in a room face's flags' byte 1: can't show from here (facesroom.s .Lbehind)
+#define FACE_MARKED     0x20    // ... in the room's first of the ids: this copy has been marked
 #define NO_VIEW_ROOM    0xFFFF
 
 // The caustics under water: a vertex's shade offset is the wave at its start
@@ -588,6 +598,7 @@ struct MeshStore
                                 // static_reaches_out): a count and a pad, then for each room beyond, the static's
                                 // room << 8 | its index there and that room (REACH_SEEN while in view, draws.cpp),
                                 // uint16 pairs in order; 0: none
+    uint32_t view;              // the ViewFaces' offset; 0: none (a store packed before it had this has its index here)
 };
 
 // A tree (tools/diet.py tree_diet: upright planes through its trunk, the trunk a card): its level mesh; the radius

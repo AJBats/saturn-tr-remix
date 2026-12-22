@@ -2906,7 +2906,8 @@ static void facesRoomBoxes(const FaceRoom &room, RoomRun &run)
         n++;
     }
     run.boxCount = n;
-    run.boxNear = nearest;
+    // every face to .Lbehind, which passes the marked over (rooms.cpp jobsMake)
+    run.boxNear = room.phase < 0 ? -0x8000 : nearest;
 }
 
 void facesRoom(const FaceRoom &room, RoomRun &run)

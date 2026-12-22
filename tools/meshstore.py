@@ -30,7 +30,7 @@ import struct
 import facepack
 
 MAGIC = 0x4D534839          # 'MSH9'
-HEADER = struct.Struct('>14I')
+HEADER = struct.Struct('>15I')
 NO_MESH = 0xFFFF
 
 
@@ -79,7 +79,7 @@ def waterline_section(dry):
 
 
 def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b'',
-          reach=b''):
+          reach=b'', view=b''):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -114,9 +114,12 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     plants_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips)) if plants else 0
     plants = plants + bytes(-len(plants) % 4)
     reach_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants)) if reach else 0
+    reach = reach + bytes(-len(reach) % 4)
+    view_at = (at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) +
+               len(reach)) if view else 0
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
                                 index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at,
-                                mips_at, plants_at, reach_at))
+                                mips_at, plants_at, reach_at, view_at))
     out += struct.pack(f'>{len(index)}H', *index)
     out += bytes(meshes_at - len(out))
     out += struct.pack(f'>{len(offsets)}I', *offsets)
@@ -129,4 +132,5 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     out += mips
     out += plants
     out += reach
+    out += view
     return bytes(out)

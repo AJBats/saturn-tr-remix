@@ -93,6 +93,7 @@
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
 
+    .equ    FACE_UNSEEN_BYTE, 0x40  ! ... can't show from the camera's box (types.h FACE_UNSEEN)
     .equ    FACE_NEAREST_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): measured by its nearest corner (faces.cpp)
 
 ! the face at r4's corners: A B C to r1 r2 r3, D to r7 (a triangle's C); r0
@@ -2737,7 +2738,7 @@ _facesRoomNear:
     .align 2
 .LblackMirror:  .long   .Lmirror
 
-    ! the face with corners r1 r2 r3 r7 wholly behind a solid box (faces.h RoomBox): every
+    ! the face at r4 with corners r1 r2 r3 r7 wholly behind a solid box (faces.h RoomBox): every
     ! corner in the box's rectangle and past its sides that face the camera: T set.
     ! r0, r6, r8, r13, r14
     .macro  BOX_INSIDE v, miss
@@ -2779,8 +2780,17 @@ _facesRoomNear:
     .endm
 
 .Lbehind:
-    mov.l   @(RUN_BOX_COUNT, gbr), r0
-    mov     r0, r14
+    mov.b   @(1, r4), r0
+    tst     #FACE_UNSEEN_BYTE, r0
+    bt      1f
+    rts                         ! or it can't show from the camera's box (rooms.cpp jobsMake)
+    sett
+1:  mov.l   @(RUN_BOX_COUNT, gbr), r0
+    tst     r0, r0
+    bf      1f
+    rts
+    clrt
+1:  mov     r0, r14
     mov.l   @(RUN_BOXES, gbr), r0
     mov     r0, r13
 1:  BOX_INSIDE r1, 5f

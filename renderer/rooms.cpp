@@ -457,40 +457,94 @@ static void fadeAfter(int32_t set)
 
 #ifndef RENDER_LAB
 static const ViewFaces* gViewFaces;
+#define NO_VIEW     0xFF
+static uint8_t gViewLast;       // the last walk's box
 
 void roomsViewFaces(const ViewFaces* faces)
 {
     *uncached(&gViewFaces) = faces;
+    *uncached(&gViewLast) = NO_VIEW;
 }
 
-// roomsJobsAsm, and from a camera in the level's box, the lists of what can show from there. Out of the hot
-// code's order (saturn.ld).
-static __attribute__((noinline, section(".text.viewfaces"))) void jobsMake(RoomsContext* ctx)
+#define VIEW_CODE   __attribute__((noinline, section(".text.viewfaces")))
+
+// A room's copy marked with what shows from neither box.
+static VIEW_CODE void viewMark(const ViewFaces* v, ViewRoom* r, const FaceRoom &job, uint32_t one, uint32_t other)
+{
+    const uint8_t* base = (const uint8_t*)v;
+    const uint16_t* ids = (const uint16_t*)(base + v->idsAt);
+    const uint16_t* a = (const uint16_t*)(base + v->bitsAt) + one * v->words;
+    const uint16_t* b = (const uint16_t*)(base + v->bitsAt) + other * v->words;
+    uint32_t some = 0, i = r->first;
+    const uint32_t end = i + r->count;
+    uint32_t bits = (a[i >> 4] & b[i >> 4]) << (i & 15);
+    uint32_t set = FACE_MARKED;
+    while (i < end)
+    {
+        const uint32_t id = ids[i];
+        const RoomQuad* q = (id & VIEW_TRIANGLE ? job.triangles : job.quads) + (id & (VIEW_TRIANGLE - 1));
+        uint8_t* flags = (uint8_t*)q + 1;
+        if (bits & 0x8000)
+        {
+            set |= FACE_UNSEEN;
+            some++;
+        }
+        // read past the cache, as the other CPU may have written it; written through this CPU's
+        *flags = uint8_t((*uncached(flags) & ~(FACE_UNSEEN | FACE_MARKED)) | set);
+        set = 0;
+        bits <<= 1;
+        i++;
+        if (!(i & 15) && i < end) {
+            bits = a[i >> 4] & b[i >> 4];
+        }
+    }
+    r->some = uint16_t(some);
+    r->marked = uint16_t(one << 8 | other);
+}
+
+// roomsJobsAsm, and with this walk's camera in one of the level's boxes and the last's in one too, the faces that
+// show from neither marked. The frame before is still being drawn from the same copies, and as what can show
+// from its own box is never marked, it loses nothing by it: on the way from a box to the next, a walk draws
+// what either sees.
+static VIEW_CODE void jobsMake(RoomsContext* ctx)
 {
     roomsJobsAsm(ctx);
     const ViewFaces* v = *uncached(&gViewFaces);
     if (!v)
         return;
-    for (int32_t k = 0; k < 3; k++)
+    v = uncached(v);
+    const ViewBox* box = (const ViewBox*)((const uint8_t*)v + v->boxesAt);
+    const int32_t x = ctx->camera[0] >> 10, y = ctx->camera[1] >> 8, z = ctx->camera[2] >> 10;
+    uint32_t now = NO_VIEW;
+    for (uint32_t i = 0; i < v->boxes && y >= v->y0 && y < v->y1; i++)
     {
-        if (ctx->camera[k] < v->lo[k] || ctx->camera[k] > v->hi[k])
-            return;
+        const ViewBox &b = box[i];
+        if (x >= b.x0 && x < b.x1 && z >= b.z0 && z < b.z1)
+        {
+            now = i;
+            break;
+        }
     }
-    const ViewRoom* rooms = uncached(v->rooms);
+    const uint32_t last = *uncached(&gViewLast);
+    *uncached(&gViewLast) = uint8_t(now);
+    if (now == NO_VIEW || last == NO_VIEW)
+        return;
+    ViewRoom* rooms = (ViewRoom*)((uint8_t*)v + v->roomsAt);
     for (int32_t i = 0; i < ctx->jobCount; i++)
     {
         FaceRoom &job = ctx->jobs[i];
-        for (uint32_t n = 0; n < v->count; n++)
+        for (uint32_t n = 0; n < v->rooms; n++)
         {
-            const ViewRoom &r = rooms[n];
+            ViewRoom &r = rooms[n];
             if (r.room != job.room)
                 continue;
-            job.quads = (RoomQuad*)(uint32_t(v) + r.quads);
-            job.triangles = (const RoomQuad*)(uint32_t(v) + r.triangles);
-            job.quadsCount = r.quadsCount;
-            job.trianglesCount = r.trianglesCount;
-            for (int32_t k = 0; k < 6; k++) {
-                job.facing[k] = r.facing[k];
+            const uint32_t id = ((const uint16_t*)((const uint8_t*)v + v->idsAt))[r.first];
+            const RoomQuad* q = (id & VIEW_TRIANGLE ? job.triangles : job.quads) + (id & (VIEW_TRIANGLE - 1));
+            if (r.marked != (last << 8 | now) || !(uncached((const uint8_t*)q)[1] & FACE_MARKED)) {
+                viewMark(v, &r, job, last, now);
+            }
+            if (r.some) {
+                job.phase |= JOB_VIEWED;
             }
             break;
         }

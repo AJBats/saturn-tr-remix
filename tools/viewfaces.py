@@ -1,31 +1,37 @@
-"""Lists of the faces that can show from a box: for a camera that stays in one small room and looks into a large
-hall behind something that hides most of it. What no camera in the box can see is never drawn from there
-(renderer/types.h ViewFaces, rooms.cpp jobsMake); from anywhere else the rooms are drawn whole.
+"""The faces that can't show from a box: for a camera that stays in one place and looks into a large hall behind
+something that hides most of it, or over water with caverns under the hall's floor. While the camera is in the box,
+what no camera there can see isn't drawn (renderer/types.h ViewFaces, rooms.cpp jobsMake).
 
-    python -I tools/viewfaces.py make LEVEL     writes saturn/view_faces/LEVEL.txt's faces from its box and rooms
-                                                (gcc in WSL makes tools/viewfaces.c, into build/viewfaces)
-    pack_level.py                               packs that file's lists with the level
+    python -I tools/viewfaces.py make LEVEL     writes the faces of saturn/view_faces/LEVEL.txt from its boxes and
+                                                rooms (gcc in WSL makes tools/viewfaces.c, into build/viewfaces)
+    pack_level.py                               packs them with the level
 
-The file: "box x0 x1 y0 y1 z0 z1" in world units, "rooms N ..." those that can show from it, and what make wrote:
-a line a room, its faces' checksum (the packer stops if they have changed since: make it again), and the quads and
-the triangles left out, in the room's order.
+The file, in world units, a box's sides multiples of 1024 and its heights of 256, all boxes' heights the same:
+    box x0 x1 y0 y1 z0 z1           a box
+    cells STEP x0 x1 y0 y1 z0 z1    that box cut into boxes of STEP on x and z, those with no air left out
+    rooms N ...                     the rooms that can show from them
+    most N                          at most so many faces (a 16-bit word each and a bit a box): those that bring
+                                    the views too heavy for 30 fps nearest to it. All of them without it
+and what make wrote: "at" and the six sides, a line a box; and a line a room, its faces' checksum (the packer
+stops if they have changed since: make it again), and its faces, q its quads and t its triangles in the room's
+order, each with the boxes it can't show from, in hexadecimal, the first box the lowest bit.
 
-A face is left out only if it shows in no camera of a grid over the box and as many again anywhere in it, looking
-all round, over both states of a flip map. Only the listed rooms' own faces hide others: a door, a trapdoor or a
-see-through face never does.
+A face can't show from a box if it shows in no camera of a grid over the box and five times as many anywhere in it,
+looking all round, over both states of a flip map. Only the listed rooms' own faces hide others: a door, a trapdoor
+or a see-through face never does. A box where no view is heavy is left out.
 """
+import multiprocessing
 import os
+import pickle
 import random
-import re
 import struct
 import subprocess
 import sys
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HEAD = 28           # types.h ViewFaces to its rooms
-ENTRY = 28          # ViewRoom
 STEP = 256          # the grid's
+ANY = 5             # places anywhere in the box, for each of the grid's
 
 
 def path(name):
@@ -42,64 +48,242 @@ def checksum(room):
 
 
 def read(name):
-    """(box, rooms, {room: (checksum, quads, triangles left out)}) or None."""
+    """(the file's own lines, boxes, rooms, most, boxes made, {room: (checksum, {(kind, index): boxes' bits})}) or None."""
     if not os.path.exists(path(name)):
         return None
-    box, rooms, left = None, None, {}
+    own, boxes, rooms, most, made, left = [], [], None, None, [], {}
     for line in open(path(name), encoding="utf-8"):
         words = line.split("#")[0].split()
+        if words and words[0] == "at":
+            made.append([int(w) for w in words[1:]])
+            continue
+        if words and words[0] == "room":
+            left[int(words[1])] = int(words[2], 16), {(w[0], int(w[1:].split(":")[0])): int(w.split(":")[1], 16)
+                                                      for w in words[3:]}
+            continue
+        own.append(line)
         if not words:
             continue
         if words[0] == "box":
-            box = [int(w) for w in words[1:]]
+            boxes.append((None, [int(w) for w in words[1:]]))
+        elif words[0] == "cells":
+            boxes.append((int(words[1]), [int(w) for w in words[2:]]))
         elif words[0] == "rooms":
             rooms = [int(w) for w in words[1:]]
+        elif words[0] == "most":
+            most = int(words[1])
         else:
-            m = re.match(r"room (\d+) ([0-9a-f]{8}) quads([ \d]*) triangles([ \d]*)$", " ".join(words))
-            if not m:
-                raise ValueError(f"{path(name)}: {line.strip()}")
-            left[int(m[1])] = int(m[2], 16), [int(w) for w in m[3].split()], [int(w) for w in m[4].split()]
-    if not box or len(box) != 6 or not rooms:
-        raise ValueError(f"{path(name)}: no box or no rooms")
-    return box, rooms, left
+            raise ValueError(f"{path(name)}: {line.strip()}")
+    if not boxes or not rooms or any(len(b) != 6 or any(v % 1024 for v in b[:2] + b[4:]) or any(v % 256 for v in b[2:4]) or
+                                     b[2:4] != boxes[0][1][2:4] for _, b in boxes):
+        raise ValueError(f"{path(name)}: no boxes, no rooms, or a side out of step")
+    return own, boxes, rooms, most, made, left
 
 
-def write(lvl, out):
-    """The level's lists after its rooms (each room.packed by write_rooms); where they lie, 0 for none."""
+def section(lvl):
+    """The level's for the mesh store (each room.packed by write_rooms before), empty for none."""
     spec = read(lvl.name)
     if not spec or os.environ.get("VIEW_FACES") == "0":     # a test's: packed without
-        return 0
-    box, _, left = spec
-    base = out.align4()
-    out.pack("6iI", *box[0::2], *box[1::2], len(left))
-    assert out.pos() == base + HEAD
-    out.raw(bytes(ENTRY * len(left)))
-    entries = []
-    for index, (check, no_quads, no_triangles) in sorted(left.items()):
+        return b""
+    boxes, left = spec[4:]
+    if not left or len(boxes) > 254:
+        raise ValueError(f"{path(lvl.name)}: python -I tools/viewfaces.py make {lvl.name}")
+    ids, masks, entries = [], [], []
+    for index, (check, faces) in sorted(left.items()):
         room = lvl.rooms[index]
         if checksum(room) != check:
             raise ValueError(f"{lvl.name} room {index}: its faces have changed since saturn/view_faces/{lvl.name}.txt "
                              f"was made: python -I tools/viewfaces.py make {lvl.name}")
-        quads, ordered, facing, triangles = room.packed
-        gone = {id(room.quads[i]) for i in no_quads}
-        keep = [i for i, q in enumerate(ordered) if id(q) not in gone]
-        if len(keep) != len(ordered) - len(no_quads):
-            raise ValueError(f"{lvl.name} room {index}: a quad to leave out isn't in its list")
-        runs, first = [], 0
-        for n in facing:
-            runs.append(sum(first <= i < first + n for i in keep))
-            first += n
-        at = out.pos() - base
-        for i in keep:
-            out.raw(out.b[quads + 12 * i:quads + 12 * i + 12])
-        at_triangles = out.pos() - base
-        some = [i for i in range(len(room.triangles)) if i not in set(no_triangles)]
-        for i in some:
-            out.raw(out.b[triangles + 12 * i:triangles + 12 * i + 12])
-        entries.append(struct.pack(">2H2I2H6H", index, 0xFFFF, at, at_triangles, len(keep), len(some), *runs))
-    out.b[base + HEAD:base + HEAD + ENTRY * len(left)] = b"".join(entries)
-    print(f"{lvl.name}: {len(left)} rooms' faces that show from {box}: {out.pos() - base} bytes")
-    return base
+        ordered = room.packed[1]
+        place = {id(q): i for i, q in enumerate(ordered)}
+        entries.append(struct.pack(">6H", index, 0xFFFF, len(ids), len(faces), 0xFFFF, 0))
+        for (kind, i), mask in sorted(faces.items()):
+            ids.append(place[id(room.quads[i])] if kind == "q" else 0x8000 | i)
+            masks.append(mask)
+    words = (len(ids) + 15) // 16
+    boxes_at = 16
+    rooms_at = boxes_at + 4 * len(boxes)
+    ids_at = rooms_at + 12 * len(entries)
+    bits_at = ids_at + 2 * len(ids)
+    out = bytearray(struct.pack(">7H2b", len(boxes), len(entries), words, boxes_at, rooms_at, ids_at, bits_at, boxes[0][2] // 256, boxes[0][3] // 256))
+    for b in boxes:
+        out += bytes(v // 1024 for v in b[:2] + b[4:])
+    out += b"".join(entries)
+    out += struct.pack(f">{len(ids)}H", *ids)
+    for k in range(len(boxes)):
+        bits = [mask >> k & 1 for mask in masks] + [0] * 15
+        out += struct.pack(f">{words}H", *(sum(bits[16 * w + j] << (15 - j) for j in range(16)) for w in range(words)))
+    print(f"{lvl.name}: {len(ids)} faces of {len(entries)} rooms that can't show from some of {len(boxes)} boxes: "
+          f"{len(out)} bytes")
+    return bytes(out)
+
+
+FOCAL, HALF_W, HALF_H = 210, 176, 120       # the frame's, at its tallest
+NEAR = 64
+LOOKS = 16, 9                               # headings a camera, cameras a box
+COMMAND, PIXEL = 0.015, 0.000145            # ms of VDP1 a face takes in Mednafen, and a pixel of it: fitted to 16 views
+                                            # of Tihocan's lake, their rooms' faces within 3 ms of what they took
+FULL = 31                                   # ms of rooms' faces that leave a 30 fps frame room for its objects
+LIGHT = 25                                  # a box none of whose views has more is left out
+
+
+def windows(lvl, start, o, m):
+    """The rooms the game's walk finds from o, looking by m's rows (right, down, ahead): {room: its rectangle}, each
+    through its portals' rectangles from the camera's room on, as renderer/rooms.s."""
+    import numpy as np
+    whole = -HALF_W, -HALF_H, HALF_W, HALF_H
+    seen, queue = {start: whole}, [(start, whole, 0)]
+    while queue:
+        index, w, deep = queue.pop()
+        room = lvl.rooms[index]
+        for to, normal, corners_ in room.portals if deep < 16 else ():
+            p = np.array(corners_, float) + (room.x, 0, room.z) - o
+            if np.dot(normal, p[0]) >= 0:
+                continue
+            p = near(p @ m.T)
+            if len(p) < 3:
+                continue
+            p = p[:, :2] / p[:, 2:] * FOCAL
+            x = max(w[0], p[:, 0].min()), max(w[1], p[:, 1].min()), min(w[2], p[:, 0].max()), min(w[3], p[:, 1].max())
+            if x[0] >= x[2] or x[1] >= x[3]:
+                continue
+            had = seen.get(to)
+            if had and had[0] <= x[0] and had[1] <= x[1] and had[2] >= x[2] and had[3] >= x[3]:
+                continue
+            seen[to] = x if not had else (min(had[0], x[0]), min(had[1], x[1]), max(had[2], x[2]), max(had[3], x[3]))
+            queue.append((to, x, deep + 1))
+    return seen
+
+
+def near(p):
+    """A polygon's corners in view space, cut at the near plane."""
+    import numpy as np
+    if (p[:, 2] >= NEAR).all():
+        return p
+    out = []
+    for a, b in zip(p, np.roll(p, -1, axis=0)):
+        if a[2] >= NEAR:
+            out.append(a)
+        if (a[2] >= NEAR) != (b[2] >= NEAR):
+            out.append(a + (b - a) * (NEAR - a[2]) / (b[2] - a[2]))
+    return np.array(out).reshape(-1, 3)
+
+
+def solid(lvl):
+    """{room: ([(room, kind, index)], corners, normals)}, a triangle's first corner twice."""
+    import numpy as np
+    out = {}
+    for r, room in enumerate(lvl.rooms):
+        ids, points, normals = [], [], []
+        for kind, some, n in (("q", room.quads, 4), ("t", room.triangles, 3)):
+            for i, q in enumerate(some):
+                p = np.array(corners(room, q, n), float)
+                normal = np.cross(p[1] - p[0], p[2] - p[0])
+                if n == 4 and not normal.any():
+                    normal = np.cross(p[2] - p[0], p[3] - p[0])
+                ids.append((r, kind, i))
+                points.append(np.vstack([p] + [p[:1]] * (4 - n)))
+                normals.append(normal)
+        if ids:
+            out[r] = ids, np.array(points), np.array(normals)
+    return out
+
+
+def area(p):
+    return abs(sum(p[i - 1][0] * p[i][1] - p[i][0] * p[i - 1][1] for i in range(len(p)))) / 2
+
+
+def drawn(lvl, faces, start, o, m):
+    """[(face, ms)]: what the game's walk draws of the rooms from o, looking by m's rows."""
+    import numpy as np
+    out = []
+    for r, w in windows(lvl, start, o, m).items():
+        if r not in faces:
+            continue
+        ids, points, normals = faces[r]
+        p = (points - o) @ m.T
+        front = (normals * (o - points[:, 0])).sum(1) < 0
+        for i in np.flatnonzero(front & (p[:, :, 2].max(1) > NEAR)):
+            q = near(p[i])
+            if len(q) < 3:
+                continue
+            q = q[:, :2] / q[:, 2:] * FOCAL
+            lo, hi = q.min(0), q.max(0)
+            if lo[0] <= w[2] and hi[0] >= w[0] and lo[1] <= w[3] and hi[1] >= w[1]:
+                out.append((ids[i], COMMAND + PIXEL * area(np.clip(q, w[:2], w[2:]).tolist())))
+    return out
+
+
+def loads(job):
+    """[(box, [(face, ms)])] of a few cameras in each of some boxes, looking all round, at
+    the height the game's has behind Lara on the floor there or in the water."""
+    import numpy as np
+    lvl, boxes, cameras = job
+    faces = solid(lvl)
+    out = []
+    for k, some in cameras:
+        rng = random.Random(k)
+        for c in rng.sample(some, min(LOOKS[1], len(some))):
+            for turn in range(LOOKS[0]):
+                a, far = 2 * np.pi * (turn + rng.random()) / LOOKS[0], rng.uniform(1000, 1400)
+                x, z = c[0] + np.sin(a) * far, c[2] + np.cos(a) * far
+                there = air(lvl, x, c[1], z)
+                if there is None:
+                    continue
+                level, (y0, y1) = floor(lvl.rooms[there], x, z), boxes[k][2:4]
+                o = np.array([c[0], min(y1 - 1, max(y0, level - far * rng.uniform(0.25, 0.4))), c[2]])
+                here = air(lvl, *o)
+                if here is None:
+                    continue
+                b = np.arcsin(min(0.5, max(0, (level - o[1]) / far)))
+                ahead = np.array([np.sin(a) * np.cos(b), np.sin(b), np.cos(a) * np.cos(b)])
+                right = np.array([np.cos(a), 0, -np.sin(a)])
+                out.append((k, drawn(lvl, faces, here, o, np.array([right, np.cross(ahead, right), ahead]))))
+    return out
+
+
+def choose(views, hidden, most):
+    """The faces that bring the views nearest to FULL, the best first: hidden(face, box) tells where one can go."""
+    import numpy as np
+    faces = sorted({f for k, some in views for f, _ in some if hidden(f, k)})
+    place = {f: i for i, f in enumerate(faces)}
+    cost = np.zeros((len(views), len(faces)), np.float32)
+    for n, (k, some) in enumerate(views):
+        for f, ms in some:
+            if hidden(f, k):
+                cost[n, place[f]] += ms
+    total = np.array([sum(ms for _, ms in some) for _, some in views])
+    over = np.maximum(0, total - FULL)
+    every = 0.02 * cost.sum(0) / max(1, len(views)) * max(1, (over > 0).sum())      # then what they take in any view
+    out, left = [], np.ones(len(faces), bool)
+    for _ in range(min(most or len(faces), len(faces))):
+        gain = np.where(left, np.minimum(cost, over[:, None]).sum(0) + every, -1)
+        i = int(gain.argmax())
+        out.append(faces[i])
+        left[i] = False
+        over = np.maximum(0, over - cost[:, i])
+    after = total - cost[:, [place[f] for f in out]].sum(1)
+    print(f"{len(faces)} faces can't show from some box; of {len(views)} views {(total > FULL).sum()} have more than "
+          f"{FULL} ms of rooms' faces, {(after > FULL).sum()} with {len(out)} faces left out", flush=True)
+    return out
+
+
+def floor(room, x, z):
+    return room.sectors[int((x - room.x) // 1024) * room.z_sectors + int((z - room.z) // 1024)][3] * 256
+
+
+def air(lvl, x, y, z):
+    """The room there, None in rock: one whose own floor it is before one it's only the edge of."""
+    edge = None
+    for number, r in enumerate(lvl.rooms):
+        i, j = int((x - r.x) // 1024), int((z - r.z) // 1024)
+        if 0 <= i < r.x_sectors and 0 <= j < r.z_sectors:
+            s = r.sectors[i * r.z_sectors + j]
+            if s[3] != -127 and s[5] * 256 <= y <= s[3] * 256:
+                if 0 < i < r.x_sectors - 1 and 0 < j < r.z_sectors - 1:
+                    return number
+                edge = number if edge is None else edge
+    return edge
 
 
 def make(name):
@@ -122,7 +306,7 @@ def make(name):
         pack_level.main()
     except Ready as e:
         lvl = e.args[0]
-    box, rooms, _ = read(name)
+    own, asked, rooms, limit, _, _ = read(name)
     out = os.path.join(ROOT, "build", "viewfaces")
     os.makedirs(out, exist_ok=True)
     here = os.getcwd()
@@ -131,20 +315,38 @@ def make(name):
         g.write(f.read())
     subprocess.run(["wsl", "--", "gcc", "-O3", "-march=native", "-w", "-o", "viewfaces", "viewfaces.c", "-lm"], check=True)
 
-    x0, x1, y0, y1, z0, z1 = box
-    axes = [np.linspace(a + 1, b - 1, (b - a) // STEP + 1) for a, b in ((x0, x1), (y0, y1), (z0, z1))]
-    cameras = [(x, y, z) for x in axes[0] for y in axes[1] for z in axes[2]]
     rng = random.Random(1)
-    cameras += [(rng.uniform(x0, x1), rng.uniform(y0, y1), rng.uniform(z0, z1)) for _ in cameras]
+    boxes, cameras, of = [], [], []
+    for step, (x0, x1, y0, y1, z0, z1) in asked:
+        for x in range(x0, x1, step or x1 - x0):
+            for z in range(z0, z1, step or z1 - z0):
+                b = [x, min(x1, x + step) if step else x1, y0, y1, z, min(z1, z + step) if step else z1]
+                axes = [np.linspace(p + 1, q - 1, (q - p) // STEP * (2 if step else 1) + 1) for p, q in zip(b[0::2], b[1::2])]
+                some = [(u, v, w) for u in axes[0] for v in axes[1] for w in axes[2]]
+                some += [tuple(rng.uniform(p, q) for p, q in zip(b[0::2], b[1::2])) for _ in range(ANY * len(some))]
+                some = [c for c in some if air(lvl, *c) is not None] if step else some
+                if some:
+                    of += [len(boxes)] * len(some)
+                    boxes.append(b)
+                    cameras += some
+    of = np.array(of)
+    print(f"{len(boxes)} boxes, {len(cameras)} cameras", flush=True)
+    # made again only for other faces, cameras or a changed viewfaces.c; not for another "most"
+    key = zlib.crc32(repr((cameras, rooms, [checksum(lvl.rooms[r]) for r in rooms],
+                           open(os.path.join(ROOT, "tools", "viewfaces.c")).read())).encode())
+    cache = f"{name}_{key:08x}.pkl"
     pair = lambda r: lvl.rooms[r].alternate if 0 <= lvl.rooms[r].alternate < 255 else None     # noqa: E731
     swapped = [pair(r) if pair(r) is not None else r for r in rooms]
-    shown = {}
+    shown, views = {}, []       # by face, pixels shown a box; loads'
     parts = 8
-    for state, present in enumerate([rooms] + [swapped] * (swapped != rooms)):
+    if os.path.exists(cache):
+        with open(cache, "rb") as f:
+            shown, views = pickle.load(f)
+    for state, present in enumerate([] if shown else [rooms] + [swapped] * (swapped != rooms)):
         faces, ids = [], []
         for r in present:
             room = lvl.rooms[r]
-            for kind, some, n in (("quads", room.quads, 4), ("triangles", room.triangles, 3)):
+            for kind, some, n in (("q", room.quads, 4), ("t", room.triangles, 3)):
                 for i, q in enumerate(some):
                     p = np.array(corners(room, q, n), float)
                     normal = np.cross(p[1] - p[0], p[2] - p[0])
@@ -158,31 +360,39 @@ def make(name):
             f.write(struct.pack("<i", len(faces)) + b"".join(faces))
         runs = []
         for k in range(parts):
-            c = np.array(cameras[k::parts], "<f4")
+            c, g = np.array(cameras[k::parts], "<f4"), of[k::parts].astype("<i4")
             with open(f"cameras{k}.bin", "wb") as f:
-                f.write(struct.pack("<i", len(c)) + c.tobytes())
+                f.write(struct.pack("<ii", len(c), len(boxes)) + c.tobytes() + g.tobytes())
             runs.append(subprocess.Popen(["wsl", "--", "./viewfaces", f"faces{state}.bin", f"cameras{k}.bin", f"out{state}_{k}.bin"]))
-        if any(p.wait() for p in runs):
+        if any([p.wait() for p in runs]):
             sys.exit("viewfaces.c failed")
-        most = np.max([np.fromfile(f"out{state}_{k}.bin", "<i4")[:len(faces)] for k in range(parts)], axis=0)
-        for face, n in zip(ids, most):
-            shown[face] = max(shown.get(face, 0), int(n))
+        got = np.sum([np.fromfile(f"out{state}_{k}.bin", "<i8").reshape(len(boxes), len(faces)) for k in range(parts)], axis=0)
+        for i, face in enumerate(ids):
+            shown[face] = shown.get(face, 0) + got[:, i]
+    if not views:
+        some = [(k, [cameras[i] for i in np.flatnonzero(of == k)]) for k in range(len(boxes))]
+        with multiprocessing.Pool(parts) as pool:
+            views = sum(pool.map(loads, [(lvl, boxes, some[k::parts]) for k in range(parts)]), [])
+    with open(cache, "wb") as f:
+        pickle.dump((shown, views), f)
     os.chdir(here)
 
-    with open(path(name), encoding="utf-8") as f:
-        kept = [line for line in f if not line.startswith("room ")]
+    # the boxes with a view heavy enough, all of them if none has, and the faces worth leaving out there
+    heavy = {k for k, some in views if sum(ms for _, ms in some) > LIGHT} or set(range(len(boxes)))
+    views = [v for v in views if v[0] in heavy]
+    print(f"{len(heavy)} boxes have a view of more than {LIGHT} ms")
+    kept = choose(views, lambda face, k: face in shown and shown[face][k] == 0, limit)
+    left = [k for k in range(len(boxes)) if k in heavy and any(shown[face][k] == 0 for face in kept)]
     with open(path(name), "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(kept)
-        for r in sorted({face[0] for face in shown}):
-            room = lvl.rooms[r]
-            no = {k: [i for i in range(len(getattr(room, k))) if not shown[(r, k, i)]] for k in ("quads", "triangles")}
-            count = len(room.quads) + len(room.triangles)
-            gone = len(no["quads"]) + len(no["triangles"])
-            print(f"room {r}: {gone} of {count} faces never show")
-            if gone >= 8:       # fewer aren't worth a list
-                f.write(f"room {r} {checksum(room):08x} quads {' '.join(map(str, no['quads']))} "
-                        f"triangles {' '.join(map(str, no['triangles']))}\n")
-    print(f"{len(cameras)} cameras; {path(name)}")
+        f.writelines(own)
+        for b in (boxes[k] for k in left):
+            f.write(f"at {' '.join(map(str, b))}\n")
+        for r in sorted({face[0] for face in kept}):
+            faces = [f"{kind}{i}:{sum(1 << n for n, k in enumerate(left) if not shown[(r, kind, i)][k]):x}"
+                     for room, kind, i in sorted(kept) if room == r]
+            print(f"room {r}: {len(faces)} faces")
+            f.write(f"room {r} {checksum(lvl.rooms[r]):08x} {' '.join(faces)}\n")
+    print(path(name))
 
 
 if __name__ == "__main__":

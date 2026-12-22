@@ -1075,11 +1075,11 @@ static uint16 roomBlack(const Room &room)
     return uint16(FOG_MIN + (31 - (brightest >> SHADE_FINE)) * 256);
 }
 
-// The level's lists of what shows from a box (pack_level.py view_faces), null for none: the packer leaves the
-// file's word for them 0, as it does the sound data's.
+// What can't show from some boxes in the level (tools/viewfaces.py), null for none.
 static render::ViewFaces* viewFaces()
 {
-    return level.lightmap == level.soundData ? NULL : (render::ViewFaces*)level.lightmap;
+    const render::MeshStore* store = (const render::MeshStore*)osMeshStore();
+    return store->index < sizeof(render::MeshStore) || !store->view ? NULL : (render::ViewFaces*)((uint8*)store + store->view);
 }
 
 // The rooms' tables from rooms[] as they stand (again after a flip map).
@@ -1126,9 +1126,9 @@ static void roomTables()
     render::roomsPortalsPrepare(gPortals, portals);
 
     render::ViewFaces* v = viewFaces();
-    for (uint32 k = 0; v && k < v->count; k++)
+    for (uint32 k = 0; v && k < v->rooms; k++)
     {
-        render::ViewRoom &r = *uncached(&v->rooms[k]);
+        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
         r.room = NO_VIEW_ROOM;
         for (int32 i = 0; i < level.roomsCount; i++)
         {
