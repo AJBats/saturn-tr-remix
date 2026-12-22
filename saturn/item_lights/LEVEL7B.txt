@@ -1,0 +1,15 @@
+# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
+# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
+CENTAUR_STATUE 104
+DOOR_1 160
+DOOR_2 112
+DOOR_3 200
+DOOR_4 216
+KEYHOLE_3 152
+SWITCH 72
+TRAP_BOULDER 32
+TRAP_FLOOR 240
+TRAP_SLAM 192
+TRAP_SPIKES 144
+TRAP_SWING_BLADE 32

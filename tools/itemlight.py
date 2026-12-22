@@ -17,11 +17,14 @@ Not modelled: poses (each mesh as it is modelled, turned by the item's yaw alone
         build/itemlight/<LEVEL>.json, each item's numbers; prints the items past the limit (of 255, 8 by default),
         far ones only at distances they can be seen from; exits 1 if any isn't in tools/itemlight_known.txt.
         --accept writes that file for the levels given (one run at a time).
+        --fit: writes saturn/item_lights/<LEVEL>.txt for them instead (tools/itemtables.py), about 2 minutes a level.
 """
+import concurrent.futures
 import json
 import math
 import os
 import re
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,11 +40,16 @@ import ps1art  # noqa: E402
 import cornerfit  # noqa: E402
 import lightfix  # noqa: E402
 import darkspots  # noqa: E402
+import itemtables  # noqa: E402
 from texart import texels_of  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "build", "itemlight")
 KNOWN = os.path.join(HERE, "itemlight_known.txt")
+HEAD = """# The light an item's colours are stored for (tools/itemtables.py), so that it is as bright there as on the
+# PlayStation: item type, the PlayStation's vertex colour (128: the texture's own colours).
+# Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
+"""
 LEVELS = ["GYM"] + [n for n, _, _ in darkspots.LEVELS]
 BASE = planepack.PS1_BASE
 Y, DITHER = darkspots.Y, darkspots.DITHER
@@ -50,26 +58,6 @@ DISTANCES = (0, 15360, 17408, 19456)    # 0: near
 NAMES = {v: k for k, v in trsat.item_types().items()}
 # what the level places but nothing is drawn for
 UNSEEN = {"VIEW_TARGET", "TRAP_DART_EMITTER", "FLAME_EMITTER", "LAVA_EMITTER", "EARTHQUAKE", "CABIN", "LARA"}
-
-
-def render_source():
-    with open(os.path.join(ROOT, "saturn", "render.cpp"), encoding="utf-8") as f:
-        return f.read()
-
-
-def object_steps():
-    """render.cpp's steps off (negative: brighter) for a mesh's or a sprite's shade in quarter levels, 0 .. 127."""
-    text = render_source()
-    nums = lambda name: [int(v) for v in re.search(name + r"\[[^\]]*\] = \{([^}]*)\}", text).group(1).split(",") if v.strip()]
-    at = nums("kObjectCurve")       # by light 0 .. 31
-    if len(at) != 32:
-        raise ValueError("render.cpp's kObjectCurve isn't a step for each of 32 lights")
-    out = []
-    for q in range(128):
-        e = max(0, min(31 * 8, 2 * q - 3))
-        g, part = e >> 3, e & 7
-        out.append((at[31 - g] * (8 - part) + at[31 - min(g + 1, 31)] * part + 4) >> 3)
-    return np.array(out)
 
 
 def sprite_fogs():
@@ -344,7 +332,7 @@ class Sight:
         return 0.0, None
 
 
-def level(data_dir, psx_dir, name):
+def opened(data_dir, psx_dir, name):
     lvl, psx = trsat.load(data_dir, name), trpsx.load(psx_dir, name)
     lights = lambda ls: [(l["x"], l["y"], l["z"], l["intensity"], l["radius"]) for l in ls]
     theirs = [([tuple(l) for l in r.lights], r.ambient) for r in psx.rooms]
@@ -352,7 +340,12 @@ def level(data_dir, psx_dir, name):
     rooms = Rooms(lvl, psx, name)
     lightfix.apply_rooms(lvl, lightfix.load_rooms(name))
     own = [(lights(r.lights), r.ambient) for r in lvl.rooms]
-    items, steps, fogged, sight = Items(lvl, psx), object_steps(), sprite_fogs(), Sight(lvl)
+    return lvl, rooms, Items(lvl, psx), own, theirs
+
+
+def level(data_dir, psx_dir, name):
+    lvl, rooms, items, own, theirs = opened(data_dir, psx_dir, name)
+    steps, fogged, sight = np.array(itemtables.object_steps()), sprite_fogs(), Sight(lvl)
     out = []
     for i, it in enumerate(lvl.items):
         kind = NAMES.get(it["type"], str(it["type"]))
@@ -380,6 +373,84 @@ def over(row):
     return (a - ra) - (b - rb)
 
 
+def fit(data_dir, psx_dir, name):
+    """{type: light} for saturn/item_lights/<level>.txt: each kind of item that stays where it is (models; types that share a
+    colour table together) at the light that brings its brightness nearest the PlayStation's, near and at the
+    distances it can be seen from; none where that gains little or puts an item past the limit that wasn't."""
+    lvl, rooms, items, own, theirs = opened(data_dir, psx_dir, name)
+    steps, fogged, sight = np.array(itemtables.object_steps()), sprite_fogs(), Sight(lvl)
+    types = trsat.item_types()
+    moving = {types[n] for n in trsat.CREATURES} | {types["CRYSTAL"]}
+    placed = {}
+    for it in lvl.items:
+        if it["type"] not in moving and it["type"] in items.models and NAMES.get(it["type"]) not in UNSEEN and items.faces(it["type"]):
+            placed.setdefault(it["type"], []).append(it)
+    group = {t: {t} for t in placed}
+    users = {lut: who for lut, who in itemtables.users(lvl).items() if who <= set(placed)}
+    for who in users.values():
+        joined = set().union(*(group[t] for t in who))
+        for t in joined:
+            group[t] = joined
+    tables = lambda blob, lut: list(struct.unpack_from(">16H", blob, lut))
+    plain = {lut: [ps1art.lit(c, pack_level.BASE_LIGHT) for c in tables(items.objects1, lut)] for lut in users}
+
+    def draw(luts, light):
+        """The group's tables stored for light (None: as any object's), and its items' numbers."""
+        blob = bytearray(items.objects)
+        for lut in luts:
+            struct.pack_into(">16H", blob, lut, *(plain[lut] if light is None else
+                                                  [itemtables.stored(c, light, steps) for c in tables(items.objects1, lut)]))
+        items.objects = bytes(blob)
+        items.tex = {key: t for key, t in items.tex.items() if key[0] != "object"}
+
+    out = {}
+    for joined in {id(g): g for g in group.values()}.values():
+        luts = [lut for lut, who in users.items() if who <= joined]
+        its = [it for t in joined for it in placed[t]]
+        if not luts:
+            continue
+        around = []
+        for it in its:
+            p = np.array([it["x"], it["y"], it["z"]], float)
+            r = [rooms.round(it["room"], p, d) for d in DISTANCES]
+            far = sight.farthest(p)[0]
+            around.append([(v[0] - v[1]) if v is not None else 0.0 for v, d in zip(r, DISTANCES) if d <= max(far, 1)])
+
+        def judge(light):
+            draw(luts, light)
+            cost, past = 0.0, set()
+            for n, (it, off) in enumerate(zip(its, around)):
+                got = measure(items, it, steps, fogged, own, theirs)
+                for (a, b), r in zip(got, off):
+                    cost += max(0.0, abs(a - b) - 1) ** 2
+                    if a - b - r > 8:
+                        past.add(n)
+            return cost, past
+        before, was = judge(None)
+        best, at = before, None
+        for light in range(16, 256, 8):
+            cost, past = judge(light)
+            if cost < best and past <= was:
+                best, at = cost, light
+        if at is not None and best < 0.7 * before and before - best > 4 * len(its):
+            out.update({t: at for t in joined})
+        else:
+            at = None
+        draw(luts, at)
+    return out
+
+
+def fit_all(data_dir, psx_dir, names):
+    """--fit: saturn/item_lights/<level>.txt written for the levels given."""
+    os.makedirs(itemtables.LIGHTS, exist_ok=True)
+    with concurrent.futures.ProcessPoolExecutor(3) as pool:
+        for name, lights in zip(names, pool.map(fit, [data_dir] * len(names), [psx_dir] * len(names), names)):
+            with open(os.path.join(itemtables.LIGHTS, name + ".txt"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(HEAD + "".join(f"{NAMES[t]} {light}\n" for t, light in sorted(lights.items(), key=lambda p: NAMES[p[0]])))
+            print(name, {NAMES[t]: light for t, light in lights.items()}, flush=True)
+    return 0
+
+
 def known():
     """The items accepted as they are (KNOWN): {(level, item): line}."""
     if not os.path.exists(KNOWN):
@@ -402,9 +473,11 @@ def main():
         k = args.index("--limit")
         limit = float(args[k + 1])
         del args[k:k + 2]
-    accept = "--accept" in args
-    args = [a for a in args if a != "--accept"]
+    accept, fitted = "--accept" in args, "--fit" in args
+    args = [a for a in args if a not in ("--accept", "--fit")]
     data_dir, psx_dir, names = args[0], args[1], args[2:] or LEVELS
+    if fitted:
+        return fit_all(data_dir, psx_dir, names)
     os.makedirs(OUT, exist_ok=True)
     accepted = known()
     new = 0
