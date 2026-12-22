@@ -101,11 +101,14 @@ check('another scene than Mednafen saw is marked bad', s['scene'] == 'bad')
 check('another level is marked bad', s['level'] == 'bad')
 add('slipped')
 answers['slipped'] = [{**SCENE, 'vdp1 wait': 4.2, 'spare': 11.0}, SCENE]
+add('always')
+answers['always'] = [{**SCENE, 'vdp1 wait': 9.9, 'spare': 6.8}] * 2
 add('full')
 answers['full'] = [{**SCENE, 'vdp1 wait': 4.2, 'spare': 0.5}]
 events.clear()
 run()
 check('a run out of step with VDP1 is made again', events.count('run slipped') == 2 and states()['slipped'] == 'done')
+check('a scene always out of step is taken on its second run', events.count('run always') == 2 and states()['always'] == 'done')
 check('a scene that fills its frames may wait for VDP1', events.count('run full') == 1 and states()['full'] == 'done')
 add('unknown', expect=dict(SCENE, level=0))
 run()
