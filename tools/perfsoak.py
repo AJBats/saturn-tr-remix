@@ -3,6 +3,7 @@
     make disc BUILD=build/ps_NAME REPLAY=build/bot/CHAIN.rpl PERF_SOAK=1 FMV=saturn
     python -I tools/perfsoak.py run build/ps_NAME build/bot/CHAIN.rpl NAME [--workers 8] [--levels LEVEL5,LEVEL7A]
     python -I tools/perfsoak.py report NAME [NAME ...]
+    python -I tools/perfsoak.py tables NAME
     python -I tools/perfsoak.py where NAME [NAME ...] --level LEVEL5 [--top 12]
 
 A replay build with PERF_SOAK (saturn/main.cpp) counts, for the level being played, every frame's spare time on
@@ -57,6 +58,11 @@ if not os.path.exists(ds.NM):
 OUT = os.path.join(ROOT, 'build', 'perfsoak')
 STEP = 240
 IDLE = 30000            # a worker with no frame counted for this long ends
+# the renderer's fixed tables (saturn/render.cpp gPerfTablesLeft, in its order) and their sizes; the last two are no
+# tables but rooms left out of a frame, for want of vertices or of a copy of their geometry (fewest left: minus how many)
+TABLES = (('calls', 384), ('items', 64), ('given meshes', 48), ('draws', 256), ('statics', 128), ('shadows', 32),
+          ('sprite faces', 256), ('flashes', 4), ('hinted', 192), ('rooms', 64), ('room vertices', 3328),
+          ('room commands', 0), ('mesh commands', 0), ('rooms: no vertices', 0), ('rooms: no copy', 0))
 BIN_TICKS = 112         # the counts' bins: 112 FRT ticks of 128 cycles, half a millisecond
 BINS = 72
 TIGHT_BINS = 4          # under 2 ms
@@ -89,7 +95,7 @@ def symbol(disc, name, needed=True):
     sys.exit(f'{disc}/0MAIN.elf has no {name}: build it with PERF_SOAK=1 from a tree with the level carry (61755fa)')
 
 
-def timed_home(name):
+def timed_home(name, untimed=False):
     """A Mednafen home whose settings model the instruction cache (the trace home's, ss.dbg_cem full)."""
     home = os.path.join(ROOT, 'build', f'{name}_home')
     seed = os.path.join(ROOT, 'build', 'trace_home')
@@ -97,8 +103,9 @@ def timed_home(name):
     if not os.path.exists(os.path.join(home, 'firmware')):
         shutil.copytree(os.path.join(seed, 'firmware'), os.path.join(home, 'firmware'))
     cfg = open(os.path.join(seed, 'mednafen.cfg'), encoding='utf-8', errors='replace').read()
-    cfg = cfg.replace('ss.dbg_cem auto', 'ss.dbg_cem full')
-    if 'ss.dbg_cem full' not in cfg:
+    if not untimed:
+        cfg = cfg.replace('ss.dbg_cem auto', 'ss.dbg_cem full')
+    if not untimed and 'ss.dbg_cem full' not in cfg:
         sys.exit('the trace home has no ss.dbg_cem line to set')
     open(os.path.join(home, 'mednafen.cfg'), 'w', encoding='utf-8').write(cfg)
 
@@ -159,6 +166,7 @@ def worker(a):
     cap, syms, cursor, replay_ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
     soak = symbol(a.disc, '_gPerfSoak')
     ring, ring_at = symbol(a.disc, '_gPerfRing'), symbol(a.disc, '_gPerfRingAt')
+    tables_at, tables = symbol(a.disc, '_gPerfTables', False), {}
     kept, taken, lost = [], 0, 0      # each frame's record (saturn/main.cpp PerfFrame), as the ring had it
     vram, vram_at = symbol(a.disc, '_gVramRing', False), symbol(a.disc, '_gVramRingAt', False)
     vkept, vtaken, vlost = [], 0, 0   # a VRAM_STUDY build's frames (saturn/render.cpp VramFrame)
@@ -170,7 +178,7 @@ def worker(a):
         firsts.append(t)
         t += n
     tag = f'ps{a.name}W{a.level}'
-    timed_home(tag)
+    timed_home(tag, a.untimed)
     m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True, life=12 * 3600)     # a level, under load
     out = os.path.join(OUT, a.name)
     os.makedirs(out, exist_ok=True)
@@ -216,11 +224,12 @@ def worker(a):
                 newest = newest_tick()
                 if newest >= next_picture - STEP // 2:
                     while newest < next_picture:
-                        m.send('frame_advance 1', 'done frame_advance', 600)
-                        frame += 1
+                        near = max(1, 2 * (next_picture - newest) - 2)      # a tick takes two at the least
+                        m.send(f'frame_advance {near}', 'done frame_advance', 600)
+                        frame += near
                         newest = newest_tick()
                     import replaycheck
-                    for k in range(replaycheck.PICTURE_RUN):
+                    for k in range(a.picture_run):
                         shot = os.path.join(pictures, f'tick_{next_picture:07}_{k}.png').replace(os.sep, '/')
                         m.send(f'screenshot {shot}', 'screenshot', 30)
                         m.send('frame_advance 1', 'done frame_advance', 600)
@@ -229,6 +238,12 @@ def worker(a):
                     step = STEP // 4
             m.send(f'frame_advance {step}', 'done frame_advance', 3600)
             frame += step
+            if a.save_at and newest_tick() >= a.save_at:
+                state = os.path.join(out, f'{a.level}_{a.save_at}.mcs').replace(os.sep, '/')
+                window.fill(m, m.word(cursor))
+                m.send(f'save_state {state}', 'ok save_state', 120)
+                print(f'saved a state at tick {newest_tick()}: {state}', flush=True)
+                return
             at = m.word(cursor)
             if at >= pairs or m.word(syms['gLevelID']) != mine:
                 break
@@ -252,6 +267,10 @@ def worker(a):
             got = SOAK.unpack(raw)
             if got[0] == mine:
                 last = raw
+                if tables_at:
+                    t = struct.unpack(f'>{3 * len(TABLES)}I', m.read(tables_at, 12 * len(TABLES)))
+                    tables = {n: [(t[3 * k] ^ 1 << 31) - (1 << 31), t[3 * k + 1], t[3 * k + 2], size]
+                              for k, (n, size) in enumerate(TABLES)}
                 idle = 0 if got[1] != frames else idle + STEP
                 frames = got[1]
                 if prev is not None and frames > prev[1]:
@@ -269,7 +288,8 @@ def worker(a):
         print('no frames counted', flush=True)
         return
     v = SOAK.unpack(last)
-    rec = dict(level=ids[mine] if mine < len(ids) else str(mine), start=a.level, frames=v[1],
+    rec = dict(tables=tables,
+               level=ids[mine] if mine < len(ids) else str(mine), start=a.level, frames=v[1],
                spare=list(v[2:2 + BINS]), cpu=list(v[2 + BINS:2 + 2 * BINS]), vblanks=list(v[2 + 2 * BINS:10 + 2 * BINS]),
                tight=sorted(zip(v[10 + 2 * BINS:26 + 2 * BINS], v[26 + 2 * BINS:42 + 2 * BINS])), timeline=timeline)
     json.dump(rec, open(os.path.join(out, f'{a.level}.json'), 'w'))
@@ -301,7 +321,9 @@ def run(a):
         while len(running) >= a.workers:
             time.sleep(10)
             running = [p for p in running if p.poll() is None]
-        running.append(subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures)],
+        running.append(subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures),
+                                              '--picture-run', str(a.picture_run)] + ['--untimed'] * a.untimed + \
+            ['--save-at', str(a.save_at)] * bool(a.save_at),
                                         stdout=open(f'{logs}/{k}.txt', 'w'), stderr=subprocess.STDOUT))
         print(f'worker for {k} ({lengths[k]} ticks)', flush=True)
     for p in running:
@@ -356,6 +378,21 @@ def report(a):
                   f'{f(percentile(x["cpu"], .01))} {f(percentile(x["cpu"], .05))} {f(under(x["cpu"], 2))}%  {longer:4.1f}%')
 
 
+def tables(a):
+    """What each of the renderer's fixed tables had left at the least, level by level, and what went over."""
+    for name in a.names:
+        r = load(name)
+        print(f'{name}: the least left of each table (its size), the frames with none')
+        for k, (table, size) in enumerate(TABLES):
+            row = [(x['tables'][table][0], level[5:], x['tables'][table]) for level, x in r.items() if x.get('tables')]
+            if not row:
+                sys.exit(f'{name} kept no tables: its build is from before them')
+            row.sort()
+            over = [f'{level} tick {t[1]}, {t[2]} frames' for _, level, t in row if t[2]]
+            print(f'  {table:19} {size or "":>5}  ' + '  '.join(f'{level} {least}' for least, level, _ in row[:5]) +
+                  ('   NONE LEFT: ' + '; '.join(over) if over else ''))
+
+
 def where(a):
     """The level's worst stretches (CPU-tight frames in a minute of play), each run's, with where Lara was."""
     places = None
@@ -397,6 +434,9 @@ def main():
     p.add_argument('name')
     p.add_argument('--workers', type=int, default=8)
     p.add_argument('--levels', help='only these levels (names as the chain\'s carries have them, LEVEL1 the first)')
+    p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
+    p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
+    p.add_argument('--picture-run', type=int, default=6, help='this many vertical blanks\' pictures each time')
     p.add_argument('--pictures', type=int, default=0, help='pictures at every Nth tick of the chain, to '
                    'build/perfsoak/NAME/replaycheck_pictures (tools/replaypics.py sets two soaks\' side by side)')
     p = sub.add_parser('worker')
@@ -405,7 +445,12 @@ def main():
     p.add_argument('name')
     p.add_argument('level')
     p.add_argument('--pictures', type=int, default=0)
+    p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
+    p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
+    p.add_argument('--picture-run', type=int, default=6)
     p = sub.add_parser('report')
+    p.add_argument('names', nargs='+')
+    p = sub.add_parser('tables')
     p.add_argument('names', nargs='+')
     p = sub.add_parser('where')
     p.add_argument('names', nargs='+')
@@ -413,7 +458,7 @@ def main():
     p.add_argument('--replay', default=os.path.join(ROOT, 'build', 'bot', 'CHAIN_soak.rpl'))
     p.add_argument('--top', type=int, default=12)
     a = ap.parse_args()
-    {'run': run, 'worker': worker, 'report': report, 'where': where}[a.cmd](a)
+    {'run': run, 'worker': worker, 'report': report, 'tables': tables, 'where': where}[a.cmd](a)
 
 
 if __name__ == '__main__':

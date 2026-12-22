@@ -2449,6 +2449,29 @@ void flush_c()
 #ifdef VRAM_STUDY
     vramStudyFrame();
 #endif
+#ifdef PERF_SOAK
+    {
+        // what the frame left of each fixed table (tools/perfsoak.py TABLES): at none, things go undrawn in silence
+        static uint32 madeWay, uncopied;
+        const render::DrawList &d = render::drawsList();
+        int32 vertices = 0;
+        for (uint32 i = 0; i < render::gFrameRoomCount; i++) {
+            vertices += (render::gFrameRooms[i].verticesCount + 15) & ~15;
+        }
+        const uint32 way = *uncached(&render::gRoomsMadeWay), copy = *uncached(&render::gRoomsUncopied);
+        const int32 left[PERF_TABLES] = {
+            int32(MAX_CALLS - gCallCount), int32(MAX_DRAW_ITEMS - gItemCount), int32(MAX_GIVEN - gGivenCount),
+            int32(MAX_DRAWS - d.drawCount), int32(MAX_DRAW_STATICS - d.staticCount), int32(MAX_DRAW_SHADOWS - d.shadowCount),
+            int32(MAX_DRAW_FACES - d.faceCount), int32(MAX_DRAW_FLASHES - d.flashCount),
+            int32(MAX_DRAW_ITEMS + MAX_DRAW_STATICS - d.hintedCount), int32(MAX_FRAME_ROOMS - render::gFrameRoomCount),
+            int32(MAX_VERTICES - vertices), render::gMeshFirst - render::facesSlot(render::gRoomList.link),
+            MAX_CMDS - 1 - render::gFrameEnd, int32(madeWay - way), int32(uncopied - copy)
+        };
+        madeWay = way;
+        uncopied = copy;
+        memcpy(gPerfTablesLeft, left, sizeof(left));
+    }
+#endif
     gStats.rooms = render::gFrameRoomCount;
     gStats.meshes = render::drawsList().drawCount;
     gStats.roomVertices = 0;

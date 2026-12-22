@@ -44,6 +44,15 @@ void hostTargetInfo(const ItemObj* enemy)
            watched, tinfo.waypoint.x, tinfo.waypoint.y, tinfo.waypoint.z, nav.pos.x, nav.pos.y, nav.pos.z,
            int16(nav.endBox), int16(nav.nextBox), int16(nav.headBox), int16(nav.tailBox), nav.weight,
            enemy->extraE->maxTurn, gRandSeedLogic);
+    static bool cells = getenv("TCELLS") != NULL;   // TCELLS=1: its path search's table too, each box's exit, weight and next
+    if (cells)
+    {
+        printf("     cells %d:", watched);
+        for (int32 i = 0; i < level.boxesCount; i++) {
+            printf(" %04x%04x%04x", nav.cells[i].end & 0xFFFF, nav.cells[i].weight & 0xFFFF, nav.cells[i].next & 0xFFFF);
+        }
+        printf("\n");
+    }
 }
 
 // RNG=1: each logic random number, its caller (addr2line -e build/host/logic)
