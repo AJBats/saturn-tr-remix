@@ -2,6 +2,7 @@
 
 #include "common.h"
 #include "backup.h"
+#include "savepack.h"
 #include "cd.h"
 #include "crash.h"
 #include "detail.h"
@@ -137,14 +138,19 @@ bool osCheckSave()
 bool osSaveGame()
 {
     // the file: the game's header and progress, then its items, there
-    // already (gSaveData), the rest to SAVE_FILE_BYTES zeros
+    // already (gSaveData), packed, the rest to SAVE_FILE_BYTES zeros
     uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
-    if (used > SAVE_FILE_BYTES)
-        return false;
     gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
     gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
-    memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
+    // moved to the buffer's end, and packed from there to its start
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    uint8* top = area + SAVEGAME_SIZE;
+    memmove(top - used, area, used);
+    used = savePack(top - used, top, area) - area;
+    if (used > SAVE_FILE_BYTES)
+        return false;
+    memset(area + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
 }
 
@@ -193,7 +199,14 @@ bool osReadSave()
 {
     if (!backupRead(SAVE_FILE, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE))
         return false;
-    memcpy(&gSaveFile, (const void*)SAVE_AREA_ADDR, sizeof(SaveFile));
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    if (*area)      // packed (a plain file, from an older build, is as it is)
+    {
+        uint8* top = area + SAVEGAME_SIZE;
+        memmove(top - SAVE_FILE_BYTES, area, SAVE_FILE_BYTES);
+        saveUnpack(top - SAVE_FILE_BYTES, top, area);
+    }
+    memcpy(&gSaveFile, area, sizeof(SaveFile));
     return true;
 }
 
