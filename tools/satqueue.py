@@ -34,6 +34,7 @@ import hw  # noqa: E402
 QUEUE = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn', 'build', 'satqueue')
 PLAYER = 'someone playing'
 PLAY_MINUTES = 7 * 24 * 60
+SLIP_MS, SLIP_SPARE_MS = 1.0, 3.4
 HELD_SCENE = dict(rooms=0.6, meshes=0.6, faces=1.5)  # how far a still scene's may differ a frame (faces: the water's
                                                     # shimmers come and go, and Mednafen counts fewer frames)
 
@@ -111,6 +112,10 @@ def show(_):
 def check(job, result):
     """What is wrong with a measured run, or ''."""
     want, got = (job.get('expect') or {}).get('summary'), result['summary']
+    # a frame loop that starts half a frame off VDP1 stays so while it has 3 ms over (render.cpp renderTickSlip): its
+    # work is split another way, so it can't stand beside a run in step. The same disc does either, by chance
+    if got.get('vdp1 wait', 0) > SLIP_MS and got.get('spare', 0) > SLIP_SPARE_MS:
+        return f'out of step with VDP1: the master waited {got["vdp1 wait"]:.1f} ms for it with {got["spare"]:.1f} to spare'
     if not want:
         return ''
     if want['level'] and want['level'] != got['level']:      # 0: Mednafen's run was read before the disc set it
@@ -169,8 +174,9 @@ def run(a):
         result, wrong = run_job(where, job)
         if result and job['kind'] == 'measure':
             wrong = check(job, result)
+        if result:
+            write_job(os.path.join(where, 'result.json'), result)       # a bad run's too, to look into
         if result and not wrong:
-            write_job(os.path.join(where, 'result.json'), result)
             job.update(state='done', note='')
             done += 1
         else:
