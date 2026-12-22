@@ -382,10 +382,17 @@ def water_art(lvl, sparse, sub):
 
 # Gaps in the levels' own walls, which retail's cleared frame shows black and ours would show the last frame
 # through: room, three corners in world units (a vertex's places go by 256) wound to face the side seen, and the
-# texture of the wall they carry on.
+# texture of the wall they carry on. tools/voidsweep.py finds them, those behind a door or a trapdoor too.
 GAPS = {
     "LEVEL1": [(30, ((44032, 1792, 66560), (44032, 2304, 66560), (44800, 2304, 66560)), 92)],   # issue 294
 }
+# ... and those with nothing to carry on, closed in black: room, four corners wound as a quad's.
+BLACK_GAPS = {
+    # the sand room's shaft over its four trapdoors, which has no top (issue 447)
+    "LEVEL8A": [(34, ((41984, -1536, 45056), (39936, -1536, 45056), (39936, -1536, 43008), (41984, -1536, 43008)))],
+}
+BLACK_CORNER = 0x8000   # a room vertex's colour at no light
+BLACK_SIDE = 8          # their texture's quadrants, texels each way
 
 
 # Tall walls drawn as one quad, their texture stretched over the whole height, cut into quads one above the
@@ -1044,6 +1051,36 @@ def close_gaps(lvl):
         room.triangles.append((*at, texture))
 
 
+def close_black_gaps(lvl):
+    """BLACK_GAPS: a quad each, on corners of its own at no light, its texture all black, so that the game draws a
+    plain black polygon in either lighting (facesroom.s .Ldark; at no light a bright texture still shows). Call
+    after split_faces, whose files number the level's own faces."""
+    gaps = BLACK_GAPS.get(lvl.name)
+    if not gaps:
+        return
+    black = black_texture(lvl)
+    for index, corners in gaps:
+        room = lvl.rooms[index]
+        at = range(len(room.vertices), len(room.vertices) + 4)
+        room.vertices += [(x - room.x, y, z - room.z, BLACK_CORNER) for x, y, z in corners]
+        room.quads.append((*at, black, False))
+
+
+def black_texture(lvl):
+    """A room texture of the smallest size, all black, put after the level's own, never swapped for a PlayStation
+    one ("own"). Its index."""
+    lvl.room_tex_qtr += bytes(-len(lvl.room_tex_qtr) % TABLE_BYTES)
+    table = len(lvl.room_tex_qtr)
+    lvl.room_tex_qtr += struct.pack(">16H", *[0x8000] * 16)
+    lvl.room_tex_sub += bytes(-len(lvl.room_tex_sub) % DETAIL_UNIT)
+    texels = len(lvl.room_tex_sub)
+    lvl.room_tex_sub += b"\x11" * (4 * BLACK_SIDE * BLACK_SIDE // 2)
+    quadrant = BLACK_SIDE * BLACK_SIDE // 2
+    lvl.room_textures.append(dict(lvl.room_textures[0], tile=0, clut=table // 8, w=BLACK_SIDE, h=BLACK_SIDE,
+                                  sub=[(texels + q * quadrant) // 8 for q in range(4)], own=True))
+    return len(lvl.room_textures) - 1
+
+
 # Retail data bugs in the levels' triggers, fixed as TRX's injections fix them: room, sector (x, z), the action,
 # its parameter in the data and the right one.
 TRIGGER_FIXES = {
@@ -1528,7 +1565,7 @@ class TextureTable:
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 else None
+            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and "own" not in t else None
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
@@ -3269,6 +3306,7 @@ def main():
     fix_walls(lvl)
     cut_walls(lvl)
     split_faces(lvl)
+    close_black_gaps(lvl)
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
     if os.environ.get("SHIMMERS") != "0":

@@ -369,22 +369,18 @@ static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet
 // y0 << 16 | y1; count 0 for none): its vertices flagged past the window's edges as the projection flags those past
 // the frame's, so that a face wholly past one is left out as one wholly off the frame is. What lies past its room's
 // window is behind the nearer rooms' faces that frame the window, so nothing seen goes. False when every vertex lies
-// past one edge: the draw draws nothing; mode loses MESH_INSIDE once it crosses an edge. windowed: whether it has
-// a window (.Ldraw gives none for the whole frame).
+// past one edge: the draw draws nothing; mode loses MESH_INSIDE once it crosses an edge.
 #define WINDOW_LEFT     0x02    // faces.cpp CLIP_LEFT ..
 #define WINDOW_RIGHT    0x04
 #define WINDOW_TOP      0x08
 #define WINDOW_BOTTOM   0x10
 #define WINDOW_EDGES    0x1E
 
-static bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, Vertex* v, uint32_t &mode,
-                        bool &windowed)
+static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, Vertex* v,
+                                                  uint32_t &mode)
 {
     const int32_t x0 = int32_t(d.first) >> 16, x1 = int16_t(d.first);
     const int32_t y0 = int32_t(d.count) >> 16, y1 = int16_t(d.count);
-    windowed = d.count != 0;
-    if (!windowed)
-        return true;
     const int32_t n = verticesCountOf(draw) - 4 * set->cards;    // a card's corners are made after (frameMesh)
     if (n <= 0)
         return true;
@@ -895,6 +891,13 @@ static uint32_t slaveShare(int32_t &part)
     return slaveItems;
 }
 
+// The draws whose vertices are projected before their faces are made: each
+// half's code then stays in the 4 KB cache from draw to draw, where a draw's
+// two halves in turn put each other's out.
+#ifndef DRAWS_AHEAD
+#define DRAWS_AHEAD 32
+#endif
+
 // Stages 1, 2 and 3 together (calls: the draw list made and posed here, the
 // slave walking meanwhile), or 2 and 3 on draws given.
 static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* given, int32_t bias)
@@ -1040,8 +1043,15 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             facesOtherAsm(&face, v, OT_SIZE - 1, &gMeshList);
         }
     }
+    const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
+    uint32_t madeEnd = 0;
     for (uint32_t i = 0; i < drawCount; i++)
     {
+        if (i == madeEnd)
+        {
+            madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
+            verticesDraws(i, madeEnd, made, s.masterWait);
+        }
         if (!slaveEnd && shared->roomsDone) {
             slaveEnd = ticksCycles(t0, ticks());
         }
@@ -1059,21 +1069,24 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             }
             continue;
         }
-        if (posed && verticesJobOfDraw(i) < 0)
-            continue;   // its vertices past gMeshOut's end (verticesDrawsSet)
-        const Vertex* vertices = verticesDraw(i, s.masterWait);
+        const Vertex* vertices = made[i % DRAWS_AHEAD];
+        if (!vertices)
+            continue;
         const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
                                                    : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
         int32_t inside = posed ? verticesInsideOf(i) : d.inside;
-        uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
-                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                        (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
-        bool windowed = false;
-        if (posed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode, windowed))
+        uint32_t mode = inside ? MESH_INSIDE : 0;
+        if (d.flags & (FACE_WATER | FACE_ON_TOP | FACE_GRID))
+        {
+            mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
+                    (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+        }
+        const bool windowed = posed && d.count;     // draws.s .Ldraw gives none for the whole frame
+        if (windowed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode))
             continue;
         Command* const first = (Command*)gMeshList.cmd;
         frameMesh(i, set, vertices, mode, d.type == DRAW_MESH ? d.bucket : 0);
-        if (gUnionClip && windowed) {
+        if (windowed && gUnionClip) {
             frameUnionMark(first, (Command*)gMeshList.cmd);
         }
     }
