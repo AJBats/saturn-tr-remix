@@ -694,6 +694,26 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
+*Kind: picture · Size: one shaft, four trapdoors · Fix: done on branch `trapdoor-void`, not merged; the other holes below are open*
+
+- Reported 2026-12-21, the user: the big box room sand floods into; a trapdoor in the ceiling opens and there is a hall of mirrors behind it.
+- Where: LEVEL8A room 34, trapdoors 40-43 at y -1280, each opened by its own sector (1:7, 1:8, 2:7, 2:8). The shaft over them goes up to y -1536 and has sides but no top in retail's data. Khamoon isn't an erase level, so the last frame shows there (267). Flooded, room 62 takes the room's place and has a portal up, so there is no hole then.
+- Colour: black. PS1 disc in Mednafen at `34@40448:2304:44544`, trapdoor open, looking up: solid black.
+- Why 442's check missed it: `mark_empty` marks rooms with nothing in them at all. Room 34 has about 200 faces; only one is missing.
+- Fix: `BLACK_GAPS` in `tools/pack_level.py`, one quad over the shaft with four corners at no light and an all-black texture of its own, so `.Ldark` draws it as a plain black polygon in Original and in Remix. (With the room's own sand texture, Original's darkest shade would by calculation still leave it dimly lit.) No program change.
+- Checked, Mednafen: before, the last frame shows, magenta in the Holes view; with a first version of the face, 0 magenta; the final version is black in Remix and Original as on the PS1. The final version wasn't run with the Holes view, nor Remix Anti-Crunch in the game (its colours are black in the packed file).
+- Cost, Mednafen, looking straight up at the trapdoors: 0.65 ms of VDP1 (12,320 px), 0.85 ms (15,441 px) in a slightly different view, shut trapdoors included, 30 fps in both. Normal camera at the spot: no command more. The CPU's share (one face, four corners) not measured. Khamoon's Remix pack +48 bytes PKD, +96 TEX, +336 SUB. Clearing the whole frame would be 3.39 ms on the Saturn (267), all through the level.
+- Every other level's Original pack was byte for byte the same with the first version; not repeated after the black texture was added, which acts only on levels in `BLACK_GAPS`.
+- Still to do on the Saturn: the look and the time at the spot.
+- **The rest of the game:** `tools/voidsweep.py` casts rays from all over every room with doors and trapdoors taken as open, and lists where they meet nothing. It finds this shaft and 442's two rooms. The candidates left, in levels whose frame isn't erased:
+  - LEVEL8B (Obelisk) rooms 20 and 21, the east side of a tall shaft, no wall there, found from rooms 7, 8, 11-15 and 17. **Seen in the game** (Mednafen, Holes view, `20@51700:-2304:22034` facing east, Lara put there): nothing drawn over about half the picture (43,619 of 84,480 px). Whether play brings the camera to such a view not checked.
+  - LEVEL8B room 59, no ceiling over its middle. In the game only slivers of a few pixels, from one view (`59@35316:-768:43538`).
+  - LEVEL8C (Sanctuary) rooms 3, 21 and 15, open upwards, the largest in the sweep (8,259 of its rays through room 3); smaller ones in 53, 60, 11, 0, 1, 52, 54. Not looked at in the game.
+  - LEVEL10A room 82, and 88/96/97/98 behind a texture with 7% open texels. Not looked at in the game.
+  - Small, not looked at: 8B rooms 8, 19, 25, 28; LEVEL3B 18, 0, 8; LEVEL2 41, 21; LEVEL7B 112, 109, 29; LEVEL10B 83, 7, 96, 13; 8A room 42's edges; the Gym's window rooms, each found only from inside itself.
+  - Behind doors with no trigger found, so harmless while they stay shut: 8A room 12, 8B room 9, LEVEL2 room 90. LEVEL10C has none to speak of (8 rays of 136,448).
+
 ### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
 *Kind: picture · Size: two places not yet looked at again (below) · Fix: small*
 
