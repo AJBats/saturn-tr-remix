@@ -112,11 +112,14 @@ DATA static uint16_t (*volatile gKeepPad)() = __real__Z10padButtonsv;     // kep
 
 // Buttons and the vertical blanks they are held for, the last ones to the end. Tihocan's flooded hall (LEVEL7B,
 // from 105@17000:4500:78336 facing 0x4000): 1 up to the surface and on to the platform's ledge, UP held there;
-// 2 the same, then out of the water and a few steps on, standing
+// 2 the same, then out of the water and a few steps on, standing; 3 up to the surface and treading there, moved
+// to MEASURE_X, MEASURE_Z (anywhere on the water, her heading MEASURE_YAW) a step at a time, her room following
 CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
     { PAD_DOWN, 24 }, { PAD_A, 50 }, { 0, 80 },
 #if MEASURE_PAD == 1
     { PAD_UP, 0 }
+#elif MEASURE_PAD == 3
+    { 0, 0 }
 #else
     { PAD_UP, 130 }, { 0, 2 }, { PAD_B | PAD_UP, 20 }, { PAD_B, 20 }, { 0, 120 }, { PAD_UP, 60 }, { 0, 0 }
 #endif
@@ -135,6 +138,30 @@ CODE uint16_t __wrap__Z10padButtonsv()
         t -= p++->vblanks;
     }
     return p->buttons;
+}
+#endif
+
+#if MEASURE_PAD == 3
+#define MOVE_FROM   170     // vertical blanks after the first button
+#define MOVE_EVERY  8       // vertical blanks a step
+#define MOVE_STEP   900
+#define POS_AT      8       // Lara's x, y, z in her item
+
+CODE static int32_t moveTo(int32_t from, int32_t to)
+{
+    const int32_t d = to - from;
+    return from + (d > MOVE_STEP ? MOVE_STEP : d < -MOVE_STEP ? -MOVE_STEP : d);
+}
+
+CODE static void measureMove()
+{
+    const uint32_t t = gVblankCount - gPadFrom;
+    if (!gPadFrom || t < MOVE_FROM || t > MOVE_FROM + MOVE_EVERY * 12 || (t - MOVE_FROM) % MOVE_EVERY)
+        return;
+    volatile int32_t* const pos = (volatile int32_t*)(uint32_t(players[0] + POS_AT) | 0x20000000);    // the slave may have it cached
+    pos[0] = moveTo(pos[0], MEASURE_X);
+    pos[2] = moveTo(pos[2], MEASURE_Z);
+    *(volatile int16_t*)(uint32_t(players[0] + MEASURE_YAW_AT) | 0x20000000) = int16_t(MEASURE_YAW);
 }
 #endif
 
@@ -159,6 +186,9 @@ CODE static void measureFrame()
 CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
 {
     __real_vblankInHandler(irqStack);
+#if MEASURE_PAD == 3
+    measureMove();
+#endif
     const uint32_t frames = gStats.frames;
 #ifdef MEASURE_TALL
     if (frames < MEASURE_FROM) {
