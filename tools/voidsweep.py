@@ -116,7 +116,9 @@ def points(room):
 def sweep(name):
     lvl = trsat.load(data_dir(), name)
     import pack_level
+    pack_level.ps1_gaps(lvl, data_dir())       # the rooms the game takes from the PlayStation
     pack_level.close_gaps(lvl)
+    pack_level.fix_walls(lvl)
     pack_level.close_black_gaps(lvl)
     names = {v: k for k, v in trsat.item_types().items()}
 
