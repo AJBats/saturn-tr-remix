@@ -120,7 +120,7 @@ def section(lvl):
 
 FOCAL, HALF_W, HALF_H = 210, 176, 120       # the frame's, at its tallest
 NEAR = 64
-LOOKS = 16, 9                               # headings a camera, cameras a box
+LOOKS = 16, 9, 200                          # headings a camera, cameras a box, and in all at least
 COMMAND, PIXEL = 0.015, 0.000145            # ms of VDP1 a face takes in Mednafen, and a pixel of it: fitted to 16 views
                                             # of Tihocan's lake, their rooms' faces within 3 ms of what they took
 FULL = 31                                   # ms of rooms' faces that leave a 30 fps frame room for its objects
@@ -223,7 +223,7 @@ def loads(job):
     out = []
     for k, some in cameras:
         rng = random.Random(k)
-        for c in rng.sample(some, min(LOOKS[1], len(some))):
+        for c in rng.sample(some, min(max(LOOKS[1], LOOKS[2] // len(boxes)), len(some))):
             for turn in range(LOOKS[0]):
                 a, far = 2 * np.pi * (turn + rng.random()) / LOOKS[0], rng.uniform(1000, 1400)
                 x, z = c[0] + np.sin(a) * far, c[2] + np.cos(a) * far
