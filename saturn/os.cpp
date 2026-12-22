@@ -99,6 +99,8 @@ int32 osGetSystemTimeMS()
 // its own and overwrite it on saving.
 #if defined(SAVE_SPOT) || defined(LOAD_SPOT) || defined(TICK_REPLAY)
 #define SAVE_FILE       "TOMBRAIDSPT"   // testing (main.cpp spotSave, a replay's saves): a file of its own, never the player's
+#elif defined(START_LEVEL)
+#define SAVE_FILE       "TOMBRAIDLVL"   // testing: a disc that starts in a level, whose saves must never go over the player's
 #else
 #define SAVE_FILE       "TOMBRAIDSAT"
 #endif
