@@ -9,8 +9,8 @@
         --first: before the runs already waiting, a queue that is running too
     python -I tools/satqueue.py list
     python -I tools/satqueue.py backup FOLDER
-        the disc on the card, copied to a new folder with nothing written to the card, compared with the card and marked
-        KEEP, which also holds each file's checksum
+        the disc on the card, copied to a new folder, card_NAME in the main checkout's build/, with nothing written to
+        the card, compared with the card and marked KEEP, which also holds each file's checksum
     python -I tools/satqueue.py run --then FOLDER [--until HH:MM]
         every waiting run in turn, each by its own tool, which holds the Saturn from the deploy to the power-off;
         one that fails is tried once more and the rest go on. --then: this disc, a `backup` of the one being played, goes
@@ -27,7 +27,6 @@ The queue is the main checkout's build/satqueue, one for every worktree. Results
 import argparse
 import datetime
 import glob
-import hashlib
 import json
 import os
 import re
@@ -164,27 +163,6 @@ def run_job(where, job):
         return json.load(f), ''
 
 
-def checksum(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        while chunk := f.read(hw.COPY_CHUNK):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def backup_wrong(folder):
-    """Why a folder is no backup to write over the card with, or ''."""
-    try:
-        with open(os.path.join(folder, 'KEEP'), encoding='utf-8') as f:
-            sums = json.load(f)
-        if 'autoboot.cue' not in sums or len(sums) < 2:
-            return 'its KEEP lists no disc'
-        changed = [n for n, want in sums.items() if checksum(os.path.join(folder, n)) != want]
-    except (OSError, ValueError, AttributeError, TypeError) as e:
-        return f'{e}'
-    return f'changed since it was made: {" ".join(changed)}' if changed else ''
-
-
 def copy_card(root, folder, reread):
     """The disc at the card's root copied to a new folder, compared with the card read afresh (reread gives its root
     again), then marked KEEP with the files' checksums. Only reads the card."""
@@ -198,7 +176,7 @@ def copy_card(root, folder, reread):
     different = [n for n in names if not hw.same_bytes(os.path.join(root, n), os.path.join(folder, n))]
     if different or len(names) < 2:
         sys.exit(f'{folder} is no backup, and has no KEEP: {len(names)} files, different from the card: {different}')
-    sums = {n: checksum(os.path.join(folder, n)) for n in names}
+    sums = {n: hw.checksum(os.path.join(folder, n)) for n in names}
     with open(os.path.join(folder, 'KEEP'), 'w', encoding='utf-8') as f:
         json.dump(sums, f, indent=1)
     return names
@@ -210,6 +188,9 @@ def backup(a):
             pass
         return hw.card_root()
 
+    where, name = os.path.split(os.path.abspath(a.folder))
+    if os.path.normcase(where) != os.path.normcase(hw.BACKUPS) or not name.startswith('card_'):
+        sys.exit(f'a backup goes in {hw.BACKUPS} as card_NAME, where hw.py looks for it')
     if os.path.exists(a.folder):
         sys.exit(f'{a.folder} is there already')
     with hw.held(hw.run_name('satqueue', 'backup'), "a copy of the card's disc, only reading the card", 0):
@@ -225,7 +206,7 @@ def backup(a):
 def run(a):
     stop = os.path.join(QUEUE, 'stop')
     asked = os.path.getmtime(stop) if os.path.exists(stop) else 0
-    if wrong := backup_wrong(a.then):
+    if wrong := hw.backup_wrong(a.then):
         sys.exit(f'nothing written to the card: {a.then} is no whole backup of its disc ({wrong}); '
                  'satqueue.py backup FOLDER makes one')
     until = None
@@ -249,7 +230,7 @@ def run(a):
             ended = 'asked to stop'
         elif until and datetime.datetime.now() >= until:
             ended = f'it is past {a.until}'
-        elif wrong := backup_wrong(a.then):
+        elif wrong := hw.backup_wrong(a.then):
             ended = f'the backup is no longer whole ({wrong})'
         if ended:
             break
@@ -274,7 +255,7 @@ def run(a):
         playing = hw.holder_of(state) == PLAYER
     if playing:
         print('the played disc not put back: someone has the Saturn', flush=True)
-    elif wrong := backup_wrong(a.then):
+    elif wrong := hw.backup_wrong(a.then):
         sys.exit(f'THE PLAYED DISC IS NOT BACK ON THE CARD: {a.then} is no longer whole ({wrong})')
     else:
         with hw.held(hw.run_name('satqueue', 'put back'), 'the played disc back on the card'):

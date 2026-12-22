@@ -89,7 +89,7 @@ def refuses(then):
 
 
 check('a backup holds the disc on the card, no other game, and its KEEP',
-      sorted(os.listdir(saved)) == ['KEEP', 'autoboot.cue', 'tomb_track01.iso', 'tomb_track02.bin'] and not q.backup_wrong(saved))
+      sorted(os.listdir(saved)) == ['KEEP', 'autoboot.cue', 'tomb_track01.iso', 'tomb_track02.bin'] and not hw.backup_wrong(saved))
 card2 = os.path.join(root, 'card2')
 shutil.copytree(card, card2)
 with open(os.path.join(card2, 'tomb_track01.iso'), 'w') as f:

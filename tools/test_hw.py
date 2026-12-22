@@ -1,7 +1,9 @@
 """Tests tools/hw.py's lock and whole-run hold on a throwaway lock file, no Saturn touched: python -I tools/test_hw.py
 Two runs never get the Saturn at once, a run's hold covers it from start to power-off, and a run that lost its
 hold never switches off someone else's run."""
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,9 +83,65 @@ with hw.held('run G', 'a run', wait=0):
         kept = False
     check('held: lock_needed under the run\'s own name keeps going', kept)
 
-for f in (hw.LOCK_FILE, hw.LOCK_GATE):
-    if os.path.exists(f):
-        os.remove(f)
-os.rmdir(root)
+# a deploy with every step that touches the Saturn or the card stood in for
+touched = []
+
+
+def stop_here():
+    touched.append('card')
+    raise SystemExit('as far as the card')
+
+
+hw.BACKUPS = os.path.join(root, 'main', 'build')
+hw.card_side = stop_here
+hw.shot = lambda out: touched.append('shot')
+disc = os.path.join(root, 'disc')
+
+
+def write(folder, files):
+    os.makedirs(folder, exist_ok=True)
+    for name, text in files.items():
+        with open(os.path.join(folder, name), 'w') as f:
+            f.write(text)
+
+
+write(disc, {'tomb.cue': 'FILE "one.iso" BINARY\n', 'one.iso': 'a test disc'})
+
+
+def reaches_card(call):
+    touched.clear()
+    try:
+        call()
+    except SystemExit:
+        pass
+    return 'card' in touched
+
+
+def deploy():
+    hw.deploy(disc, 'x.png')
+
+
+def back_up(name, text='played'):
+    folder = os.path.join(hw.BACKUPS, name)
+    write(folder, {'autoboot.cue': 'FILE "one.iso" BINARY\n', 'one.iso': text})
+    sums = {n: hw.checksum(os.path.join(folder, n)) for n in ('autoboot.cue', 'one.iso')}
+    write(folder, {'KEEP': json.dumps(sums)})
+    return folder
+
+
+check('deploy: refused with no backup of the card, the card untouched', not reaches_card(deploy))
+check('test: refused too, the Saturn not taken',
+      not reaches_card(lambda: hw.test(disc, 'run T', '', 0, 0, 0, 'x', 0)) and holder() is None)
+old = back_up('card_old')
+check('deploy: goes on with a whole backup', reaches_card(deploy))
+write(old, {'one.iso': 'plaYed'})
+check('deploy: refused with a backup that has changed', not reaches_card(deploy))
+new = back_up('card_new')
+os.utime(os.path.join(old, 'KEEP'), (1, 1))
+check('deploy: the newest backup counts', reaches_card(deploy))
+write(new, {'KEEP': ''})
+check('deploy: an empty KEEP is no backup', not reaches_card(deploy))
+
+shutil.rmtree(root)
 print(f'\n{len(failures)} failed' if failures else '\nall passed')
 sys.exit(1 if failures else 0)
