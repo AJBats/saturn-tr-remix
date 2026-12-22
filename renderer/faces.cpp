@@ -1385,7 +1385,7 @@ NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_
         const int32_t area2 = (c.v.x - a.v.x) * (d.v.y - b.v.y) - (c.v.y - a.v.y) * (d.v.x - b.v.x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
         const int32_t length = max(span(&a.v, &b.v), span(&d.v, &c.v));
-        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+        if (twice < lines || (edge == EDGE_LINES && twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     list.cmd[0] = w[0];
@@ -1575,7 +1575,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
         const int32_t area2 = (c->x - a->x) * (d->y - b->y) - (c->y - a->y) * (d->x - b->x);
         const int32_t twice = area2 < 0 ? -area2 : area2;
         const int32_t length = turned ? along : across;
-        if (twice < lines || (twice < 4 * max(lines, length) && lines * length > 12 * twice))
+        if (twice < lines || (t.edgeLines == EDGE_LINES && twice < 4 * max(lines, length) && lines * length > 12 * twice))
             return;
     }
     if (!coloured && cacheable(t, flags)) {

@@ -88,7 +88,8 @@
     .equ    ROOM_CAMERA,    32  ! int32 [3]
 
     .equ    SPARSE_LINES,   64  ! faces.cpp's
-    .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on are left out
+    .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on and thin strips are left out
+    .equ    EDGE_ON,        9   ! ... whose faces seen edge on alone are
 
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
@@ -263,6 +264,9 @@
     neg     r6, r6
 11: cmp/hs  r8, r6
     bf      18f                 ! seen edge on
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    tst     #1, r0
+    bf      17f                 ! EDGE_ON: thin strips are kept
     mov.l   @(4, r15), r0
     cmp/gt  r8, r0
     bt      12f
@@ -2826,8 +2830,9 @@ _facesRoomNear:
     ! seen edge on or a thin strip VDP1 walks dear, as DECIDE tests a whole face, left out (T clear: the list isn't
     ! full), in a level that leaves them out. Its corners are held near the frame, so the products fit
 1:  mov.l   @(RUN_EDGE_LINES, gbr), r0
-    cmp/eq  #EDGE_LINES, r0
-    bf      9f                  ! a level that keeps every face
+    mov     #EDGE_ON, r6
+    cmp/gt  r6, r0
+    bt      9f                  ! a level that keeps every face
     mov.l   r13, @-r15
     mov.l   r5, @-r15
     mov.l   r14, @-r15
@@ -2866,6 +2871,9 @@ _facesRoomNear:
     neg     r6, r6
 4:  cmp/hs  r13, r6
     bf      6f                  ! seen edge on
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    tst     #1, r0
+    bf      3f                  ! EDGE_ON
     mov     r14, r0
     cmp/gt  r13, r0
     bt      7f
