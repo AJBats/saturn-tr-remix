@@ -64,7 +64,7 @@ to the nearest quarter turn (items keep only that); LARA_START=<room>@<x>:<y>:<z
 puts her at that world position exactly (make's START_YAW turns her exactly).
 START_TRIGGER=<item>,<item>... puts a trigger under Lara's start that
 activates those items, as the level's own triggers do (enemies awake around
-her from the start); her sector must have no floor data of its own. An entry
+her from the start), in place of her sector's own trigger. An entry
 flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
 
@@ -2949,15 +2949,20 @@ def start_trigger(lvl, items, flips, at=None, end=False):
     room = lvl.rooms[room_index]
     index = (x - room.x) // 1024 * room.z_sectors + (z - room.z) // 1024
     sector = room.sectors[index]
-    if sector[0]:
-        raise ValueError(f"START_TRIGGER: the sector already has floor data at {sector[0]}")
+    own = []        # the sector's portal and slopes, kept before the trigger, which takes its own one's place
+    place = sector[0]
+    while place and lvl.floors[place] & 0x1F in (1, 2, 3) and not (own and own[-2] & 0x8000):
+        own += lvl.floors[place:place + 2]
+        place += 2
+    if own:
+        own[-2] &= 0x7FFF
     words = [0x8004, 0x3E00] + [i & 0x3FF for i in items]     # trigger (ACTIVATE), its mask
     words += [3 << 10 | f for f in flips]                       # FLIP: the mask above completes it
     if end:
         words.append(7 << 10)                                   # END
     words[-1] |= 0x8000
     room.sectors[index] = (len(lvl.floors),) + sector[1:]
-    lvl.floors += words
+    lvl.floors += own + words
 
 
 # With PS1_LIGHTING=1 every colour is held as the PlayStation draws it under a vertex colour of

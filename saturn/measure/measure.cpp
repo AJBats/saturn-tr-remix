@@ -116,8 +116,13 @@ DATA static uint16_t (*volatile gKeepPad)() = __real__Z10padButtonsv;     // kep
 // from 105@17000:4500:78336 facing 0x4000): 1 up to the surface and on to the platform's ledge, UP held there;
 // 2 the same, then out of the water and a few steps on, standing; 3 up to the surface and treading there, moved
 // to MEASURE_X, MEASURE_Z (anywhere on the water, her heading MEASURE_YAW) a step at a time, her room following,
-// and with MEASURE_Z2 back and forth from there to it at a swim's pace, so that the camera is always on the move
+// and with MEASURE_Z2 back and forth from there to it at a swim's pace, so that the camera is always on the move;
+// 4 for a start out of the water beside it (90@23040:3840:81408, START_TRIGGER=73 there waking the centaur): moved
+// over it as 3 does, her fall and dive, up to the surface and treading, her health kept
 CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
+#if MEASURE_PAD == 4
+    { 0, 260 }, { PAD_DOWN, 100 }, { PAD_A, 0 }     // held until she is up
+#else
     { PAD_DOWN, 24 }, { PAD_A, 50 }, { 0, 80 },
 #if MEASURE_PAD == 1
     { PAD_UP, 0 }
@@ -125,6 +130,7 @@ CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
     { 0, 0 }
 #else
     { PAD_UP, 130 }, { 0, 2 }, { PAD_B | PAD_UP, 20 }, { PAD_B, 20 }, { 0, 120 }, { PAD_UP, 60 }, { 0, 0 }
+#endif
 #endif
 };
 DATA static uint32_t gPadFrom;      // the vertical blank of the first button, 0 before it
@@ -140,14 +146,20 @@ CODE uint16_t __wrap__Z10padButtonsv()
     while (p->vblanks && t >= p->vblanks) {
         t -= p++->vblanks;
     }
+#if MEASURE_PAD == 4
+    if (p->buttons == PAD_A && *(volatile int32_t*)(uint32_t(players[0] + 12) | 0x20000000) < 4200)
+        return 0;
+#endif
     return p->buttons;
 }
 #endif
 
-#if MEASURE_PAD == 3
+#if MEASURE_PAD >= 3
 #define MOVE_FROM   170     // vertical blanks after the first button
 #define MOVE_EVERY  8       // vertical blanks a step
 #define MOVE_STEP   900
+#define MOVES       (MEASURE_PAD == 4 ? 80 : 12)
+#define HEALTH_AT   44      // and her health
 #define SWIM        128     // vertical blanks from one end to the other, a power of two
 #define POS_AT      8       // Lara's x, y, z in her item
 
@@ -162,15 +174,18 @@ CODE static void measureMove()
     const uint32_t t = gVblankCount - gPadFrom;
     if (!gPadFrom || t < MOVE_FROM)
         return;
+#if MEASURE_PAD == 4
+    *(volatile int16_t*)(uint32_t(players[0] + HEALTH_AT) | 0x20000000) = 1000;
+#endif
 #ifdef MEASURE_Z2
-    if (t > MOVE_FROM + MOVE_EVERY * 12)
+    if (t > MOVE_FROM + MOVE_EVERY * MOVES)
     {
         const int32_t there = int32_t(t & (2 * SWIM - 1)), n = there < SWIM ? there : 2 * SWIM - there;
         *(volatile int32_t*)(uint32_t(players[0] + POS_AT + 8) | 0x20000000) = MEASURE_Z + (MEASURE_Z2 - MEASURE_Z) * n / SWIM;
         return;
     }
 #endif
-    if (t > MOVE_FROM + MOVE_EVERY * 12 || (t - MOVE_FROM) % MOVE_EVERY)
+    if (t > MOVE_FROM + MOVE_EVERY * MOVES || (t - MOVE_FROM) % MOVE_EVERY)
         return;
     volatile int32_t* const pos = (volatile int32_t*)(uint32_t(players[0] + POS_AT) | 0x20000000);    // the slave may have it cached
     pos[0] = moveTo(pos[0], MEASURE_X);
@@ -200,7 +215,7 @@ CODE static void measureFrame()
 CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
 {
     __real_vblankInHandler(irqStack);
-#if MEASURE_PAD == 3
+#if MEASURE_PAD >= 3
     measureMove();
 #endif
     const uint32_t frames = gStats.frames;
