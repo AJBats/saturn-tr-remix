@@ -82,14 +82,15 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
     const FaceQuad* const quads = faceQuads(set);
     const uint32_t count = set->quads < BLOCK_QUADS ? set->quads : BLOCK_QUADS;
     uint8_t aside[BLOCK_QUADS];     // the quads of the sides made apart that face the camera (facesmesh.s BACKFACE), and
+    // 1 << (side - 1), 0 for none, a byte each: a shift by a variable is a call, and data of its own would move others'
+    const uint32_t sideBits[2] = { 0x00010204, 0x08100000 };
     uint32_t n = 0, asides = 0, facing = 0;     // ASIDE_DRAWN where they're made apart themselves
     for (uint32_t i = 0; i < count; i++)
     {
         const FaceQuad &q = quads[i];
         const uint32_t half = q.half;
         const uint32_t side = half & QUAD_UPRIGHT ? QUAD_SIDE(half) : 5;
-        static const uint8_t kSideBit[8] = { 0, 1, 2, 4, 8, 16 };   // a shift by a variable is a call
-        const uint32_t bit = kSideBit[side];
+        const uint32_t bit = ((const uint8_t*)sideBits)[side];
         const uint32_t left = (half & QUAD_LOW ? low : whole) & bit, gone = (half & QUAD_LOW ? apart : apartHigh) & bit;
         if (apart & bit)
         {
