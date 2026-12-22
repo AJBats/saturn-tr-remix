@@ -91,6 +91,8 @@
     .equ    SPARSE_LINES,   64  ! faces.cpp's
     .equ    EDGE_LINES,     8   ! faces.h's: RUN_EDGE_LINES in a level whose faces seen edge on and thin strips are left out
     .equ    EDGE_ON,        9   ! ... whose faces seen edge on alone are
+    .equ    EDGE_SLIVERS,   11  ! ... and whose slivers are drawn as two triangles (.LstripRoom)
+    .equ    CLIP_SLIVER,    0x80    ! the stack's only, past CULL (CLIP_GONE before it): a sliver
 
     .equ    NEAR_LEVELS,    2   ! a near face or piece whose corners' shades lie at most this many levels apart takes a shaded copy
     .equ    DEEP_LEVELS,    2   ! ... a room face, near or far, deep (SHADE_DEEP) at every corner, a darkened one
@@ -202,7 +204,7 @@
 ! Fast leaves out streak along its lines, so its grain would turn with them.
 ! A sparse texture over too many lines at full res, or a face seen edge on:
 ! to 'drop', nothing kept for it.
-    .macro  DECIDE drop
+    .macro  DECIDE drop, sfx
     mov     #0, r13
     SPAN    r1, r7, r13, r8     ! AD
     SPAN    r2, r3, r13, r8     ! BC: the lines' length turned
@@ -267,28 +269,30 @@
     neg     r6, r6
 11: cmp/hs  r8, r6
     bf      18f                 ! seen edge on
-    mov.l   @(RUN_EDGE_LINES, gbr), r0
-    tst     #1, r0
-    bf      17f                 ! EDGE_ON: thin strips are kept
-    mov.l   @(4, r15), r0
-    cmp/gt  r8, r0
-    bt      12f
-    mov     r8, r0              ! the longest side's span: the lines' or their length
-12: shll2   r0
-    cmp/hs  r0, r6
-    bt      17f                 ! 2 pixels thick or more
-    mov.l   @(4, r15), r0
-    mulu.w  r0, r8              ! the lines times their length
-    mov     r6, r0
-    shll    r0
-    add     r6, r0
-    shll2   r0                  ! 12 x twice its area
-    sts     macl, r8
-    cmp/hi  r0, r8
-    bt      18f                 ! VDP1 walks it over 24 times
-17: mov.l   @r15+, r8
+    ! a thin strip, or a sliver marked for the tail: .LstripRoom. What follows is as long as the test it stands
+    ! for was, so that no face's code moves in the cache
+.LstripFrom\@:
+    mov.l   .LstripAt\@, r0
+    jsr     @r0
+    nop
+    bt      18f                 ! a strip VDP1 walks over 24 times
+    mov.l   @r15+, r8
     bra     19f
     mov.l   @r15+, r6
+.Lflagged\sfx:                  ! the tail's, a face whose clip flags on the stack (r0) ask something of it
+    tst     #CLIP_SLIVER, r0
+    bf      1f
+    bra     .Ltailed            ! returns to the tail
+    nop
+1:  mov.l   .LsliverAt\@, r0
+    jsr     @r0
+    nop
+    bra     .LTailNext\sfx
+    nop
+    .align  2
+.LstripAt\@:    .long   .LstripRoom
+.LsliverAt\@:   .long   .LsliverRoom
+    .org    .LstripFrom\@ + 44
 18: add     #8, r15
     mov     #0, r0
     mov.b   r0, @r4             ! not kept: decided again next frame
@@ -897,7 +901,7 @@
     bf      .LtoPlain\sfx      ! a texture the cache can't take
 
     .if \tri
-    DECIDE  .Lnext\sfx
+    DECIDE  .Lnext\sfx, \sfx
     mov     r13, r0
     or      #8, r0
     mov.b   r0, @r4             ! kept for DECIDE's margin (a triangle decides every frame)
@@ -917,7 +921,7 @@
     bra     .Lvariant\sfx
     mov     r0, r6
 .Ldecide\sfx:
-    DECIDE  .Lnext\sfx
+    DECIDE  .Lnext\sfx, \sfx
     mov     r13, r0
     or      #8, r0
     mov.b   r0, @r4             ! kept in the flags' top byte
@@ -1059,9 +1063,9 @@
     ! side, linked, shaded
 .Ltail\sfx:                     ! r8 w0, r13 the shading
     mov.l   @r15, r0
-    tst     #CLIP_FRAME | CLIP_NO_FAST, r0
+    tst     #CLIP_FRAME | CLIP_NO_FAST | CLIP_SLIVER, r0
     bt      1f
-    bsr     .Ltailed
+    bsr     .Lflagged\sfx
     nop
 .LTailBucket\sfx:
 1:
@@ -2872,7 +2876,7 @@ _facesRoomNear:
     ! seen edge on or a thin strip VDP1 walks dear, as DECIDE tests a whole face, left out (T clear: the list isn't
     ! full), in a level that leaves them out. Its corners are held near the frame, so the products fit
 1:  mov.l   @(RUN_EDGE_LINES, gbr), r0
-    mov     #EDGE_ON, r6
+    mov     #EDGE_SLIVERS, r6
     cmp/gt  r6, r0
     bt      9f                  ! a level that keeps every face
     mov.l   r13, @-r15
@@ -2913,24 +2917,17 @@ _facesRoomNear:
     neg     r6, r6
 4:  cmp/hs  r13, r6
     bf      6f                  ! seen edge on
-    mov.l   @(RUN_EDGE_LINES, gbr), r0
-    tst     #1, r0
-    bf      3f                  ! EDGE_ON
-    mov     r14, r0
-    cmp/gt  r13, r0
-    bt      7f
-    mov     r13, r0             ! the longest side's span
-7:  shll2   r0
-    cmp/hs  r0, r6
-    bt      3f                  ! 2 pixels thick or more
-    mulu.w  r13, r14            ! the lines times their length
-    mov     r6, r0
-    shll    r0
-    add     r6, r0
-    shll2   r0                  ! 12 x twice its area
-    sts     macl, r5
-    cmp/hi  r0, r5
-    bf      3f
+    ! a thin strip left out, a sliver drawn there: .LstripPiece, as long here as the test it stands for was
+.LpieceStrip:
+    mov.l   .LstripPieceAt, r0
+    jsr     @r0
+    nop
+    bt      6f
+    bra     3f
+    nop
+    .align  2
+.LstripPieceAt: .long   .LstripPiece
+    .org    .LpieceStrip + 36
 6:  mov.l   @r15+, r14
     mov.l   @r15+, r5
     mov.l   @r15+, r13
@@ -3006,3 +3003,327 @@ _facesRoomNear:
 .LnearDeep:     .long   .LdeepStub
 .LnearWater:    .long   .LwaterShade
 
+! --- slivers --------------------------------------------------------------------
+!
+! A face or piece seen at a low angle, its lines (AD, BC's span) many times as many as its shorter diagonal is
+! long: VDP1 walks along it once a line, the same few pixels over and over. Drawn as two triangles on that diagonal,
+! each a fan of as many lines as the diagonal has pixels, it covers the same pixels for a fraction of the time. In
+! a section of its own past all the code (saturn.ld): none of it moves what every face runs.
+
+    .section .slivers, "ax"
+    .align  2
+
+! T set when 4 x the shorter diagonal of r1 r2 r3 r7 is under the lines r8, r0 their length; r0, r6, r14
+    .macro  SLIVER
+    shll2   r0
+    mov     r8, r6
+    shll    r6
+    add     r8, r6
+    cmp/gt  r6, r0              ! a side is no longer than the other and the diagonal: most faces go here
+    bf      .Lsliver\@
+    LINESPAN r1, r3, r14
+    shll2   r14
+    cmp/gt  r14, r8
+    bt      .Lsliver\@
+    LINESPAN r2, r7, r14
+    shll2   r14
+    cmp/gt  r14, r8
+.Lsliver\@:
+    .endm
+
+! T set for a thin strip: under 2 pixels thick (twice its area, r6, under 4 times its longest side's span) and its
+! lines r8 times their length r0 over 24 times its area; r0, r6, r8
+    .macro  THIN
+    mov.l   r0, @-r15
+    cmp/gt  r8, r0
+    bt      .Lthin1\@
+    mov     r8, r0
+.Lthin1\@:
+    shll2   r0
+    cmp/hs  r0, r6
+    mov.l   @r15+, r0
+    bt/s    .Lthin2\@           ! 2 pixels thick or more
+    clrt
+    mulu.w  r0, r8
+    mov     r6, r0
+    shll    r0
+    add     r6, r0
+    shll2   r0                  ! 12 x twice its area
+    sts     macl, r8
+    cmp/hi  r0, r8
+.Lthin2\@:
+    .endm
+
+    ! DECIDE's, its lines at @r15 and r8, their length at @(4, r15), twice its area r6: T set for a thin strip in
+    ! a level that leaves them out; a sliver marked in its clip flags in one that splits them; r0, r6, r8
+.LstripRoom:
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    tst     #1, r0
+    bt      2f
+    tst     #2, r0
+    bt/s    1f                  ! EDGE_ON: neither
+    clrt
+    mov.l   @(4, r15), r0
+    mov.l   r14, @-r15
+    SLIVER
+    mov.l   @r15+, r14
+    bf      1f
+    mov.l   @(8, r15), r0
+    or      #CLIP_SLIVER, r0
+    mov.l   r0, @(8, r15)
+    clrt
+1:  rts
+    nop
+2:  mov.l   @(4, r15), r0
+    THIN
+    rts
+    nop
+
+    ! .LnearDraw's, its lines r13, their length r14, twice its area r6, under r14, r5, r13 and pr kept on the
+    ! stack: T set for a thin strip as above; a sliver drawn and .LnearDraw returned from; r0, r5, r6, r13, r14
+.LstripPiece:
+    mov.l   r8, @-r15
+    mov     r13, r8
+    mov.l   @(RUN_EDGE_LINES, gbr), r0
+    tst     #1, r0
+    bt      2f
+    tst     #2, r0
+    bt/s    1f
+    clrt
+    mov     r14, r0
+    SLIVER
+    bt      3f
+1:  rts
+    mov.l   @r15+, r8
+2:  mov     r14, r0
+    THIN
+    rts
+    mov.l   @r15+, r8
+3:  mov.l   @r15+, r8
+    mov.l   @r15+, r14
+    mov.l   @r15+, r5
+    mov.l   @r15+, r13
+    mov.l   r8, @(8, r9)
+    mov.l   @(RUN_PIECE_W1, gbr), r0
+    mov.l   r0, @(4, r9)
+    mov.l   @(RUN_PIECE_W0, gbr), r0
+    mov     r0, r8
+    mov     r13, r0
+    tst     #CLIP_FRAME, r0
+    bt      5f
+    mov.l   .LsliverMirror, r0
+    jsr     @r0
+    nop
+5:  BUCKET
+    mov.l   .LpieceShade, r0
+    bsr     .LsliverTwo
+    nop
+    NEXT
+    lds.l   @r15+, pr
+    rts
+    nop
+
+    ! the tail's (r8 w0, r13 the shading, w1 and w2 written, its clip flags at @r15): the face's commands, all but
+    ! NEXT for the last; its turn and mip level not kept, so that it's a sliver by its corners each frame; r0 .. r3,
+    ! r6 .. r8, r13, r14
+.LsliverRoom:
+    sts.l   pr, @-r15
+    mov.l   @(4, r15), r0
+    tst     #CLIP_NO_FAST, r0
+    bt      1f
+    mov.b   @(4, r9), r0
+    and     #0xEF, r0           ! w1 without PMOD_HSS
+    mov.b   r0, @(4, r9)
+    mov.l   @(4, r15), r0
+1:  tst     #CLIP_FRAME, r0
+    bt      2f
+    mov.l   .LsliverMirror, r0
+    jsr     @r0
+    nop
+2:  mov     #0, r0
+    mov.b   r0, @r4
+    NEAREST 3f
+    BUCKET
+    bra     4f
+    nop
+3:  BUCKET_NEAREST
+4:  mov.l   .LroomShade, r0
+    lds.l   @r15+, pr           ! on into .LsliverTwo
+
+    ! the two commands of a sliver of corners r1 r2 r3 r7 in bucket r6 (doubled, both in the whole's), w0 r8, w1 and
+    ! w2 at r9, the shading r13, shaded by r0: the corners' colours and the gouraud table, r4 as it takes it. All
+    ! but NEXT for the last. Of the corners A B C D, on BD A B D A then B C C D, on AC A B B C then D A C D: the
+    ! texture's rows go on across the diagonal, and its lines are both commands' own
+    .equ    S_W0,           0
+    .equ    S_W1,           4
+    .equ    S_W2,           8
+    .equ    S_SHADING,      12
+    .equ    S_BUCKET,       16
+    .equ    S_CORNERS,      20
+    .equ    S_SHADE,        36
+    .equ    S_BYTES,        40
+.LsliverTwo:
+    sts.l   pr, @-r15
+    add     #-S_BYTES, r15
+    mov.l   r0, @(S_SHADE, r15)
+    mov.l   r6, @(S_BUCKET, r15)
+    mov.l   r8, @(S_W0, r15)
+    mov.l   r13, @(S_SHADING, r15)
+    mov.l   @(4, r9), r0
+    mov.l   r0, @(S_W1, r15)
+    mov.l   @(8, r9), r0
+    mov.l   r0, @(S_W2, r15)
+    mov     r9, r14
+    add     #32, r14
+    mov.l   @(RUN_END, gbr), r0
+    cmp/eq  r0, r14
+    bf      1f
+    bra     .LsliverLast        ! room for one: whole
+    nop
+1:  LINESPAN r1, r3, r13
+    LINESPAN r2, r7, r14
+    cmp/gt  r14, r13
+    bf      2f
+    mov.l   r2, @(S_CORNERS, r15)       ! on BD
+    mov.l   r3, @(S_CORNERS + 4, r15)
+    mov.l   r3, @(S_CORNERS + 8, r15)
+    mov.l   r7, @(S_CORNERS + 12, r15)
+    mov     r7, r3
+    bra     3f
+    mov     r1, r7
+2:  mov.l   r7, @(S_CORNERS, r15)       ! on AC
+    mov.l   r1, @(S_CORNERS + 4, r15)
+    mov.l   r3, @(S_CORNERS + 8, r15)
+    mov.l   r7, @(S_CORNERS + 12, r15)
+    mov     r3, r7
+    mov     r2, r3
+3:  mov.l   @(S_BUCKET, r15), r6
+    LINK
+    QUAD_CORNERS
+    mov.l   @(S_SHADING, r15), r13
+    mov.l   @(S_SHADE, r15), r0
+    jsr     @r0
+    nop
+    .ifdef DEPTH_STUDY
+    mov.l   @(RUN_STUDY, gbr), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    .irp    at, 0, 4, 8, 12
+    mov.l   @(\at, r14), r0
+    mov.l   r0, @(\at + 16, r14)
+    .endr
+    .endif
+    NEXT
+    mov.l   @(S_W0, r15), r8
+    mov.l   @(S_W1, r15), r0
+    mov.l   r0, @(4, r9)
+    mov.l   @(S_W2, r15), r0
+    mov.l   r0, @(8, r9)
+    mov.l   @(S_CORNERS, r15), r1
+    mov.l   @(S_CORNERS + 4, r15), r2
+    mov.l   @(S_CORNERS + 8, r15), r3
+    mov.l   @(S_CORNERS + 12, r15), r7
+.LsliverLast:
+    mov.l   @(S_BUCKET, r15), r6
+    LINK
+    QUAD_CORNERS
+    mov.l   @(S_SHADING, r15), r13
+    mov.l   @(S_SHADE, r15), r0
+    jsr     @r0
+    nop
+    add     #S_BYTES, r15
+    lds.l   @r15+, pr
+    rts
+    nop
+
+    .align  2
+.LsliverMirror: .long   .Lmirror
+.LpieceShade:   .long   .LsliverShadePiece
+.LroomShade:    .long   .LsliverShadeRoom
+
+    ! the command's corners shaded as .LTailShade does: r13 the shading, r4 the face
+.LsliverShadeRoom:
+    cmp/pz  r13
+    bt      1f
+    mov.l   .LsliverWater, r0
+    jmp     @r0
+    nop
+1:  TEXTURE_SHADES
+    mov     r13, r0
+    cmp/eq  #SHADING_PLAIN, r0
+    bf      3f
+    .ifdef FINE_COMPACT
+    mov.l   @(RUN_COMPACT, gbr), r0
+    add     #-128, r0
+    .else
+    mov.l   @(RUN_SHADE_GOURAUD, gbr), r0
+    add     #16, r0
+    .endif
+    mov     r0, r6
+3:  SHADE   r1
+    SHADE   r2
+    SHADE   r3
+    SHADE   r7
+    DEEP_TEST
+    bf      .LsliverToDeep
+    tst     r13, r13
+    bt      .LsliverToLevel     ! near
+    mov     r13, r0
+    cmp/eq  #SHADING_PLAIN, r0
+    bt      5f
+    mov.l   .LsliverFar, r0
+    jmp     @r0
+    nop
+5:  TABLE
+    rts
+    nop
+.LsliverToDeep:
+    mov.l   .LsliverDeep, r0
+    jmp     @r0
+    nop
+.LsliverToLevel:
+    mov.w   .LsliverLevels, r8
+    mov.l   .LsliverLevel, r0
+    jmp     @r0
+    nop
+.LsliverLevels: .short  NEAR_LEVELS * 1057
+
+    .align  2
+.LsliverWater:  .long   .LwaterShade
+.LsliverFar:    .long   .LfarShade
+.LsliverDeep:   .long   .LdeepStub
+.LsliverLevel:  .long   .LlevelShade
+
+    ! ... as .LnearDraw does a piece's
+.LsliverShadePiece:
+    mov.l   @(RUN_PLAIN, gbr), r0
+    cmp/pz  r0
+    bt      1f
+    mov.l   .LpieceWater, r0
+    jmp     @r0
+    nop
+1:
+    .ifdef FINE_LIGHT
+    mov.l   .LpieceSteps, r6
+    SHADE_TABLE r1
+    SHADE_TABLE r2
+    SHADE_TABLE r3
+    SHADE_TABLE r7
+    .else
+    TEXTURE_SHADES
+    SHADE   r1
+    SHADE   r2
+    SHADE   r3
+    SHADE   r7
+    .endif
+    DEEP_TEST
+    bf      .LsliverToDeep
+    bra     .LsliverToLevel
+    nop
+
+    .align  2
+.LpieceWater:   .long   .LwaterShade
+    .ifdef FINE_LIGHT
+.LpieceSteps:   .long   _gStepShades
+    .endif
