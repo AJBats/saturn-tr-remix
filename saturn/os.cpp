@@ -446,6 +446,7 @@ const void* osLoadLevel(LevelID id)
         loadOrHalt(name, ".PLC", planeCellsAt(), planeCells);
         planeNames = loadOrHalt(name, ".PLN", planeNamesAt(), fileSize(name, ".PLN"));
     }
+    planeFar(renderDrawFar(id));
     planeLoaded(planeCells, planeNames);
 
     // VDP2's VRAM past the bitmap, at its top (hw.h): the inventory's item

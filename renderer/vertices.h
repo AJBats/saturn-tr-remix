@@ -41,6 +41,7 @@ struct RoomProject
     const uint16_t* divide;     // +80 divTable
     const int8_t* rippleBase;   // +84 roomproject.s's own
     const int16_t* farTable;    // +88 past the far plane 0x1000000 / z by z >> 8, up to VERTICES_FAR_LAST; or none: exact
+    int32_t farGone;            // +92 a vertex past the far plane isn't projected (CLIP_GONE), as no fill wants it
 };
 
 // z >> 8 from the nearest far plane there is (12 sectors) to where the table stops.
@@ -210,11 +211,12 @@ void verticesAhead(const volatile uint32_t* stop, uint32_t &rooms, int32_t &from
 void verticesMeshesFeed(int32_t from = 0, int32_t to = -1);
 bool verticesMeshesTryStart();
 void verticesMeshesStart(uint32_t &wait);
-// Draw draw's vertices projected, once the DSP has its job's: by this CPU (the master), or by the slave if it claimed
-// the job first (verticesHelp), waited for then (the cycles waiting added to wait).
-const Vertex* verticesDraw(uint32_t draw, uint32_t &wait);
+// Draws from .. to's vertices projected, once the DSP has each one's job's: by this CPU (the master), or by the slave
+// if it claimed the job first (verticesHelp), waited for then (the cycles waiting added to wait). made: where each
+// draw's are, none for a copy or for one past gMeshOut's end (verticesDrawsSet).
+void verticesDraws(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait);
 // The slave's share of the draws' projection, once they're fed and the DSP started on them: the first count draws'
-// jobs from the last back, each it claims before the master's verticesDraw comes to it, waited for on the DSP and
+// jobs from the last back, each it claims before the master's verticesDraws comes to it, waited for on the DSP and
 // projected as the master would; it stops at the first the master has. A draw that wobbles or has a waterline
 // (FACE_WOBBLE, FACE_WATERLINE) is the master's.
 void verticesHelp(uint32_t count, uint32_t &wait);
