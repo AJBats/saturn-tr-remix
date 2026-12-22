@@ -3054,10 +3054,22 @@ _facesRoomNear:
 .Lthin2\@:
     .endm
 
+    .align  4                   ! what most faces run of it in as few cache lines as may be
     ! DECIDE's, its lines at @r15 and r8, their length at @(4, r15), twice its area r6: T set for a thin strip in
     ! a level that leaves them out; a sliver marked in its clip flags in one that splits them; r0, r6, r8
 .LstripRoom:
+    mov.l   @(4, r15), r0
+    mulu.w  r0, r8
+    sts     macl, r0
+    shlr    r0
+    cmp/hs  r0, r6              ! twice its area over half its lines times their length: neither, as most faces
+    bt/s    1f
+    clrt
+    bra     .LstripThin
     mov.l   @(RUN_EDGE_LINES, gbr), r0
+1:  rts
+    nop
+.LstripThin:
     tst     #1, r0
     bt      2f
     tst     #2, r0
@@ -3082,7 +3094,14 @@ _facesRoomNear:
     ! .LnearDraw's, its lines r13, their length r14, twice its area r6, under r14, r5, r13 and pr kept on the
     ! stack: T set for a thin strip as above; a sliver drawn and .LnearDraw returned from; r0, r5, r6, r13, r14
 .LstripPiece:
-    mov.l   r8, @-r15
+    mulu.w  r13, r14
+    sts     macl, r0
+    shlr    r0
+    cmp/hs  r0, r6
+    bf      4f
+    rts
+    clrt
+4:  mov.l   r8, @-r15
     mov     r13, r8
     mov.l   @(RUN_EDGE_LINES, gbr), r0
     tst     #1, r0
