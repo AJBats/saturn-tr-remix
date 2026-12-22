@@ -11,6 +11,8 @@
 //   fmvPicture        the title's first picture: the boot goes to MEASURE_LEVEL instead, as a release build starts
 //                     a level (no START_LEVEL code), the level packed with the spot's start (hwtest.sh)
 //   fmvPlay           the title's videos, skipped
+//   padButtons        MEASURE_PAD only: the pad held for her, so that a spot she must swim to is measured (kPad)
+// MEASURE_TALL (0 or 1) sets the Graphics item's Resolution, whatever the player's save says.
 // Lara's heading is set once her first frame is drawn (MEASURE_YAW, as START_YAW does before it).
 //
 // gStats holds a frame's numbers from its end (main.cpp gStats.frames++) until the next frame's flush starts, far
@@ -20,6 +22,7 @@
 #include "../system.h"
 #include "../crash.h"
 #include "../hw.h"
+#include "../input.h"
 #include "measure_probe.h"      // build/gen: MEASURE_LEVEL_ID, MEASURE_YAW_AT, MEASURE_LEVEL_SIZE
 
 #ifndef MEASURE_FROM
@@ -37,7 +40,7 @@ static_assert(MEASURE_LEVEL_SIZE == 4, "gLevelID is an int-sized enum");
 
 enum
 {
-    M_FRAMES, M_VBLANKS, M_MISSED, M_UPDATE, M_RENDER, M_VDP1WAIT, M_SLAVEWAIT, M_SLAVEWORK, M_SLAVEIDLE,
+    M_FRAMES, M_VBLANKS, M_MISSED, M_UPDATE, M_RENDER, M_VDP1WAIT, M_SLAVEWAIT, M_SLAVEWORK, M_VDP1DRAWN,
     M_FACES, M_MESHES, M_ROOMS, M_MOST, M_LEVEL, M_MAGIC, M_COUNT
 };
 
@@ -56,7 +59,7 @@ CONST static const char kRender[] = "RENDER";
 CONST static const char kVdp1Wait[] = "VDP1WAIT";
 CONST static const char kSlaveWait[] = "SLAVEWAIT";
 CONST static const char kSlaveWork[] = "SLAVEWORK";
-CONST static const char kSlaveIdle[] = "SLAVEIDLE";
+CONST static const char kVdp1Drawn[] = "VDP1DRAWN";
 CONST static const char kFaces[] = "FACES";
 CONST static const char kMeshes[] = "MESHES";
 CONST static const char kRooms[] = "ROOMS";
@@ -64,7 +67,7 @@ CONST static const char kMost[] = "MOST";
 CONST static const char kLevel[] = "LEVEL";
 CONST static const char kMagic[] = "MAGIC";
 CONST static const char* const kLabels[M_COUNT] = {
-    kFrames, kVblanks, kMissed, kUpdate, kRender, kVdp1Wait, kSlaveWait, kSlaveWork, kSlaveIdle,
+    kFrames, kVblanks, kMissed, kUpdate, kRender, kVdp1Wait, kSlaveWait, kSlaveWork, kVdp1Drawn,
     kFaces, kMeshes, kRooms, kMost, kLevel, kMagic
 };
 CONST static const char kTitle[] = "Release layout measure";
@@ -72,6 +75,7 @@ CONST static const char kTitle[] = "Release layout measure";
 // the game's, declared here without its headers
 extern int32_t gLevelID;
 extern uint8_t* players[];
+extern uint8_t gResolutionTall;
 
 // the linker's names for the wrapped functions and their wraps
 extern "C" void __real_vblankInHandler(const uint32_t* irqStack);
@@ -98,6 +102,42 @@ CODE void __wrap__Z7fmvPlayPKcb(const char* name, bool skippable)
     }
 }
 
+#ifdef MEASURE_PAD
+#ifndef MEASURE_PAD_FROM
+#define MEASURE_PAD_FROM 150    // frames drawn before the first button
+#endif
+extern "C" uint16_t __wrap__Z10padButtonsv();
+extern "C" uint16_t __real__Z10padButtonsv();
+DATA static uint16_t (*volatile gKeepPad)() = __real__Z10padButtonsv;     // kept as fmvPicture is
+
+// Buttons and the vertical blanks they are held for, the last ones to the end. Tihocan's flooded hall (LEVEL7B,
+// from 105@17000:4500:78336 facing 0x4000): 1 up to the surface and on to the platform's ledge, UP held there;
+// 2 the same, then out of the water and a few steps on, standing
+CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
+    { PAD_DOWN, 24 }, { PAD_A, 50 }, { 0, 80 },
+#if MEASURE_PAD == 1
+    { PAD_UP, 0 }
+#else
+    { PAD_UP, 130 }, { 0, 2 }, { PAD_B | PAD_UP, 20 }, { PAD_B, 20 }, { 0, 120 }, { PAD_UP, 60 }, { 0, 0 }
+#endif
+};
+DATA static uint32_t gPadFrom;      // the vertical blank of the first button, 0 before it
+
+// The game's read, on either CPU
+CODE uint16_t __wrap__Z10padButtonsv()
+{
+    const uint32_t from = *(volatile uint32_t*)&gPadFrom;
+    if (!from)
+        return 0;
+    uint32_t t = gVblankCount - from;
+    const auto* p = kPad;
+    while (p->vblanks && t >= p->vblanks) {
+        t -= p++->vblanks;
+    }
+    return p->buttons;
+}
+#endif
+
 CODE static void measureFrame()
 {
     const uint32_t master = gStats.updateTicks + gStats.renderTicks;
@@ -107,7 +147,7 @@ CODE static void measureFrame()
     gSums[M_VDP1WAIT] += gStats.waitTicks;
     gSums[M_SLAVEWAIT] += gStats.slaveWaitTicks;
     gSums[M_SLAVEWORK] += gStats.slaveWorkTicks;
-    gSums[M_SLAVEIDLE] += gStats.slaveIdleTicks;
+    gSums[M_VDP1DRAWN] += gStats.vdp1Ticks;      // a list's start to its end interrupt: the last drawn
     gSums[M_FACES] += gStats.faces;
     gSums[M_MESHES] += gStats.meshes;
     gSums[M_ROOMS] += gStats.rooms;
@@ -120,6 +160,16 @@ CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
 {
     __real_vblankInHandler(irqStack);
     const uint32_t frames = gStats.frames;
+#ifdef MEASURE_TALL
+    if (frames < MEASURE_FROM) {
+        gResolutionTall = MEASURE_TALL;
+    }
+#endif
+#ifdef MEASURE_PAD
+    if (!gPadFrom && frames >= MEASURE_PAD_FROM) {
+        gPadFrom = gVblankCount;
+    }
+#endif
     if (frames == gLast)
         return;
 #ifdef MEASURE_YAW

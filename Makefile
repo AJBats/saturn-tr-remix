@@ -235,8 +235,11 @@ endif
 # MEASURE=1: the release's layout with the frame's numbers summed and shown at the end of a window
 # (saturn/measure/measure.cpp, tools/relmeasure.py, tools/hwtest.sh); a release build otherwise, no START_LEVEL
 ifeq ($(MEASURE),1)
+, := ,
 GAME_SRC += saturn/measure/measure.cpp
 LDFLAGS += -Wl,--wrap=vblankInHandler -Wl,--wrap=_Z10fmvPicturePKcii -Wl,--wrap=_Z7fmvPlayPKcb
+# MEASURE_PAD=1|2: the pad held for her (measure.cpp kPad), the window from MEASURE_FROM; MEASURE_TALL=0|1: the lines
+LDFLAGS += $(if $(MEASURE_PAD),-Wl$(,)--wrap=_Z10padButtonsv)
 endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
@@ -345,14 +348,15 @@ ifeq ($(MEASURE),1)
 MEASURE_LEVEL ?= LVL_TR1_1
 # the spot's level and heading, written when they change, so a build directory used at another spot remakes what
 # depends on them (FLAGS_FILE's way)
+MEASURE_SPOT := $(MEASURE_LEVEL) $(MEASURE_YAW) $(MEASURE_PAD) $(MEASURE_TALL) $(MEASURE_FROM)
 MEASURE_FILE := $(BUILD)/gen/measure_spot.txt
-$(shell mkdir -p $(BUILD)/gen && echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' | cmp -s - $(MEASURE_FILE) || echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' > $(MEASURE_FILE))
+$(shell mkdir -p $(BUILD)/gen && echo '$(MEASURE_SPOT)' | cmp -s - $(MEASURE_FILE) || echo '$(MEASURE_SPOT)' > $(MEASURE_FILE))
 $(BUILD)/gen/measure_probe.h: saturn/measure/probe.cpp $(HEADERS) $(MEASURE_FILE) | check-toolchain
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -DMEASURE_LEVEL=$(MEASURE_LEVEL) -S -o $(@D)/measure_probe.s $<
 	$(PY) tools/relmeasure.py probe $(@D)/measure_probe.s $@
 $(BUILD)/obj/saturn/measure/measure.cpp.o: $(BUILD)/gen/measure_probe.h $(MEASURE_FILE)
-$(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(if $(MEASURE_YAW),-DMEASURE_YAW=$(MEASURE_YAW))
+$(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(foreach v,YAW PAD TALL FROM,$(if $(MEASURE_$(v)),-DMEASURE_$(v)=$(MEASURE_$(v))))
 endif
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
