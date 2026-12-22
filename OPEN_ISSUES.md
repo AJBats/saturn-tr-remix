@@ -696,7 +696,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 454. The health bar loses its frame and background when the scene is full
-*Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: on branch `hud-one-draw`, not approved*
+*Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
 
 - The draw list holds 256 draws, and a bar asked for 14, one a rectangle, last of all: with the list full its rectangles were left out.
 - Found by PERF_SOAK's count of the tables (`tools/perfsoak.py tables`) on the bot's route: only the Colosseum (from tick 319270) and Palace Midas (443816). On 2026-12-21's main the list was full for 457 and 28 vertical blanks. On fdcb26d's the Colosseum asks for 259 draws at most, over 256 for 8 vertical blanks, and Midas for 246.
