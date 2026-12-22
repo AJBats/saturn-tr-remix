@@ -52,7 +52,7 @@ def under(path, folder):
 
 def in_part(name, inputs):
     """The files a level is made from in part, that part being an INPUT of its own: its lines of planes.txt, the one table
-    of render.cpp. And planepack.py for a level with no plane, which gets two empty files from it."""
+    of render.cpp, the headers' numbers. And planepack.py for a level with no plane, which gets two empty files from it."""
     inputs = {p.replace(os.sep, '/') for p in inputs}
     parts = []
     if f'build/planes/{name}' in inputs:
@@ -61,6 +61,12 @@ def in_part(name, inputs):
             parts.append('tools/planepack.py')
     if 'build/planes/object_curve' in inputs:
         parts.append('saturn/render.cpp')
+    if 'build/planes/header_numbers' in inputs:
+        with open(os.path.join(ROOT, 'build', 'planes', 'header_numbers'), encoding='utf-8') as f:
+            named = set(re.findall(r'#define\s+(\w+)', f.read()))
+        with open(os.path.join(ROOT, 'tools', 'pack_level.py'), encoding='utf-8') as f:
+            taken = re.findall(r'header_number\("([^"]+)", "(\w+)"\)', f.read())
+        parts += {path for path, _ in taken} - {path for path, number in taken if number not in named}
     return {norm(os.path.join(ROOT, p)) for p in parts}
 
 
