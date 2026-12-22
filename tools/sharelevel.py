@@ -75,7 +75,10 @@ def fingerprint(name, inputs, game):
     import numpy
     import PIL
     parts, switches = [name, sys.version, numpy.__version__, PIL.__version__], set()
-    for path in sorted(set(inputs)):
+    files = {}                      # by name as every checkout has it, however make spelled the path
+    for path in inputs:
+        files[norm(path)] = path
+    for _, path in sorted(files.items(), key=lambda kv: (under(kv[0], game), os.path.relpath(kv[0], norm(game if under(kv[0], game) else ROOT)))):
         if under(path, game):
             st = os.stat(path)
             parts.append([os.path.relpath(norm(path), norm(game)), st.st_size, st.st_mtime_ns])
