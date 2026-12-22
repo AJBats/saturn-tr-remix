@@ -112,7 +112,7 @@ class Mednafen:
         # full level (the speakers get none); fast: no wait for real time
         # (without sound only)
         self.name = name
-        exe = None
+        exe = os.environ.get('MEDNAFEN_EXE')     # a build of the fork other than tools/mednafen's
         # (a worktree has no Mednafen of its own: the main checkout's)
         for root in (ROOT, maintree.MAIN):
             for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
