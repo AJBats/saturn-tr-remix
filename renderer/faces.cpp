@@ -569,6 +569,13 @@ static bool unlinkCommand(CommandList &list, uint32_t link, int32_t depth)
     return false;
 }
 
+#ifdef DEPTH_STUDY
+bool facesUnlink(CommandList &list, uint32_t link, int32_t depth)
+{
+    return unlinkCommand(list, link, depth);
+}
+#endif
+
 // A mesh's faces held (facesMeshHinted): its quads as far as the last a hint names, of quads; all of them (and its
 // triangles) for a triangle or every face.
 static __attribute__((noinline)) int32_t heldQuads(const HintFaces &hints, int32_t quads)
@@ -1210,7 +1217,6 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 // and depths. This takes the rest, whose corners only room space can place.
 
 #define NEAR_PLANE      80      // phd_InitWindow's
-#define NEAR_SPLIT      3072    // facesroom.s .LnearSplitFar's too
 #define NO_FAST_NEAR    4096    // facesroom.s .LnearFastFar's too
 #define NEAR_CODE       __attribute__((section(".text.facesnear")))   // out of the hot code's order (saturn.ld)
 #define OFF_FRAME_MAX   128     // new corners are held this close to the frame

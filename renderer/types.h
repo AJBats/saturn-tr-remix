@@ -547,7 +547,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534839  // 'MSH9'
+#define MESH_STORE_MAGIC    0x4D53483A  // 'MSH:'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -569,6 +569,8 @@ struct MeshStore
                                 // static_reaches_out): a count and a pad, then for each room beyond, the static's
                                 // room << 8 | its index there and that room (REACH_SEEN while in view, draws.cpp),
                                 // uint16 pairs in order; 0: none
+    uint32_t ring;              // the records and faces only the inventory's ring draws, to the store's end
+                                // (saturn/render.cpp ringLevel); 0: none
 };
 
 // A tree (tools/diet.py tree_diet: upright planes through its trunk, the trunk a card): its level mesh; the radius

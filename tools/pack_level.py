@@ -3258,7 +3258,16 @@ def report_sounds(name, sounds, size):
 TEXTURE_PMOD = 0x100C
 
 
-def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=()):
+def ring_meshes(lvl):
+    """The level's meshes that only the inventory's ring draws: its models', no other model's nor a static's."""
+    ring = {ITEM[n] for n in ITEM if n.startswith("INV_")}
+    mine, others = set(), {s["mesh"] for s in lvl.static_meshes}
+    for m in lvl.models:
+        (mine if m["type"] in ring else others).update(range(m["start"], m["start"] + m["count"]))
+    return mine - others
+
+
+def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), ring=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -3271,7 +3280,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     their table (renderer/types.h MeshMip: a count and a pad, then each
     one's); plants: the trees (Packer.plants), their records after the level's, and their table (renderer/types.h
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
-    (Packer.reach: room << 8 | index and the room beyond, a count first)."""
+    (Packer.reach: room << 8 | index and the room beyond, a count first); ring: ring_meshes', whose records go last
+    unless something else draws them too."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -3295,8 +3305,11 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
                      for mesh, far, px, planes, runs in plants)
     small = struct.pack(">2H", len(plants), 0) + small if plants else b""
     out = struct.pack(">2H", len(reach), 0) + b"".join(struct.pack(">2H", *r) for r in sorted(reach)) if reach else b""
+    drawn = {r for i, r in enumerate(index) if i not in ring} | {r for _, r, _ in table} | set(by_record)
+    drawn |= {place[f] for _, f, *_ in plants} | {place[r] for _, _, levels in mips for r, _ in levels if r is not None}
+    alone = {index[i] for i in ring} - drawn
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out)
+                           crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out, alone)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -3466,7 +3479,7 @@ def main():
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
-                       packer.reach)
+                       packer.reach, ring_meshes(lvl))
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
