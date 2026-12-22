@@ -35,7 +35,10 @@ SECTIONS
            make DRAW_CODE_AT=N tries another place. */
         . += ((DEFINED(DRAW_CODE_AT) ? DRAW_CODE_AT : 0x300) - .) & 0x3FF;
         *(.text._ZN6renderL14stagesTogether*)
+        /* a function given its old size, so that what follows stays (a larger one is an error) */
+        __frame_mesh = .;
         *(.text._ZN6render9frameMeshE*)
+        . = __frame_mesh + 0x168;
         *(.text._ZN6render15frameMeshHinted*)
         *(.text._ZN6renderL16frameMeshNearCut*)
         *(.text._ZN6render12verticesDrawE*)
@@ -53,6 +56,10 @@ SECTIONS
         *(.text._ZN6render*)
         *(.text.*shadeTableMiss*)
         *(.text.*flush_c*)
+        __render_model = .;
+        *(.text._Z11renderModelPK*)
+        *(.blockfaces)                   /* render.cpp's blockFaces, in the room renderModel leaves */
+        . = __render_model + 0x388;
         *(.text.*renderModel*)
         *(.text.*renderStatic*)
         *(.text.*renderSprite*)
@@ -64,6 +71,8 @@ SECTIONS
         *gamexform.s.o(.text)
         __hot_end = .;
         *(.text .text.*)
+        *(.blockdraw)                    /* push blocks' own (renderer/faces.cpp facesMeshBlock, render.cpp blockFaces): after the
+                                            code every frame runs, which they don't move */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;
     } > HWRAM
@@ -107,6 +116,7 @@ SECTIONS
     .levelbss (NOLOAD) : {
         __levelbss_start = .;
         *(.bss .bss.*)
+        *(.blockbss)
         . = ALIGN(4);
         __bss_end = .;
     } > HWRAM
