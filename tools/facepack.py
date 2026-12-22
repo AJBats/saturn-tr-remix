@@ -43,6 +43,8 @@ QUAD = struct.Struct('>4H2H')           # faces.h FaceQuad
 QUAD_UPRIGHT = 1        # ... its half, of a quad that is no card: its plane stands upright in the mesh
 QUAD_SIDE_SHIFT = 1     # ... and, << this, the side of the mesh's bounds it lies on: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 QUAD_LOW = 16           # ... such a quad wholly in the lower half of the mesh's height
+QUAD_ENDS_SHIFT = 5     # ... and, from this bit, two bits a corner: the corner is on the side's upright edge at the
+                        # low (1) or the high (2) end of the mesh's bounds along the side
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
 SET = struct.Struct('>4H')              # faces.h FaceSet
 
@@ -143,7 +145,13 @@ def mesh_faces(mesh, materials):
                     side = first + 1
         middle = (min(w[1] for w in own) + max(w[1] for w in own)) // 2     # y runs down
         low = QUAD_LOW if side and min(own[i][1] for i in (a, b, c, d)) >= middle else 0
-        return QUAD_UPRIGHT | side << QUAD_SIDE_SHIFT | low
+        ends = 0
+        if side:
+            along = 2 if side <= 2 else 0
+            lo, hi = min(w[along] for w in own), max(w[along] for w in own)
+            for k, i in enumerate((a, b, c, d)):
+                ends |= (1 if own[i][along] == lo else 2 if own[i][along] == hi else 0) << (QUAD_ENDS_SHIFT + 2 * k)
+        return QUAD_UPRIGHT | side << QUAD_SIDE_SHIFT | low | ends
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)

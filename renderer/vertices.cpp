@@ -432,6 +432,11 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
+__attribute__((section(".blockflags"))) uint32_t verticesFlagsOf(uint32_t draw)     // a push block's asks
+{
+    return gDraws[draw].flags;
+}
+
 int32_t verticesCountOf(uint32_t draw)
 {
     const int32_t j = gJobOfDraw[draw];
@@ -445,6 +450,12 @@ int32_t verticesCardShade(uint32_t draw)
 {
     const DrawXform &x = *gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].xform;
     return (((x.range * x.light[2]) >> 14) * 23) >> 12;     // 23 / 64 of the range, in quarter levels (<< 6)
+}
+
+void* verticesRoomsRoom(uint32_t &bytes)
+{
+    bytes = sizeof(gRoomRotated);
+    return gRoomRotated;
 }
 
 const char* verticesInit(const VerticesLevel &level)
@@ -629,6 +640,7 @@ static void roomProjectSet(RoomProject &rp, uint32_t i)
     rp.zExact = VIEW_EXACT << 8;
     rp.farTable = gDivFar;
 #endif
+    rp.farGone = *uncached(&gFacesVoidWay) == FACE_VOIDS_NONE;
     roomProjectReady(rp);
 }
 

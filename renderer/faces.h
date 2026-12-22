@@ -131,6 +131,8 @@ struct FaceSet
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 #define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 #define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
+#define QUAD_END(half, corner)  (((half) >> (5 + 2 * (corner))) & 3)    // ... and whether a corner is on the side's upright
+                                    // edge at the low (1) or high (2) end of the mesh's bounds along the side
 
 struct FaceQuad
 {
@@ -262,6 +264,21 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_HIDDEN_TOP     16
 #define MESH_HIDDEN_LOW     5
 #define MESH_HIDDEN_BITS    9
+// ... and from MESH_BEHIND_SHIFT three bits a side: 0, or the side is sorted behind a room face that hides it though
+// its corners are as far or farther: BEHIND_FOOT the slope before a side whose foot is under it; BEHIND_CUT is no
+// order: a level floor hides the lower half of the lowest quads that show, which are drawn cut there; else past its low or high end (BEHIND_HIGH) a wall,
+// BEHIND_BELOW from the block's foot down, with BEHIND_ABOVE from its top up too.
+#define MESH_BEHIND_SHIFT   (MESH_HIDDEN_SHIFT + MESH_HIDDEN_BITS)
+// ... and above those a bit a side, MESH_OVER: its top is sorted behind the taller ledge along that side, the camera
+// out over it.
+#define MESH_OVER           (MESH_HIDDEN_BITS + 12)
+#define MESH_BLOCK_BITS     (MESH_OVER + 4)
+#define BEHIND_FOOT         1
+#define BEHIND_HIGH         1
+#define BEHIND_BELOW        2
+#define BEHIND_ABOVE        4       // with BEHIND_BELOW
+#define BEHIND_CUT          4
+#define BEHIND_WEB          5       // ... and behind a web hung close over the whole side
 extern "C" void facesMeshAsm(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list);
 
 // A mesh's cards' corners placed in its projected vertices: each corner its
@@ -293,6 +310,13 @@ struct HeldCommand
 void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList &list,
                      const HintFaces &hints, HeldCommand* held, int32_t &count, int32_t room);
 void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth);
+
+#define NEAR_SPLIT      3072    // a room quad every corner of which is nearer is split (facesroom.s .LnearSplitFar's too)
+#ifdef DEPTH_STUDY
+bool facesUnlink(CommandList &list, uint32_t link, int32_t depth);
+#endif
+// A push block's faces: hidden, its draw's flags (saturn/blocks.cpp blockFaces: MESH_BLOCK_BITS bits).
+void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden);
 
 // The shadows' faces: an octagon's three quads.
 const FaceSet* facesShadow();

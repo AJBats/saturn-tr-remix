@@ -111,6 +111,10 @@
 #   zoo-rex zoo-raptors zoo-dinos-none  LEVEL3A, room 60: the T-rex, or three raptors, standing in
 #               view, still, or neither: what each costs
 #
+#   atlantis-alcove LEVEL10B, room 47: a creature's alcove, its carved block before Lara
+#   atlantis-three the same room, before the middle one of its three glass cases: all three blocks in view
+#   khamoon-four LEVEL8B, room 39: its four push blocks in view, the most of any room
+#   midas-block LEVEL6, room 42: on the ramp beside the block, whose side by the ramp shows
 #   khamoon-block LEVEL8A, room 3: Lara one push from setting the carved block beside the
 #               tall square pillar, to climb the block and then the pillar
 #   khamoon-stack the same room, Lara on the block in the trench, three pulls from drawing
@@ -212,6 +216,10 @@ case "${1:-ledge}" in
     zoo-dinos-none) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@30:39424:3584:42496,32@30:39424:3584:42496,34@30:39424:3584:42496,42@30:39424:3584:42496,43@30:39424:3584:42496,56@30:39424:3584:42496,57@30:39424:3584:42496 ;;
     zoo-rex)    level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@60:48640:3584:15872,32@30:39424:3584:42496,34@30:39424:3584:42496,42@30:39424:3584:42496,43@30:39424:3584:42496,56@30:39424:3584:42496,57@30:39424:3584:42496 ;;
     zoo-raptors) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@30:39424:3584:42496,32@30:39424:3584:42496,34@30:39424:3584:42496,57@30:39424:3584:42496,42@60:48640:3584:14848,43@60:49664:3584:13824,56@60:50688:3584:15360 ;;
+    khamoon-four) level=LEVEL8B id=LVL_TR1_8B start=39@58880:0:53760 yaw=0x2000 ;;
+    atlantis-three) level=LEVEL10B id=LVL_TR1_10B start=47@51712:-13056:54784 yaw=0x4000 ;;
+    midas-block) level=LEVEL6 id=LVL_TR1_6 start=42@38250:-4950:29250 yaw=0x5000 ;;
+    atlantis-alcove) level=LEVEL10B id=LVL_TR1_10B start=47@51712:-13056:55808 yaw=0x6000 ;;
     khamoon-block) level=LEVEL8A id=LVL_TR1_8A start=3@26724:2304:17920 yaw=0xC000 place=1@3:26112:2304:17920 ;;
     khamoon-stack) level=LEVEL8A id=LVL_TR1_8A start=3@26112:2304:15460 yaw=0x8000 place=9@3:26112:3328:15872,1@3:26112:2304:14848 ;;
     khamoon-panther-pit) level=LEVEL8A id=LVL_TR1_8A start=55@56057:7424:33241 yaw=0xC488 place=67@5:31232:-1408:22016,68@5:31232:-1408:22016,87@5:31232:-1408:22016,88@5:31232:-1408:22016,91@5:31232:-1408:22016,92@5:31232:-1408:22016 ;;

@@ -548,7 +548,10 @@ void screenClosing()
 {
     if (!gPicture)
         return;
-    fade(FADE_FRAMES, PICTURE_DIM, 30);
+    // (the title's pages stay up over its picture, so nothing would bring their items back up)
+    if (gCaptured) {
+        fade(FADE_FRAMES, PICTURE_DIM, 30);
+    }
     fade(FADE_PICTURE, 0, 30);
 }
 

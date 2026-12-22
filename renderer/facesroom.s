@@ -37,6 +37,7 @@
     .equ    CLIP_EDGES,     0x1E
     .equ    CLIP_PLANE,     0x20
     .equ    CLIP_NO_FAST,   0x40    ! the stack's only: drawn whole, without Fast (_facesRoomNear)
+    .equ    CLIP_GONE,      0x80    ! past the far plane, not projected (vertices.h farGone): no x, y
 
     .equ    RUN_VERTICES,   0
     .equ    RUN_MATERIALS,  4
@@ -140,8 +141,8 @@
     bf      \skip
     .endm
 
-! culled wholly beyond a frame edge or with a corner behind the near plane:
-! to 'culled', r6's low byte the corners' clip flags anded; else r13's them
+! culled wholly beyond a frame edge, with a corner behind the near plane or one past the
+! far plane: to 'culled', r6's low byte the corners' clip flags anded; r13's them
 ! ored: each corner's last longword (z, shade, clip flags) anded and ored,
 ! loaded ahead of its use; r0, r8
     .macro  CULL tri, culled
@@ -164,7 +165,7 @@
     tst     #CLIP_DISCARD, r0
     bf      \culled
     mov     r13, r0
-    tst     #CLIP_PLANE, r0
+    tst     #CLIP_PLANE | CLIP_GONE, r0
     bf      \culled
     .endm
 
@@ -694,6 +695,10 @@
     mov     r6, r0
     tst     #CLIP_EDGES, r0
     bf      .Lnext\sfx          ! wholly beyond a frame edge
+    mov     r13, r0
+    tst     #CLIP_GONE, r0
+    bf      .Lnext\sfx          ! reaching past the far plane, and no fill wanted for it
+    mov     r6, r0
     tst     #CLIP_PLANE, r0
     bt      .Lcut\sfx
     mov.l   @(RUN_FAR_BUCKET, gbr), r0
@@ -800,6 +805,8 @@
     or      r6, r0
     tst     #CLIP_PLANE, r0
     bt      .Lnext\sfx
+    tst     #CLIP_GONE, r0
+    bf      .Lnext\sfx          ! a corner past the far plane as well as one behind the near
     .if \tri
     bra     .LcarefulTri\sfx
     nop

@@ -41,6 +41,7 @@ struct RoomProject
     const uint16_t* divide;     // +80 divTable
     const int8_t* rippleBase;   // +84 roomproject.s's own
     const int16_t* farTable;    // +88 past the far plane 0x1000000 / z by z >> 8, up to VERTICES_FAR_LAST; or none: exact
+    int32_t farGone;            // +92 a vertex past the far plane isn't projected (CLIP_GONE), as no fill wants it
 };
 
 // z >> 8 from the nearest far plane there is (12 sectors) to where the table stops.
@@ -126,6 +127,10 @@ struct VerticesLevel
 };
 const char* verticesInit(const VerticesLevel &level);
 
+// The rooms' rotations (and their bytes), 16-byte aligned: free from the last room projected of a frame, and of
+// those projected ahead, to the next frame with rooms.
+void* verticesRoomsRoom(uint32_t &bytes);
+
 // A frame's rooms (the walk's jobs): where the DSP's rotations of each go,
 // their chunks (the order the DSP turns them in stays the plan's).
 void verticesRoomsSet(const FaceRoom* rooms, uint32_t count);
@@ -144,6 +149,8 @@ void verticesMeshSphere(uint32_t mesh, const int16_t* &center, int32_t &radius);
 int32_t verticesInsideOf(uint32_t draw);
 // A draw's vertices (its mesh's, or its shadow's): 0 for a draw left out.
 int32_t verticesCountOf(uint32_t draw);
+// ... and its flags
+uint32_t verticesFlagsOf(uint32_t draw);
 
 // What a draw's cards' shades take for the side of their segments the camera
 // sees: a box's visible side's normals lean to the camera by 0.36 of a whole

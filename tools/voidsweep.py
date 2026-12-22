@@ -26,7 +26,7 @@ import trsat  # noqa: E402
 LEVELS = ('GYM LEVEL1 LEVEL2 LEVEL3A LEVEL3B LEVEL4 LEVEL5 LEVEL6 LEVEL7A LEVEL7B LEVEL8A LEVEL8B LEVEL8C LEVEL10A '
           'LEVEL10B LEVEL10C').split()
 WALL = -127
-RAYS = 64           # from each point, turned its own way
+RAYS = int(os.environ.get('RAYS', '64'))           # from each point, turned its own way
 HEIGHT = 1000       # over the floor on every other sector, as a chessboard, the camera's usual ...
 UNDER_TOP = 150     # ... and on the others just under the ceiling, or lower down: a hole up a shaft is seen from below
 REACH = 20 * 1024   # past the draw distance the walk fills black anyway
@@ -193,8 +193,9 @@ def sweep(name):
                     sz = int(min(max((at[j][2] - r.z) // 1024, 1), r.z_sectors - 2))
                     axis = 'xyz'[side[j]] + ('+' if d[j][side[j]] > 0 else '-')
                     h = holes.setdefault((r.index, axis, sx, sz, s.veil_texture[veil[j]] if veil[j] >= 0 else -1), dict(
-                        rays=0, sources=set(), eye=[here[int(source[j])]] + [int(v) for v in o[j]], hole=[int(v) for v in at[j]]))
+                        rays=0, sources=set(), eye=[here[int(source[j])]] + [int(v) for v in o[j]], hole=[int(v) for v in at[j]], points=[]))
                     h['rays'] += 1
+                    h['points'].append([int(v) for v in o[j]] + [int(v) for v in at[j]])
                     h['sources'].add(here[int(source[j])])
             waiting = following
     out = []
@@ -205,7 +206,7 @@ def sweep(name):
                 if abs(it['x'] - x) <= 1536 and abs(it['z'] - z) <= 1536 and r.y_top - 1024 <= it['y'] <= r.y_bottom + 1024
                 and any(w in str(names.get(it['type'], '')) for w in ('DOOR', 'BLOCK', 'TRAP_FLOOR', 'BRIDGE'))]
         s = r.sectors[sx * r.z_sectors + sz]
-        out.append(dict(level=name, veil=veil, open=round(open_share(veil), 2) if veil >= 0 else 1, room=room, side=axis, sector=[sx, sz], at=[x, z], rays=h['rays'], eye=h['eye'], hole=h['hole'],
+        out.append(dict(level=name, veil=veil, open=round(open_share(veil), 2) if veil >= 0 else 1, room=room, side=axis, sector=[sx, sz], at=[x, z], rays=h['rays'], eye=h['eye'], hole=h['hole'], points=h['points'],
                         sources=sorted(h['sources']), items=near, floor=s[3] * 256, ceiling=s[5] * 256, above=s[4], below=s[2]))
     return name, shot, len(lvl.rooms), sorted(out, key=lambda h: (h['room'], h['side'], h['sector']))
 
