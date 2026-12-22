@@ -315,7 +315,7 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth);
 #ifdef DEPTH_STUDY
 bool facesUnlink(CommandList &list, uint32_t link, int32_t depth);
 #endif
-// A push block's faces: hidden, its mode's bits from MESH_HIDDEN_SHIFT on.
+// A push block's faces: hidden, its draw's flags (saturn/blocks.cpp blockFaces: MESH_BLOCK_BITS bits).
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden);
 
 // The shadows' faces: an octagon's three quads.

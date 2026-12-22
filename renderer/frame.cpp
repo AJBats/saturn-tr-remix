@@ -16,7 +16,7 @@ namespace render {
 #define FACE_WATER  (1u << 30)
 #define FACE_ON_TOP (1u << 28)  // render.cpp's: a mesh drawn over what it lies on
 #define FACE_GRID   (1u << 27)  // ... a push block's (faces.h MESH_GRID)
-#define FACE_BLOCK_SHIFT    0   // ... and what of it isn't drawn, or goes behind a room's face (faces.h MESH_HIDDEN_SHIFT's bits on)
+#define FACE_HIDDEN_SHIFT   18  // ... and what of it isn't drawn (faces.h MESH_HIDDEN_SHIFT's bits)
 #define FACE_LINE_H (8u << 14)  // FaceType FACE_TYPE_LINE_H: renderRect's line, a fill's
 #define X_MAX(a, b) ((a) > (b) ? (a) : (b))
 
@@ -422,9 +422,9 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
     const uint32_t plain = mode & (MESH_GRID - 1);
     if (i >= gNextHinted && frameMeshHinted(i, set, vertices, plain))     // most draws: no call
         return;
-    if (mode >> MESH_HIDDEN_SHIFT)
+    if (mode & MESH_GRID)
     {
-        facesMeshBlock(set, vertices, plain, &gMeshList, mode >> MESH_HIDDEN_SHIFT);
+        facesMeshBlock(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
         return;
     }
     facesMeshAsm(set, vertices, plain, &gMeshList);
@@ -1077,7 +1077,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         if (d.flags & (FACE_WATER | FACE_ON_TOP | FACE_GRID))
         {
             mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                    (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_BLOCK_SHIFT & ((1 << MESH_BLOCK_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+                    (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
         }
         const bool windowed = posed && d.count;     // draws.s .Ldraw gives none for the whole frame
         if (windowed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode))

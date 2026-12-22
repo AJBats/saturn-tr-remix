@@ -58,7 +58,7 @@ SECTIONS
         *(.text.*flush_c*)
         __render_model = .;
         *(.text._Z11renderModelPK*)
-        *(.blockfaces)                   /* render.cpp's blockFaces, in the room renderModel leaves */
+        *(.blockfaces)                   /* push blocks' small ones, in the room renderModel leaves */
         . = __render_model + 0x388;
         *(.text.*renderModel*)
         *(.text.*renderStatic*)
@@ -71,7 +71,8 @@ SECTIONS
         *gamexform.s.o(.text)
         __hot_end = .;
         *(.text .text.*)
-        *(.blockdraw)                    /* push blocks' own (renderer/faces.cpp facesMeshBlock, render.cpp blockFaces): after the
+        *(.itemsight)                    /* openlara/item.h floorHides: no code that runs each frame moved */
+        *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
                                             code every frame runs, which they don't move */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;

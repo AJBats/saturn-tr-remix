@@ -432,6 +432,11 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
+__attribute__((section(".blockdraw"))) uint32_t verticesFlagsOf(uint32_t draw)     // a push block's asks
+{
+    return gDraws[draw].flags;
+}
+
 int32_t verticesCountOf(uint32_t draw)
 {
     const int32_t j = gJobOfDraw[draw];

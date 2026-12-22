@@ -36,7 +36,7 @@ struct BlockQuads
 
 // Its lower half left out: corners C and D (its lower ones, tools/facepack.py sees to it) brought to the middle of
 // its sides, its texture's rows to match.
-BLOCK_CODE
+__attribute__((section(".blockfaces"), noinline))
 static void blockQuadCut(Vertex* v, Material &m)
 {
     for (uint32_t c = 0; c < 2; c++)

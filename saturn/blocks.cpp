@@ -6,7 +6,7 @@
 
 using namespace render;
 
-#define FACE_BLOCK_SHIFT    0       // the draw's flags: what blockFaces gives (renderer/frame.cpp's too)
+#define FACE_BLOCK_SHIFT    0       // the draw's flags: what blockFaces gives
 
 // What of a push block isn't drawn, and which of its sides go behind a room's face (renderer/faces.h MESH_HIDDEN_SHIFT's
 // bits and MESH_BEHIND_SHIFT's, from FACE_BLOCK_SHIFT).
@@ -54,7 +54,7 @@ BLOCK_CODE static const Sector* blockSector(const ItemObj* item, int32 x, int32 
 }
 
 // A sector's slope, FLOOR_TYPE_FLOOR's or FLOOR_TYPE_CEILING's: the floor data's word, 0 for a level one.
-BLOCK_CODE static uint32 blockSlope(const Sector* sector, uint32 type)
+__attribute__((section(".blockfaces"), noinline)) static uint32 blockSlope(const Sector* sector, uint32 type)
 {
     if (!sector->floorIndex)
         return 0;
