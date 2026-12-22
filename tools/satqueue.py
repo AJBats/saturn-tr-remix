@@ -2,7 +2,8 @@
 
     python -I tools/satqueue.py add FOLDER TAG --why "..." [--kind measure|trace] [--expect NAME] [--times N] [--first]
         FOLDER: a built disc and its program (build/X with disc/ and 0MAIN.elf, or the two side by side). The disc is
-        copied into the queue, so the tree can be built again at once; refused past QUEUE_MAX_GB of copies.
+        copied into the queue, so the tree can be built again at once; refused past QUEUE_MAX_GB of copies,
+        or if the whole project has no room for them (tools/housekeep.py check).
         measure: a MEASURE=1 disc, read by relmeasure.py sat (about 3 min); trace: an HW_TRACE_AT disc, by hwtrace.py.
         --expect: build/satmodel/NAME.json, Mednafen's run of the same disc: the Saturn's report must show the same
         level and, on a scene that holds still, the same rooms, meshes and faces, or the run is marked bad
@@ -38,11 +39,13 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import hw  # noqa: E402
+import maintree  # noqa: E402
 
-QUEUE = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn', 'build', 'satqueue')
+QUEUE = os.path.join(maintree.MAIN, 'build', 'satqueue')
 PLAYER = 'someone playing'
 PLAY_MINUTES = 7 * 24 * 60
-QUEUE_MAX_GB = 5     # of disc copies waiting: 20 to 60 runs
+HOUSEKEEP = os.path.join(maintree.MAIN, 'tools', 'housekeep.py')
+QUEUE_MAX_GB = 2     # of disc copies waiting: 8 to 24 runs
 SLIP_MS, SLIP_SPARE_MS = 1.0, 3.4
 SLIPPED = 'out of step with VDP1'
 HELD_SCENE = dict(rooms=0.6, meshes=0.6, faces=1.5)  # how far a still scene's may differ a frame (faces: the water's
@@ -91,6 +94,9 @@ def add(a):
     if queue_bytes() + more > QUEUE_MAX_GB * 1e9:
         sys.exit(f'the queue holds {queue_bytes() / 1e9:.1f} GB and these runs {more / 1e9:.1f} more, over its '
                  f'{QUEUE_MAX_GB} GB: let the waiting ones run first')
+    # (a main checkout whose housekeep.py has no `check` yet answers 2: nothing to go by)
+    if subprocess.run([sys.executable, '-I', HOUSEKEEP, 'check', '--adds', f'{more / 1e9:.3f}']).returncode == 1:
+        sys.exit('nothing queued: the project has no room for the copies')
     expect = None
     if a.expect:
         with open(os.path.join(ROOT, 'build', 'satmodel', a.expect + '.json'), encoding='utf-8') as f:
@@ -287,6 +293,19 @@ def leftovers(path):
     return files
 
 
+def discard(path):
+    """Takes a file away; a track shared with other discs is read-only, which the main checkout's tools/links.py knows of."""
+    try:
+        os.remove(path)
+    except PermissionError:
+        sys.path.append(os.path.dirname(HOUSEKEEP))
+        try:
+            import links
+        except ImportError:
+            raise PermissionError(0, 'read-only') from None
+        links.discard(path)
+
+
 def tidy(path, dry=False):
     """Clears a run's leftovers; the bytes that frees (a sound track linked elsewhere frees none)."""
     freed = 0
@@ -294,7 +313,7 @@ def tidy(path, dry=False):
         try:
             s = os.stat(f)
             if not dry:
-                os.remove(f)
+                discard(f)
             freed += s.st_size if s.st_nlink == 1 else 0
         except OSError as e:
             print(f'{f} stays: {e.strerror}', flush=True)

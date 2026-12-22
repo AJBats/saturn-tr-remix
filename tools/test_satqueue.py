@@ -9,6 +9,7 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hw  # noqa: E402
+import links  # noqa: E402
 import satqueue as q  # noqa: E402
 
 failures, events = [], []
@@ -26,6 +27,15 @@ hw.LOCK_GATE = hw.LOCK_FILE + '.gate'
 hw.power_off = lambda: events.append('off')
 hw.deploy = lambda folder, out: events.append(f'deploy {os.path.basename(folder)}')
 q.QUEUE = os.path.join(root, 'queue')
+q.HOUSEKEEP = os.path.join(root, 'housekeep.py')
+
+
+def room(code):
+    with open(q.HOUSEKEEP, 'w') as f:
+        f.write(f'import sys; assert sys.argv[1:3] == ["check", "--adds"]; sys.exit({code})')
+
+
+room(0)
 
 build = os.path.join(root, 'build')
 os.makedirs(os.path.join(build, 'disc'))
@@ -63,6 +73,18 @@ def add(tag, times=1, expect=None, first=False):
 
 def states():
     return {q.read_job(p)['tag']: q.read_job(p)['state'] for p in q.job_paths()}
+
+
+for code, text, queued in ((1, 'no room in the project: nothing is queued', []), (2, 'no check to ask: queued', ['room'])):
+    room(code)
+    try:
+        add('room')
+    except SystemExit:
+        pass
+    check(text, list(states()) == queued)
+for p in q.job_paths():
+    os.rename(os.path.dirname(p), os.path.join(root, 'aside'))
+room(0)
 
 
 card, saved = os.path.join(root, 'card'), os.path.join(root, 'saved')
@@ -257,6 +279,11 @@ for tag, state in (('held', 'held'), ('keep', 'done'), ('notes', 'done'), ('reco
 open(os.path.join(folder('keep'), 'KEEP'), 'w').close()
 with open(os.path.join(folder('notes'), 'disc', 'notes.txt'), 'w') as f:
     f.write('mine')
+shared = os.path.join(root, 'videos.bin')
+with open(shared, 'w') as f:
+    f.write('videos')
+os.link(shared, os.path.join(folder('recorded'), 'disc', 'tomb_track03.bin'))
+links.lock(shared)
 night = os.path.join(root, 'build', 'night', 'q_' + os.path.basename(folder('recorded')))
 for end in ('.mkv', '.json', '.png'):
     open(night + end, 'w').close()
@@ -273,6 +300,8 @@ check('a run with a KEEP file keeps its disc', len(os.listdir(os.path.join(folde
 check('a file that is not part of the disc stays', os.listdir(os.path.join(folder('notes'), 'disc')) == ['notes.txt'])
 check('its recording goes, the numbers and the picture stay', not has_disc('recorded') and not os.path.exists(night + '.mkv')
       and os.path.exists(night + '.json') and os.path.exists(night + '.png'))
+check('a shared read-only track goes from the run, and stays read-only for the others',
+      open(shared).read() == 'videos' and links.locked(shared) and os.stat(shared).st_nlink == 1)
 check('nothing goes through a junction', len(os.listdir(elsewhere)) == 3)
 
 before, q.QUEUE_MAX_GB = len(q.job_paths()), 0

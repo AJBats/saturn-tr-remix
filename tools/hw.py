@@ -82,6 +82,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maintree  # noqa: E402
+
 PLUG = 'shellyplugusg4-e8f60a7d5608.local'
 PLUG_ID = 'shellyplugusg4-e8f60a7d5608'     # what the plug says it is (Shelly.GetDeviceInfo)
 PLUG_CACHE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_plug.json')   # its last address, for every project
@@ -119,8 +122,7 @@ CD_PLAYER_BAR = (600, 60, 1320, 170)    # on the capture: the BIOS CD player's t
 CD_PLAYER_SHARE = 0.5   # that much of it cyan: 0.74 on the player, 0 on every game picture so far
 COPY_CHUNK = 1 << 20
 COPY_TRIES = 3
-BACKUPS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                       'TombRaiderSaturn', 'build')     # the main checkout's, for every worktree
+BACKUPS = os.path.join(maintree.MAIN, 'build')     # for every worktree
 
 
 def fail(message):
