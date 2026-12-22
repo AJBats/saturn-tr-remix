@@ -48,7 +48,8 @@ What always stays:
     about what is in use. They stay running, harmless, until the PC restarts; housekeep works around them.
   - builds/ (the video's discs) and everything outside build/.
 
-Nothing is removed unless the main checkout has a file build/housekeep.auto: without it every run only lists what would go.
+Nothing is removed unless the main checkout has a file build/housekeep.on: without it every run only lists what would go.
+Whichever checkout's build starts a run, it goes by the main checkout's copy of this script: a worktree's may be older.
 
 Every removal is written to build/housekeep.log in the main checkout. No link is ever followed:
 worktrees hold junctions into the main checkout, including the retail discs.
@@ -907,6 +908,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--if-due', action='store_true')
+    ap.add_argument('--now-due', action='store_true', help=argparse.SUPPRESS)     # --if-due, found to be due by another checkout's copy
     ap.add_argument('--asked', action='store_true')
     ap.add_argument('--branch', action='store_true')
     ap.add_argument('--adds', type=float, default=DISC_GB)
@@ -945,10 +947,15 @@ def main():
         os.makedirs(os.path.dirname(stamp), exist_ok=True)
         with open(stamp, 'w'):
             pass
-    auto = os.path.exists(os.path.join(worktrees()[0][0], 'build', 'housekeep.auto'))
+    top = worktrees()[0][0]
+    mains = os.path.join(top, 'tools', 'housekeep.py')
+    if not args.dry_run and os.path.exists(mains) and not os.path.samefile(mains, os.path.abspath(__file__)):
+        sys.stdout.flush()
+        sys.exit(subprocess.run([sys.executable, '-I', mains] + (['--now-due'] if args.if_due else [])).returncode)
+    auto = os.path.exists(os.path.join(top, 'build', 'housekeep.on'))
     if not auto and not args.dry_run:
-        print('housekeep: only listing, as the main checkout has no build/housekeep.auto')
-    sweep(args.dry_run or not auto, args.if_due)
+        print('housekeep: only listing, as the main checkout has no build/housekeep.on')
+    sweep(args.dry_run or not auto, args.if_due or args.now_due)
 
 
 if __name__ == '__main__':

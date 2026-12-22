@@ -188,10 +188,10 @@ try:
     listed = run()
     due = run('--if-due')
     os.remove(os.path.join(b, 'housekeep.stamp'))
-    check('without build/housekeep.auto a run only lists', os.path.exists(os.path.join(b, 'disc_old', 'tomb.cue')) and 'would remove' in listed.stdout
+    check('without build/housekeep.on a run only lists', os.path.exists(os.path.join(b, 'disc_old', 'tomb.cue')) and 'would remove' in listed.stdout
           and 'would remove' in due.stdout and not os.path.exists(os.path.join(b, 'housekeep.log')))
     check('a disc nothing recorded is named', any('card_copy' in line and 'would' not in line for line in listed.stdout.splitlines()))
-    write(os.path.join(b, 'housekeep.auto'))
+    write(os.path.join(b, 'housekeep.on'))
 
     held = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', os.path.join(b, 'disc_running', 'tomb.cue').replace('\\', '/')])
     held3 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', '--cue', 'build/disc_running_today/tomb.cue'])
@@ -277,6 +277,16 @@ try:
     disc(os.path.join(b, 'disc_due2'))
     quiet = run('--if-due')
     check('--if-due waits an hour', e('disc_due2', 'tomb.cue') and not quiet.stdout.strip())
+
+    # a worktree's older copy of the script: the run it starts goes by the main checkout's
+    older = os.path.join(wt, 'tools', 'housekeep.py')
+    with open(older, encoding='utf-8') as f:
+        text = f.read()
+    write(older, text.replace("def sweep(dry, quiet):", "def sweep(dry, quiet):\n    print('THE OLD RULES')"), None)
+    disc(os.path.join(b, 'disc_due3'))
+    by_tree = subprocess.run([sys.executable, '-I', older], capture_output=True, text=True, cwd=wt)
+    check("a worktree's run goes by the main checkout's rules", 'THE OLD RULES' not in by_tree.stdout and not e('disc_due3') and not by_tree.returncode)
+    git('checkout', '--', 'tools/housekeep.py', cwd=wt)
 
     # drop
     check('drop refuses the main checkout', run('drop', 'repo').returncode != 0 and os.path.exists(os.path.join(repo, 'code.txt')))
