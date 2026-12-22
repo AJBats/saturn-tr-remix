@@ -25,9 +25,13 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import links  # noqa: E402
 
 SECTOR = 2048
 SYSTEM_AREA = 16
@@ -182,7 +186,14 @@ def write_new(path, data):
     temp = f"{path}.{os.getpid()}.tmp"
     with open(temp, "wb") as f:
         f.write(data)
-    os.replace(temp, path)
+    links.put(temp, path)
+
+
+def compress(path):
+    """Has Windows keep the file compressed: 82 MB as about 31, a second's work. Every program reads it as before; a copy
+    of it is an ordinary file."""
+    if os.name == "nt":
+        subprocess.run(["compact", "/c", "/exe:lzx", os.path.abspath(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def place_track(path, track, share):
@@ -191,15 +202,16 @@ def place_track(path, track, share):
         try:
             os.makedirs(share, exist_ok=True)
             kept = os.path.join(share, f"track_{hashlib.sha1(track).hexdigest()}.bin")
-            # (compared, not trusted: an older mkdisc.py writes over a linked track in place)
+            # (compared, not trusted)
             if not same_bytes(kept, track):
                 write_new(kept, track)
+            links.lock(kept)
             temp = f"{path}.{os.getpid()}.tmp"
             os.link(kept, temp)
             try:
-                os.replace(temp, path)
+                links.put(temp, path)
             except OSError:
-                os.remove(temp)
+                links.discard(temp)
                 raise
             return
         except OSError:
@@ -330,8 +342,8 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     track1 = f"{args.name}_track01.iso"
-    with open(os.path.join(args.out, track1), "wb") as f:
-        f.write(image)
+    write_new(os.path.join(args.out, track1), image)
+    compress(os.path.join(args.out, track1))
 
     cue_dir = os.path.dirname(os.path.abspath(args.cue))
     blocks = re.split(r'(?m)^(?=FILE )', open(args.cue).read())

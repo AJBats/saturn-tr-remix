@@ -30,8 +30,15 @@ GHIDRA  ?= C:/Users/albat/Documents/ghidra_12.0_PUBLIC_20251205/ghidra_12.0_PUBL
 OPT     ?= -Os
 BUILD   ?= build
 
+# The main checkout, whose compiler, game files, packed levels (build/shared/levels, tools/sharelevel.py) and videos
+# (build/fmv, tools/sharefmv.py; their track of a disc in build/shared, tools/mkdisc.py) every worktree uses: none needs
+# copies of its own. Empty outside git; a folder of this checkout's own comes first.
+MAIN_ROOT  := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed -n 's,/\.git$$,,p')
+MAIN_BUILD := $(if $(MAIN_ROOT),$(MAIN_ROOT)/build)
+MAINS       = $(if $(wildcard $(1)/.),$(1),$(if $(wildcard $(MAIN_ROOT)/$(1)/.),$(MAIN_ROOT)/$(1),$(1)))
+
 # Pinned toolchain: GCC 14.2.0 sh2eb-elf, installed by tools/setup_toolchain.py.
-TOOLCHAIN := toolchain/gcc-14.2.0
+TOOLCHAIN := $(call MAINS,toolchain)/gcc-14.2.0
 SH_PREFIX ?= sh2eb-elf-
 ifdef WINDOWS
 SH_BIN  ?= $(TOOLCHAIN)/sh2eb-elf/bin
@@ -49,7 +56,7 @@ endif
 
 # The sound CPU's programs: GNU binutils for the 68000 (tools/setup_toolchain.py).
 ifdef WINDOWS
-M68K_PREFIX ?= toolchain/m68k/m68k-apple-macos-
+M68K_PREFIX ?= $(call MAINS,toolchain)/m68k/m68k-apple-macos-
 else ifeq ($(UNAME),Darwin)
 M68K_PREFIX ?= m68k-elf-
 else
@@ -202,7 +209,7 @@ endif
 # (saturn/fmv.cpp) without it, or with FMV=saturn. Encoding them needs ffmpeg (on the PATH, or in
 # FFMPEG_DIR): make stops without it, and never falls back to the retail videos on its own.
 FMV     ?= ps1
-ER      := external_resources
+ER      := $(call MAINS,external_resources)
 PS1TRACK ?= $(ER)/ps1/Tomb Raider (USA) (Rev 1) (Track 01).bin
 FFMPEG  := $(if $(FFMPEG_DIR),$(FFMPEG_DIR)/ffmpeg,ffmpeg)
 HAVE_PS1 := $(shell test -f "$(PS1TRACK)" && echo yes)
@@ -250,16 +257,16 @@ endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
 
-# The main checkout's build/, which every worktree on this drive can share from: the videos' track of their discs
-# (build/shared, tools/mkdisc.py) and the videos themselves (build/fmv, tools/sharefmv.py). Empty outside git.
-MAIN_BUILD := $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed -n 's,/\.git$$,/build,p')
-
 # $(call DISC_RULE,dir,extra entries[,form2 file]): dir/disc/tomb.cue holding dir/0MAIN.BIN, and a last
 # track of the form2 file's bytes in Mode 2 Form 2 sectors if one is given
 # (its files' list goes by a file: with two sets of levels it is too long for a Windows command line)
+# (a packed level or the videos may be links, whose dates say nothing: a disc goes by LEVEL.made and FMVPACK/made)
+LEVEL_FILES := $(foreach x,PKD TEX SUB SFX ITX MSH PLC PLN,build/data%.$(x))
+BY_MARKER    = $(sort $(patsubst $(FMVPACK)/INDEX.BIN,$(FMVPACK)/made,$(patsubst $(FMVPACK)/FMV.TRK,$(FMVPACK)/made,\
+	$(filter-out $(LEVEL_FILES),$(1)))) $(addsuffix .made,$(basename $(filter $(LEVEL_FILES),$(1)))))
 define DISC_RULE
 $(if $(strip $(2)),$$(shell mkdir -p $(1))$$(file >$(1)/disc_files.txt,$(2)))
-$(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(foreach e,$(2),$(lastword $(subst =, ,$(e)))) $(3)
+$(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(call BY_MARKER,$(foreach e,$(2),$(lastword $(subst =, ,$(e)))) $(3))
 	@$$(PY) tools/housekeep.py check --over $(1)/disc
 	$$(PY) tools/mkdisc.py --ip $(DISC)/IP.BIN --cue "$(ORIGCUE)" --out $(1)/disc --name tomb \
 		$(if $(3),--form2 $(3) $(if $(MAIN_BUILD),--share "$(MAIN_BUILD)/shared")) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(if $(strip $(2)),@$(1)/disc_files.txt)
@@ -429,43 +436,56 @@ $(shell mkdir -p build/data_anti && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_
 # Only the levels planes.txt names are packed again for a change to tools/planepack.py.
 $(shell mkdir -p build/planes && for l in $(LEVELS); do f=build/planes/$$l; if [ -f $$f ]; then grep "^$$l " saturn/planes.txt | cmp -s - $$f || grep "^$$l " saturn/planes.txt > $$f; else grep "^$$l " saturn/planes.txt > $$f; touch -r saturn/planes.txt $$f; fi; done)
 
-levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
+# and only for a change to render.cpp's one table that tools/itemtables.py reads
+$(shell sed -n '/kObjectCurve\[PS1_BASE + 1\] = {/,/}/p' saturn/render.cpp > build/planes/object_curve.new; \
+	cmp -s build/planes/object_curve.new build/planes/object_curve || cp build/planes/object_curve.new build/planes/object_curve)
+
+levels: $(foreach l,$(LEVELS),build/data/$(l).made)
+
+# $(call PACK,set): $* packed into build/SET, or linked to if any checkout has packed the same (tools/sharelevel.py)
+PACK = $(PY) $(if $(MAIN_BUILD),tools/sharelevel.py "$(MAIN_BUILD)/shared/levels" build/$(1)/$*.PKD $(DISC)/files/DATA $(PSXDATA) $(ER) \
+	$(filter-out FORCE,$^),tools/pack_level.py $(DISC)/files/DATA $* build/$(1)/$*.PKD $(PSXDATA) && touch $@)
+# a level's files gone, its marker left: packed again
+FORCE:
+build/data/%.PKD: | build/data/%.made ;
+build/data_ps1/%.PKD: | build/data_ps1/%.made ;
+build/data_anti/%.PKD: | build/data_anti/%.made ;
 
 # A level is packed again when one of its own mesh edits changes (tools/mesh_edits/<level>/, tools/trsat.py):
 # the level's name is known only as the rule is used, hence the second expansion.
 .SECONDEXPANSION:
 
-build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%.ITX build/data/%.MSH build/data/%.PLC build/data/%.PLN &: \
-		tools/pack_level.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/viewfaces.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
-		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+build/data/%.made: $$(if $$(wildcard build/data/$$*.PKD),,FORCE) \
+		tools/pack_level.py tools/ps1art.py tools/lightfix.py tools/itemtables.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		openlara/common.h saturn/vram.h saturn/sound.h saturn/detail.h renderer/faces.h renderer/types.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
-	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(call PACK,data)
 
 # The levels a second time with the PlayStation's palette and light (PS1_PALETTE, PS1_LIGHTING),
 # where its levels are there: all but their sound, which is the same. A level's hand-placed lights
 # (saturn/lights/<level>.json, tools/lightfix.py) go on that light. The game's Lighting choice,
 # on its Gamma item, is between the two sets (saturn/os.cpp).
-build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
+build/data_ps1/%.made: $$(if $$(wildcard build/data_ps1/$$*.PKD),,FORCE) \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/viewfaces.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
-		tools/itemtables.py $$(wildcard saturn/item_lights/$$*.txt) \
-		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
+		openlara/common.h saturn/vram.h saturn/sound.h saturn/detail.h renderer/faces.h renderer/types.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
-	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_ps1)
 
 # The second set again with the crunch lab's room textures (CRUNCH_LAB=1, tools/texart.py): the game's
 # Anti-Crunch choice, on its Gamma item under Lighting at Remix (saturn/os.cpp). Each file is the size of
 # the second set's, so a level takes the same RAM and VRAM either way.
-build/data_anti/%.PKD build/data_anti/%.TEX build/data_anti/%.SUB build/data_anti/%.SFX build/data_anti/%.ITX build/data_anti/%.MSH build/data_anti/%.PLC build/data_anti/%.PLN &: \
+build/data_anti/%.made: $$(if $$(wildcard build/data_anti/$$*.PKD),,FORCE) \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py tools/viewfaces.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
-		tools/itemtables.py $$(wildcard saturn/item_lights/$$*.txt) \
-		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
+		openlara/common.h saturn/vram.h saturn/sound.h saturn/detail.h renderer/faces.h renderer/types.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_anti/switches | check-python
-	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_anti/$*.PKD $(PSXDATA)
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_anti)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the
@@ -480,12 +500,13 @@ endif
 
 # A worktree whose video tools are the main checkout's links to the main checkout's videos instead.
 FMV_TOOLS := tools/fmvpack.py tools/cinepak.py tools/fmvplan.py tools/lossless.py tools/mdec.py
-$(FMVPACK)/FMV.TRK: $(FMV_TOOLS) | check-python
-	@$(if $(MAIN_BUILD),$(PY) tools/sharefmv.py "$(MAIN_BUILD)/fmv" $(FMVPACK) $(FMV_TOOLS) ||) { \
+$(FMVPACK)/made: $(FMV_TOOLS) $(if $(wildcard $(FMVPACK)/FMV.TRK),,FORCE) | check-python
+	@$(PY) tools/sharefmv.py link "$(or $(MAIN_BUILD),build)/fmv" $(FMVPACK) $(FMV_TOOLS) || { \
 	"$(FFMPEG)" -version >/dev/null 2>&1 || { echo "error: the PlayStation's videos need ffmpeg, on the PATH or in FFMPEG_DIR (README.md); FMV=saturn builds with the retail videos"; exit 1; }; \
-	$(PY) tools/sharefmv.py --own $(FMVPACK) && \
-	$(PY) -I tools/fmvpack.py build "$(PS1TRACK)" $(DISC)/files/FMV $(FMVPACK) $(if $(FFMPEG_DIR),--ffmpeg "$(FFMPEG_DIR)"); }
-$(FMVPACK)/INDEX.BIN: $(FMVPACK)/FMV.TRK
+	$(PY) tools/sharefmv.py own $(FMVPACK) && \
+	$(PY) -I tools/fmvpack.py build "$(PS1TRACK)" $(DISC)/files/FMV $(FMVPACK) $(if $(FFMPEG_DIR),--ffmpeg "$(FFMPEG_DIR)") && \
+	$(PY) tools/sharefmv.py done $(FMVPACK) $(FMV_TOOLS); }
+$(FMVPACK)/FMV.TRK $(FMVPACK)/INDEX.BIN: | $(FMVPACK)/made ;
 
 disc: $(BUILD)/disc/tomb.cue
 	$(if $(wildcard $(PSXDATA)/*.PSX),,@echo "Note: this disc has the retail Saturn sound samples. For the PlayStation's: make extract-ps1 (README.md)")

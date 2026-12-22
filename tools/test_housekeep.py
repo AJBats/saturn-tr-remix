@@ -1,7 +1,9 @@
 """Tests tools/housekeep.py on a throwaway repository: python -I tools/test_housekeep.py
 Every rule, above all that it never reaches through a link or takes what it should keep."""
+import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,7 +64,8 @@ root = tempfile.mkdtemp(prefix='hk')
 try:
     repo = os.path.join(root, 'repo')
     os.makedirs(os.path.join(repo, 'tools'))
-    shutil.copy(TOOL, os.path.join(repo, 'tools', 'housekeep.py'))
+    for tool in ('housekeep.py', 'links.py'):
+        shutil.copy(os.path.join(os.path.dirname(TOOL), tool), os.path.join(repo, 'tools', tool))
     write(os.path.join(repo, '.gitignore'), 'build/\nexternal_resources/\n', None)
     write(os.path.join(repo, 'code.txt'), 'one\n', None)
     git('init', '-q', '-b', 'main')
@@ -88,7 +91,15 @@ try:
     b = os.path.join(repo, 'build')
     disc(os.path.join(b, 'disc'))
     disc(os.path.join(b, 'disc_old'), extra=['0MAIN.elf', '0MAIN.map'])
-    disc(os.path.join(b, 'disc_young'), age=time.time() - 3600)
+    disc(os.path.join(b, 'disc_young'), age=time.time() - 1800)
+    disc(os.path.join(b, 'disc_tested'), age=time.time() - 4000)
+    disc(os.path.join(b, 'disc_marked_today'), age=time.time() - 4000, extra=['KEEP'])
+    disc(os.path.join(b, 'disc_running_today'), age=time.time() - 4000)
+    for name, state in (('waiting', 'waiting'), ('held', 'held'), ('done', 'done')):
+        disc(os.path.join(b, 'disc_q' + name), age=time.time() - 4000)
+        write(os.path.join(b, 'satqueue', '0001_' + name, 'job.json'),
+              json.dumps({'state': state, 'source': os.path.join(b, 'disc_q' + name)}))
+        disc(os.path.join(b, 'satqueue', '0001_' + name, 'disc'))
     disc(os.path.join(b, 'disc_marked'), extra=['KEEP'])
     disc(os.path.join(b, 'disc_state'), extra=['fight.mc0'])
     disc(os.path.join(b, 'disc_running'))
@@ -96,6 +107,8 @@ try:
     disc(os.path.join(b, 'disc_open'))
     disc(os.path.join(b, 'x', 'disc'))
     write(os.path.join(b, 'x', 'obj', 'a.o'))
+    disc(os.path.join(b, 'soak', 'disc'))
+    write(os.path.join(b, 'soak', 'KEEP'))
     write(os.path.join(b, 'disc_nocue', 'tomb_track01.iso'), 'data')
     disc(os.path.join(b, 'disc_linked'))
     link_dir(os.path.join(b, 'disc_linked', 'res'), res)
@@ -164,6 +177,7 @@ try:
           and 'would make' in dry.stdout)
 
     held = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', os.path.join(b, 'disc_running', 'tomb.cue').replace('\\', '/')])
+    held3 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', '--cue', 'build/disc_running_today/tomb.cue'])
     held2 = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'hw.py', 'test', os.path.relpath(os.path.join(b, 'disc_running2'), root)])
     handle = open(os.path.join(b, 'disc_open', 'tomb_track01.iso'), 'rb')
     handle2 = open(os.path.join(b, 'disc_copied', 'held_open.bin'), 'rb')
@@ -174,14 +188,23 @@ try:
     handle2.close()
     held.kill()
     held2.kill()
+    held3.kill()
+    held3.wait()
     held.wait()
     held2.wait()
 
     e = lambda *p: os.path.exists(os.path.join(b, *p))
     check('an old disc goes', not e('disc_old'))
     check("a tree's own build/disc stays", e('disc', 'tomb.cue'))
-    check('a recent disc stays', e('disc_young', 'tomb.cue'))
+    check('a disc just built, its test to come, stays', e('disc_young', 'tomb.cue'))
+    check("today's disc goes once its test is over", not e('disc_tested'))
+    check("today's disc marked KEEP stays", e('disc_marked_today', 'tomb_track01.iso'))
+    check("today's disc a program plays stays", e('disc_running_today', 'tomb_track01.iso'))
+    check('a disc queued for the Saturn stays', e('disc_qwaiting', 'tomb.cue') and e('disc_qheld', 'tomb.cue'))
+    check('a disc whose run is done goes', not e('disc_qdone'))
+    check("the queue's own copies are its own to clear", all(e('satqueue', '0001_' + n, 'disc', 'tomb.cue') for n in ('waiting', 'held', 'done')))
     check('KEEP holds a disc', e('disc_marked', 'tomb.cue'))
+    check("KEEP beside a build's disc folder holds the disc", e('soak', 'disc', 'tomb_track01.iso'))
     check('a save state holds a disc', e('disc_state', 'fight.mc0') and e('disc_state', 'tomb_track01.iso'))
     check('a disc named by a running program stays', e('disc_running', 'tomb.cue'))
     check('a disc named by a relative path stays', e('disc_running2', 'tomb.cue'))
@@ -266,11 +289,98 @@ try:
     check('drop refuses a fresh tree whose commit is not in main', 'not finished' in unmerged.stderr and os.path.exists(wt5))
     git('merge', '-q', '--no-ff', '-m', 'merge done', 'done')
     write(os.path.join(wt5, 'build', 'out.txt'), 'today', None)
-    check('the report lists a finished tree', 'hkwt_done' in run('--dry-run').stdout.split('worktrees finished')[-1].splitlines()[0])
+    check('the report says why a finished tree stays', 'hkwt_done: written to at' in run('--dry-run').stdout)
     gone_today = run('drop', 'hkwt_done')
     if gone_today.returncode:
         print(gone_today.stdout, gone_today.stderr)
     check('drop takes a finished tree written to today', not os.path.exists(wt5) and 'done' in git('branch', '--list', 'done').stdout)
+
+    # The run by itself: a merged tree goes an hour after it was last written to, and nothing else does.
+    def tree(name, commit=True, merge=True):
+        path = os.path.join(root, 'hka_' + name)
+        git('worktree', 'add', '-q', '-b', 'a_' + name, path)
+        write(os.path.join(path, 'build', 'notes.txt'), 'measured ' + name)
+        write(os.path.join(path, 'build', 'spot.mc0'), 'a save state')
+        write(os.path.join(path, 'build', 'obj', 'a.o'), 'object')
+        if commit:
+            write(os.path.join(path, name + '.txt'), 'work\n', None)
+            git('add', '.', cwd=path)
+            git('commit', '-qm', 'work of ' + name, cwd=path)
+        if merge and commit:
+            git('merge', '-q', '--no-ff', '-m', 'merge ' + name, 'a_' + name)
+        return path
+
+    def quiet_for(path, seconds):
+        when = time.time() - seconds
+        folder = git('rev-parse', '--absolute-git-dir', cwd=path).stdout.strip()
+        for top in (path, folder):
+            for d, _, names in os.walk(top):
+                for n in names:
+                    os.utime(os.path.join(d, n), (when, when))
+
+    trees = {n: tree(n) for n in ('gone', 'busy', 'changed', 'staged', 'newfile', 'named', 'inside', 'open', 'keep', 'queued', 'merging')}
+    trees['unmerged'] = tree('unmerged', merge=False)
+    trees['new'] = tree('new', commit=False)
+    trees['old_base'] = tree('old_base', commit=False)
+    write(os.path.join(trees['changed'], 'code.txt'), 'one\nnot committed\n', None)
+    write(os.path.join(trees['staged'], 'code.txt'), 'one\nstaged\n', None)
+    git('add', '.', cwd=trees['staged'])
+    write(os.path.join(trees['newfile'], 'new.cpp'), 'never added')
+    write(os.path.join(trees['gone'], 'run.log'), 'a log')
+    write(os.path.join(trees['keep'], 'build', 'disc_play', 'KEEP'))
+    write(os.path.join(b, 'satqueue', '0002_tree', 'job.json'),
+          json.dumps({'state': 'waiting', 'source': os.path.join(trees['queued'], 'build', 'disc')}))
+    write(os.path.join(git('rev-parse', '--absolute-git-dir', cwd=trees['merging']).stdout.strip(), 'MERGE_HEAD'), 'x')
+    for n, path in trees.items():
+        quiet_for(path, {'busy': 1800, 'old_base': 90000}.get(n, 4000))
+    sleeper = 'import time; time.sleep(120)'
+    programs = [subprocess.Popen([sys.executable, '-c', sleeper, trees['named']]), subprocess.Popen([sys.executable, '-c', sleeper], cwd=trees['inside'])]
+    handle = open(os.path.join(trees['open'], 'build', 'notes.txt'))
+    time.sleep(1)
+    would = run('--dry-run')
+    check('a dry run drops no tree', all(os.path.isdir(p) for p in trees.values()) and 'would drop the merged worktree hka_gone' in would.stdout)
+    auto = run()
+    handle.close()
+    for p in programs:
+        p.kill()
+        p.wait()
+    if auto.returncode:
+        print(auto.stdout, auto.stderr)
+    there = {n for n, p in trees.items() if os.path.exists(os.path.join(p, 'code.txt'))}
+    check('by itself: a merged tree goes', 'gone' not in there and 'hka_gone' not in git('worktree', 'list').stdout)
+    check('by itself: a tree without work of its own goes after a day', 'old_base' not in there)
+    kept = os.path.join(b, 'worktree_leftovers', 'hka_gone')
+    check('its results and save states are kept, its objects not', os.path.exists(os.path.join(kept, 'build', 'notes.txt'))
+          and os.path.exists(os.path.join(kept, 'build', 'spot.mc0')) and os.path.exists(os.path.join(kept, 'run.log'))
+          and not os.path.exists(os.path.join(kept, 'build', 'obj')))
+    check('its branch is kept', 'a_gone' in git('branch', '--list', 'a_gone').stdout)
+    for n, why in (('unmerged', 'commits not in main'), ('changed', 'an uncommitted change'), ('staged', 'a staged change'),
+                   ('newfile', 'a new file never added'), ('busy', 'a file written within the hour'), ('new', 'no work in it yet'),
+                   ('named', 'a program that names it'), ('keep', 'a disc marked KEEP'), ('queued', 'a run queued for the Saturn'),
+                   ('merging', 'a merge under way')):
+        check(f'by itself: a tree with {why} stays', n in there)
+    if os.name == 'nt':
+        check('by itself: a tree a program works in stays', 'inside' in there)
+        check('by itself: a tree with a file open stays', 'open' in there)
+    check('drop has no dry run', run('drop', 'hka_busy', '--dry-run').returncode != 0 and os.path.isdir(trees['busy']))
+
+    # Files shared read-only: what's dropped or cleared leaves the other names as they are.
+    entry = os.path.join(b, 'shared', 'levels', 'abc')
+    unused = os.path.join(b, 'shared', 'levels', 'def')
+    for folder in (entry, unused):
+        write(os.path.join(folder, 'LEVEL.PKD'), 'packed')
+        os.chmod(os.path.join(folder, 'LEVEL.PKD'), stat.S_IREAD)
+        os.utime(folder, (OLD, OLD))
+    mine = os.path.join(trees['busy'], 'build', 'data', 'LEVEL1.PKD')
+    os.makedirs(os.path.dirname(mine))
+    os.link(os.path.join(entry, 'LEVEL.PKD'), mine)
+    run()
+    check('a shared level a tree links to stays', os.path.exists(os.path.join(entry, 'LEVEL.PKD')))
+    check('one made today stays, used or not', os.path.exists(unused))
+    dropped = run('drop', 'hka_busy')
+    check('a tree with links to it is dropped', not os.path.exists(trees['busy']) or print(dropped.stdout, dropped.stderr))
+    check('and the shared level is whole and read-only', open(os.path.join(entry, 'LEVEL.PKD')).read() == 'packed'
+          and not os.stat(os.path.join(entry, 'LEVEL.PKD')).st_mode & stat.S_IWRITE)
 
     # Log watchers a session left running (tail -f, by full path and by a path from inside the tree) don't hold a tree.
     tail = shutil.which('tail')
@@ -398,6 +508,7 @@ try:
     plain = os.path.join(root, 'plain', 'tools')
     os.makedirs(plain)
     shutil.copy(tool, plain)
+    shutil.copy(os.path.join(os.path.dirname(TOOL), 'links.py'), plain)
     alone = subprocess.run([sys.executable, '-I', os.path.join(plain, 'housekeep.py'), 'check'], capture_output=True, text=True)
     check('check passes outside a git checkout', alone.returncode == 0)
 
@@ -425,24 +536,34 @@ try:
         f.write(b'pack\n')
     write(os.path.join(fmv, 'FMV.TRK'), 'pictures', OLD + 60)
     write(os.path.join(fmv, 'INDEX.BIN'), 'index', OLD + 60)
-    share = lambda tree, to: subprocess.run([sys.executable, '-I', SHARE, fmv, to, 'pack.py'], cwd=tree).returncode
+    def fmv_tool(tree, *args):
+        return subprocess.run([sys.executable, '-I', SHARE] + list(args), cwd=tree).returncode
+
+    share = lambda tree, to: fmv_tool(tree, 'link', fmv, to, 'pack.py')
+    own = lambda to: fmv_tool(repo, 'own', to)
     kept = lambda: open(os.path.join(fmv, 'FMV.TRK')).read() == 'pictures'
-    check('a worktree with the same tools links to the videos', share(wt9, out) == 0
-          and ino(os.path.join(out, 'FMV.TRK')) == ino(os.path.join(fmv, 'FMV.TRK')) and os.path.exists(os.path.join(out, 'INDEX.BIN')))
-    check('make finds them up to date', os.path.getmtime(os.path.join(out, 'FMV.TRK')) > os.path.getmtime(os.path.join(wt9, 'pack.py')))
-    own = lambda to: subprocess.run([sys.executable, '-I', SHARE, '--own', to]).returncode
-    check('the main checkout packs its own', share(repo, fmv) == 1 and kept())
+    made = lambda to: os.path.getmtime(os.path.join(to, 'made'))
+    track = os.path.join(out, 'FMV.TRK')
+    check('videos from before there were marks count as up to date', share(repo, fmv) == 0 and kept() and made(fmv) > OLD + 60)
+    check('a worktree with the same tools links to them', share(wt9, out) == 0
+          and ino(track) == ino(os.path.join(fmv, 'FMV.TRK')) and os.path.exists(os.path.join(out, 'INDEX.BIN')))
+    check('make finds them up to date', made(out) > os.path.getmtime(os.path.join(wt9, 'pack.py')))
+    check('and they are read-only', not os.stat(track).st_mode & stat.S_IWRITE)
     write(os.path.join(wt9, 'pack.py'), 'pack better', time.time())
-    check('other tools: packed here, the link left until then', share(wt9, out) == 1 and os.stat(os.path.join(out, 'FMV.TRK')).st_nlink == 2)
-    check('a file of its own to pack into, older than any tool', own(out) == 0 and os.path.getmtime(os.path.join(out, 'FMV.TRK')) == 0)
-    write(os.path.join(out, 'FMV.TRK'), 'new pictures', None)
+    check('other tools: packed here, the link left until then', share(wt9, out) == 1 and os.stat(track).st_nlink == 2)
+    check('a file of its own to pack into, older than any tool', own(out) == 0 and made(out) == 0 and os.path.getsize(track) == 0)
+    write(track, 'new pictures', None)
+    fmv_tool(wt9, 'done', out, 'pack.py')
     check("packing here leaves the main checkout's videos alone", kept())
-    check('a file with no other name is left as it is', own(out) == 0 and open(os.path.join(out, 'FMV.TRK')).read() == 'new pictures')
+    check('and is up to date after it', share(wt9, out) == 0 and open(track).read() == 'new pictures')
+    check('a file with no other name is written over, not replaced', own(out) == 0 and open(track).read() == 'new pictures')
     with open(os.path.join(wt9, 'pack.py'), 'wb') as f:
         f.write(b'pack\n')
-    share(wt9, out)
+    check('the old tools again: linked again', share(wt9, out) == 0 and open(track).read() == 'pictures')
     own(fmv)
-    check('the main checkout packing again leaves the worktree its videos', open(os.path.join(out, 'FMV.TRK')).read() == 'pictures')
+    check('the main checkout packing again leaves the worktree its videos', open(track).read() == 'pictures'
+          and os.path.getsize(os.path.join(fmv, 'FMV.TRK')) == 0)
+    os.remove(os.path.join(out, 'made'))
     check('nothing links to videos being packed', share(wt9, out) == 1)
 finally:
     if os.name == 'nt':
@@ -452,6 +573,9 @@ finally:
                 if os.lstat(p).st_file_attributes & 0x400:
                     os.rmdir(p)
                     dn.remove(d)
+    for dp, _, names in os.walk(root):
+        for n in names:
+            os.chmod(os.path.join(dp, n), stat.S_IWRITE)
     shutil.rmtree(root, ignore_errors=True)
 
 print(f'\n{len(failures)} failed' if failures else '\nall passed')

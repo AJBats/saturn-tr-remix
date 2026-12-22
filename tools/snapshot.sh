@@ -5,8 +5,8 @@
 # build, are hard links to the original disc's (as tools/mkdisc.py makes
 # them), so a snapshot costs the data track alone, 176 MB.
 #
-# A snapshot lasts two days, then tools/housekeep.py clears it. To hold one
-# longer: touch build/disc_NAME/KEEP. A batch of tests has no need of snapshots:
+# A snapshot goes once its test is over: tools/housekeep.py clears it when it was
+# made over an hour ago and nothing uses it. To hold one: touch build/disc_NAME/KEEP. A batch of tests has no need of snapshots:
 # build and test each in build/disc, as tools/hwtable.py does.
 #
 # usage: tools/snapshot.sh NAME     (quit Mednafen first if it has that disc)
