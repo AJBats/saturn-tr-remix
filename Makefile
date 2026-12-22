@@ -104,6 +104,12 @@ endif
 ifdef SAVE_SPOT
 CFLAGS  += -DSAVE_SPOT  # testing: a replay's takeover saves the game to the system memory's spot file (os.cpp)
 endif
+ifdef FOG_LINE
+CFLAGS  += -DFOG_LINE=$(FOG_LINE)   # testing: every level's draw distance (saturn/render.cpp drawFar); 20480 retail's
+endif
+ifdef HOLD_ITEMS
+CFLAGS  += -DHOLD_ITEMS # testing: no item but Lara and the effects moves, so that two discs at a spot (LOAD_SPOT) draw one scene
+endif
 ifdef LOAD_SPOT
 CFLAGS  += -DLOAD_SPOT  # testing: the boot loads the spot file's game (with START_LEVEL: that level first)
 endif
@@ -216,7 +222,7 @@ endif
 # sources compiled with -O2 in place of $(OPT) (touch them when it changes):
 # the renderer's, as the lab measures it; the game's logic in main.cpp
 # would overflow high work RAM
-O2_SRC  ?= saturn/render.cpp openlara/common.cpp $(wildcard renderer/*.cpp)
+O2_SRC  ?= saturn/render.cpp openlara/common.cpp $(filter-out renderer/blocks.cpp,$(wildcard renderer/*.cpp))
 $(patsubst %,$(BUILD)/obj/%.o,$(O2_SRC)): CXXFLAGS := $(subst $(OPT),-O2,$(CXXFLAGS))
 
 ORIG    := $(ER)/tomb_raider_usa
@@ -435,6 +441,7 @@ build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
 		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
+		tools/itemtables.py $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_ps1/$*.PKD $(PSXDATA)
@@ -446,6 +453,7 @@ build/data_anti/%.PKD build/data_anti/%.TEX build/data_anti/%.SUB build/data_ant
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
 		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
+		tools/itemtables.py $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_anti/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data_anti/$*.PKD $(PSXDATA)

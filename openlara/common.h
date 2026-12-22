@@ -1774,13 +1774,12 @@ struct ExtraInfoEnemy
 #define LOW_RAM_TOP         (0x00300000 - 256)  // the trace's header above (saturn/trace.cpp)
 
 // Low work RAM from the top down: the trace's header, the creatures' AI
-// slots, the save library's work area (saturn/backup.cpp, only while it's
-// used), the saved game's file (SAVE_AREA_ADDR: written as the game saves,
-// read as it loads, kept through the level's load between), then what the
-// level's pack and texture set leave (osLowAlloc), up to LOW_LEVEL_TOP.
-#define BACKUP_WORK_BYTES   (24 * 1024)
-#define BACKUP_WORK_ADDR    (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - BACKUP_WORK_BYTES)
-#define SAVE_AREA_ADDR      (BACKUP_WORK_ADDR - SAVEGAME_SIZE)
+// slots, the saved game's file (SAVE_AREA_ADDR: written as the game saves,
+// read as it loads, kept through the level's load between; a demo's input
+// while one plays), then what the level's pack and texture set leave
+// (osLowAlloc), up to LOW_LEVEL_TOP. The save library's own 24 KB are
+// borrowed from the renderer at each use (saturn/backup.cpp).
+#define SAVE_AREA_ADDR      (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - SAVEGAME_SIZE)
 #define LOW_LEVEL_TOP       SAVE_AREA_ADDR
 
 struct ItemObj
@@ -3378,6 +3377,7 @@ extern Nav::Cell* gLaraNavCells;
 extern int32 dynSectorsCount;
 extern int32 dynSectorsMax;
 const void* osMeshStore();
+const void* osRingMeshes(uint32 &bytes);
 const uint8* osLevelFile();
 #endif
 

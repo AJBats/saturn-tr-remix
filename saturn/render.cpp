@@ -16,6 +16,7 @@
 
 #include "render.h"
 #include "detail.h"
+#include "dsp.h"
 #include "plane.h"
 #include "screen.h"
 #include "crash.h"
@@ -39,13 +40,12 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
-#define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
 #define FACE_TYPE_FILL_S    7       // render::facesOther's 2D faces
 #define FACE_TYPE_LINE_H    8
 #define FACE_TYPE_LINE_V    9
 #define BAR_HEIGHT      5
 #define ROOM_TEXELS     6       // room faces' mip level: 4 x 1.5 texels a pixel along their lines
-#define DRAW_FAR        (20 * 1024) // the draw distance: 20 sectors, retail's
+#define DRAW_FAR        (20 * 1024) // the draw distance: 20 sectors, retail's (drawFar)
 #define TINY_WINDOW     256     // a portal's window under so many pixels isn't entered
 #define MAX_CALLS       384         // a frame's: its draws, and a viewport for each room seen
 #define NO_INDEX        0xFFFFFFFF
@@ -119,45 +119,7 @@ void setSceneClear(bool clear)
     gSceneClear = clear;
 }
 
-// What of a push block nothing can see: a side standing against a wall, a ledge or another block at least as
-// tall, both ends of the side (a block on its way between two squares has a side against two neighbours), or
-// its lower half against one half as tall; and its top, where the ceiling over every corner of it is no
-// higher (a block that fills a passage).
-// Where it is drawn is its frame's box, which a push carries along the way the block is turned.
-static uint32 blockHidden(const ItemObj* item)
-{
-    const AABBs &box = item->getBoundingBox(true);
-    const int32 bx = (box.minX + box.maxX) >> 1, bz = (box.minZ + box.maxZ) >> 1;
-    const uint32 turn = uint16(item->angle.y + 0x2000) >> 14;
-    static const int8 across[4][4] = { { 1, 0, 0, 1 }, { 0, 1, -1, 0 }, { -1, 0, 0, -1 }, { 0, -1, 1, 0 } };    // the mesh's x, z in the level
-    const int8* m = across[turn];
-    const int32 x = item->pos.x + m[0] * bx + m[1] * bz, z = item->pos.z + m[2] * bx + m[3] * bz;
-    const int32 floor = item->pos.y + box.maxY, top = floor - 1024 + 16;
-    static const int8 sides[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };     // the mesh's -x +x -z +z
-    uint32 hidden = 0;
-    for (int32 s = 0; s < 4; s++)
-    {
-        const int32 nx = m[0] * sides[s][0] + m[1] * sides[s][1], nz = m[2] * sides[s][0] + m[3] * sides[s][1];
-        int32 ledge = 1024;     // how far up the side the lower of its two neighbours stands
-        for (int32 end = -1; end <= 1; end += 2)
-        {
-            const int32 px = x + nx * 640 - nz * end * 448, pz = z + nz * 640 + nx * end * 448;
-            const Sector* sector = item->room->getRoom(px, floor - 512, pz)->getSector(px, pz);
-            if (sector->floor != NO_FLOOR) {
-                ledge = X_MIN(ledge, floor - (sector->floor << 8));
-            }
-        }
-        hidden |= ledge >= 1024 - 16 ? 1u << s : ledge >= 512 - 16 ? 32u << s : 0;
-    }
-    bool open = false;
-    for (int32 corner = 0; corner < 4 && !open; corner++)
-    {
-        const int32 px = x + (corner & 1 ? 448 : -448), pz = z + (corner & 2 ? 448 : -448);
-        const Sector* sector = item->room->getRoom(px, floor - 512, pz)->getSector(px, pz);
-        open = sector->roomAbove != NO_ROOM || (sector->ceiling << 8) < top - 32;
-    }
-    return hidden | (open ? 0 : 16);
-}
+uint32 blockFaces(const ItemObj* item);     // blocks.cpp
 
 // --- things under the floor on VDP2, named by hand ------------------------------
 
@@ -280,7 +242,7 @@ void renderModel(const ItemObj* item)
         c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
     }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
-        c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
+        c->flags |= FACE_GRID | blockFaces(item);
     }
 }
 
@@ -1559,7 +1521,74 @@ static render::Command clearCommand()
     return c;
 }
 
+static void ringLevel(uint8* store);
 static void crystalLevel(const uint8* store, uint32 offset);
+
+// A level's draw distance with the PlayStation's light, whose fog ends in black, where that is short of DRAW_FAR: the
+// rooms, what stands in them and the planes all end there, nothing past it left to show but a save crystal's speck.
+// By half sectors, the farther of what the bot's play of the level needs to look as it does at DRAW_FAR
+// (tools/picsoak.py) and what the light and the open space let be seen from anywhere she can stand (tools/fogsight.py,
+// its worst places looked at). The Colosseum has none: from its stands the arena's sand and pillars show to DRAW_FAR.
+// None is nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
+static const struct { LevelID level; int32 far; } gFogLines[] = {
+    { LVL_TR1_1,   17408 },
+    { LVL_TR1_2,   17408 },
+    { LVL_TR1_3A,  19968 },
+    { LVL_TR1_3B,  17408 },
+    { LVL_TR1_4,   16384 },
+    { LVL_TR1_6,   18432 },
+    { LVL_TR1_7A,  17408 },
+    { LVL_TR1_7B,  17408 },
+    { LVL_TR1_8A,  18944 },
+    { LVL_TR1_8B,  17920 },
+    { LVL_TR1_8C,  19968 },
+    { LVL_TR1_10A, 17408 },
+    { LVL_TR1_10B, 16896 },
+    { LVL_TR1_10C, 16896 },
+};
+
+int32 renderDrawFar(LevelID level)
+{
+    if (!gPs1Colours || !PS1_LIGHTING)
+        return DRAW_FAR;
+#ifdef FOG_LINE     // testing: a word of the program's data, so that builds that differ in it alone lie alike
+    static volatile int32 line = FOG_LINE;
+    return line;
+#endif
+    for (uint32 i = 0; i < sizeof(gFogLines) / sizeof(gFogLines[0]); i++) {
+        if (gFogLines[i].level == level)
+            return gFogLines[i].far;
+    }
+    return DRAW_FAR;
+}
+
+#if defined(HW_LOG) || defined(PERF_SOAK)
+static int32 gDrawFar;      // the frames' now
+
+// Testing: the draw distance to change to at the next frame's top, 0 as it is (the debug menu, tools/picsoak.py).
+extern "C" { volatile int32 gDrawFarWanted; }
+
+void renderDrawFarStep()
+{
+    const int32 far = *uncached(&gDrawFarWanted);
+    if (far && far != gDrawFar)
+    {
+        gDrawFar = far;
+        render::frameFar(far);
+        planeFar(far);
+    }
+}
+
+bool renderFogLineOn()
+{
+    return gDrawFar != DRAW_FAR;
+}
+
+void renderFogLineSet(bool on)
+{
+    *uncached(&gDrawFarWanted) = on ? renderDrawFar(gLevelID) : DRAW_FAR;
+}
+#endif
 
 void renderLevelInit()
 {
@@ -1631,6 +1660,7 @@ void renderLevelInit()
         while (1);  // TODO error screen
     }
     const uint8* storeBytes = (const uint8*)store;
+    ringLevel((uint8*)store);
     crystalLevel(storeBytes, store->crystal);
     render::bodiesFar(store->bodies ? (const uint16_t*)(storeBytes + store->bodies) : nullptr);
     gMips = store->mips ? storeBytes + store->mips : nullptr;
@@ -1684,7 +1714,11 @@ void renderLevelInit()
         crashLog("VERTS", uint32(failed));
         while (1);  // TODO error screen
     }
-    render::frameFar(DRAW_FAR);
+    render::frameFar(renderDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
+#if defined(HW_LOG) || defined(PERF_SOAK)
+    gDrawFar = renderDrawFar(gLevelID);
+    *uncached(&gDrawFarWanted) = 0;
+#endif
     render::roomsTiny(TINY_WINDOW);
 
     uint32 hints = 0;
@@ -1824,6 +1858,61 @@ static int32 gCrystalNearest;           // its, -1: none yet
 static bool gCrystalColours;            // its colours to VDP1 with the faces
 static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
 static bool gCrystalStaged;
+
+// --- the inventory ring's meshes ----------------------------------------------
+
+// Those only the ring draws lie in VDP2's VRAM (os.cpp osRingMeshes), and are read in the rooms' rotations
+// (verticesRoomsRoom), which the ring's frames don't use: copied there before the first of them, and again
+// after any frame with rooms (the scene behind the ring drawn again).
+static const void* gRing;       // none: with the level's others
+static uint32 gRingBytes;
+static bool gRingIn;            // they're in the rooms' rotations
+
+static void ringCopy()
+{
+    uint32_t room;
+    uint32* out = (uint32*)render::verticesRoomsRoom(room);
+    const volatile uint32* in = (const volatile uint32*)gRing;
+    for (uint32 i = 0; i < gRingBytes / 4; i += 4)
+    {
+        out[i] = in[i];
+        out[i + 1] = in[i + 1];
+        out[i + 2] = in[i + 2];
+        out[i + 3] = in[i + 3];
+    }
+    gRingIn = true;
+}
+
+// The level's store with the ring's records where they're read, copied there for the renderer's tables (verticesInit).
+static void ringLevel(uint8* store)
+{
+    const render::MeshStore* s = (const render::MeshStore*)store;
+    gRing = osRingMeshes(gRingBytes);
+    gRingIn = false;
+    if (!gRing)
+        return;
+    uint32_t room;
+    const uint32 at = uint32(render::verticesRoomsRoom(room));
+    if (gRingBytes > room)
+    {
+        crashLog("RING", gRingBytes);
+        while (1);  // TODO error screen
+    }
+    ringCopy();
+    // an offset from the store, past its end or before its start
+    const uint32 move = at - (uint32(store) + s->ring);
+    uint32* records = (uint32*)(store + s->records);
+    uint32* sets = (uint32*)(store + s->faceSets);
+    for (uint32 i = 0; i < s->recordCount; i++)
+    {
+        if (records[i] >= s->ring) {
+            records[i] += move;
+        }
+        if (sets[i] + s->faceSets >= s->ring) {
+            sets[i] += move;
+        }
+    }
+}
 
 static void crystalLevel(const uint8* store, uint32 offset)
 {
@@ -2104,8 +2193,25 @@ void* renderScratch(uint32 size)
     return render::gFrameCmds;
 }
 
+// The rooms' vertices, for what runs between two frames (the save library):
+// the slave and the DSP done with them, no room projected ahead, and this
+// CPU's cache without them. The next frame with rooms writes them anew.
+static_assert(sizeof(gVertices) >= RENDER_BORROW_BYTES, "what the renderer lends");
+void* renderBorrow()
+{
+    render::frameNextDrop();
+    slaveWait();
+    gAheadWalked = false;
+    while (dspBusy()) {
+        busPause();
+    }
+    cachePurge();
+    return gVertices;
+}
+
 void renderStop()
 {
+    gRingIn = false;
     render::frameNextDrop();
     gAheadWalked = false;
     gListPending = false;
@@ -2137,7 +2243,7 @@ void stageEnd(uint32_t stage)
 
 #ifdef DEPTH_STUDY
 // tools/depthsee.py's views: while the first word is set, the game's frames are drawn from this room, place,
-// tilt and turn in place of the camera's (game.h gameRender)
+// tilt and turn in place of the camera's (game.h gameRender); 2: with the push blocks whole (blockFaces)
 int32 gStudyView[7];
 #endif
 
@@ -2211,6 +2317,18 @@ void flush_c()
         render::roomsNone();
         render::frameNextDrop();
         gAheadWalked = false;
+        if (gInventoryFrame && gRing && !gRingIn)
+        {
+            slaveWait();
+            while (dspBusy()) {
+                busPause();
+            }
+            ringCopy();
+        }
+    }
+    else
+    {
+        gRingIn = false;    // the rooms' again
     }
     int32_t fills;
     render::roomsFills(fills);
