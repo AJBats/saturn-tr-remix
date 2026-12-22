@@ -34,7 +34,8 @@ import hw  # noqa: E402
 QUEUE = os.path.join(os.path.dirname(ROOT), 'TombRaiderSaturn', 'build', 'satqueue')
 PLAYER = 'someone playing'
 PLAY_MINUTES = 7 * 24 * 60
-HELD_SCENE = 0.6        # how far a still scene's rooms, meshes and faces may differ a frame
+HELD_SCENE = dict(rooms=0.6, meshes=0.6, faces=1.5)  # how far a still scene's may differ a frame (faces: the water's
+                                                    # shimmers come and go, and Mednafen counts fewer frames)
 
 
 def job_paths():
@@ -115,7 +116,7 @@ def check(job, result):
     if want['level'] and want['level'] != got['level']:      # 0: Mednafen's run was read before the disc set it
         return f'level {got["level"]}, not {want["level"]}'
     still = job['expect'].get('still', True)
-    off = [f'{k} {got[k]:.1f}, not {want[k]:.1f}' for k in ('rooms', 'meshes', 'faces') if abs(got[k] - want[k]) > HELD_SCENE]
+    off = [f'{k} {got[k]:.1f}, not {want[k]:.1f}' for k, far in HELD_SCENE.items() if abs(got[k] - want[k]) > far]
     return 'another scene: ' + ', '.join(off) if still and off else ''
 
 
