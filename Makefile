@@ -439,6 +439,10 @@ $(shell mkdir -p build/planes && for l in $(LEVELS); do f=build/planes/$$l; if [
 # and only for a change to render.cpp's one table that tools/itemtables.py reads
 $(shell sed -n '/kObjectCurve\[PS1_BASE + 1\] = {/,/}/p' saturn/render.cpp > build/planes/object_curve.new; \
 	cmp -s build/planes/object_curve.new build/planes/object_curve || cp build/planes/object_curve.new build/planes/object_curve)
+# and for the numbers tools/pack_level.py takes from the headers (header_number), not for all else in those
+$(shell grep -hE '^#define +(DETAIL_SLOT_SIZE|DETAIL_MIN_FULL_SLOTS|DETAIL_MIP_SLOTS|SHIMMER_VRAM_BYTES|SHADE_TABLE_SIZE)[^A-Z0-9_]' \
+	renderer/types.h saturn/detail.h renderer/faces.h > build/planes/header_numbers.new; \
+	cmp -s build/planes/header_numbers.new build/planes/header_numbers || cp build/planes/header_numbers.new build/planes/header_numbers)
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).made)
 
@@ -458,7 +462,7 @@ build/data_anti/%.PKD: | build/data_anti/%.made ;
 build/data/%.made: $$(if $$(wildcard build/data/$$*.PKD),,FORCE) \
 		tools/pack_level.py tools/ps1art.py tools/lightfix.py tools/itemtables.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
 		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
-		openlara/common.h saturn/vram.h saturn/sound.h saturn/detail.h renderer/faces.h renderer/types.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(call PACK,data)
 
@@ -471,7 +475,7 @@ build/data_ps1/%.made: $$(if $$(wildcard build/data_ps1/$$*.PKD),,FORCE) \
 		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
-		openlara/common.h saturn/vram.h saturn/sound.h saturn/detail.h renderer/faces.h renderer/types.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_ps1/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_ps1)
 
@@ -483,7 +487,7 @@ build/data_anti/%.made: $$(if $$(wildcard build/data_anti/$$*.PKD),,FORCE) \
 		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
-		openlara/common.h saturn/vram.h saturn/sound.h saturn/detail.h renderer/faces.h renderer/types.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_anti/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_anti)
 
