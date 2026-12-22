@@ -64,7 +64,7 @@ to the nearest quarter turn (items keep only that); LARA_START=<room>@<x>:<y>:<z
 puts her at that world position exactly (make's START_YAW turns her exactly).
 START_TRIGGER=<item>,<item>... puts a trigger under Lara's start that
 activates those items, as the level's own triggers do (enemies awake around
-her from the start); her sector must have no floor data of its own. An entry
+her from the start), in place of her sector's own trigger. An entry
 flip<N> in it turns flip map N on there once the save game has all of map
 N's bits (a poke of gSaveGame.flipmaps[N] to 31 flips the rooms).
 
@@ -106,6 +106,7 @@ import meshstore  # noqa: E402
 import planepack  # noqa: E402
 import ps1art  # noqa: E402
 import trsat  # noqa: E402
+import viewfaces  # noqa: E402
 import waterline  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2189,6 +2190,7 @@ class Packer:
 
             flags = (room.flags & 1) | (ROOM_DOORWAY if getattr(room, "doorway", False) else 0) | \
                 (ROOM_UNDER if getattr(room, "under", False) else 0) | (ROOM_EMPTY if getattr(room, "empty", False) else 0)
+            room.packed = quads, room_quads, facing, triangles
             infos.append(struct.pack(">4h4H4B4B6H8I",
                 room.x // 256, room.z // 256, y_bottom, y_top,
                 len(room.quads), len(room.triangles), len(room.vertices), len(room.sprites),
@@ -2681,6 +2683,7 @@ class Packer:
         out.raw(getattr(lvl, "water_art", bytes(4)))
 
         rooms = self.write_rooms(out)
+        self.view_faces = viewfaces.section(lvl)
         shared = self.textures.share_see_through(lvl.anim_ranges)
         if shared:
             print(f"{lvl.name}: animated room textures {', '.join(shared)} see-through in every frame")
@@ -3060,15 +3063,20 @@ def start_trigger(lvl, items, flips, at=None, end=False):
     room = lvl.rooms[room_index]
     index = (x - room.x) // 1024 * room.z_sectors + (z - room.z) // 1024
     sector = room.sectors[index]
-    if sector[0]:
-        raise ValueError(f"START_TRIGGER: the sector already has floor data at {sector[0]}")
+    own = []        # the sector's portal and slopes, kept before the trigger, which takes its own one's place
+    place = sector[0]
+    while place and lvl.floors[place] & 0x1F in (1, 2, 3) and not (own and own[-2] & 0x8000):
+        own += lvl.floors[place:place + 2]
+        place += 2
+    if own:
+        own[-2] &= 0x7FFF
     words = [0x8004, 0x3E00] + [i & 0x3FF for i in items]     # trigger (ACTIVATE), its mask
     words += [3 << 10 | f for f in flips]                       # FLIP: the mask above completes it
     if end:
         words.append(7 << 10)                                   # END
     words[-1] |= 0x8000
     room.sectors[index] = (len(lvl.floors),) + sector[1:]
-    lvl.floors += words
+    lvl.floors += own + words
 
 
 # With PS1_LIGHTING=1 every colour is held as the PlayStation draws it under a vertex colour of
@@ -3267,7 +3275,7 @@ def ring_meshes(lvl):
     return mine - others
 
 
-def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), ring=()):
+def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), view=b"", ring=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -3280,8 +3288,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     their table (renderer/types.h MeshMip: a count and a pad, then each
     one's); plants: the trees (Packer.plants), their records after the level's, and their table (renderer/types.h
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
-    (Packer.reach: room << 8 | index and the room beyond, a count first); ring: ring_meshes', whose records go last
-    unless something else draws them too."""
+    (Packer.reach: room << 8 | index and the room beyond, a count first); view: viewfaces.section's; ring: ring_meshes',
+    whose records go last unless something else draws them too."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -3309,7 +3317,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     drawn |= {place[f] for _, f, *_ in plants} | {place[r] for _, _, levels in mips for r, _ in levels if r is not None}
     alone = {index[i] for i in ring} - drawn
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
-                           crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out, alone)
+                           crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out, view,
+                           alone)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -3479,7 +3488,7 @@ def main():
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
-                       packer.reach, ring_meshes(lvl))
+                       packer.reach, packer.view_faces, ring_meshes(lvl))
     with open(os.path.splitext(out_path)[0] + ".MSH", "wb") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

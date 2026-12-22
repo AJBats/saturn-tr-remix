@@ -241,8 +241,11 @@ endif
 # MEASURE=1: the release's layout with the frame's numbers summed and shown at the end of a window
 # (saturn/measure/measure.cpp, tools/relmeasure.py, tools/hwtest.sh); a release build otherwise, no START_LEVEL
 ifeq ($(MEASURE),1)
+, := ,
 GAME_SRC += saturn/measure/measure.cpp
 LDFLAGS += -Wl,--wrap=vblankInHandler -Wl,--wrap=_Z10fmvPicturePKcii -Wl,--wrap=_Z7fmvPlayPKcb
+# MEASURE_PAD=1|2|3: the pad held for her (measure.cpp kPad), the window from MEASURE_FROM; MEASURE_TALL=0|1: the lines
+LDFLAGS += $(if $(MEASURE_PAD),-Wl$(,)--wrap=_Z10padButtonsv)
 endif
 
 DISC_TXT := ABS.TXT=disc/ABS.TXT BIB.TXT=disc/BIB.TXT CPY.TXT=disc/CPY.TXT
@@ -351,14 +354,15 @@ ifeq ($(MEASURE),1)
 MEASURE_LEVEL ?= LVL_TR1_1
 # the spot's level and heading, written when they change, so a build directory used at another spot remakes what
 # depends on them (FLAGS_FILE's way)
+MEASURE_SPOT := $(MEASURE_LEVEL) $(MEASURE_YAW) $(MEASURE_PAD) $(MEASURE_TALL) $(MEASURE_FROM) $(MEASURE_X) $(MEASURE_Z) $(MEASURE_Z2) $(MEASURE_NODRAW)
 MEASURE_FILE := $(BUILD)/gen/measure_spot.txt
-$(shell mkdir -p $(BUILD)/gen && echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' | cmp -s - $(MEASURE_FILE) || echo '$(MEASURE_LEVEL) $(MEASURE_YAW)' > $(MEASURE_FILE))
+$(shell mkdir -p $(BUILD)/gen && echo '$(MEASURE_SPOT)' | cmp -s - $(MEASURE_FILE) || echo '$(MEASURE_SPOT)' > $(MEASURE_FILE))
 $(BUILD)/gen/measure_probe.h: saturn/measure/probe.cpp $(HEADERS) $(MEASURE_FILE) | check-toolchain
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -DMEASURE_LEVEL=$(MEASURE_LEVEL) -S -o $(@D)/measure_probe.s $<
 	$(PY) tools/relmeasure.py probe $(@D)/measure_probe.s $@
 $(BUILD)/obj/saturn/measure/measure.cpp.o: $(BUILD)/gen/measure_probe.h $(MEASURE_FILE)
-$(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(if $(MEASURE_YAW),-DMEASURE_YAW=$(MEASURE_YAW))
+$(BUILD)/obj/saturn/measure/measure.cpp.o: CXXFLAGS += $(foreach v,YAW PAD TALL FROM X Z Z2 NODRAW,$(if $(MEASURE_$(v)),-DMEASURE_$(v)=$(MEASURE_$(v))))
 endif
 $(BUILD)/0MAIN.elf: $(patsubst %,$(BUILD)/obj/%.o,$(GAME_SRC)) saturn/saturn.ld
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
@@ -428,7 +432,7 @@ levels: $(foreach l,$(LEVELS),build/data/$(l).PKD)
 
 build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%.ITX build/data/%.MSH build/data/%.PLC build/data/%.PLN &: \
 		tools/pack_level.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(PY) tools/pack_level.py $(DISC)/files/DATA $* build/data/$*.PKD $(PSXDATA)
@@ -439,7 +443,7 @@ build/data/%.PKD build/data/%.TEX build/data/%.SUB build/data/%.SFX build/data/%
 # on its Gamma item, is between the two sets (saturn/os.cpp).
 build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.SFX build/data_ps1/%.ITX build/data_ps1/%.MSH build/data_ps1/%.PLC build/data_ps1/%.PLN &: \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
@@ -451,7 +455,7 @@ build/data_ps1/%.PKD build/data_ps1/%.TEX build/data_ps1/%.SUB build/data_ps1/%.
 # the second set's, so a level takes the same RAM and VRAM either way.
 build/data_anti/%.PKD build/data_anti/%.TEX build/data_anti/%.SUB build/data_anti/%.SFX build/data_anti/%.ITX build/data_anti/%.MSH build/data_anti/%.PLC build/data_anti/%.PLN &: \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/crystalart.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
