@@ -6,8 +6,8 @@ emulated in full, its work and its cache line fills a frame, beside the Saturn's
 
 The numbers are relmeasure.py's (the game's own gStats summed over frames of its window) and the line fills of each
 CPU over FILL_FRAMES frames. A held scene repeats itself, so 120 frames say what the Saturn's 1,800 do;
-a scene with creatures loose needs them all (1700). MEDNAFEN_EXE names a Mednafen with cache_study_start (the main
-checkout's sibling mednafen_cache_v2.exe by default)."""
+a scene with creatures loose needs them all (1700). MEDNAFEN_EXE names a Mednafen with cache_study_start and
+ss.sh2.cost.slow (the main checkout's sibling mednafen_sat/mednafen_sat2.exe by default, branch sat-cost)."""
 import array
 import hashlib
 import json
@@ -19,12 +19,14 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 OUT = os.path.join(ROOT, 'build', 'satmodel')
-FORK = os.path.join(os.path.dirname(ROOT), 'mednafen_cache_v2.exe')
+FORK = os.path.join(os.path.dirname(ROOT), 'mednafen_sat', 'mednafen_sat2.exe')
 LINES = 131073          # the fork's counts: low work RAM's 65536 lines, high's, the rest
 FILL_FRAMES = 60
 FRAMES_AT = 60          # frames into the window the sums are taken from
 VDP1_SCALE = float(os.environ.get('VDP1_SCALE', 0))
-SETTINGS = os.environ.get('MED_SET', '').split()       # NAME=VALUE: Mednafen settings over the timed home's
+# Mednafen settings over the timed home's, NAME=VALUE. Mednafen's CPUs run some 8.7% fast for this game: these two slow
+# them to the Saturn's, set from main17's Midas garden and Colosseum and pin's ledge. MED_SET= for the stock speed.
+SETTINGS = os.environ.get('MED_SET', 'ss.sh2.cost.slow=1350 ss.sh2.cost.slow_slave=1380').split()
 KEPT = ('MOST', 'LEVEL', 'MAGIC')       # not sums
 
 
