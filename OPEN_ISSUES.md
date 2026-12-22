@@ -2139,6 +2139,12 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - **Fix:** the line removed. The 2,400 random ticks that found it now run as retail to the last. Every level's own route plays as before.
 - Found by `tools/retailmonkey.py`: random play off the bot's route, on the host and on retail, tick for tick.
 
+### 452. Walk pressed in the middle of a turn: Lara turns further than in retail
+*Severity: some degrees of turn · Confidence: confirmed (retail played beside the host) · Fix: done (branch `bot-blindspots`)*
+
+- Turning on the spot past the slow turn's speed, with walk then pressed: retail's LaraAsTurnR and LaraAsTurnL (0601b5e8, 0601b66c) hold the turn to 4 degrees a tick at once. Ours held it only while no other state was asked for, and the fast turn had been the tick before, so the turn went on at its speed: 945 where retail turned 364, and three ticks to end where retail took one.
+- **Fix:** the speed is held whenever the fast turn isn't asked for on this tick, as retail. The 2,400 random ticks that found it (Colosseum) run as retail to the last. Every level's own route plays as before.
+
 ### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
 *Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
 

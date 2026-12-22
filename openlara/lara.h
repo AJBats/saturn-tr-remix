@@ -755,9 +755,7 @@ struct Lara : ItemObj
         if (extraL->weaponState == WEAPON_STATE_READY || (turnSpeed > LARA_TURN_SLOW && !(input & IN_WALK)))
         {
             goalState = STATE_TURN_FAST;
-        }
-
-        if (goalState == state) {
+        } else {
             turnSpeed = X_MIN(turnSpeed, LARA_TURN_SLOW);
         }
 
@@ -774,9 +772,7 @@ struct Lara : ItemObj
         if (extraL->weaponState == WEAPON_STATE_READY || (turnSpeed < -LARA_TURN_SLOW && !(input & IN_WALK)))
         {
             goalState = STATE_TURN_FAST;
-        }
-
-        if (goalState == state) {
+        } else {
             turnSpeed = X_MAX(turnSpeed, -LARA_TURN_SLOW);
         }
 
