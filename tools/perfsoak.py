@@ -2,6 +2,7 @@
 
     make disc BUILD=build/ps_NAME REPLAY=build/bot/CHAIN.rpl PERF_SOAK=1 FMV=saturn
     python -I tools/perfsoak.py run build/ps_NAME build/bot/CHAIN.rpl NAME [--workers 8] [--levels LEVEL5,LEVEL7A]
+    python -I tools/perfsoak.py run build/ps_NAME build/bot/CHAIN.rpl NAME --resume     (a run that was stopped)
     python -I tools/perfsoak.py report NAME [NAME ...]
     python -I tools/perfsoak.py tables NAME
     python -I tools/perfsoak.py where NAME [NAME ...] --level LEVEL5 [--top 12]
@@ -28,7 +29,12 @@ work, in FRT ticks (tools/satsample.py sets them beside the Saturn's).
 
 The workers run a Mednafen that draws only the frames a picture is taken of (capture.py soak; --plain: the everyday one),
 after the PC's other work. 2026-12-22, a 13600K with seven other Mednafens going: 15 at once play 480 ticks a second
-in all, 8 play 384, and the bot's chain is 1.2 million. A worker whose Mednafen crashes is started again.
+in all, 8 play 384, and the bot's chain is 1.2 million.
+
+Each worker saves its level and its counts every CHECKPOINT vertical blanks (two files in turn, in
+build/perfsoak/NAME/saves). One whose Mednafen crashes goes on from there, and --resume takes up a whole run that was
+stopped: levels done stay done, the others go on from their last save, the same game with times a hair off
+(docs/many-mednafens.md). The runner's workers end with it.
 
 Mednafen's VDP1 runs slower than the Saturn's (memory: review-spots, the Saturn's 0.8 of Mednafen's), so frames
 held up by VDP1 look tighter than they are; the CPUs' margin leaves VDP1 out. Speeds from here are Mednafen's:
@@ -42,11 +48,14 @@ import argparse
 import glob
 import json
 import os
+import pickle
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
@@ -61,7 +70,9 @@ if not os.path.exists(ds.NM):
 
 OUT = os.path.join(ROOT, 'build', 'perfsoak')
 STEP = 240
-TRIES = 3               # a level whose worker fails (its Mednafen crashed) is played again, this many times in all
+TRIES = 3               # a level whose worker fails (its Mednafen crashed) is taken up again, this many tries in all,
+                        # the last from the level's start
+CHECKPOINT = 7200       # vertical blanks between a worker's saves (about two minutes with fifteen at once)
 IDLE = 30000            # a worker with no frame counted for this long ends
 # the renderer's fixed tables (saturn/render.cpp gPerfTablesLeft, in its order) and their sizes; the last two are no
 # tables but rooms left out of a frame, for want of vertices or of a copy of their geometry (fewest left: minus how many)
@@ -167,7 +178,47 @@ def pair_at(window, tick):
     return len(window.pairs), first
 
 
+def save_base(a, i):
+    return os.path.join(OUT, a.name, 'saves', f'{a.level}_{i}').replace(os.sep, '/')
+
+
+def save_checkpoint(m, a, i, counts):
+    """The emulator's state and the worker's own counts, to go on from. The counts are written once the state is whole."""
+    base = save_base(a, i)
+    if os.path.exists(base + '.pickle'):
+        os.replace(base + '.pickle', base + '.old')
+    m.send(f'save_state {base}.mcs', 'ok save_state', 120)
+    with open(base + '.tmp', 'wb') as f:
+        pickle.dump(dict(counts, run=a.run, size=os.path.getsize(base + '.mcs'), state=base + '.mcs', slot=i), f)
+    os.replace(base + '.tmp', base + '.pickle')
+
+
+def newest_checkpoint(a):
+    """This run's furthest save of the level, or None."""
+    found = []
+    for i in range(2):
+        try:
+            with open(save_base(a, i) + '.pickle', 'rb') as f:
+                c = pickle.load(f)
+            if c['run'] == a.run and os.path.getsize(c['state']) == c['size']:
+                found.append(c)
+        except (OSError, EOFError, pickle.UnpicklingError):
+            continue
+    return max(found, key=lambda c: c['frame'], default=None)
+
+
+def end_with_runner():
+    """The runner holds the other end of this worker's stdin: once that is gone the worker ends, and its Mednafen with it."""
+    def wait():
+        while os.read(0, 1):        # not sys.stdin: its lock, held here, would fail the worker as it exits
+            pass
+        os._exit(1)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def worker(a):
+    if a.run:
+        end_with_runner()
     cap, syms, cursor, replay_ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
     soak = symbol(a.disc, '_gPerfSoak')
     ring, ring_at = symbol(a.disc, '_gPerfRing'), symbol(a.disc, '_gPerfRingAt')
@@ -186,14 +237,19 @@ def worker(a):
     timed_home(tag, a.untimed)
     m = cap.Mednafen(f'{a.disc}/disc/tomb.cue', tag, fast=True, life=12 * 3600, soak=not a.plain)     # a level, under load
     out = os.path.join(OUT, a.name)
-    os.makedirs(out, exist_ok=True)
+    os.makedirs(os.path.join(out, 'saves'), exist_ok=True)
+    saved = newest_checkpoint(a) if a.run and not a.fresh else None
     try:
         m.send('deterministic', 'deterministic', 10)
         # stopped where the game is about to start, its memory set up (from boot, the level and cursor are
         # anything before that), and there written the level's carry if it isn't the chain's start
-        m.send(f'breakpoint {symbol(a.disc, "_replayCarryPoint"):08X}', 'ok breakpoint', 10)
-        m.send('run', 'break pc=', 600)
-        if carry:
+        if not saved:
+            m.send(f'breakpoint {symbol(a.disc, "_replayCarryPoint"):08X}', 'ok breakpoint', 10)
+            m.send('run', 'break pc=', 600)
+        if saved:
+            m.send(f'load_state {saved["state"]}', 'ok load_state', 120)
+            window.written, mine = saved['written'], saved['mine']
+        elif carry:
             tick, level, seed_logic, seed_draw, progress = carry
             at, first = pair_at(window, tick)
             data = struct.pack('>7I', 1, level, tick, at, first, seed_logic & 0xFFFFFFFF, seed_draw & 0xFFFFFFFF) + progress
@@ -203,8 +259,9 @@ def worker(a):
             mine = level
         else:
             mine = ids.index('LVL_TR1_1')
-        m.send('breakpoint_clear', 'breakpoint', 10)
-        m.send(f'poke {soak:x} ff ff ff ff', 'ok poke', 30)    # another level: the counts start again
+        if not saved:
+            m.send('breakpoint_clear', 'breakpoint', 10)
+            m.send(f'poke {soak:x} ff ff ff ff', 'ok poke', 30)    # another level: the counts start again
         if vram:
             vtaken = m.word(vram_at)    # this level's frames from here
         pairs = len(window.pairs)
@@ -214,6 +271,14 @@ def worker(a):
         if a.pictures:
             os.makedirs(pictures, exist_ok=True)
         next_picture = ((carry[0] if carry else 0) // a.pictures + 1) * a.pictures if a.pictures else None
+        slot, save_due = 0, a.checkpoint
+        if saved:
+            frame, frames, idle, last, prev, timeline, next_picture = (saved[k] for k in (
+                'frame', 'frames', 'idle', 'last', 'prev', 'timeline', 'next_picture'))
+            kept, taken, lost, vkept, vtaken, vlost, tables = (saved[k] for k in (
+                'kept', 'taken', 'lost', 'vkept', 'vtaken', 'vlost', 'tables'))
+            slot, save_due = 1 - saved['slot'], frame + a.checkpoint
+            print(f'going on from {frame}: {frames} frames', flush=True)
 
         def newest_tick():
             import replaycheck
@@ -287,6 +352,12 @@ def worker(a):
             else:
                 idle += STEP
             print(f'{frame}: {ids[mine] if mine < len(ids) else mine} {frames} frames', flush=True)
+            if a.run and a.checkpoint and frame >= save_due:
+                save_checkpoint(m, a, slot, dict(
+                    written=window.written, mine=mine, frame=frame, frames=frames, idle=idle, last=last, prev=prev,
+                    timeline=timeline, next_picture=next_picture, kept=kept, taken=taken, lost=lost, vkept=vkept,
+                    vtaken=vtaken, vlost=vlost, tables=tables))
+                slot, save_due = 1 - slot, frame + a.checkpoint
     finally:
         m.quit()
     if last is None:
@@ -297,7 +368,6 @@ def worker(a):
                level=ids[mine] if mine < len(ids) else str(mine), start=a.level, frames=v[1],
                spare=list(v[2:2 + BINS]), cpu=list(v[2 + BINS:2 + 2 * BINS]), vblanks=list(v[2 + 2 * BINS:10 + 2 * BINS]),
                tight=sorted(zip(v[10 + 2 * BINS:26 + 2 * BINS], v[26 + 2 * BINS:42 + 2 * BINS])), timeline=timeline)
-    json.dump(rec, open(os.path.join(out, f'{a.level}.json'), 'w'))
     import numpy as np
     frames = np.array([k for k in kept if (k[0] & 0xFFFFFF) >= (carry[0] if carry else 0)], dtype=np.uint32).reshape(-1, 7)
     np.save(os.path.join(out, f'{a.level}_frames.npy'), frames)
@@ -305,10 +375,49 @@ def worker(a):
     if vram:
         np.save(os.path.join(out, f'{a.level}_vram.npy'), np.array(vkept, dtype=np.uint16).reshape(-1, len(VRAM.unpack(bytes(VRAM.size)))))
         print(f'{len(vkept)} frames of VRAM use kept' + (f', {vlost} lost' if vlost else ''), flush=True)
+    with open(os.path.join(out, f'{a.level}.json.tmp'), 'w') as f:      # last: the level is done once this is there
+        json.dump(dict(rec, run=a.run), f)
+    os.replace(os.path.join(out, f'{a.level}.json.tmp'), os.path.join(out, f'{a.level}.json'))
     print(f'done: {rec["level"]} {rec["frames"]} frames', flush=True)
 
 
+def crc(p):
+    with open(p, 'rb') as f:
+        return f'{zlib.crc32(f.read()):08x}'
+
+
+def run_id(a):
+    """This run's mark, kept in its folder: --resume goes on only with the same disc, replay and settings, for a saved
+    state holds its disc's program and wants the emulator settings it was saved under."""
+    kept = os.path.join(OUT, a.name, 'run.json')
+    want = dict(disc=crc(f'{a.disc}/0MAIN.BIN'), replay=crc(a.replay), untimed=a.untimed, plain=a.plain,
+                pictures=a.pictures, picture_run=a.picture_run)
+    if a.resume:
+        if not os.path.exists(kept):
+            sys.exit(f'nothing to go on with: no {kept}')
+        with open(kept) as f:
+            had = json.load(f)
+        other = [k for k in want if had[k] != want[k]]
+        if other:
+            sys.exit(f'{a.name} was run with another {", ".join(other)}: start it again without --resume')
+        return had['run']
+    mark = f'{time.time():.0f}'
+    os.makedirs(os.path.dirname(kept), exist_ok=True)
+    with open(kept, 'w') as f:
+        json.dump(dict(want, run=mark), f)
+    return mark
+
+
+def done_in(a, mark, level):
+    try:
+        with open(os.path.join(OUT, a.name, f'{level}.json')) as f:
+            return json.load(f).get('run') == mark
+    except (OSError, ValueError):
+        return False
+
+
 def run(a):
+    mark = run_id(a)
     make_carries(a.replay)
     carries, _ = read_carries(a.replay)
     starts = sorted([(0, FIRST_LEVEL)] + [(c[0], name) for name, c in carries.items()])
@@ -318,6 +427,10 @@ def run(a):
     levels = sorted(lengths, key=lambda k: -lengths[k])
     if a.levels:
         levels = [k for k in levels if k in a.levels.split(',')]
+    before = [k for k in levels if a.resume and done_in(a, mark, k)]
+    if before:
+        print('done before: ' + ', '.join(before), flush=True)
+    levels = [k for k in levels if k not in before]
     me = [sys.executable, '-I', os.path.abspath(__file__)]
     logs = os.path.join(OUT, a.name, 'logs')
     os.makedirs(logs, exist_ok=True)
@@ -335,10 +448,12 @@ def run(a):
             time.sleep(2)
             continue
         k, go = waiting.pop(0)
-        running[k] = (subprocess.Popen(me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures),
-                                              '--picture-run', str(a.picture_run)] + ['--untimed'] * a.untimed + ['--plain'] * a.plain + \
-            ['--save-at', str(a.save_at)] * bool(a.save_at),
-                                        stdout=open(f'{logs}/{k}.txt', 'w'), stderr=subprocess.STDOUT), go)
+        cmd = me + ['worker', a.disc, a.replay, a.name, k, '--pictures', str(a.pictures), '--picture-run',
+                    str(a.picture_run), '--run', mark, '--checkpoint', str(a.checkpoint)]
+        cmd += ['--untimed'] * a.untimed + ['--plain'] * a.plain + ['--fresh'] * (go == TRIES)
+        cmd += ['--save-at', str(a.save_at)] * bool(a.save_at)
+        with open(f'{logs}/{k}.txt', 'a' if a.resume or go > 1 else 'w') as log:
+            running[k] = (subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT), go)
         print(f'worker for {k} ({lengths[k]} ticks)', flush=True)
     if failed:
         sys.exit('levels that never finished: ' + ', '.join(k for k, _ in failed))
@@ -448,6 +563,8 @@ def main():
     p.add_argument('name')
     p.add_argument('--workers', type=int, default=15)
     p.add_argument('--levels', help='only these levels (names as the chain\'s carries have them, LEVEL1 the first)')
+    p.add_argument('--resume', action='store_true', help='go on with NAME\'s run, stopped before its end')
+    p.add_argument('--checkpoint', type=int, default=CHECKPOINT, help='vertical blanks between saves (0: none)')
     p.add_argument('--save-at', type=int, default=0, help='a worker saves a state once past this tick, and stops')
     p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
     p.add_argument('--plain', action='store_true', help='the everyday Mednafen, drawing every frame (capture.py soak)')
@@ -464,6 +581,9 @@ def main():
     p.add_argument('--untimed', action='store_true', help='the instruction cache not modelled: quicker, for pictures')
     p.add_argument('--plain', action='store_true', help='the everyday Mednafen, drawing every frame (capture.py soak)')
     p.add_argument('--picture-run', type=int, default=6)
+    p.add_argument('--run', default='', help='the run this worker is part of: its saves carry it')
+    p.add_argument('--checkpoint', type=int, default=CHECKPOINT)
+    p.add_argument('--fresh', action='store_true', help='from the level\'s start, whatever was saved')
     p = sub.add_parser('report')
     p.add_argument('names', nargs='+')
     p = sub.add_parser('tables')
