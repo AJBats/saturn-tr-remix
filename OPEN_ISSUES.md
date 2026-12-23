@@ -703,6 +703,14 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** a rectangle straight after another in the same bucket is one more face of its draw, so a bar takes 1 place. The most at the two fights: 246 and 233. The bar whole in every picture taken of both. 88 bytes of code (draws.s 48, frame.cpp 40).
 - Speed, slowed Mednafen, 120 frames, release builds without and with it (not measured on the Saturn; differences under 0.2 ms are not to be trusted). Main CPU: Caves ledge with the bar on screen 24.28 and 24.08 ms, without the bar 24.48 and 24.41, Cistern with the bar 30.01 and 29.90. Second CPU: 17.74 and 17.68, 18.26 and 18.20, 26.78 and 26.74. VDP1 the same within 0.03.
 
+### 458. The top lines dark for one field as the game comes back from the inventory
+*Severity: visible · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-22), not run on the Saturn*
+
+- Reported in play in the Sanctuary of the Scion at 240 lines. The recording shows it at both unpauses in it: the top four or so lines dark for one field. Not 453, whose fix was in that build.
+- Cause, since 7ac9e3f (2026-10-25): what VDP2 shows changed with the first frame back (the picture off, the frames' dim of 64 lifted) in the vblank-out interrupt, after its wait for the screen's first line, and after the start of a plot if one was queued. Until then that frame showed through the inventory's dim.
+- Now in the vertical blank before it, as soon as the buffer change is certain, where the planes' own registers change. The menu's opening and a level's first frame go the same way.
+- Mednafen, release builds, every field compared with the next. Sanctuary's start, three unpauses at 224 lines and three at 240: 3 or 4 dark lines at all six before, none after. Fixed build at the starts of the Cistern and the Colosseum (planes), both heights: menu opened and closed twice each and the level's start, no such lines. 88 bytes of high RAM; a frame's work is the same but for one test a vertical blank.
+
 ### 453. Wrong quads for one frame as the game comes back from the inventory
 *Severity: visible · Confidence: confirmed in Mednafen and on the Saturn · Fix: done, on main (2026-12-22)*
 
