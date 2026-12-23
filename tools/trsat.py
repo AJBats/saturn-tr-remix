@@ -430,6 +430,7 @@ def meshes(lvl, edited=True):
     """The level's meshes, with the edits kept for it in tools/mesh_edits/<level>/ made (edited=False: as the
     disc has them). An edit is a small file for one mesh, tools/blender_export.py's or written by hand:
       mesh      the mesh's number; every number sharing its data gets the edit
+      static    or, in its place, the static's id: for a level whose packing leaves meshes out and renumbers the rest
       expect    the disc mesh's vertex and face counts, so an edit never lands on another mesh
       vertices  vertices to add after the mesh's own, each x y z and its light (0 bright, 8191 black)
       remove    faces to take out, by their number in the disc mesh
@@ -440,10 +441,11 @@ def meshes(lvl, edited=True):
     for name in sorted(os.listdir(folder)) if edited and os.path.isdir(folder) else ():
         with open(os.path.join(folder, name)) as f:
             edit = json.load(f)
-        first = out[edit["mesh"]]
+        number = edit["mesh"] if "mesh" in edit else next(s["mesh"] for s in lvl.static_meshes if s["id"] == edit["static"])
+        first = out[number]
         if [len(first.vertices), len(first.faces)] != edit["expect"] or not first.intensities:
             raise ValueError(f"{lvl.name}/{name}: not the mesh this edit was made for")
-        for mesh in (m for m, off in zip(out, lvl.mesh_offsets) if off == lvl.mesh_offsets[edit["mesh"]]):
+        for mesh in (m for m, off in zip(out, lvl.mesh_offsets) if off == lvl.mesh_offsets[number]):
             mesh.vertices = mesh.vertices + [tuple(v[:3]) for v in edit["vertices"]]
             mesh.intensities = mesh.intensities + [v[3] for v in edit["vertices"]]
             mesh.faces = ([f for k, f in enumerate(mesh.faces) if k not in edit["remove"]]

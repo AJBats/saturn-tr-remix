@@ -1,0 +1,8 @@
+{
+ "about": "The winged disc on its box: the box's bottom, which stands on solid floor in every placement, left out",
+ "static": 36,
+ "expect": [76, 62],
+ "vertices": [],
+ "remove": [35],
+ "faces": []
+}
