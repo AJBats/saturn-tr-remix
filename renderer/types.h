@@ -397,7 +397,8 @@ struct RoomGeometry
 // marked over in a job with JOB_VIEWED.
 struct ViewRoom
 {
-    uint16_t data;          // the room whose geometry this is, by its place in the file
+    uint16_t data;          // the room whose geometry this is, by its place in the file; VIEW_ITEM | an item on its
+                            // spot, after the rooms: first and count are its rectangles alone
     uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
     uint16_t first, count;  // its faces: where the first's words are, and how many
     uint16_t marked;        // the two sectors its copy is marked for, one << 8 | the other
@@ -415,6 +416,7 @@ struct ViewFaces
                             // bounds' corner, x1 and z1 in it; no rectangles: it can't show from any of the sectors
 };
 #define VIEW_TRIANGLE   0x8000
+#define VIEW_ITEM       0x8000  // in ViewRoom.data
 #define VIEW_RECTS      12
 #define VIEW_PLACE      0xFFF
 #define JOB_VIEWED      (1u << 31)      // in FaceRoom.phase, which is read by its low 5 bits

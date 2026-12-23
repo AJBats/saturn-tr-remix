@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -593,6 +593,7 @@ files (and PC TR1, which TRX plays) still have.
 - Retail's StartSyncedAudio (`0603c794`) waits for the drive to report PLAY however long that takes, then starts the pictures; the cutscene ends with its 1600th camera frame (53.3 s), and track 23's speech runs to about 53.0 s, so the margin is tight.
 - Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
+- 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
 ### 400. A switch pull plays its sound twice
 *PS1 gap (2026-12-05): the Saturn data plays the switch's own sounds at frame 0 of its animations, the PS1 at 20 and 17; Lara's play at 22 and 14. Both use a mode that ignores a repeat only from the same spot, so the Saturn's land about 22 frames (0.7 s) apart and the PS1's about 2. `psx-sounds` keeps the Saturn's frames.*
@@ -694,6 +695,35 @@ files (and PC TR1, which TRX plays) still have.
 - Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
+*Severity: visible · Confidence: confirmed (in play, and in retail to the unit) · Fix: on main (2026-12-23), a change from retail; the user is still trying it in play; not run on the Saturn*
+
+- Reported in play, 2026-12-23: LEVEL8C room 12, 34304 -8704 49800, by the large medipack: look held shows her feet. Retail Saturn puts eye and target in the same places, 18 looks of 18.
+- Cause, retail's: while the camera looks for its place, slopes steeper than 2 are read flat (ChunkyFlag). In a nook whose ceiling comes down to the floor that leaves no room, and LookCamera puts its target halfway between the two, at her feet.
+- **Fix:** `LOOK_SLOPES` 2 in `openlara/camera.h`, LookCamera only: where the flat reading leaves less than her height at the target, the slopes are read as they are.
+- Against retail's way, `LOOKCOMPARE=1` (host/looktest.h), 2,078,064 looks at 57,724 places in all 15 levels: 99.2% settle in the same place; at her feet 14,400 -> 0; no change away from steep slopes. Worse where retail was fine: 447 looks. The worst of the Caves: room 3 @ 71168, 0, 44144, heading 0, look and down, the camera right behind her head.
+- Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
+- The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
+
+### 466. Stretched walls in the Sanctuary's sphinx hall and secret water room
+*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these two rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
+
+- Reported in play, 2026-12-23: climbing the outer wall before the Sphinx's left paw (LEVEL8C), and behind the secret door to its right. One texture is pulled over a wall 1.45 to 4.25 times too tall.
+- **Fix, in the level data:** `saturn/wall_cuts/LEVEL8C.txt` cuts the walls into pieces, each with the whole texture. A line may now name its cut heights (`room quad at Y ...`), for walls with a sloped top or foot. Sphinx hall (rooms 0, 1, 3, 6 to 15): version A, 55 walls, 65 faces more, about half of the stretch seen; the walls chosen by picture gained a face. Secret room (33 to 37): 70 walls, 93 faces, 99%.
+- Cost: about 2.8 KB of low RAM in this level, nothing in the program. Saturn, 240p, the hall's heaviest view (room 13), master / slave / VDP1 ms: 21.3 / 26.3 / 23.2 before, 22.5 / 27.0 / 23.8 with A, 30.0 fps both. The secret room only in slowed Mednafen: 30 fps in all 9 views.
+- The hall's black ceiling (462) looks the same after it.
+- Fuller versions of the hall: 126 walls (about 85%; the rock repeats in rows from afar) and 235 (99%). Alan took A.
+- **Left:** the two-statue hall (4/51, 5/55, 21/53, 22/54) and room 52, versions on branch `sanctuary-walls`, for Alan to look at; and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
+
+### 467. The Obelisk's ledge with three pillars is slow looking down
+*Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
+
+- Reported in play at 240p, 2026-12-22, with a photo: LEVEL8B room 49, 46400 -8448 61445, heading 1C00, look held and down. Worst straight down: 47950, z 61800, heading 3000. The whole height of the shaft and the rooms at its foot are drawn.
+- **Fix, two commits:** 5b5f8a5, `saturn/view_faces/LEVEL8B.txt`: 237 faces of 15 rooms that can't show from some of the ledge's 10 camera squares aren't drawn from there. e8a2588: a list can hold an item (`still 66` in the file), and the wrapped creature at the hall's end (item 66, a mutant, 22 meshes) isn't drawn from the 6 squares it can't show from. Only its drawing is skipped, and only while it is wrapped: once it wakes it is drawn as before, so the view can drop below 30 again.
+- Saturn, 240p, a run each, before, with the list, with both: straight down 28.41, 28.73, 29.97 fps, master work 33.5, 33.8, 26.4 ms, slave 31.7, 31.6, 24.9, VDP1 31.3, 30.0, 29.4. The photo's view 30 fps before and with the list, VDP1 31.6 to 28.3 ms.
+- Cost: 1.1 KB of the Obelisk's data; 0.5 KB of the program in every level, 1.0 KB of high RAM as it rounds.
+- Checked in Mednafen with the list off and on from the same moment: no hole, normal and flipped level. The list names faces by number: a change to one of its rooms' faces stops the packer until `python -I tools/viewfaces.py make LEVEL8B` is run again.
 
 ### 465. The Sanctuary's sphinx hall is slow from the Sphinx's back
 *Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
@@ -1566,6 +1596,11 @@ over 14.6, at most 188 · Fix: medium, parked*
 - **Open, the list asks for more than is seen:** a room is listed by its window's rectangle; the model
   (`tools/roomstream.py`) lists 27 rooms in a closed Khamoon corridor. Which listed rooms put pixels on
   screen is not measured.
+- **What a waiting room leaves on screen, 2026-12-22:** City of Khamoon, the level with most rooms waiting,
+  the bot's route from tick 675,900 to 712,581 of 740,200, each of the 270 moments with a room waiting played
+  twice in Mednafen, as built and with everything copied at once. In 261 of them at most 114 of 84,480 pixels
+  differ. In the other nine 4,425 to 52,164 do; the pictures of all nine show no room missing (the four
+  largest are the same view a frame apart). The other levels not looked at.
 - **Parked (the user, 2026-12-04: only if seen in play testing):** a quad keeps its turn and mip level in
   its flags' top byte; a room thrown out and copied again has lost them, so single faces near their
   tipping point differ from main's (27 of 155 sampled ticks, 17 to 1,251 pixels; a build that throws
@@ -2258,8 +2293,25 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Checked: 348 saves loaded over the six levels on the host, none of the 14 back; Mednafen, the release's program in the Obelisk: a relic taken, saved, Lara killed, "Current Position" loaded, 2 relics before the fix and 1 with it, also from a save the old program wrote. The level's own row starts afresh, none held.
 - The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
 
+### 459. A cutscene's camera starts where the last level left its count
+*Severity: visible, and the scene ends early · Confidence: confirmed (the host, all four cutscenes; Mednafen, CUT1) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
+
+- A cutscene uses Lara's own camera, and `Camera::initCinematic` didn't reset its `timer`, the camera frame shown. It went on from her last camera trigger's time: on the bot's route 60 frames in after Qualopec, -1 after Tihocan (the 16 bytes before the list read as a camera), 2 after the Mines, 90 after Atlantis. Another route can leave another count.
+- **Effect:** the camera's cuts run that far ahead of the actors and the sound, and the scene, which ends with its camera's last frame, ends that much early. After Qualopec: at 51.3 s, where the track's last words are at 52.5 to 53 s (issue 382).
+- Mednafen, the release's program, the count put at 60 as the bot's Qualopec leaves it: at the same camera frame the actors stand as in retail's pictures (`build/cutcmp/retailB_*`, seven frames from 260 to 1400) with the fix, 2 s behind without; the camera's last frame comes at 53.3 s and 51.3 s.
+- **Fix:** the count set to 0 as a cutscene starts.
+- Found by the host's logic built with GCC's address and undefined-behaviour checks (`host/sanitize.sh`): an overflow in the view's scale from a camera frame that was none.
+
+### 460. The bang of a bursting body part is lost
+*Severity: audible · Confidence: confirmed (the host) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
+
+- A sound that isn't a loop keeps the address of its place while it plays, and its level and pan follow it every tick (`soundSlotsUpdate`). `BodyPart::burst` gave it a local variable's address, gone as the function returns: level and pan came from whatever lay there after. On the host it read as out of hearing and the bang was stopped in the tick it started. In 7B, 8B, 8C, 10B and 10C on the bot's route. What the Saturn's stack holds there isn't looked at.
+- **Fix:** the sound plays from the explosion the piece becomes. All 15 levels play the same tick for tick.
+- Found by the same check, clean on all 15 levels with both fixes.
+- 2026-12-23: the same mummy (Obelisk, item 70) killed on the PlayStation in Mednafen bangs for a bit under 3 s, as ours does with the fix (levels of the recordings compared). Retail Saturn (`0603202c`) and the PS1 (`0x8004cb74`) both play sound 104 there. The bang likely went silent with 76575ee (2026-11-19), when sounds began to follow their place's address: read from the history, not tried.
+
 ### 457. "Current Position" counts the level played as finished: its statistics come up
-*Severity: a screen that shouldn't be there � Confidence: confirmed (the host, every level; Mednafen) � Fix: done, on main (2026-12-22)*
+*Severity: a screen that shouldn't be there · Confidence: confirmed (the host, every level; Mednafen) · Fix: done, on main (2026-12-22)*
 
 - `nextLevel` takes any level past this one for the level's end, and `LVL_LOAD`, the passport's "Current Position", is past them all: the statistics are due after every load picked in play (since 7cf974a, 2026-11-17, issue 163).
 - In Natla's Mines, whose statistics come before its cutscene, they come up in front of the load itself, which follows once they are put away. In every level they are still due after it, and "Exit to Title" shows them first. Loaded from the title, it doesn't happen.

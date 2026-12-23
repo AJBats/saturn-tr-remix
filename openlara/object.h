@@ -312,13 +312,13 @@ struct BodyPart : ItemObj
     void burst(Room* at)
     {
         vec3i p = pos;
-        soundPlay(SND_EXPLOSION, &p);
         remove();
         ItemObj* fx = ItemObj::add(ITEM_EXPLOSION, at, p, 0);
         if (fx)
         {
             fx->timer = 2;
             fx->flags |= ITEM_FLAG_ANIMATED;
+            soundPlay(SND_EXPLOSION, &fx->pos);     // a sound keeps the address of its place while it plays
         }
     }
 

@@ -114,6 +114,7 @@ int32 fps;
 CpuState gHostCpuState;
 extern "C" { int32 gFocalScale = 1 << 14, gFocalScaleY = 1 << 14; int32_t gFrameHeight = 224; }
 bool gListPending;
+int32 gLookSlopes = 2;      // openlara/camera.h: LOOK_SLOPES
 
 // what newlib gives the Saturn build (host_platform.h)
 char* itoa(int value, char* str, int base)
@@ -365,6 +366,7 @@ void renderShadows() {}
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index) {}
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
 void renderObjectsRoom(int32 room) {}
+bool renderItemUnseen(int32 item) { return false; }
 void renderLevelLow() {}
 void renderGlyph(int32 vx, int32 vy, int32 index) {}
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph) {}
@@ -625,6 +627,7 @@ static void hostTick(int32 tick, uint32 k)
 #include "savetest.h"
 #include "monkey.h"
 #include "deathtest.h"
+#include "looktest.h"
 
 static void printLara(int32 tick)
 {
@@ -913,6 +916,8 @@ int main(int argc, char** argv)
         saveTest(tick);
         monkeyTest(tick);
         deathTest(tick);
+        if (lookTest(tick))
+            break;
 
         // CARRY=1: each level as it loaded (a replay's carry line, its pairs from the tick after this one)
         if (carryOn && gReplayCarryTaken.on)
