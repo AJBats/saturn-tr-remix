@@ -746,8 +746,10 @@ void Camera::fixedRetail()
 void Camera::updateRetail()
 {
     // the camera looks for its place with steep slopes flat (but in a
-    // slide), till it moves (retail's ChunkyFlag)
-    if (flags != CAM_NO_CHUNKY) {
+    // slide), till it moves (retail's ChunkyFlag). Not looking: retail reads a
+    // steep ceiling flat there too, down at the floor in a nook such as the
+    // Sanctuary's ramp foot (room 12), and aims at her feet
+    if (flags != CAM_NO_CHUNKY && mode != CAMERA_MODE_LOOK) {
         gChunky = true;
     }
 

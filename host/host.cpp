@@ -623,6 +623,7 @@ static void hostTick(int32 tick, uint32 k)
 #include "savetest.h"
 #include "monkey.h"
 #include "deathtest.h"
+#include "looktest.h"
 
 static void printLara(int32 tick)
 {
@@ -911,6 +912,8 @@ int main(int argc, char** argv)
         saveTest(tick);
         monkeyTest(tick);
         deathTest(tick);
+        if (lookTest(tick))
+            break;
 
         // CARRY=1: each level as it loaded (a replay's carry line, its pairs from the tick after this one)
         if (carryOn && gReplayCarryTaken.on)
