@@ -65,6 +65,16 @@ static void blockQuadCut(Vertex* v, Material &m)
 BLOCK_CODE
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden)
 {
+    if (hidden & (MESH_SORTED_NEAR | MESH_SORTED_FAR))
+    {
+        const int32_t by = hidden & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : MESH_SORTED_BUCKETS;
+        list->heads += by;
+        list->tails += by;
+        facesMeshAsm(set, vertices, mode, list);
+        list->heads -= by;
+        list->tails -= by;
+        return;
+    }
     BlockQuads __attribute__((aligned(4))) kept;
     const uint32_t behind = hidden >> MESH_HIDDEN_BITS & 0xFFF, over = hidden & MESH_HIDDEN_TOP ? 0 : hidden >> MESH_OVER & 15;
     // the sides not drawn, or made apart, by QUAD_SIDE - 1, and the top past them; their lower halves

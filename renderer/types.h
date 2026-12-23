@@ -77,7 +77,7 @@ struct Face
 // nearer than the rooms': the lists' heads start that many into theirs. OT_BUCKETS in all, some for a middle
 // off the frame's side at the far plane.
 #define OT_LEAD         14
-#define OT_MESH_LEAD    7
+#define OT_MESH_LEAD    6
 #define OT_BUCKETS      (OT_SIZE + OT_LEAD + 80)
 
 struct RoomQuad

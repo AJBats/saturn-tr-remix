@@ -217,6 +217,26 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
     return true;
 }
 
+// The flags of an item's kind: a push block's sides, or how the renderer sorts it beside the rooms (faces.h
+// MESH_SORTED_NEAR). After the code every frame runs, which it doesn't move.
+static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const ItemObj* item)
+{
+    switch (item->type)
+    {
+        case ITEM_BLOCK_1:
+        case ITEM_BLOCK_2:
+        case ITEM_BLOCK_3:
+        case ITEM_BLOCK_4:
+            return FACE_GRID | blockFaces(item);
+        case ITEM_TRAP_FLOOR:
+        case ITEM_TRAP_FLOOR_LOD:
+            return FACE_GRID | MESH_SORTED_NEAR;
+        case ITEM_TRAP_SLAM:
+            return FACE_GRID | MESH_SORTED_FAR;
+    }
+    return 0;
+}
+
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
@@ -241,9 +261,7 @@ void renderModel(const ItemObj* item)
         // is above it seen from under it (renderer/vertices.h FACE_WATERLINE)
         c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
     }
-    if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
-        c->flags |= FACE_GRID | blockFaces(item);
-    }
+    c->flags |= itemFlags(item);
 }
 
 void renderModelUnder(const ItemObj* item)
