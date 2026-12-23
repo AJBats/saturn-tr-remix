@@ -120,6 +120,7 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define FOG_CHANGES     48          // the most changes in the fog by depth: 31 dry, under water its red too
 #define FOG_LINES       64          // the most lines a frame's fog changes at: both sets'
 #define FOG_THIN        3           // the fewest lines between the line interrupt's changes of it
+#define FOG_THIN_HUE    4           // ... on hue rows, whose fog has more steps
 
 #define DVSR            REG32(0xFFFFFF00)
 #define DVDNTH          REG32(0xFFFFFF10)
@@ -175,7 +176,7 @@ static bool gWater;
 static Frame gMade;         // the last view's
 static Frame gPending;      // the list made's, till its plot
 static Frame gLists[4];     // the lists' by their plots
-static Fog gFog[2];         // dry, wet
+static Fog gFog[2][2];      // the floor's and the ceiling's, dry and wet
 static int32_t gFogScale;   // the camera's focal length the fog was made for
 static int32_t gWordsBelow; // the line colour screen's: where its words go from the ceiling's colours to the floor's,
 static uint8_t gColoursWet; // ... the wet its colours were written for (Frame wet),
@@ -378,14 +379,15 @@ void planeFar(int32_t far)
 static void fogWrite(int32_t scale)
 {
     gFogScale = scale;
-    for (int32_t wet = 0; wet < 2; wet++)
+    for (int32_t i = 0; i < 4; i++)
     {
-        Fog &t = gFog[wet];
+        const int32_t s = i >> 1, wet = i & 1;
+        Fog &t = gFog[s][wet];
         t.count = 0;
         int32_t level = 0, water = 0;
-        for (int32_t i = DEPTH_STEPS - 1; i >= 0; i--)
+        for (int32_t d = DEPTH_STEPS - 1; d >= 0; d--)
         {
-            const int32_t z = (i << DEPTH_STEP_SHIFT) * scale / DEPTH_SCALE;
+            const int32_t z = (d << DEPTH_STEP_SHIFT) * scale / DEPTH_SCALE;
             int32_t fog = (z - FOG_MIN) >> DEPTH_STEP_SHIFT;
             fog = fog < 0 ? 0 : fog > FOG_LEVELS - 1 ? FOG_LEVELS - 1 : fog;
             int32_t w = 0;
@@ -394,15 +396,15 @@ static void fogWrite(int32_t scale)
                 w = ((z - 1024) >> 10) << 1;
                 w = w > FOG_STEPS ? FOG_STEPS : w;
             }
-            if (i == DEPTH_STEPS - 1)
+            if (d == DEPTH_STEPS - 1)
             {
                 t.farLevel = uint8_t(fog);
                 t.farWater = uint8_t(w);
             }
-            else if ((fog != level || w != water) && t.count < FOG_CHANGES)
+            else if ((gInfo.fog[s][fog] != gInfo.fog[s][level] || w != water) && t.count < FOG_CHANGES)
             {
-                // entries past this one's are at depth step i or nearer
-                t.changes[t.count].entry = int16_t(DEPTH_Z / ((i + 1) << DEPTH_STEP_SHIFT));
+                // entries past this one's are at depth step d or nearer
+                t.changes[t.count].entry = int16_t(DEPTH_Z / ((d + 1) << DEPTH_STEP_SHIFT));
                 t.changes[t.count].level = uint8_t(fog);
                 t.changes[t.count].water = uint8_t(w);
                 t.count++;
@@ -661,14 +663,15 @@ static void fogLines(Frame &f, const Fog &t, int32_t s, uint32_t read, uint32_t 
 // at most on the others. A change on its own comes a line early.
 static void fogThin(Frame &f)
 {
+    const int32_t apart = gInfo.flags & PLANE_HUE ? FOG_THIN_HUE : FOG_THIN;
     const int32_t count = f.fogCount;
-    int32_t n = 0, last = -FOG_THIN, at = 0;
+    int32_t n = 0, last = -apart, at = 0;
     LineFog thin[FOG_LINES];
     for (int32_t i = 0; i < count; i++)
     {
-        int32_t y = f.fog[i].line - FOG_THIN / 2;
-        y = y < last + FOG_THIN ? last + FOG_THIN : y < 0 ? 0 : y;
-        while (at + 1 < count && f.fog[at + 1].line <= y + FOG_THIN / 2) {    // the fog at y's middle line
+        int32_t y = f.fog[i].line - apart / 2;
+        y = y < last + apart ? last + apart : y < 0 ? 0 : y;
+        while (at + 1 < count && f.fog[at + 1].line <= y + apart / 2) {    // the fog at y's middle line
             at++;
         }
         if (y >= SCREEN_HEIGHT || (n && thin[n - 1].red == f.fog[at].red && thin[n - 1].greenBlue == f.fog[at].greenBlue &&
@@ -781,8 +784,8 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     f.fogCount = 0;
     if (gInfo.lineSteps)
         return;
-    fogLines(f, gFog[gWater], 1, f.reads[1][0], f.reads[1][1], 0, below);
-    fogLines(f, gFog[floorWet], 0, f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
+    fogLines(f, gFog[1][gWater], 1, f.reads[1][0], f.reads[1][1], 0, below);
+    fogLines(f, gFog[0][floorWet], 0, f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
     fogThin(f);
 }
 

@@ -798,6 +798,9 @@ def line_fog(chosen, fog, cells, names, cram, maps, name):
 # is a ratio with black at each line (saturn/plane.cpp PLANE_HUE).
 HUE = None
 PLANE_HUE = 4
+# how much of the floor's light its fog keeps, in 32nds: steps no finer than the walls' own, as each change of it down
+# the screen is an interrupt (saturn/system.cpp fogTaken)
+HUE_FOG_KEPT = (32, 29, 26, 24, 22, 20, 18, 16, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1)
 HUE_BASE = 13               # the light that leaves a colour as it is
 
 
@@ -997,7 +1000,8 @@ def write_art(base, lvl, textures, tiled):
         fog = []
         for s in range(len(SETS)):
             v = np.array([lit[k] for k in lit if k[0] == s] or [HUE_BASE], float)
-            fog.append([31 - min(31, max(0, round(32 * float((np.maximum(v - f, 0) / np.maximum(v, 0.5)).mean())) - 0)) for f in range(FOG_LEVELS)])
+            kept = [32 * float((np.maximum(v - f, 0) / np.maximum(v, 0.5)).mean()) for f in range(FOG_LEVELS)]
+            fog.append([32 - min(HUE_FOG_KEPT, key=lambda k: abs(math.log(k / max(x, 0.5)))) if x < 31.5 else 0 for x in kept])
         print(f"{lvl.name}: the plane's fog on hue rows, ratios by level: {fog}")
         palette_of = {key: first + p for key, p in palette_of.items()}
         black = first + HUE['palettes'] - 1
