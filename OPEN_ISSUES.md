@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466, 473 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -729,6 +729,15 @@ files (and PC TR1, which TRX plays) still have.
 - Cost: 208 bytes in this level, no new faces, nothing in the program. Slowed Mednafen, 240p, four views: master within 0.3 ms, slave within 0.03, VDP1 the same.
 - 37 other statics reach past an opening; three of them, simulated from 400 views each, lost a visible part in at most 3. Left alone.
 
+### 473. The Obelisk's green pool flashes: its floors paint over its walls
+*Severity: visible · Confidence: confirmed · Fix: the walls cut, on main (2026-12-23); not run on the Saturn yet*
+
+- Reported in play, 2026-12-22, "really bad Z fighting in this spot": LEVEL8B rooms 70 and 72, the pool inside the big hall's walkway. Its walls stand 1792 to 3072 high, one quad each, so each sorted by its farthest corner, down on the pool's floor, before the floors of the pockets behind it.
+- **Fix, in the level data:** `saturn/wall_cuts/LEVEL8B.txt` cuts 12 of them, 20 faces more. Wrong pixels over 20 views from above the water and under it 28,046 -> 4,580; over 16 more 1,600 -> 281. No view worse by 30.
+- The heights meet the corners the neighbours have, where they can. A corner inside a neighbour's edge opens a slit as the water ripples: pixels with nothing drawn on them, the same 20 views, 482 before, 425 cut every 1024, 110 as it is.
+- Cost: 368 bytes of the Obelisk's data, nothing in the program. Mednafen at the Saturn's speed, cut every 1024: master +0.14 ms, slave +0.15, VDP1 +0.27, 30 fps.
+- **Left:** what still flashes there is ledges over the walls they stand on.
+
 ### 466. Stretched walls in the Sanctuary: sphinx hall, secret water room, two-statue hall, room 52
 *Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
 
@@ -738,7 +747,8 @@ files (and PC TR1, which TRX plays) still have.
 - The hall's black ceiling (462) looks the same after it.
 - Fuller versions of the hall: 126 walls (about 85%; the rock repeats in rows from afar) and 235 (99%). Alan took A.
 - **Two-statue hall and room 52, on main too (Alan played both beside the old walls):** the hall full of water (4, 5, 21, 22) and drained (51, 55, 53, 54) has a list each, 110 faces more a state; room 52 with its passage (48, 49) 105 faces, every stretched wall. 5.9 KB of low RAM. Slowed Mednafen, 240p: no view slower than before; the slow ones were so already (drained, from the west ledge at 28160 12544 50688, heading 4000: 20 fps both). Not run on the Saturn.
-- **Left:** the hall's carved walls round the statue niche (rooms 22/54), and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
+- **The carved wall left of the west ledge in the drained hall (54/18, 54/56, 22/18), on main too (Alan's OK by a picture):** 8 faces, 160 bytes, 30 fps there in slowed Mednafen; its rows of signs repeat well.
+- **Left as they are:** the other carved walls round the niche, and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62. Other levels have such walls too (12,600 in all, 266 KB to cut); Alan calls them out while playtesting, and only those are cut.
 
 ### 467. The Obelisk's ledge with three pillars is slow looking down
 *Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
