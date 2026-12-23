@@ -3764,6 +3764,15 @@ struct Mutant : Gunman
         animProcess();
         updateLocation();
     }
+
+    // wrapped as a mummy it stands where the level has it till it wakes, so whether that spot can show from the
+    // camera's place is known beforehand
+    virtual void draw()
+    {
+        if (state != STATE_MUMMY || !renderItemUnseen(int32((ItemObj*)this - items))) {
+            Gunman::draw();
+        }
+    }
 };
 
 

@@ -410,6 +410,12 @@ void renderObjectsRoom(int32 room)
     gObjectsRoom = room;
 }
 
+bool renderItemUnseen(int32 item)
+{
+    const int32_t camera[3] = { gCameraViewPos.x, gCameraViewPos.y, gCameraViewPos.z };
+    return render::viewItemUnseen(item, camera);
+}
+
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
