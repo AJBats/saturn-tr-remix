@@ -706,15 +706,16 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
-### 466. Stretched walls in the Sanctuary's sphinx hall and secret water room
-*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these two rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
+### 466. Stretched walls in the Sanctuary: sphinx hall, secret water room, two-statue hall, room 52
+*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
 
 - Reported in play, 2026-12-23: climbing the outer wall before the Sphinx's left paw (LEVEL8C), and behind the secret door to its right. One texture is pulled over a wall 1.45 to 4.25 times too tall.
 - **Fix, in the level data:** `saturn/wall_cuts/LEVEL8C.txt` cuts the walls into pieces, each with the whole texture. A line may now name its cut heights (`room quad at Y ...`), for walls with a sloped top or foot. Sphinx hall (rooms 0, 1, 3, 6 to 15): version A, 55 walls, 65 faces more, about half of the stretch seen; the walls chosen by picture gained a face. Secret room (33 to 37): 70 walls, 93 faces, 99%.
 - Cost: about 2.8 KB of low RAM in this level, nothing in the program. Saturn, 240p, the hall's heaviest view (room 13), master / slave / VDP1 ms: 21.3 / 26.3 / 23.2 before, 22.5 / 27.0 / 23.8 with A, 30.0 fps both. The secret room only in slowed Mednafen: 30 fps in all 9 views.
 - The hall's black ceiling (462) looks the same after it.
 - Fuller versions of the hall: 126 walls (about 85%; the rock repeats in rows from afar) and 235 (99%). Alan took A.
-- **Left:** the two-statue hall (4/51, 5/55, 21/53, 22/54) and room 52, versions on branch `sanctuary-walls`, for Alan to look at; and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
+- **Two-statue hall and room 52, on main too (Alan played both beside the old walls):** the hall full of water (4, 5, 21, 22) and drained (51, 55, 53, 54) has a list each, 110 faces more a state; room 52 with its passage (48, 49) 105 faces, every stretched wall. 5.9 KB of low RAM. Slowed Mednafen, 240p: no view slower than before; the slow ones were so already (drained, from the west ledge at 28160 12544 50688, heading 4000: 20 fps both). Not run on the Saturn.
+- **Left:** the hall's carved walls round the statue niche (rooms 22/54), and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
 
 ### 467. The Obelisk's ledge with three pillars is slow looking down
 *Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
