@@ -24,6 +24,8 @@
 
     .ifndef RENDER_LAB
 
+    .include "renderer/resfix.inc"
+
     .equ    S_LIST,         0
     .equ    S_STOP,         4       ! the list's commands stop here
     .equ    S_DIV,          8
@@ -135,6 +137,7 @@
     add     r1, r0
     dmuls.l r6, r0
     sts     mach, r1
+    RES     RES_HALF8
     add     #112, r1
     cmp/hi  r7, r1
     bt      \out

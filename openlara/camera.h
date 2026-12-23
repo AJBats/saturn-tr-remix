@@ -8,6 +8,7 @@
 
 void Camera::initCinematic()
 {
+    gCinematicCamera.timer = 0;     // the camera is Lara's of the level before, her last camera trigger's time still in it
     switch (gLevelID)
     {
         case LVL_TR1_CUT_1:
@@ -31,6 +32,38 @@ void Camera::initCinematic()
             ASSERT(false);
             break;
     }
+}
+
+// A room's bounds hold the place
+static bool roomHolds(const Room* room, int32 x, int32 y, int32 z)
+{
+    const RoomInfo* info = room->info;
+    int32 rx = info->x << 8;
+    int32 rz = info->z << 8;
+    return x >= rx && x < rx + (info->xSectors << 10) && z >= rz && z < rz + (info->zSectors << 10) &&
+           y >= info->yTop && y <= info->yBottom;
+}
+
+// The cutscene camera's room: the one followed into, if it holds the camera,
+// else the room (not a flip map's other side) that does. A cut can put the
+// camera where no door from the room before leads: CUT4's two-shot of Lara
+// and Natla (frames 782-1253) is in room 16 and was walked from room 15, so
+// neither was drawn. Retail never asks, as it draws every room in a cutscene
+// (InitCinematicRooms).
+static Room* cinematicRoom(Room* room, int32 x, int32 y, int32 z)
+{
+    if (roomHolds(room, x, y, z))
+        return room;
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        bool other = false;
+        for (int32 j = 0; j < level.roomsCount && !other; j++) {
+            other = (rooms[j].alternateRoom == i);
+        }
+        if (!other && roomHolds(rooms + i, x, y, z))
+            return rooms + i;
+    }
+    return room;
 }
 
 void Camera::updateCinematic()
@@ -62,6 +95,7 @@ void Camera::updateCinematic()
     if (nextRoom) {
         view.room = nextRoom;
     }
+    view.room = cinematicRoom(view.room, px, py, pz);
 
     // its end, or START (retail's DoCinematic, 0600d744): the pad's START is IK_SELECT (saturn/main.cpp)
     static uint32 lastKeys = IK_SELECT;
@@ -157,11 +191,11 @@ void Camera::init(ItemObj* lara)
 
 bool checkWall(Room* room, int32 x, int32 y, int32 z)
 {
-    Room* nextRoom = room->getRoom(x, y, z);
+    room->getRoom(x, y, z);
 
-    const Sector* sector = nextRoom->getSector(x, z);
+    const Sector* sector = gRoomSector;
     int32 floor = sector->getFloor(x, y, z);
-    int32 ceiling = sector->getCeiling(x, y, z);
+    int32 ceiling = sector->getCeilingToo(x, y, z);
     return (floor == WALL || ceiling == WALL || ceiling >= floor || y > floor || y < ceiling);
 }
 
@@ -203,6 +237,7 @@ void Camera::lookAt(int32 offset)
 #define CHASE_SPEED         12
 #define COMBAT_SPEED        8
 #define LOOK_SPEED          4
+#define LOOK_ROOM           762     // Lara's height
 #define COMBAT_DISTANCE     2560
 #define GROUND_SHIFT        256
 #define MIN_SQUARE          (256 * 256)
@@ -210,20 +245,26 @@ void Camera::lookAt(int32 offset)
 
 static int32 targetSquare;  // the chase's distance on the ground, squared
 
-// The view, its x and y rows scaled (2^14) to a focal length of scale / 64 px
+// The view, its x row scaled (2^14) to a focal length of scale / 64 px, its
+// y row the same at 224 lines; at 240 the 224 lines' view spread over them,
+// 240 / 224 times it (the Graphics item's Resolution)
 static void viewScaled(const vec3i &pos, int32 angleX, int32 angleY, int32 scale)
 {
     matrixSetView(pos, angleX, angleY);
     Matrix &m = matrixGet();
+    const int32 scaleY = X_MAX(scale, X_MIN(scale * FRAME_HEIGHT / 224, 32767));  // the rows are 16 bits
     m.e00 = m.e00 * scale >> 14;
     m.e01 = m.e01 * scale >> 14;
     m.e02 = m.e02 * scale >> 14;
-    m.e10 = m.e10 * scale >> 14;
-    m.e11 = m.e11 * scale >> 14;
-    m.e12 = m.e12 * scale >> 14;
+    m.e10 = m.e10 * scaleY >> 14;
+    m.e11 = m.e11 * scaleY >> 14;
+    m.e12 = m.e12 * scaleY >> 14;
     gFocalScale = scale;
-    for (int32 i = 0; i < 6; i++) {
+    gFocalScaleY = scaleY;
+    for (int32 i = 0; i < 3; i++)
+    {
         gViewRotation[i] = int16(gViewRotation[i] * scale >> 14);
+        gViewRotation[i + 3] = int16(gViewRotation[i + 3] * scaleY >> 14);
     }
 }
 
@@ -245,8 +286,9 @@ void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov)
 
 static bool badPosition(Room* room, int32 x, int32 y, int32 z)
 {
-    const Sector* sector = room->getRoom(x, y, z)->getSector(x, z);
-    return y >= sector->getFloor(x, y, z) || y <= sector->getCeiling(x, y, z);
+    room->getRoom(x, y, z);
+    const Sector* sector = gRoomSector;
+    return y >= sector->getFloor(x, y, z) || y <= sector->getCeilingToo(x, y, z);
 }
 
 static void clipCamera(int32* x, int32* y, int32 targetSquare, int32 tx, int32 ty, int32 left, int32 top, int32 right, int32 bottom)
@@ -485,18 +527,18 @@ void Camera::moveRetail(Location &ideal, int32 speed)
     view.pos.y += (ideal.pos.y - view.pos.y) / speed;
     view.room = ideal.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
 
-    const Sector* sector = view.room->getSector(view.pos.x, view.pos.z);
+    const Sector* sector = gRoomSector;
     int32 height = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - GROUND_SHIFT;
 
     if (view.pos.y >= height && ideal.pos.y >= height)
     {
         trace(target, view);
         view.room = view.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
-        sector = view.room->getSector(view.pos.x, view.pos.z);
+        sector = gRoomSector;
         height = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - GROUND_SHIFT;
     }
 
-    int32 ceiling = sector->getCeiling(view.pos.x, view.pos.y, view.pos.z) + GROUND_SHIFT;
+    int32 ceiling = sector->getCeilingToo(view.pos.x, view.pos.y, view.pos.z) + GROUND_SHIFT;
 
     bounceView(view.pos, target.pos, bounce);
 
@@ -525,7 +567,7 @@ static int32 shiftClamp(Location &loc, int32 clamp)
     int32 x = loc.pos.x, y = loc.pos.y, z = loc.pos.z;
 
     loc.room = loc.room->getRoom(x, y, z);
-    const Sector* sector = loc.room->getSector(x, z);
+    const Sector* sector = gRoomSector;
 
     if (sector->boxIndex != NO_BOX)
     {
@@ -544,7 +586,7 @@ static int32 shiftClamp(Location &loc, int32 clamp)
     }
 
     int32 height = sector->getFloor(x, y, z) - clamp;
-    int32 ceiling = sector->getCeiling(x, y, z) + clamp;
+    int32 ceiling = sector->getCeilingToo(x, y, z) + clamp;
 
     if (height < ceiling) {
         ceiling = (height + ceiling) >> 1;
@@ -630,6 +672,15 @@ void Camera::combatRetail(ItemObj* item)
     moveRetail(ideal, speed);
 }
 
+// How the look camera takes steep slopes: 0 retail's, flat; 1 as they are while Look is held; 2 flat, but as they are
+// where flat leaves Lara no room (lookRetail). The host can switch it (host/looktest.h).
+#ifdef TRS_HOST
+extern int32 gLookSlopes;
+#define LOOK_SLOPES gLookSlopes
+#elif !defined(LOOK_SLOPES)
+#define LOOK_SLOPES 2
+#endif
+
 // LookCamera (0600ce74)
 void Camera::lookRetail(ItemObj* item)
 {
@@ -658,6 +709,16 @@ void Camera::lookRetail(ItemObj* item)
     {
         target.pos.x = item->pos.x;
         target.pos.z = item->pos.z;
+    }
+
+    // retail reads a steep ceiling flat, down at the floor in a nook such as the Sanctuary's ramp foot (room 12),
+    // and aims at her feet: where that leaves less than her height, the slopes as they are
+    if (LOOK_SLOPES == 2 && gChunky)
+    {
+        const Sector* sector = target.room->getRoom(target.pos.x, target.pos.y, target.pos.z)->getSector(target.pos.x, target.pos.z);
+        if (sector->getFloor(target.pos.x, target.pos.y, target.pos.z) - sector->getCeiling(target.pos.x, target.pos.y, target.pos.z) < LOOK_ROOM) {
+            gChunky = false;
+        }
     }
 
     target.pos.y += shiftClamp(target, 256 + 50);
@@ -708,7 +769,7 @@ void Camera::updateRetail()
 {
     // the camera looks for its place with steep slopes flat (but in a
     // slide), till it moves (retail's ChunkyFlag)
-    if (flags != CAM_NO_CHUNKY) {
+    if (flags != CAM_NO_CHUNKY && (LOOK_SLOPES != 1 || mode != CAMERA_MODE_LOOK)) {
         gChunky = true;
     }
 
@@ -780,7 +841,7 @@ void Camera::updateRetail()
         target.room = target.room->getRoom(target.pos.x, target.pos.y, target.pos.z);
 
         // a target under the flattened floor: slopes as they are
-        if (target.pos.y > target.room->getSector(target.pos.x, target.pos.z)->getFloor(target.pos.x, target.pos.y, target.pos.z)) {
+        if (target.pos.y > gRoomSector->getFloor(target.pos.x, target.pos.y, target.pos.z)) {
             gChunky = false;
         }
 
@@ -812,6 +873,14 @@ void Camera::updateRetail()
 
     vec3i dir = target.pos - pos;
     anglesFromVector(dir.x, dir.y, dir.z, angle.x, angle.y);
+#ifdef CAMERA_AT
+    // testing: a view the user reported, held (Makefile CAMERA_AT)
+    static const int32 at[6] = { CAMERA_AT };
+    view.room = rooms + at[0];
+    view.pos = pos = vec3i::create(at[1], at[2], at[3]);
+    angle.x = int16(at[4]);
+    angle.y = int16(at[5]);
+#endif
 
     cameraView(pos, angle.x, angle.y);
 }

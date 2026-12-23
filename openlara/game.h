@@ -30,8 +30,9 @@ bool gInvincible;
 // level with a demo after the last level started (Vilcabamba, then Lost
 // Valley): Lara with that level's start but her pistols holstered, both
 // random seeds as at power-on, and DEMODATA's pad input, a word each tick in
-// place of the pad's. START, the input's end, or her death (10 s, or 2 s at
-// any input) goes back to the title, and the level's start is put back.
+// place of the pad's. Any button (the PlayStation's rule; retail Saturn's
+// only START, whose words it keeps), the input's end, or her death (10 s, or
+// 2 s at any input) goes back to the title, and the level's start is put back.
 EWRAM_DATA bool gDemo;
 EWRAM_DATA uint16 gDemoInput;
 static const int32* gDemoWords;
@@ -58,6 +59,10 @@ void gameStartDemo()
     gDemoTicks = 0;
     sndStopTrack();
     gNextLevel = gDemoLevel;
+    // the seeds as at power-on before the level is set up, not only after (demoBegin, as retail's StartDemo): its
+    // creatures take a random heading as they're made (Enemy, retail's InitialiseCreature), and with the seeds
+    // the last demo left each play turned them differently
+    gRandSeedLogic = gRandSeedDraw = int32(0xD371F947);
 }
 
 void gameDemoEnd()
@@ -92,8 +97,8 @@ static void demoBegin()
     gRandSeedLogic = gRandSeedDraw = int32(0xD371F947);
 }
 
-// Retail's input bits (S_UpdateInput, 060374b4) as ours; OPTION (0x100) ends
-// a demo at the pad, never in its data.
+// Retail's input bits (S_UpdateInput, 060374b4) as ours; OPTION (0x100) is
+// the pad's, never in the data.
 static uint16 demoInput(int32 word)
 {
     static const uint16 kBits[13] = {
@@ -116,7 +121,7 @@ static bool demoTick()
     if (gNextLevel != LVL_MAX)
         return false;
     int32 word = (gDemoAt < DEMO_WORDS) ? gDemoWords[gDemoAt] : -1;
-    if ((keys & IK_SELECT) || word == -1)
+    if (keys || word == -1)
     {
         gameDemoEnd();
         return false;
@@ -133,16 +138,28 @@ static bool isPlayLevel(LevelID id)
            (id != LVL_TR1_CUT_3) && (id != LVL_TR1_CUT_4);
 }
 
+// A play level whose statistics and "Save Game?" come before the cutscene
+// after it: Natla's Mines, so that CUT3 runs on into Atlantis's video (the
+// PlayStation's order, 80028090, and the PC's; retail Saturn's 060163d8 shows
+// them after CUT3). Qualopec, Tihocan and Atlantis show theirs after the
+// cutscene on every version.
+static bool statsBeforeCutscene(LevelID id)
+{
+    return id == LVL_TR1_10A;
+}
+
 void nextLevel(LevelID next)
 {
     // a level's end: what she takes into the next level she plays (retail's
     // CreateStartInfo, past the cutscene between), which is reached now; her
     // position saved before is behind her (retail clears start[21]). Coming
-    // into a level from the one before, or its cutscene, "Save Game?" first.
+    // into a level from the one before, or its cutscene, "Save Game?" first
+    // (the Mines: before its cutscene).
     // the finished play level's statistics, shown on the way to the next
     // play level past any cutscene between (retail's level-complete
-    // sequencer, 060163d8), or after the Pyramid before the ending
-    if (next > gLevelID && isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM)
+    // sequencer, 060163d8), or after the Pyramid before the ending; the
+    // Mines' before its cutscene (statsBeforeCutscene)
+    if (next > gLevelID && next != LVL_LOAD && isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM)
     {
         gLevelStats.time = gSaveGame.time;
         gLevelStats.kills = gSaveGame.kills;
@@ -168,7 +185,9 @@ void nextLevel(LevelID next)
             startInfoCreate(isPlayLevel(next) ? next : LevelID(next + 1), players[0]->extraL);
             gProgress.position = 0;
         }
-        if (isPlayLevel(next) && (isPlayLevel(gLevelID) || isCutsceneLevel()) && gLevelID != LVL_TR1_GYM) {
+        bool fromPlay = isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM;
+        bool fromFilm = isCutsceneLevel() && !statsBeforeCutscene(LevelID(gLevelID - 1));    // its level's offered before it
+        if ((isPlayLevel(next) && (fromPlay || fromFilm)) || statsBeforeCutscene(gLevelID)) {
             gSavePromptDue = true;
         }
     }
@@ -270,6 +289,9 @@ bool gameSave()
     {
         ptr = item->save(ptr);
     }
+    for (int32 i = 0; i < level.camerasCount; i++, ptr += 2) {
+        *(uint16*)ptr = level.cameras[i].flags;
+    }
     gSaveGame.dataSize = ptr - gSaveData;
 
     return osSaveGame();
@@ -312,6 +334,18 @@ bool gameLoad()
             item->flags &= ~ITEM_FLAG_ACTIVE;
             item->activate();
         }
+    }
+
+    // the floor under each, now all are in place, as init() takes it: a
+    // creature's next step follows it (with its start's, one stepped down
+    // or up and "climbed" into a wall, off the path boxes)
+    for (item = items; item < items + gLevelItemsCount; item++) {
+        item->roomFloor = item->room->getSector(item->pos.x, item->pos.z)->getFloor(item->pos.x, item->pos.y, item->pos.z);
+    }
+
+    // the cameras that look once and have
+    for (int32 i = 0; i < level.camerasCount; i++, ptr += 2) {
+        level.cameras[i].flags |= *(uint16*)ptr;
     }
 
     return true;
@@ -461,6 +495,10 @@ void gameLoadLevel(const void* data)
 
     memset(&gSaveGame, 0, sizeof(gSaveGame));
     memset(enemiesExtra, 0, ENEMIES_EXTRA_BYTES);
+    // every item slot as at power-on: a field an item's constructor doesn't set (Lara's turn speed, a creature's
+    // mood, ...) would keep what the last level's item in that slot left, and the attract demos played out
+    // differently each time round
+    memset((void*)items, 0, sizeof(items));
 
     ItemObj::sFirstActive = NULL;
     ItemObj::sFirstFree = NULL;
@@ -478,6 +516,8 @@ void gameLoadLevel(const void* data)
         enemiesExtra[i].nav.cells = cells + i * level.boxesCount;
     }
     gLaraNavCells = cells + MAX_ENEMIES * level.boxesCount;
+    void renderLevelLow();      // saturn/render.cpp: the renderer's own, the items' eased light
+    renderLevelLow();
     dynSectorsCount = 0;
     dynSectorsMax = int32(osLowLeft() / sizeof(Sector));
     dynSectors = (Sector*)osLowAlloc(dynSectorsMax * sizeof(Sector));
@@ -634,6 +674,13 @@ void updateItems()
         while (item)
         {
             ItemObj* next = item->nextActive;
+#ifdef HOLD_ITEMS   // testing: every item but the effects stays where the level or the save has it
+            if (pass == 0)
+            {
+                item = next;
+                continue;
+            }
+#endif
             if (isEffect(item) == (pass == 1)) {
                 item->update();
             }
@@ -775,7 +822,7 @@ void gameUpdate(int32 frames, bool items = true)
     }
 
     if ((gNextLevel != LVL_MAX) && (inventory.state == INV_STATE_NONE) && gStatsDue &&
-        (isPlayLevel(gNextLevel) || gNextLevel == LVL_TR1_TITLE))
+        (isPlayLevel(gNextLevel) || gNextLevel == LVL_TR1_TITLE || statsBeforeCutscene(gLevelID)))
     {
         gStatsDue = false;
         osFadeOut();    // retail's stats screen fades to black first (06016558)
@@ -836,7 +883,22 @@ void gameRender()
                 if (isCutsceneLevel()) {
                     drawCinematicRooms();
                 } else {
+                #ifdef DEPTH_STUDY
+                    // tools/depthsee.py's views (saturn/render.cpp gStudyView), read as the tool wrote them
+                    extern int32 gStudyView[7];
+                    const volatile int32* study = (const volatile int32*)(uintptr_t(gStudyView) | 0x20000000);
+                    Camera &camera = players[i]->extraL->camera;
+                    Room* const seen = camera.view.room;
+                    if (study[0])
+                    {
+                        camera.view.room = rooms + study[1];
+                        cameraView(_vec3i(study[2], study[3], study[4]), study[5], study[6]);
+                    }
+                    drawRooms(&camera);
+                    camera.view.room = seen;
+                #else
                     drawRooms(&players[i]->extraL->camera);
+                #endif
                 }
             #endif
 
@@ -851,7 +913,7 @@ void gameRender()
                 {
                     drawText(16, 26, STR[STR_DEMO_PLAY], TEXT_ALIGN_LEFT);
                     if (!((gDemoTicks / 10) & 1)) {
-                        drawText(0, FRAME_HEIGHT - 16, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
+                        drawText(0, LAYOUT_HEIGHT - 16, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
                     }
                 }
             }

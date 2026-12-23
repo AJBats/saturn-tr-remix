@@ -66,13 +66,16 @@ static const Option gOptions[] = {
     { "Holes", kOnOff, 2,
         [] { return int32(gHolesShown); },
         [](int32 v) { gHolesShown = v; renderHolesShown(v); } },
+    { "Fog line", kOnOff, 2,
+        [] { return int32(renderFogLineOn()); },
+        [](int32 v) { renderFogLineSet(v); } },
     { "Invincible", kOnOff, 2,
         [] { return int32(gInvincible); },
         [](int32 v) { gInvincible = v; } },
 };
 
 enum { OPTION_STATS,
-       OPTION_TRACE, OPTION_HOLES, OPTION_INVINCIBLE,
+       OPTION_TRACE, OPTION_HOLES, OPTION_FOG_LINE, OPTION_INVINCIBLE,
        OPTION_COUNT };
 static_assert(OPTION_COUNT == sizeof(gOptions) / sizeof(gOptions[0]), "an OPTION_ for each option");
 
@@ -679,7 +682,7 @@ static struct { int32 bx, bz, room, heading, pitch; } gHere;    // the walk's vi
 static void stampsHide(const int32_t camera[3], const int32_t view[12], uint32_t cameraRoom, uint8_t* hidden)
 {
     for (int32 i = 0; i < level.roomsCount; i++) {
-        hidden[i] = 0;
+        hidden[i] = renderRoomFilled(i);    // the rooms roomsInit marks, as a release build has them
     }
     // of eight around the circle, the forward's x and z
     int32 fx = view[8], fy = view[9], fz = view[10];
@@ -754,12 +757,7 @@ static void stampRemove(Stamp* s)
 
 static void occludeUpdate(uint16 pressed)
 {
-    static bool hooked;
-    if (!hooked)
-    {
-        renderHideWith(stampsHide);
-        hooked = true;
-    }
+    renderHideWith(stampsHide);     // each time: a video zeroes the renderer's buffers
     if (gStampLevel != int32(gLevelID))
     {
         gStampLevel = gLevelID;

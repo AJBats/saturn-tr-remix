@@ -2,6 +2,7 @@
 
 #include "common.h"
 #include "backup.h"
+#include "savepack.h"
 #include "cd.h"
 #include "crash.h"
 #include "detail.h"
@@ -43,23 +44,37 @@ uint32 osLowLeft()
 
 // A level's files but its sound are on the disc twice where its builder had the PlayStation's
 // levels: in DATA as ever, and in PS1DATA in the PlayStation's colours (tools/pack_level.py,
-// PS1_COLOURS). A level loads from the one or the other whole (gPs1Colours).
+// PS1_COLOURS); and those a third time in ANTIDATA with the crunch lab's room textures
+// (CRUNCH_LAB). A level loads from one of them whole (gLevelDir).
 #define PS1_DIR     "PS1DATA/"
+#define ANTI_DIR    "ANTIDATA/"
+static const char* gLevelDir;   // the set the level loaded came from
 
-bool osPs1Colours()
+// The second and third sets, where the disc has them: bits 0 and 1
+static int32 discSets()
 {
     static int8 have = -1;
     if (have < 0)
     {
         uint32_t lba, size;
-        have = cdFind(PS1_DIR "TITLE.PKD", &lba, &size) == 0;
+        have = (cdFind(PS1_DIR "TITLE.PKD", &lba, &size) == 0) | (cdFind(ANTI_DIR "TITLE.PKD", &lba, &size) == 0) << 1;
     }
     return have;
 }
 
+bool osPs1Colours()
+{
+    return discSets() & 1;
+}
+
+bool osAntiCrunch()
+{
+    return discSets() >> 1;
+}
+
 static void levelPath(char* path, const char* name, const char* ext)
 {
-    strcpy(path, gPs1Colours ? PS1_DIR : "DATA/");
+    strcpy(path, gLevelDir);
     strcat(path, name);
     strcat(path, ext);
 }
@@ -82,7 +97,13 @@ int32 osGetSystemTimeMS()
 // (its write, 0604605c) is "TOMBRAIDER_", comment "SAVE_FILE": ours isn't
 // retail's format, so under that name the game would read a retail save as
 // its own and overwrite it on saving.
+#if defined(SAVE_SPOT) || defined(LOAD_SPOT) || defined(TICK_REPLAY)
+#define SAVE_FILE       "TOMBRAIDSPT"   // testing (main.cpp spotSave, a replay's saves): a file of its own, never the player's
+#elif defined(START_LEVEL)
+#define SAVE_FILE       "TOMBRAIDLVL"   // testing: a disc that starts in a level, whose saves must never go over the player's
+#else
 #define SAVE_FILE       "TOMBRAIDSAT"
+#endif
 #define SAVE_COMMENT    "SAVE_FILE"
 
 // The level last loaded, and whether the next load skips its video: a saved
@@ -119,14 +140,19 @@ bool osCheckSave()
 bool osSaveGame()
 {
     // the file: the game's header and progress, then its items, there
-    // already (gSaveData), the rest to SAVE_FILE_BYTES zeros
+    // already (gSaveData), packed, the rest to SAVE_FILE_BYTES zeros
     uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
+    gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
+    gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
+    memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
+    // moved to the buffer's end, and packed from there to its start
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    uint8* top = area + SAVEGAME_SIZE;
+    memmove(top - used, area, used);
+    used = savePack(top - used, top, area) - area;
     if (used > SAVE_FILE_BYTES)
         return false;
-    gProgress.ps1Colours = gPs1ColoursWanted;
-    gProgress.shadows = gShadowsOriginal;
-    memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
-    memset((uint8*)SAVE_AREA_ADDR + used, 0, SAVE_FILE_BYTES - used);
+    memset(area + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
 }
 
@@ -157,8 +183,13 @@ bool osLoadGame()
 
     if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
         gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    if (!(gGraphicsChanged & GRAPHICS_ANTI_CRUNCH))
+        gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
+    gAntiCrunchWanted &= gPs1ColoursWanted;     // Off at Original, whichever choice the load kept
     if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
         gShadowsOriginal = gProgress.shadows & 1;
+    if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
+        gResolutionTall = gProgress.shadows >> 1 & 1;
     renderShadows();
     gSkipVideo = true;
     return true;
@@ -170,7 +201,14 @@ bool osReadSave()
 {
     if (!backupRead(SAVE_FILE, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE))
         return false;
-    memcpy(&gSaveFile, (const void*)SAVE_AREA_ADDR, sizeof(SaveFile));
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    if (*area)      // packed (a plain file, from an older build, is as it is)
+    {
+        uint8* top = area + SAVEGAME_SIZE;
+        memmove(top - SAVE_FILE_BYTES, area, SAVE_FILE_BYTES);
+        saveUnpack(top - SAVE_FILE_BYTES, top, area);
+    }
+    memcpy(&gSaveFile, area, sizeof(SaveFile));
     return true;
 }
 
@@ -203,17 +241,16 @@ const void* osPressStart()
     return &gTitlePicture;
 }
 
-// Into the save library's work area: nothing saves or loads in a demo, and
-// the library is copied in again at each use (saturn/backup.cpp). The words
-// are little-endian on the disc.
+// Into the saved game's area: nothing saves or loads in a demo. The words are
+// little-endian on the disc.
 const int32* osLoadDemo(LevelID id)
 {
     char path[32] = "DEMODATA/";
     strcat(path, (const char*)gLevelInfo[id].data);
     strcat(path, ".DEM");
 
-    uint32* words = (uint32*)BACKUP_WORK_ADDR;
-    int32 size = cdLoadFile(path, words, BACKUP_WORK_BYTES);
+    uint32* words = (uint32*)SAVE_AREA_ADDR;
+    int32 size = cdLoadFile(path, words, SAVEGAME_SIZE);
     if (size < int32(8 * sizeof(int32)))
         return NULL;
     for (int32 i = 0; i < size / 4; i++) {
@@ -223,11 +260,11 @@ const int32* osLoadDemo(LevelID id)
 }
 
 #ifndef NO_LEVEL_STARTS
-// Into the save library's work area too, read as the level starts.
+// Into the saved game's area too, read as the level starts.
 const void* osLoadStarts(int32 &size)
 {
-    size = cdLoadFile("DATA/STARTS.DAT", (void*)BACKUP_WORK_ADDR, BACKUP_WORK_BYTES);
-    return size > 0 ? (const void*)BACKUP_WORK_ADDR : nullptr;
+    size = cdLoadFile("DATA/STARTS.DAT", (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE);
+    return size > 0 ? (const void*)SAVE_AREA_ADDR : nullptr;
 }
 #endif
 
@@ -335,6 +372,16 @@ const void* osMeshStore()
     return gMeshStore;
 }
 
+// The meshes only the inventory's ring draws, in VDP2's VRAM, and their bytes; none: they're in the store.
+static uint8* gRingMeshes;
+static uint32 gRingBytes;
+
+const void* osRingMeshes(uint32 &bytes)
+{
+    bytes = gRingBytes;
+    return gRingMeshes;
+}
+
 // The level's file as it loaded, in low work RAM (osLoadLevel).
 const uint8* osLevelFile()
 {
@@ -376,6 +423,7 @@ const void* osLoadLevel(LevelID id)
     screenShow(loadingPicture(id), id == LVL_TR1_TITLE ? 352 : 320);
     // the disc looked up here whatever is wanted, never from a menu: a lookup under CD music restarts it
     gPs1Colours = osPs1Colours() && gPs1ColoursWanted;
+    gLevelDir = !gPs1Colours ? "DATA/" : gAntiCrunchWanted && osAntiCrunch() ? ANTI_DIR : PS1_DIR;
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);
@@ -383,7 +431,8 @@ const void* osLoadLevel(LevelID id)
     // high work RAM: the meshes as the renderer reads them, first
     highReset();
     gMeshStore = gHighFree;
-    osHighAlloc(loadOrHalt(name, ".MSH", gHighFree, highLeft()));
+    const uint32 storeSize = loadOrHalt(name, ".MSH", gHighFree, highLeft());
+    osHighAlloc(storeSize);
 
     // low work RAM: the level, then the full-res room texture set, which the
     // CPU reads only to upload, as the original lays them out
@@ -409,6 +458,7 @@ const void* osLoadLevel(LevelID id)
         loadOrHalt(name, ".PLC", planeCellsAt(), planeCells);
         planeNames = loadOrHalt(name, ".PLN", planeNamesAt(), fileSize(name, ".PLN"));
     }
+    planeFar(renderDrawFar(id));
     planeLoaded(planeCells, planeNames);
 
     // VDP2's VRAM past the bitmap, at its top (hw.h): the inventory's item
@@ -432,10 +482,29 @@ const void* osLoadLevel(LevelID id)
 
     levelPath(path, name, ".ITX");
     detailItemInit(items, X_MAX(0, cdLoadFile(path, items, itemSize)));
+
+    // the meshes only the inventory's ring draws, the store's last, beside them: their high work RAM is the
+    // level's (saturn/render.cpp ringLevel). Without the room there (Caves) they stay with the others
+    gRingMeshes = nullptr;
+    const uint32 ring = ((const render::MeshStore*)gMeshStore)->ring;
+    if (ring)
+    {
+        gRingBytes = (storeSize - ring + 15) & ~15;
+        gRingMeshes = planeRingAt(items, gRingBytes);
+    }
+    if (gRingMeshes)
+    {
+        const uint32* from = (const uint32*)((const uint8*)gMeshStore + ring);
+        for (uint32 i = 0; i < gRingBytes / 4; i++) {
+            ((volatile uint32*)gRingMeshes)[i] = from[i];
+        }
+        gHighFree = (uint8*)from;
+    }
+
     if (planeLevel()) {
-        traceLevel((const void*)VDP2_BITMAP_TAIL, (const void*)VDP2_BANK_B);
+        traceLevel((const void*)VDP2_BITMAP_TAIL(SCREEN_HEIGHT), (const void*)VDP2_BANK_B);
     } else {
-        traceLevel((const void*)VDP2_BANK_B, items);
+        traceLevel((const void*)VDP2_BANK_B, gRingMeshes ? gRingMeshes : items);
     }
 
     planeReady();

@@ -244,10 +244,10 @@ struct Missile : ItemObj
         pos.x += (speed * s) >> FIXED_SHIFT;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         Lara* lara = getLara(pos);
 
-        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y <= sector->getCeiling(pos.x, pos.y, pos.z))
+        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y <= sector->getCeilingToo(pos.x, pos.y, pos.z))
         {
             if (type == ITEM_MUTANT_BULLET)
             {
@@ -312,13 +312,13 @@ struct BodyPart : ItemObj
     void burst(Room* at)
     {
         vec3i p = pos;
-        soundPlay(SND_EXPLOSION, &p);
         remove();
         ItemObj* fx = ItemObj::add(ITEM_EXPLOSION, at, p, 0);
         if (fx)
         {
             fx->timer = 2;
             fx->flags |= ITEM_FLAG_ANIMATED;
+            soundPlay(SND_EXPLOSION, &fx->pos);     // a sound keeps the address of its place while it plays
         }
     }
 
@@ -334,7 +334,7 @@ struct BodyPart : ItemObj
         pos.y += vSpeed;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         int32 ceiling = sector->getCeiling(pos.x, pos.y, pos.z);
         if (pos.y < ceiling)
         {
@@ -593,7 +593,8 @@ struct Scion3 : Object
         {
             flags = (flags & ~ITEM_FLAG_STATUS) | ITEM_FLAG_STATUS_INVISIBLE;
             health = NOT_ENEMY;
-            room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+            room->getRoom(pos.x, pos.y, pos.z);
+            gRoomSector->getFloor(pos.x, pos.y, pos.z);
             checkTrigger(gLastFloorData, NULL);
             room->remove(this);
         }
@@ -694,8 +695,8 @@ struct LavaParticle : ItemObj
         pos.y += vSpeed;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
-        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y < sector->getCeiling(pos.x, pos.y, pos.z))
+        const Sector* sector = gRoomSector;
+        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y < sector->getCeilingToo(pos.x, pos.y, pos.z))
         {
             remove();
             return;
@@ -807,7 +808,11 @@ struct Door : Object
         }
         blockBox(box, close);
 
-        if (close) {
+        bool wall = close;
+    #ifdef FLY_TEST
+        wall = wall && !gFly;   // flying, she passes shut doors: their sectors open, their boxes still shut
+    #endif
+        if (wall) {
             nextRoom = sector->getNextRoom();
 
             sector->floorIndex = 0;
@@ -824,9 +829,31 @@ struct Door : Object
 
         if (!behind && nextRoom) {
             setDoorState(close, true, nextRoom, pos.x, pos.z); // use sector from item pos
+            if (nextRoom->alternateRoom != NO_ROOM) {   // and the room beyond's flipped version (retail's d2flip)
+                setDoorState(close, true, rooms + nextRoom->alternateRoom, pos.x, pos.z);
+            }
         }
     }
 };
+
+
+#ifdef FLY_TEST
+// gFly turned: every door's sectors as the flag says, not only the active
+// doors' that run action() each tick. Landing on a shut door's sector leaves
+// it open (action's check); an active door shuts it once she's off it, an
+// inactive one when it next moves.
+void flyDoors()
+{
+    for (int32 i = 0; i < level.itemsCount; i++)
+    {
+        ItemObj* item = items + i;
+        if (item->type >= ITEM_DOOR_1 && item->type <= ITEM_DOOR_8) {
+            Door* door = (Door*)item;
+            door->action(door->state == Door::STATE_CLOSE, false);
+        }
+    }
+}
+#endif
 
 
 struct TrapDoor : Object
@@ -1094,6 +1121,18 @@ struct Pickup : Object
         return false;
     }
 
+    // One taken whose trigger has run is no longer invisible (use()): off its
+    // room's list again, or it is back there to take (retail's load, 0602c5ac,
+    // for every pickup but the scions).
+    virtual uint8* load(uint8* data)
+    {
+        data = ItemObj::load(data);
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INACTIVE) {
+            room->remove(this);
+        }
+        return data;
+    }
+
     // The scions take Lara's special animation, under the level's cinematic
     // camera at her place: Qualopec's and the Sanctuary's at her yaw, taken at
     // its frame 44 (retail's PickUpScionCollision, 0602ac10); the one in
@@ -1350,6 +1389,16 @@ struct PuzzleHole : Hole
         }
 
         apply(327, lara, Lara::STATE_USE_PUZZLE);
+    }
+
+    // a used one filled again
+    virtual uint8* load(uint8* data)
+    {
+        data = ItemObj::load(data);
+        if (flags & ITEM_FLAG_STATUS) {
+            type = ItemType(type + (ITEM_PUZZLEHOLE_DONE_1 - ITEM_PUZZLEHOLE_1));
+        }
+        return data;
     }
 };
 
@@ -1657,7 +1706,8 @@ void alterFloor(ItemObj* item, int32 offset)
         return;
 
     Sector* sector = (Sector*)room->getSector(item->pos.x, item->pos.z);
-    const Sector* top = room->getRoom(item->pos.x, item->pos.y + offset - 1024, item->pos.z)->getSector(item->pos.x, item->pos.z);
+    room->getRoom(item->pos.x, item->pos.y + offset - 1024, item->pos.z);
+    const Sector* top = gRoomSector;
 
     if (sector->floor == NO_FLOOR) {
         sector->floor = top->ceiling + (offset >> 8);
@@ -1698,7 +1748,7 @@ struct Block : Object
     bool checkObstacles(int32 x, int32 z, int32 height)
     {
         Room* nextRoom = room->getRoom(x, pos.y, z);
-        const Sector* sector = nextRoom->getSector(x, z);
+        const Sector* sector = gRoomSector;
 
         int32 floor = pos.y;
         int32 ceiling = pos.y - height;
@@ -1707,7 +1757,7 @@ struct Block : Object
             return false;
 
         nextRoom = nextRoom->getRoom(x, ceiling, z);
-        sector = nextRoom->getSector(x, z);
+        sector = gRoomSector;
 
         if ((sector->ceiling << 8) > ceiling)
             return false;
@@ -2304,6 +2354,23 @@ struct MovingBlock : Object
             pos.z = (pos.z & ~1023) + 512;
         }
     }
+
+    // its floor moved from where the level has it to where it was saved, but
+    // for one saved on the move: it raises none until it stops
+    virtual uint8* load(uint8* data)
+    {
+        if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE) {
+            alterFloor(this, 2048);
+        }
+
+        data = ItemObj::load(data);
+
+        if ((flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE && state != STATE_MOVE) {
+            alterFloor(this, -2048);
+        }
+
+        return data;
+    }
 };
 
 
@@ -2482,7 +2549,8 @@ struct HammerHandle : Object
                 // under the handle, then the head's square raised two blocks
                 // while Lara lives (retail's kill leaves her -1 hit points,
                 // our killLara 0)
-                room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                room->getRoom(pos.x, pos.y, pos.z);
+                gRoomSector->getFloor(pos.x, pos.y, pos.z);
                 checkTrigger(gLastFloorData, NULL);
 
                 if (getLara(pos)->health > 0)

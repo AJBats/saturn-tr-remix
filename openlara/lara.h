@@ -221,6 +221,10 @@ const WeaponParams weaponParams[WEAPON_MAX] = {
     },
 };
 
+#ifdef FLY_TEST
+void flyDoors();    // object.h: every door's sectors as gFly says, as it turns
+#endif
+
 struct Lara : ItemObj
 {
     enum State {
@@ -480,8 +484,8 @@ struct Lara : ItemObj
         int32 y = pos.y - LARA_HEIGHT;
         int32 z = pos.z + (c >> (FIXED_SHIFT - 8));
 
-        Room* roomFront = room->getRoom(x, y, z);
-        const Sector* sector = roomFront->getSector(x, z);
+        room->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         int32 floor = sector->getFloor(x, y, z);
 
         if (floor != WALL) {
@@ -751,9 +755,7 @@ struct Lara : ItemObj
         if (extraL->weaponState == WEAPON_STATE_READY || (turnSpeed > LARA_TURN_SLOW && !(input & IN_WALK)))
         {
             goalState = STATE_TURN_FAST;
-        }
-
-        if (goalState == state) {
+        } else {
             turnSpeed = X_MIN(turnSpeed, LARA_TURN_SLOW);
         }
 
@@ -770,9 +772,7 @@ struct Lara : ItemObj
         if (extraL->weaponState == WEAPON_STATE_READY || (turnSpeed < -LARA_TURN_SLOW && !(input & IN_WALK)))
         {
             goalState = STATE_TURN_FAST;
-        }
-
-        if (goalState == state) {
+        } else {
             turnSpeed = X_MAX(turnSpeed, -LARA_TURN_SLOW);
         }
 
@@ -1556,8 +1556,8 @@ struct Lara : ItemObj
         // and that floor's triggers: one closing over her head as she drops
         // isn't under her (a shut trapdoor over lava: the lava's)
         int32 y = pos.y;
-        const Sector* sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
-        pos.y = sector->getFloor(pos.x, y - 762, pos.z);
+        room->getRoom(pos.x, y, pos.z);
+        pos.y = gRoomSector->getFloor(pos.x, y - 762, pos.z);
         roomFloor = pos.y;
 
         checkTrigger(gLastFloorData, this);
@@ -1593,13 +1593,13 @@ struct Lara : ItemObj
             case  ANGLE_180 : z -= 256; break;
         }
 
-        Room* roomBelow = room->getRoom(x, y, z);
-        const Sector* sector = roomBelow->getSector(x, z);
+        room->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         int32 floor = sector->getFloor(x, y, z);
 
         if (floor != WALL)
         {
-            int32 ceiling = sector->getCeiling(x, y, z);
+            int32 ceiling = sector->getCeilingToo(x, y, z);
 
             floor   -= y;
             ceiling -= y;
@@ -1918,7 +1918,6 @@ struct Lara : ItemObj
         cinfo.gapPos      = -WALL;
         cinfo.gapNeg      = -512;
         cinfo.gapCeiling  = 0;
-        cinfo.stopOnSlant = true;
 
         collideRoom(LARA_HEIGHT, 0);
 
@@ -2390,7 +2389,9 @@ struct Lara : ItemObj
             if (c_checkSpace() || cinfo.staticHit)
                 return;
 
-            goalState = STATE_HANG_UP;  // never the handstand: retail's LaraColHang (0601ca00)
+            // with Walk held the handstand, as the PlayStation's LaraColHang (800301f8),
+            // the PC's and TRX's; retail Saturn's (0601ca00) never chooses it (issue 40)
+            goalState = (input & IN_WALK) ? STATE_HANDSTAND : STATE_HANG_UP;
         }
     }
 
@@ -3921,10 +3922,15 @@ struct Lara : ItemObj
         }
     }
 
-    // only the request: the gun out only if it differs from the one she
-    // has (retail's UseItem 06020820, LaraGun 0601f3f4)
+    // the request, and the gun out when it differs from the one she has
+    // (LaraGun 0601f3f4); the one she has, holstered, chosen again is drawn,
+    // as the PlayStation's UseItem (800343a4) and TRX's forget it first
+    // (retail Saturn's, 06020820, leaves it holstered; issue 60)
     void changeWeapon(Weapon weapon)
     {
+        if (extraL->weaponState == WEAPON_STATE_FREE && extraL->weapon == weapon) {
+            extraL->weapon = WEAPON_NONE;
+        }
         extraL->goalWeapon = weapon;
     }
 
@@ -3954,6 +3960,9 @@ struct Lara : ItemObj
                     }
                     inventory.remove(slot, 1);
                     extraL->healthTimer = 40;
+                    // its sound with the heal, as the PlayStation's UseItem
+                    // (800343a4) and TRX's, not as it's chosen (issue 171)
+                    soundPlay(SND_HEALTH, NULL);
                 }
                 break;
             default: return false;
@@ -3978,7 +3987,7 @@ struct Lara : ItemObj
 #ifdef FLY_TEST
     // Swim mode (common.h FLY_TEST): turned on, she swims through the air as
     // under water (Jump held to swim on); turned off, she lands, or swims on
-    // in water. Nothing hurts her meanwhile.
+    // in water. Nothing hurts her meanwhile, and she passes shut doors.
     void flyStart()
     {
         extraL->dozy = true;
@@ -4006,6 +4015,11 @@ struct Lara : ItemObj
 
     void flyUpdate()
     {
+        static bool doorsFly;   // gFly as the doors last saw it
+        if (doorsFly != gFly) {
+            doorsFly = gFly;
+            flyDoors();
+        }
         if (health <= 0 || inventory.state != INV_STATE_NONE)
             return;
         if (gFly && !extraL->dozy) {

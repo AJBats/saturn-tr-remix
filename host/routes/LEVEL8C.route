@@ -49,19 +49,19 @@ reach 8 54784 56832
 pickup 20
 # on up the wall's ledges: clips on the block at the top; along the wall to
 # the switch (the carved stone door below opens, a winged mutant flies in),
-# shot jumping side to side (shot standing, its swipe can knock her off the
-# ledge), then back to the switch
+# shot standing at the switch (hurt, it can fly off out of aim, and side jumps
+# after it would take her off the narrow ledge), then back to the switch
 reach 9 57856 48640
 pickup 22
 reach 9 54784 56832
 switch 21
 weapon magnums
-dodge 31 1200
+shoot 31 1800
 reach 9 54784 56832
 # a running jump north-west off the switch's ledge to the small ledge on the
 # wall: the shells (taken by hand: the planner has no cell on so small a
 # ledge); a running jump west to grab the thin ledge, pulled up: more shells
-creep 9 55180 56400
+creep 9 55140 56400
 face 313
 keys UP 4
 keys UP+A 20
@@ -125,11 +125,13 @@ reach 12 35328 56832
 goto 12 35328 56832
 reach 12 34304 54784
 # through the gold door: the bright block pushed through the wall, up onto
-# it and the ledge (the centaur inside wakes), fought in its room (Uzis):
+# it and the ledge (the centaur inside wakes), fought in its room (Uzis,
+# a large medipack first: at the health she came with it killed her):
 # the small medipack and the Ankh
 push 66 180 1
 goto 59 29184 54784
 weapon uzis
+use big
 goto 16 27136 55808
 fight 8192
 pickup 39
@@ -271,9 +273,10 @@ switch 17
 pickup 44
 pickup 45
 pickup 53
-# the two mutants met with the shotgun halfway down the hallway
+# the two mutants met with the shotgun halfway down the hallway (a sector
+# short of the save crystal there)
 weapon shotgun
-goto 44 24064 44544
+goto 44 23040 44544
 fight 8192
 # the centaur: out to the stairs' foot, and shot jumping side to side
 # (Stella's way: its rockets fly to where she was)

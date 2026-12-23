@@ -1,0 +1,4 @@
+# The harp's strings in the music room (static 12, room 8): one quad split in four, each a 16 x 16 texture of
+# strings a texel wide in the even columns with see-through between. The fast shrink reads only the even texels
+# of a shrunk line, so from a few blocks off the strings filled in as one solid sheet.
+400 481 482 483

@@ -300,6 +300,7 @@ static void drawModel(const ItemRecord &record, uint32_t flags, uint32_t given)
     memset(&p, 0, sizeof(p));
     p.lara = item->type == ITEM_LARA;
     p.matrix = given;
+    p.item = record.index;
     p.count = model.count;
     p.firstDraw = gList.drawCount;
     p.nodes = gModelNodes[item->type];
@@ -368,7 +369,7 @@ static void drawModel(const ItemRecord &record, uint32_t flags, uint32_t given)
     l.intensity = item->intensity;
     l.ambient = lights.ambient;
     l.lights = lights.lights;
-    l.pad = 0;
+    l.room = uint8_t(record.room);
     l.first = lights.first;
 
     // drawLaraNodesLerp: each joint's mesh of hers; drawNodesLerp: the
@@ -461,7 +462,7 @@ static void drawRoomStatic(const CallRecord &call)
     PoseStatic &s = gList.statics[gList.staticCount++];
     s.draw = gList.drawCount;
     s.quadrant = q;
-    s.pad = 0;
+    s.room = uint8_t(call.index);
     s.intensity = ((zf >> 8) & 0xFF) << 5;
     s.x = px + gCamera[0];
     s.y = py + gCamera[1];

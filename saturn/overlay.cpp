@@ -12,7 +12,7 @@
 
 #define PITCH       512     // pixels a line of the bitmap
 #define COLUMNS     (SCREEN_WIDTH / 8)
-#define LINES       (SCREEN_HEIGHT / 8)
+#define LINES       (SCREEN_LINES_LOW / 8)  // at the fewer lines
 #define WHITE       RGB(31, 31, 31)
 #define BLACK       RGB(0, 0, 0)    // 0 is clear
 
@@ -32,6 +32,12 @@ static uint32_t gPictures = ~0u;    // screenPictures() when the bitmap was last
 static volatile uint32_t* bitmapLine(int32_t y)
 {
     return (volatile uint32_t*)(VDP2_VRAM + y * PITCH * 2);
+}
+
+// a text line: the rows laid out on 224 lines, centred on a taller screen (the 2D's, render.cpp)
+static volatile uint32_t* textLine(int32_t y)
+{
+    return bitmapLine(y + ((SCREEN_HEIGHT - SCREEN_LINES_LOW) >> 1));
 }
 
 void overlayRow(int32_t row, const char* text, OverlayAlign align)
@@ -85,7 +91,7 @@ static void drawRow(int32_t row, const Row &r)
 
     for (int32_t y = 0; y < 8; y++)
     {
-        volatile uint32_t* dst = bitmapLine((row + 1) * 8 + y);
+        volatile uint32_t* dst = textLine((row + 1) * 8 + y);
         const uint32_t* src = (const uint32_t*)band[y];
         for (int32_t i = 0; i < SCREEN_WIDTH / 2; i++) {
             dst[i] = src[i];
@@ -111,7 +117,7 @@ static void clearChar(int32_t row, int32_t column)
 {
     for (int32_t y = 0; y < 8; y++)
     {
-        volatile uint32_t* dst = bitmapLine((row + 1) * 8 + y) + (column + 1) * 4;
+        volatile uint32_t* dst = textLine((row + 1) * 8 + y) + (column + 1) * 4;
         for (int32_t x = 0; x < 4; x++) {
             dst[x] = 0;
         }
@@ -128,7 +134,7 @@ static void drawChar(int32_t row, int32_t column, char ch)
     for (int32_t y = 0; y < 8; y++)
     {
         uint32_t bits = gFont8[c][y];
-        volatile uint32_t* dst = bitmapLine((row + 1) * 8 + y) + (column + 1) * 4;
+        volatile uint32_t* dst = textLine((row + 1) * 8 + y) + (column + 1) * 4;
         for (int32_t x = 0; x < 8; x += 2) {
             dst[x / 2] = ((bits >> x & 1 ? WHITE : BLACK) << 16) | (bits >> (x + 1) & 1 ? WHITE : BLACK);
         }

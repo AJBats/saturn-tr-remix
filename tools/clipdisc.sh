@@ -7,14 +7,16 @@
 # In tools/pack_level.py's terms: LARA_START, START_TRIGGER, ITEMS_AT.
 set -e
 level=$CLIP_LEVEL id=$CLIP_ID
+# the game's files: this checkout's own, or the main one's
+[ -d external_resources ] || ER=${ER:-$(python -I tools/maintree.py)/external_resources}
 make levels
 LARA_START=$CLIP_START START_TRIGGER=${CLIP_TRIGGER:-} ITEMS_AT=${CLIP_PLACE:-} python -I tools/pack_level.py \
-    external_resources/disc/files/DATA $level build/data/$level.PKD \
-    external_resources/ps1/files/files/PSXDATA
+    ${ER:-external_resources}/disc/files/DATA $level build/data/$level.PKD \
+    ${ER:-external_resources}/ps1/files/files/PSXDATA
 sleep 1     # make compares seconds
-touch build/data/$level.PKD
+touch build/data/$level.made
 make disc START_LEVEL=$id START_YAW=$CLIP_YAW
 
 # the level packed with the clip's start dated older than what it is made
 # from, so that no later build takes it for the game's
-touch -d 2000-01-01 build/data/$level.PKD
+touch -d 2000-01-01 build/data/$level.made

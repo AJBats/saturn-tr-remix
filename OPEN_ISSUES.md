@@ -43,8 +43,8 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428 | Scene look: lighting and effects |
-| 219-247, 251-255, 342, 379, 399, 429 | Rendering: the new renderer's open work |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466 | Scene look: lighting and effects |
+| 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
 
@@ -256,6 +256,273 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
   5,356 for 1,884.
 - For the asset study: crop see-through borders from plant textures and their quads, fewer overlapping leaves.
 
+### 437. Palace Midas: looking into the garden of small trees, 20 fps (VDP1)
+*Kind: speed (VDP1) · Size: Mednafen 45.6 ms a list at the gate, about 35.6 on the Saturn by its 0.78 (line ~33) · Fix: to be costed*
+
+- Reported in play 2026-12-14, the user on the Saturn: the garden behind the gate that the switch in room 78
+  opens (item 132 opens door 124; camera 6 shows it). The garden is room 69 (42 statics), seen from the passage,
+  room 68. Spot `midas-garden` (`tools/hwtest.sh`: Lara 68@56832:256:53760 heading 4000, the gate open by
+  `trigger=124`); the bot's run stood there too and read the same list (45.7 ms).
+- **Mednafen, branch `midas-garden` (main ebb9ab0), HW_LOG, Remix, frame 2400** (`trace.py capture`, 93 frames):
+  20.0 fps, every frame 50.1 ms. VDP1's list 45.6 ms every frame. The master 22.5 ms of work (mesh draws 14.1, draw
+  list 2.2, pose 1.7, feed 1.5) and 27.3 waiting on VDP1; the slave 13.7 ms of work. Only VDP1 is over.
+  Trace, picture and ELF in the main checkout's `build/issue437/`.
+- **Who VDP1 draws for** (`tools/stepwise.py`, a STEPWISE build of the spot, `build/stepwise/garden.html` in the
+  main checkout): 976 commands, 2.24 screens written, 60% of the time on pixels covered later.
+  Room 68 (the passage, near) 16.9 ms, 68% of its pixels seen; static 24 (the small trees by the gate, 8 of
+  them) 9.2 ms for 16,429 pixels written of 46,853 walked, 17% seen (issue 270's kind: the lower half of each
+  tree, 64x56, writes about a tenth of what it walks); room 69 8.8 ms, 24% seen; room 70 2.7; the other statics
+  2.9; Lara 1.7; the gate 1.1; a gorilla out of sight 0.7 (9 pixels seen).
+- Statics wholly outside room 69's window (the gate's opening, x 71-282): 83 commands, 2.3 ms, nothing seen;
+  30 more cross the opening's edge, 2.8 ms. Commands that end wholly covered: 467, 12.6 ms.
+- Deeper in, among the trees by the gate, the bot's run reads worse (Mednafen soak `poses`, Lara in room 69 at
+  about 59000-60700, 51900-56200): lists 49-57 ms on average over a second, up to 75-90 ms.
+- **Saturn, 2026-12-14 (main ebb9ab0, HW_LOG Remix trace):** midas-garden 19.7 fps, VDP1 38.5 ms a list, the
+  master's work 28.7 ms; `midas-garden-in` (two steps into the garden between the trees, Lara 69@59904:512:53760)
+  19.7 fps, VDP1 37.3.
+- **Worked on overnight, branch `midas-garden` (../trs_garden), Saturn traces at the gate as each went in:**
+  1. Objects cut to their room's window: a draw whose sphere reaches past its room's window has its vertices
+     flagged past the window's edges (renderer/frame.cpp frameWindow), so faces wholly past one are left out.
+  2. The trees' trunk halves as strips round what's filled, 64 wide, trimmed (tools/diet.py PLANT_STATICS);
+     1 and 2: VDP1 38.5 -> 35.7 ms, the master +0.7.
+  3. One VDP1 user clip a list, round every window smaller than the frame, on levels without a VDP2 floor: the
+     commands of those rooms and of the draws reaching past their window are drawn inside it, and VDP1 leaves a
+     line as it passes out of the clip: 35.7 -> 34.6 (Mednafen said -3.0; the Saturn -1.1).
+  4. The trees drawn at half their texels across while their sphere is under 64 pixels on the frame (a second
+     record, renderer/types.h MeshPlant, draws.s .Lplant): 34.6 -> 33.4.
+  5. Near quads split in quadrants drawn along their shorter side, through the transposed texture's quadrants
+     (DETAIL_QUADS_TURNED, faces.cpp nearTurned): VDP1 steps a line for each pixel of a quad's AD and BC sides,
+     and a near floor seen low had its lines far closer than a pixel. 33.4 -> 30.3: 19.7 -> 29.8 fps. The slave's
+     rooms 10.0 -> 13.7 ms (such quads go to C's near path), 11.9 ms of it idle.
+  6. The trees' upright panels drawn along their sides (transposed textures, Packer.diet_quad): 30.3 -> 29.8.
+  Now: midas-garden 29.9 fps, VDP1 29.8 ms, the master's work 30.1 with 3.3 of tick wait; midas-garden-in 29.9
+  fps, VDP1 30.9, the master 26.3. The Cistern spot on the Saturn: 29.9 fps both, the slave's rooms +0.3 ms,
+  VDP1 -0.6. Mednafen elsewhere: Vilcabamba's houses VDP1 26.2 -> 25.1, Khamoon's panther pit 20.6 -> 18.4;
+  pictures differ only by texels landing a pixel apart on turned quads and strips. Release build: code +2.4 KB,
+  bss +1.1 KB (Tihocan 31.0 -> 27.9 KB free), Midas's mesh store +1.2 KB.
+- Not done, for the user: the trees' top (the canopy disc, static 24's horizontal face) seen edge on walks about
+  8 times its pixels (in-garden 1.5 ms Mednafen for 400 seen): leaving it out seen edge on is a look change;
+  turned quads' C path is slow on the Saturn (3.6 ms of slave at the gate for about a dozen quads): an asm path
+  would take it back; the two gorillas behind the hedges and four kinds of small plant there draw nothing seen
+  at the gate (master's mesh work), with no test for objects hidden.
+- **2026-12-15, the user on the Saturn with the branch:** two more views under 30. `midas-garden-path` (Lara
+  69@59737:512:53783 heading 4358, just through the gate, the camera still in the passage; Saturn VDP1 102%):
+  Mednafen 46.2 ms, the open gate leaf (DOOR_7) beside the camera 8.2 of it for 9,600 pixels written: two of its
+  faces reach far off the frame's left, 600 and 623 lines, most of them never on the frame. Not done: meshes have
+  no near split, as rooms do. `midas-garden-tree` (69@60653:512:53302 heading 28e4, the camera in a tree's leaves;
+  Saturn VDP1 136%): Mednafen 64.3 ms, the trees 37.5 of it, the top of one seen edge on 11.4 ms for 876 pixels
+  seen. The trees now leave out a quad with a corner within 700 of the camera, as the Caves vines do
+  (FACE_NEAR_CUT, tools/diet.py PLANT_STATICS): 35.2 ms, the Saturn showing 30; on trial, the user judging the look.
+- The turned near quads moved into facesroom.s (.LnearTurn): no trip to C for them. C keeps its own for the quads
+  it gets anyway (a corner at the near plane). Mednafen at the gate: the slave's rooms 8.00 -> 7.14 ms (7.03 before
+  any turning), VDP1 33.41 -> 33.04. Saturn not yet measured.
+- The user on the Saturn, 2026-12-15: the open gate went in part, seen from the garden (spot `midas-gate-leaf`):
+  its leaves (item 124, room 68's) swing into room 69, past room 68's window, and objects were cut to it. Fixed
+  1041077: models are never cut to their room's window; statics only when their box doesn't reach through a portal
+  of their room (the mesh store's reach table). Kept: the trees' near cut (the user, "looks good").
+- The user's run through the gate (video, 2026-12-15, overlay read every half second): standing in the passage
+  (`midas-passage`, 68@56323:256:53598, looking through the gate) the master is at 97-102% and fps 28-30, VDP1
+  89-92%; running through the gate (x 57,900-59,700) VDP1 100-103%, fps 20-22; in the garden cpu 50, VDP1 70.
+  Not work done only in motion: no uploads in a Mednafen profile of the run. The master there (Mednafen, a list):
+  mesh faces 4.2 ms, mesh projection 4.2, feed 1.4, shades about 3, for 94-96 meshes, a fifth of whose commands
+  draw nothing seen (two gorillas, small plants behind the hedges, static 30). Near cut's copy for far trees:
+  0.49 -> 0.14 (a0d9429).
+- **Saturn, 2026-12-15, branch at a0d9429 (HW_LOG Remix traces, standing, build/night/g2_*):**
+  `midas-passage` 29.9 fps, VDP1 29.8 ms, the master 30.4 ms of work (its mesh draws 19.7) + 2.9 waiting for the
+  tick, the slave 19.2 of work and 14.2 idle, DSP 6.8. `midas-garden-path` 19.7 fps, VDP1 34.8 (over), the master
+  28.1, the slave 18.2. `midas-garden` 29.8 fps, VDP1 30.6 (29.8 the night before: the gate fix draws more whole),
+  the master 30.0 + 3.4 waiting on VDP1, the slave 18.0 with 10.2 idle. The user: the gorillas move or aren't
+  there, so they're the scene's load, not something to tune for.
+- The slave helps with the objects (the user's ask): the master's draws ran 8.5 to 28.2 ms of the passage's frame,
+  the slave idle from 19.8. f66cdec: the slave projects the draws' meshes from the last back as the master's draws
+  take them from the first on (verticesHelp); faces stay the master's, the lists the same. Saturn: midas-passage
+  the master's draws 19.67 -> 16.65 ms, its spare 2.9 -> 5.9, the slave helping 4.2 (15.5 to 19.7) and idle 9.4 at
+  the end; midas-garden draws 19.56 -> 17.62. Release code +904 bytes, bss +256 (the claim table). The next step,
+  the slave making its draws' faces too, is parked for its RAM: issue 438.
+- **The user on the Saturn, 2026-12-15 (3957c4b):** Lara 69@58530:512:53643 heading 4163, a step through the gate,
+  the camera back in the passage (68@57006:-55:53684) between the gate's leaves and the passage's railings:
+  20 fps, VDP1 102-103%, CPU 85, slave 27. VDP1 alone. No spot for it: started on the gate's square, Lara is
+  pushed off it to 59413 by the shut gate before the start's trigger opens it. Reached in Mednafen by walking:
+  `midas-passage`, UP held 87 vblanks from frame 2400, 150 more (Lara 58532:512:53634, camera 56986:-74:53586).
+  Stepwise (`g4_bars_walk`), Mednafen 41.37 ms: room 69 14.43 (40% of its pixels seen), trees 6.35 (36%),
+  room 70 4.10, room 68 4.09 (six railing faces beside the camera 2.4 of it: their gaps' texels read too),
+  the gate 2.41, sprites 1.83, Lara 1.74. 57% of VDP1's time goes on pixels painted over; 422 commands leave
+  nothing, 7.14 ms: room 69 2.49 (50 faces), hidden small objects 2.56 (statics 12, 21, 25-30: static 30 0.69, the
+  gate fix's leftover), the gorilla 0.76. What-ifs (the list replotted, scratchpad edgeon_whatif.py): faces seen
+  edge on left out, those under half a pixel of area for each line VDP1 walks, -1.11 ms for 13 pixels changed;
+  under one pixel, -1.97 ms for 235 pixels; no pixel left unwritten. Most are room 69's hedge tops and ledges at
+  the camera's height. The same at the gate spot's start (59413): -0.85 / -1.71. Not built; not yet checked
+  elsewhere for holes (a far floor at the horizon is thin too).
+- **Edge-on faces, the user's ask (2026-12-15), what-ifs only, nothing built.** Every face under half a pixel of
+  area for each line VDP1 walks left out, over 33 stepwise captures from other levels (Cistern, Lost Valley,
+  Colosseum, Caves ledge, wolves, zoo, Khamoon, Natla's mines; scratchpad edgeon_sweep.py): -7.0 ms of 900.5, 403
+  pixels changed in all, no hole anywhere; the Cistern views -0.76 to -0.90 ms each, most others -0.03 to -0.3.
+  Under one pixel: -16.2 ms, 1,874 pixels, and holes (Lost Valley's sky view 71 px, its cave 13): half a pixel is
+  the safe line. Most of what goes is room faces; Lara gives up 2-9 pixels a view.
+  The garden's tree (static 24, a star of crossed panels, each cut into strips) on its own rule, the user's idea:
+  a tree face out when it's seen at a slant, its width on the frame over its height under T times its texture's
+  (face on reads 0.8-1.0; scratchpad tree_whatif.py), with the half-pixel rule for everything:
+
+  | View | as now | edge-on only | + trees T 0.3 | + trees T 0.5 |
+  |---|---|---|---|---|
+  | gate square (`g4_bars_walk`) | 41.37 | -1.11 (13 px) | -1.86 (254 px) | -2.34 (973 px) |
+  | in the garden (`midas-garden-in`) | 40.85 | -1.51 (10 px) | -2.95 (553 px) | -4.06 (1,182 px) |
+  | path (`midas-garden-path`, before the gate fix) | 46.21 | -1.07 (11 px) | -2.26 (438 px) | -3.43 (1,017 px) |
+  | camera in a tree (`midas-garden-tree`) | 35.31 | -0.53 (10 px) | -0.87 (182 px) | -3.00 (2,578 px) |
+  | gate leaf (`midas-gate-leaf`) | 32.29 | -0.54 (9 px) | -0.70 (158 px) | -1.38 (953 px) |
+
+  Mednafen ms of VDP1's list; no holes in any. Pictures (as now, each cut, where it changed): scratchpad
+  treecut2/sheet_*.png. In the game: room quads already count their lines (facesroom.s DECIDE) and already drop
+  one kind of face there (sparse textures), so the half-pixel test is a few instructions there; the tree's test
+  about 16 instructions a face, for its own faces only (a flag from tools/diet.py, as the near cut's). Cards
+  (faces too thin to have a side, drawn as a line edge on by design) would keep their line. Stills can't show a
+  panel going as it turns past T while the camera moves: that needs the game.
+- **The trees rebuilt, the user's plan (2026-12-15, 9c4fe78; tools/diet.py tree_diet).** Static 24 was three upright
+  planes 60 degrees apart through the trunk, each a canopy half and a trunk half either side, each drawn both ways,
+  and a flat leaf disc. Now: the trunk is one card that turns to face the camera (the animals' limb cards), in three
+  bands of one plane's trunk picture, 8, 16 and 32 rows, 65, 33 and 17 texels across (1,592 texels a tree, 11,328
+  before; 21 filled texels of the top band's far tips past a card's widest, 255 units either side, left out); each
+  canopy plane's halves are strips 16 texels across round what's filled, as the Caves vines' sides (86% of the
+  plane's texels: its dome is 64% filled); each placement draws the two planes most face on to the camera, leaving
+  out the one most nearly edge on (draws.s .Lplant, a record for each plane left out and the same drawn small;
+  types.h MeshPlant holds the planes' normals; no hysteresis yet: the planes swap where two are both 30 degrees off
+  edge on, mirror images of each other). The near cut places the cards first and lets them go near the camera as
+  the strips do. Mednafen VDP1's list: in the garden 40.85 -> 36.08 ms, the user's gate square 41.37 -> 38.70, the
+  path 46.21 -> 42.61 (that before predates the gate fix), camera in a tree 35.31 -> 33.59, gate leaf 32.29 -> 29.52,
+  passage gate 34.37 -> 32.99. Saturn (HW_LOG Remix traces, standing, build/night/g4_*): `midas-garden-path` 19.7
+  -> 23.7 fps, VDP1 34.8 -> 33.1 (on the line: the gate leaf by the camera), the master 28.1 -> 27.1;
+  `midas-garden-in` 29.9 fps, VDP1 30.9 -> 29.2, the master 25.8 + 7.4 waiting; `midas-passage` 29.9 fps, VDP1
+  29.8 -> 28.8, the master 27.4 -> 28.7 (its draws 16.65 -> 17.95: a dozen trees, more corners and commands each),
+  4.5 ms of the frame spare, the slave 9.2 idle. RAM: Midas's high work RAM 4.5 KB more (six tree records for two),
+  50.4 KB left; Tihocan 26.6 KB.
+- **The tree as one record (c970084), the user: the 4.5 KB was an implementation mistake.** It was six records (a
+  plane left out each, and each drawn small), each its own corners and faces: 5,632 bytes for 1,496 before. Now one
+  record and its small one, sharing their corners (the store keeps a record's header and corners once when another
+  has the same: across the game too). Each plane's corners and quads are a run of their own; draws.s .Lplant puts
+  the run of the plane most nearly edge on into the draw (DrawScene.bucket), its corners aren't projected and its
+  quads skipped in facesmesh.s (mode's high half). Same lists (Mednafen, gate spot). High work RAM: Midas 56.7 KB
+  left (54.9 before the trees' rebuild, 50.4 with six records), Tihocan 29.8 (26.6). The price: the DSP turns the
+  plane left out too (Saturn 7.0 -> 7.4 ms) and the master waits on it, 1.0 ms more than with six records at
+  `midas-gate-bars` (31.2) and `midas-passage` (29.7, 3.5 spare). Every level loads (levelsmoke).
+- **The user at the open gate (2026-12-15, after the rebuild): `midas-gate-bars`, 68@58200:512:53687 heading 3e4a,
+  the camera back in the passage (56677:-55:53635).** Saturn: 19.8 fps, VDP1 33.8 ms (0.5 over), the master 31.2.
+  Mednafen VDP1 39.05: the garden (room 69) 13.6 (37% of its pixels seen; 2.7 ms of its faces wholly hidden), the
+  passage by the camera (room 68, its railings) 5.9 (87% seen), the trees 5.5, room 70 past the arcade 4.1, the gate
+  itself (DOOR_7) 2.0, Lara 1.7; small objects behind the hedges (statics 12, 21, 27-30) and the gorilla 3.1 ms of
+  commands that leave nothing, static 30 0.74 of it (the gate fix's). 57% of VDP1's time goes on pixels painted over.
+  The gate's bars hide little: what's behind them is drawn as it would be without them. Edge-on faces (half a pixel
+  a line) -1.14 ms for 9 px here.
+- **The tree's variants on the Saturn (2026-12-15, the user: Mednafen is no measuring stick for differences this
+  thin; HW_LOG Remix traces, standing, build/night/sv_*).** VDP1 ms / the master's work ms / DSP ms:
+
+  | Spot | strips 16, 2 planes (c970084) | strips, all 3 | whole halves, all 3 | whole halves, 2 planes |
+  |---|---|---|---|---|
+  | `midas-gate-bars` | 33.8 / 31.1 / 7.4 | 34.4 / 32.2 / 7.4 | 33.8 / 29.4 / 6.5 | 33.5 / 29.2 / 6.5 |
+  | `midas-passage` | 28.8 / 29.8 / 7.5 | 29.4 / 30.5 / 7.5 | 28.8 / 28.1 / 6.6 | 28.5 / 27.9 / 6.6 |
+  | `midas-garden-in` | 29.2 / 26.7 / 6.7 | | | 29.2 / 25.4 / 6.1 |
+  | `midas-garden-tree` | 27.2 / 24.7 / 6.1 | | | 27.1 / 23.4 / 5.4 |
+
+  The canopy's strips save VDP1 nothing on the Saturn (0 to 0.3 ms worse) and cost the master 1.3 to 1.9 ms and the
+  DSP 0.6 to 0.9: each half was one face, so its strips are four times the faces and three times the corners (the
+  vines' strips went the other way: a tube's 96 tiles became 32). Leaving the plane most nearly edge on out pays:
+  VDP1 -0.3 to -0.6, the master -0.2 to -1.1. Mednafen had the strips 0.1 to 0.3 ms ahead on VDP1.
+- **Whole halves (d21324d), then the edge-on rule (40cd59f), then static 30 (72c9747), the user's go-ahead; Saturn,
+  standing (build/night/sv_v3_*, sv2_*):** VDP1 / the master's work, ms:
+
+  | Spot | whole halves | + edge-on room faces | + static 30 cut to its room's window |
+  |---|---|---|---|
+  | `midas-gate-bars` | 33.5 / 29.2, 19.7 fps | 32.9 / 28.6, 25.6 fps | **32.1 / 28.0, 29.8 fps** |
+  | `midas-passage` | 28.5 / 27.9 | 28.5 / 27.7 | **27.8 / 27.0** |
+
+  The edge-on rule: a room face over 8 lines with under half a pixel of area for each (its diagonals' cross product
+  under its lines) is left out, in facesroom.s DECIDE and faces.cpp's near path; every level. Static 30 (room 73)
+  reaches up into room 74 through its ceiling: the reach table now names the room beyond (MSH9) and draws.cpp flags
+  those the frame's walk lists, so a reaching static goes uncut only while a room it reaches into is in view.
+- **The gate's lowest step on VDP2 (1b0aee5), the user's idea:** y 512 over x 56-58 z 50-54, everything draws over
+  it. Saturn, union clip off then: the gate 32.1 -> 28.4 ms, a step before it 32.6 -> 29.1, the path 31.7 -> 29.7. The
+  union clip now shares VDP1's user clip with a plane's own clips (96f5fa1: each clipped face goes on through a
+  command setting the union clip again, faces.cpp clipMoved); planes.txt `clips union` keeps it on a plane level.
+- **The garden's far end (the user's, 2026-12-15, spot `midas-arcade`, 69@67813:0:50277 heading c038): 20 fps, VDP1
+  102%.** The camera there sits 3 units over the north walkway's top (y -768); a test build holds it at the overlay's
+  cam row (`CAMERA_AT`, d41b1f9). Mednafen at that view, 39.6 ms of VDP1: the garden floor (y 0) 7.5, walls 3.6, the
+  walkway's top seen edge on 3.0 for about 1,000 pixels, Lara 3.3, the urn 2.9, pillars 2.7, trees behind the urn and
+  hedge 2.2 (15% seen), the hedge 2.0, room 70's high ceiling 1.8. Every option built and traced on the Saturn
+  (HW_LOG Remix, standing, build/night/vs_*), VDP1 ms a list (two figures: lists alternating swept and unswept):
+
+  | Option | far end | gate | a step before | in the garden |
+  |---|---|---|---|---|
+  | as the user had it (d41b1f9) | 34.0, 20 fps | 28.4 | 29.0 | 26.0 |
+  | edge-on rule on split pieces (96f5fa1) | 33.2 / 36.0 | 28.4 | 29.0 | 26.0 |
+  | + the high ceiling (y -2304) on VDP2 | 31.7 / 34.6 | 26.7 | 27.4 | 24.8 |
+  | floor at y 0 instead + the ceiling | 27.6 | 30.0 | 30.6 | 25.0 |
+  | **ceiling + thin strips left out (346f132, 19dd6c1)** | **30.3** | **26.5** | **27.2** | **23.5** |
+
+  All but the far end held 29.9 fps throughout. The floor at y 0 loses the gate's step and its masks don't fit
+  (the steps down to the gate are over the 16 sectors a dip may be), so the steps under it would show through.
+  Thin strips: a face under 2 pixels thick that VDP1 walks over 24 times over; at the far end they were the
+  walkway's top, among them a dark line drawn across the whole frame over Lara; priced on 35 stepwise captures
+  across the game, no pixel left unwritten. Now the far end is 0.6 ms inside the erase's line (about 30.9), and the
+  master works 29.3 ms a step before the gate.
+- The user on the Saturn (2026-12-15, spot `midas-gate-through`, Lara 69@58477:512:53669 heading 5144, the camera
+  back in the passage): black flickering under the far end of the ceiling. Room 73 (the hall past the garden's east
+  wall, seen through room 70's high window) and the giant statue in it (static 30) are drawn past that window; the
+  polygon ceiling painted over them, VDP2's can't. The ceiling now stops at x 63, the strip by the window polygons
+  (40 tiles of 53): no black at that view (Mednafen); Saturn: the far end 30.5 ms (30.3 with the whole ceiling),
+  steady 30 fps; the user's gate view 22.9 ms.
+- Not done: at the held camera Mednafen leaves the walkway under the camera undrawn (a black wedge bottom left,
+  about 6,000 pixels; the user's photo shows floor there).
+- The Cistern, before merging (2026-12-16): the user felt it slower than main in a playthrough. Both spots are CPU
+  bound on the Saturn. Two of the branch's costs fixed: every mesh's projection on the master had become calls and
+  two runs (the slave's help f66cdec, the tree's record c970084), about 120 instructions a mesh, now inline again
+  (ba4e407); the edge-on and thin-strip test ran on every room face of every level, now Palace Midas alone (3e1963c,
+  the user's call), which also takes the Cistern's 1-pixel crack (bot chain tick 12000, room 3) away. Saturn,
+  standing, two traces each (build/night/sl_*, sv_*):
+
+  | | main | branch before | branch now |
+  |---|---|---|---|
+  | hall (`cistern`): spare a frame | 4.1 | 3.1 | 3.7 |
+  | hall: the master's draws | 7.5 | 8.5 | 7.9 |
+  | look-down (`cistern-flood-down`): frame | 35.2 | 38.0 | 36.4 |
+  | look-down: the master's draws | 9.7 | 11.5 | 10.6 |
+
+  With jobWritten inline too the look-down's draws were 10.4, but the code then crossed .rodata's 1 KB step and
+  every level lost 1 KB of arena: it stays a call.
+
+  What's left is small pieces the Saturn shows and Mednafen doesn't: the slave's rooms +0.15 (hall) / +0.6
+  (look-down), the master's draws +0.4 / +0.75 (the window cut about 0.3-0.45 of it), and their knock-on: the slave
+  gets less of the next frame's rooms done ahead, so the master projects more of them (+0.5) and the slave's update
+  runs beside the master's chunks on the bus (+0.25). Tried off on the Saturn at the look-down, none of which
+  shortened its frame: the slave's help, the turned near quads, the window cut (each saving shifts the shared water
+  shimmers between the CPUs). Mednafen soak of the Cistern (the bot's route, 101,549 frames), the CPUs' margin at
+  the 1st percentile: main 5.5 ms, branch before 3.5, now 4.0.
+
+### 438. The slave could build the faces of the objects it projects
+*Kind: speed · Size: estimated 3-4 ms of the master at Midas's garden passage, not built; +5.1 KB of RAM ·
+Fix: medium, parked*
+
+- Parked 2026-12-15, the user's call: RAM is tight. Kept as a speedup for later.
+- Where things stand (branch `midas-garden`, f66cdec, issue 437): the slave projects the objects' vertices from
+  the draw list's last draw back while the master works from the first on; whichever CPU gets to a draw first
+  claims it (TAS on `gJobClaims`). The master still builds every face, so VDP1's list is the same command for
+  command. Saturn at `midas-passage`: the master's draws 16.65 ms, 5.9 ms of the frame spare; the slave idle the
+  last 9.4 ms of the frame.
+- The step: the slave builds the faces of the draws it claims too. Faces are the larger part of a draw's cost on
+  the master, so most of the slave's idle time could go to them: estimated 3-4 ms more off the master at the
+  passage, not measured.
+- What it needs:
+  - An ordering table of the slave's own for its objects: heads and tails, `OT_SIZE + 1` = 1,282 two-byte
+    entries each, 5,128 bytes of bss. The way around the RAM, the slave's faces linked into the master's table
+    afterwards, costs the master time; not costed.
+  - A range of command slots of its own in `gFrameCmds`, split from the master's, so neither writes over the
+    other.
+  - `facesJoinPairs` joining a third chain in each bucket, its place sort (`CommandList.byDepth`) taking both
+    objects' chains together.
+- What it changes: inside one depth bucket (or one place in it, where a level sorts by place) two objects' faces
+  could draw in the other order, since the order made changes. The lists stop matching command for command, so
+  the check is by eye and with the depth tools (`tools/depthsoak.py`), not a byte compare.
+- RAM: Tihocan (LEVEL7B, the tightest level) has 26.7 KB of high work RAM left on the branch at 3957c4b
+  (`tools/ramaudit.py --ps1 LEVEL7B`); the table alone would leave 21.7 KB, less the step's own code.
+
 ## Lara: movement, collision, water, controls
 
 ## Weapons and combat
@@ -263,6 +530,28 @@ shimmers shrink; 286 low detail for a frame after the inventory; 379 the Folly g
 ## Creatures and AI
 
 ## Level logic, traps and objects
+
+### 434. A shut door doesn't block the flipped copy of the room beyond it (122's fix half done)
+*Closed 2026-12-13: branch `ps1-gaps`, the room beyond's flipped copy shut too (retail's d2flip); Atlantis' start keeps the camera behind Lara in the dark (seen in Mednafen, the user agreed). Door sectors copied at most 88 more (Great Pyramid), of 40,000-60,000 the levels leave.*
+
+*Severity: visible / gameplay · Confidence: confirmed (overlay, code) · Fix: small (object.h Door::setDoorState)*
+
+- **Retail:** InitialiseDoor (TR1X door.c) shuts four sectors: the door's own
+  room's and its flipped copy's (d1, d1flip), and the room beyond's and its
+  flipped copy's (d2, d2flip).
+- **Ours:** `Door::action` shuts d1, d1flip and d2; the room beyond's flipped
+  copy (d2flip) is left open. Flips swap the rooms' sector arrays, so with the
+  map flipped the room beyond has no shut sector.
+- **Seen:** Atlantis' start. Lara starts on the square that flips rooms 12, 9
+  and 7 to their dark copies. With room 12's copy open at the shut doors behind
+  her (room 63's two DOOR_3, 128 and 129), the camera backs through the
+  doorway into room 63 (overlay: cam 63 at z 9250) and shows the doors close
+  up, Lara out of sight, until the lights come back (main: when she walks
+  five squares on; with 406, after the flicker's 3 s). The PS1 shows her in
+  the dark corridor.
+- **Also:** with the map flipped Lara could walk into such a doorway; every
+  level with a door whose far room has a flipped copy (122's list).
+
 
 ## Inventory, HUD, saves and game flow
 
@@ -304,13 +593,19 @@ files (and PC TR1, which TRX plays) still have.
 - Retail's StartSyncedAudio (`0603c794`) waits for the drive to report PLAY however long that takes, then starts the pictures; the cutscene ends with its 1600th camera frame (53.3 s), and track 23's speech runs to about 53.0 s, so the margin is tight.
 - Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
+- 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
 ### 400. A switch pull plays its sound twice
-*PS1 gap (2026-12-05): the Saturn data plays the switch's own sounds at frame 0 of its animations, the PS1 at 20 and 17; Lara's play at 22 and 14. Both use a mode that ignores a repeat only from the same spot, so the Saturn's land about 22 frames (0.7 s) apart and the PS1's about 2. Inferred from the data: retail Saturn plays it twice too. `psx-sounds` keeps the Saturn's frames.*
-*Severity: audible · Confidence: suspected · Fix: not looked at*
+*PS1 gap (2026-12-05): the Saturn data plays the switch's own sounds at frame 0 of its animations, the PS1 at 20 and 17; Lara's play at 22 and 14. Both use a mode that ignores a repeat only from the same spot, so the Saturn's land about 22 frames (0.7 s) apart and the PS1's about 2. `psx-sounds` keeps the Saturn's frames.*
+*Severity: audible · Confidence: confirmed (retail Saturn, PlayStation and ours) · Fix: done on branch `mines-switch-falls`, the switch's own sounds dropped (the user's call, 2026-12-13)*
 
 - The user, 2026-12-05, in Mednafen at Natla's Mines, the switch in room 12 (item 10, at 55808, -5376, 31232; a test disc with Lara started beside it, built from f371f56): pulling it gives two switch sounds, not one.
-- Not looked into: whether retail plays one there, whether every switch does it, and whether it is the switch's animation, Lara's, or both being heard.
+- **Only this switch.** In every level both discs have, the switch object (55) has no sound of its own and Lara's switch animations (63 down, 64 up) play 38 at frame 22 and 57 at frame 14. Natla's Mines is the one level whose switch object plays them too: the Saturn's file on its animations' first frame, the PlayStation's at 20 and 17. No other sound in the game is played at other frames on the two discs (`build/ps1audit/data/out/anim_commands.txt`).
+- **Retail Saturn plays both, 2026-12-13.** A retail disc with Lara started in the switch's sector (`tools/retail_start.py ... LEVEL10A 12:3:1:180`), walked to the wall, B pressed; log breakpoints on Sound_Effect (`060236e0`) and the one-shot sample start (`0603c478`): down, 38 from the switch (`0600fa82`, the item animation's sound command) and 38 from Lara (`060206f8`, flags 2) 44 vblanks apart, each starting a sample; up, 57 twice 28 vblanks apart, each starting a sample. Retail's slot search (`06023af4`) keys a slot by sound and position, so the switch's and Lara's never merge. (Pushed up while the switch's trigger camera still showed the far door, both 57s were out of hearing: Sound_Effect's 8,192-unit box round the listener, which sat at the fixed camera 17,408 away. Waiting for the camera back, both played.) Scripts and results in `build/retail_spots/switch400/` (main checkout: `retail400.py`, and `retail400b.py`, which steps Sound_Effect for one sound).
+- **Ours did the same:** the same data and the same slot rule (`soundPlay`, item.h). Counted from the sound slot table (`gSlots`, read every frame: the logic runs on the slave, where Mednafen's breakpoints don't fire), a spot disc with Lara at the switch (`AT_START=12@55808:-5376:30820 AT_YAW=0x8000 tools/hwtest.sh at`; `build/scripts400/ours400.py` in `../trs_mines`): down 44 vblanks apart, up 28.
+- **First fix tried (f9a6c7d, reverted):** the PlayStation's frames for the switch's sounds. Counted the same way: down 4 vblanks apart (2 ticks, 67 ms), up 6 (3 ticks, 100 ms). The user listened to the retail PlayStation at the switch (`build/ps1/mines_switch`, `tools/ps1spot.py ... 12@55808:-5376:31232 0x8000 LEVEL10A 13`, its state after the level's videos `build/ps1/mines_switch_check/at_switch.mc0`; play.py `ps1-mines-switch`): two switch sounds there too, nearly on top of each other. So the double is a bug on both discs.
+- **The fix:** our version plays each once. The packer's `switch_sounds` drops every sound command of the wall switch's (object 55) animations, leaving Lara's switch animations (63 down, 64 up) to play 38 and 57, as at every other switch; Natla's Mines is the only level it changes ("the switch's own sounds [38, 57] dropped"). Counted from gSlots on a spot disc (`build/disc_switch_fixed` in `../trs_mines`): one 38 on the pull down, one 57 on the push up, both from Lara's position.
+- TRX: its Mines injections leave the switch's sound commands alone (`mines_door_sfx.bin` adds door sounds to another object), so TRX plays whatever the PC level has; the PC data isn't here to check.
 
 ## Scene look: lighting and effects
 
@@ -334,10 +629,14 @@ files (and PC TR1, which TRX plays) still have.
 - Next: capture matched frames of CUT1 (the cutscene's camera frames are the same in both: `build/cutcmp`'s method) where the user sees errors, name each wrong pair (which faces, which keys, ours and retail's), and find which difference in the ordering causes them; then the same at spots in play. Tools: `tools/depthcheck.py`, `tools/stepwise.py`.
 
 ### 401. Natla's Mines: a waterfall seen from under water shows green where it should be see-through
-*Severity: visible · Confidence: suspected · Fix: not looked at*
+*Severity: visible · Confidence: confirmed (ours striped, retail not, same view) · Fix: done on branch `mines-switch-falls`*
 
 - The user, 2026-12-05, in Mednafen (a test disc from f371f56 or 75aebff, Lara swimming, her air bar up): the waterfall has upright green-teal bands in it where the texture should be see-through. Their picture is in the session's notes only; the spot was not recorded (near the level's start: they had swum from the corridor of room 12).
-- Not looked into: which faces these are (a room's or a mesh's), whether the bands are see-through texels drawn in a colour or the frame's under-water fill showing through where nothing is drawn behind, and whether the level looks so above water.
+- **The waterfall** (found 2026-12-13): one sheet at x 54272, z 26624..27648, y -8960 down to the water at -5120, drawn on the portal between rooms 3 and 5 from both sides (room 3's quad textured 32, room 5's 33; animated textures 32..35, see-through texels on). It falls into the water of rooms 4 and 8; its sound source is at 54016, -7040, 27136 (the PlayStation's sound sources, 380).
+- **Looked at, 2026-12-13, branch `mines-switch-falls`:** Lara under water in room 4 at 52736, -3584, 27136 facing east (`AT_START=4@52736:-3584:27136 AT_YAW=0x4000`), looking up through the surface at the sheet, and retail at the same spot (`build/retail_spots/retail_spot.py falls401 13 LEVEL10A 4:6:6:90 52736 -3584 27136 4000`). Both show the sheet with dark teal upright streaks where its see-through texels let room 5's rock through, tinted as everything is under water; side by side they look alike (`build/falls401/ours_vs_retail.png` in the worktree `../trs_mines`). So that view isn't the defect, or not a difference from retail. A try from room 8 (55040, -3840, 27136) put the camera in a narrow shaft against Lara, no use.
+- **The user's view, 2026-12-13:** Lara in room 5 at 55604, -5376, 27030 heading b6cc, looking at the sheet through the doorway (state `build/falls401/user/now.mc0` in `../trs_mines`, saved from their window; retail at the same spot `build/retail_spots/falls401b/standing.png`, no green). Stepped a frame at a time: the bands come and go, about 20 frames on and 18 off, so pictures can miss them (the under-water look above did).
+- **Cause:** the sheet's animated range is textures 32-35, and the game turns a range's texture entries round, attribute and all. Faces mark a texture see-through only when they draw it: rooms 3 and 5 draw 32 and 33, so 34 and 35 stayed opaque, and while they were up the sheet was drawn with VDP1's transparent pixels on (`stepwise` capture: the same face pmod 008c in a clean frame, 00cc in a green one), its see-through texels in colour 0's table entry, green.
+- **Fix:** the packer's `share_see_through` marks every texture of an animated range see-through when any is. Five other levels' raw data has such mixed ranges (Khamoon, Obelisk, Sanctuary, CUT3, CUT4), but no packed face draws their see-through members (water textures, taken as shimmers), so only Natla's Mines changes. A fresh spot disc at the user's view (`build/disc_falls_fixed`), 90 frames one at a time: no green.
 
 ### 427. Distance sort trial: vines flicker in depth as the camera turns on the spot
 *Severity: visible, branch `sort-distance` only · Confidence: suspected (the cause is reasoned, not measured) · Fix: small to medium, the per-face code timed again*
@@ -347,6 +646,188 @@ files (and PC TR1, which TRX plays) still have.
 - The suspected cause: the factor changes in steps from cell to cell, by up to 12 parts in 512 between neighbours at the frame's edge, about 1.8% of the distance. At a distance of 2,000 that is about 36 units, two buckets. A face whose middle crosses a cell line as the view turns jumps that far at once, past faces a bucket or two from it. True straight-line distance does not change at all when the camera turns on the spot.
 - To settle it: a state saved with the vines in the wrong order (the user stops turning mid-flicker), then the two faces' numbers read in `tools/depth3d.py --trial factor`: a cell line between them or not.
 - If it is the steps: a factor that changes smoothly, from a finer table, or worked out from how far the face's middle is from the frame's centre (two multiplies and a short table). Either changes the per-face code of `facesmesh.s` and `facesroom.s`.
+
+### 435. Seven levels can't take rooms or objects past 16 steps dark: no VDP1 room for the darkened colour tables
+*Severity: visible (dark doorways and the fog's last stretch step into black, the Colosseum's old pop-in look) · Confidence: confirmed at Midas in Mednafen; the other six worked out from their texture sizes · Fix: small to medium, the user's call between the options below*
+
+- Reported 2026-12-13, the user on the Saturn (a release build) and in Mednafen (main f6f02f8, HW_LOG): Palace Midas, room 29 (the hub: tall pillars, three gorillas), facing the dark doorway ahead. The ceiling's last textured row ends on a dim texture and the faces past it are solid black: a hard edge that reads as pop-in, as the Colosseum's fog did before 398's rebase. Spot `midas-hub` (`tools/hwtest.sh`: Lara 29@26554:-4352:36646 heading 09fb); the user's state `build/midas_hub/user.mc0` in the main checkout, made on `build/disc_midas_main` (f6f02f8, HW_LOG, Remix).
+- The frame (`tools/stepwise.py capture` from that state, VDP1's list read back): all 504 textured faces draw on their texture's own colour table, none on a darkened copy. The ceiling texture (7eca0, its table's brightest 20 of 31) is on 38 faces; the last row's far corners sit at gouraud -16, and the faces past them are flat black polygons (every corner past the texture's black). So the row keeps texels up to 4 of 31 and its neighbour is 0.
+- The shades ask for more: the texture's class (38) ends 16 steps (0x0000), then deep 18, 19, 20, 20, 20, 20 (`SHADE_DEEP`), so the dark corners go to `rebaseDeep` for a darkened copy. None can be made: `gShadeCaches[0]` and `[1]` hold `vram = 0`. `renderLevelInit` gives the shaded copies 16 KB of VDP1 VRAM (2 x 256 tables of 32 bytes) only when the full-res texture pool can spare it above `DETAIL_MIN_FULL_SLOTS` (40 slots of 2 KB; the inventory's items take 36). Midas's pool is 47 slots, 46 after the shimmers' 1 KB: 12 KB spare. `darkenedCopy` returns 0 and each deep face falls back to gouraud alone, which stops at 16 steps.
+- Every level, the spare worked out from its .TEX size as `detailInit` places the pool (Midas's figure matches the game's `gSet.pools[0]` = 46), both Lighting choices alike: Lost Valley 4 KB, Qualopec 10, Midas 12, Tihocan 12, Obelisk 2, Natla's Mines 14, Atlantis 0 have no copies; Gym 104, Caves 62, Vilcabamba 28, Folly 22, Colosseum 40, Cistern 66, Khamoon 24, Sanctuary 36, Pyramid 28 have them.
+- What those seven lose: no room face darker than 16 steps off its own table, so nothing brighter than 16 of 31 reaches black (very dark rooms, and the fog's last stretch: 398's fade-out is off there); objects alike (their 17 to 22 steps ride the same copies); and the copies' own saving, one-shade faces drawn without gouraud.
+- Ways to make room, none chosen: (a) a smaller cache where space is short, 128 tables a CPU in 8 KB (Midas, Tihocan, Qualopec and the Mines fit; more misses, so more faces back on gouraud alone in a busy frame); (b) `DETAIL_MIN_FULL_SLOTS` 40 to 36, the inventory's floor (8 KB more in every level; fewer slots for near full-res textures); (c) part of the mip pools (64 + 64 slots, 40 KB in all); (d) less of the level's own textures in VRAM. Lost Valley, Obelisk and Atlantis need more than (a) or (b) alone.
+- **The study, 2026-12-13** (`tools/vramstudy.py`; the user's page of Sanctuary's blob, owner by owner): VDP1's 512 KB are 70 KB of command list and gouraud tables, the level's blob (objects' textures 133-238 KB, sprites 50-84, room colour tables 8-26, turned copies 0-20, the diet's cards 0-20), then the room texture cache. Sanctuary and the Great Pyramid had no far pools at all (768 bytes and 9.8 KB short), their far faces drawn from full-res slots. In the blob: Lara's special model (`LARA_SPEC`, 19-32 KB) in every level though only the Gym, Midas and Lost Valley swap it onto her; and texel blocks stored twice (19-71 KB a level: Lara's skin among her weapon models, the centaur's among the winged mutant's, door 6's among door 5's).
+- **Fixed on branch `deep-copies`, the user's call** (they also named streaming objects' textures as a later candidate): the packer packs Lara's special model without faces where the game never draws it (`Packer.undrawn_meshes`; a mesh sharing data with a drawn one stays), and `drop_unread` reads each identical texel block and colour table once. Every texture of every level (cutscenes and the title too) draws the same pixels and colours by the key that made it (old and new packs compared); the blob is 21-74 KB smaller, the mesh store up to 4 KB. Every level now has the shaded copies AND the far pools, 18 KB spare above the floor at the tightest (Obelisk), 108 KB at most. Mednafen: the user's Midas doorway fades to black (`build/midas_hub/ab` in the main checkout); the Colosseum's arena-fog frames are pixel-identical, the level loading 16 frames sooner; Sanctuary and Atlantis start and draw, Sanctuary's pools read back 64 full-res + 64 + 64 with the copies in. Saturn not run yet.
+- **What the game uses a frame** (a `VRAM_STUDY` soak of the bot's chain from `../trs_gaps`, Caves to Atlantis, every frame; that build gave every level the copies off its full-res pool, so the seven above ran 8 slots short there): commands at most 1,726 of 1,792 (Sanctuary), so the list stays; full-res slots at most 41-50; far pools at most 64 of 64 in the Cistern, the Folly and Khamoon, so they stay too. The shaded copies were refused (both slots of a pair live) in 4-40% of frames (the Colosseum 40%, the Caves 39%, Midas 32%): such a face falls back to gouraud alone that frame, a step back on a deep face. Not yet split into deep and plain refusals; a bigger cache (16 KB more fits every level now) is the open question.
+- **Checked in the game, every level, 2026-12-13:** a `VRAM_STUDY` build reports how rebaseInit left each room texture (`gRebaseReport`); each level of the chain loaded from its carry (`build/ps_check`), the Gym and the Pyramid from spot discs, Remix lighting. All 16: every room texture its own curve (none left on the level's shades for want of tables, high RAM or slots; the most tables 144 of 192, Khamoon), the copies in VRAM, the far pools 64 + 64. With Original lighting the rebase is off by design (rebaseInit returns: the Saturn's own shading).
+
+### 439. The Cistern's last rooms: the light doesn't look good, a hand tweak could help
+*Severity: visible · Confidence: reported (the user, by eye), not looked at yet · Fix: small (hand-set lights)*
+
+- Reported 2026-12-17, the user: the lighting at the very end of the Cistern "doesn't look super great and we could probably hand tweak this a little". No spot, picture or Lighting choice recorded with it.
+- Where the level ends (retail's data, `python -I tools/triggers.py external_resources/disc/files/DATA LEVEL7A`): the level-end trigger is in room 70 (70:1:1). The way there is the tall hall of rooms 60-67 (x 26624-48128, z 18432-37888, in storeys from y -5120 up to -14336; no flipped copies, so it is the same drained or flooded), then room 60 -> 69 -> 68, a shaft down, -> 70. Which of these rooms the user means isn't known yet.
+- The tool for it: hand-placed lights and a room's `darken` in `saturn/lights/LEVEL7A.json` (no such file yet; `tools/lightfix.py`, the curve tool's Lights row, issue 398), as Khamoon room 55 has (tag `khamoon-lights-2`). The packer applies them to the Remix set only (`PS1_LIGHTING=1`); Original keeps retail's light.
+- Next: the user saves a state at the spot in a Remix window; a PlayStation picture of the same view (`tools/ps1spot.py`) for what the artists meant; any change shown room by room before it is written, and the agreed set tagged `cistern-lights-1`.
+
+### 441. The Cistern: depth errors a stamp would fix, in many places
+*Severity: visible · Confidence: reported (the user, by eye), the places not recorded · Fix: small each (`saturn/depth_hints.txt`)*
+
+- Reported 2026-12-17, the user: "there are also stamp opportunities throughout the Cistern": things drawn over what should hide them, of the kind a draw order hint fixes. No views recorded yet. The Cistern has no hints today (`saturn/depth_hints.txt`: the Caves 3, the Colosseum 4, Midas 8, Tihocan 2, Atlantis 4).
+- The way that worked at Midas (2026-12-16, branch `midas-stamps`, merged): a window built with `HW_LOG=1 DEPTH_STUDY=1` at the level; the user flies to each error; a state taken from their window goes to `depthsee.py state` (branch `depth-see`, not on main), which names what was painted over what. Stamp only the faces that show through: a stamp on a whole object can push it behind its own room's floor and walls. At most 32 held faces a frame (`MAX_HELD`). That window needed a smaller room block to boot at Midas (`STREAM=36864,4096,30`); check whether the Cistern needs the same.
+- **The last hall, under the balcony (2026-12-18, the user's, spot `cistern-end-balcony`, branch `cistern-stamps`):** a row of wall bottoms shows through the balcony as the camera swings. Room 67's walls standing on the balcony (retail q56 q73 q77 q81 q86 q90 q98 q100 q102 q105, y -8704 to -9472) are drawn over room 66's ceiling under it (q53 q59 q61 q63 q65 q69 q73 q86, y -8448). 340 views from Lara's spot, judged by depthsee: 205 show it, up to 1,500 px; nothing else is wrong there. Both are room faces and share the far edge (x 33792): with the camera level the farthest-corner keys tie, and as it turns the next square's ceiling has the farther corner, so it comes and goes with the camera. Not a stamp: stamps move only item and static faces. Room 67 lies wholly above the plane of room 66's ceiling, so from room 66 every face of 67 is behind every face of 66. The whole-game hunt (game3) has this family, a room over a stacked room, at about 30,000 of its 1.32 M wrong px, in 11 levels (Khamoon 19 over 18 the worst, then the Obelisk, the Folly, the Valley, here, Midas, Tihocan; the Cistern's 65 over 63 too). A `HW_LOG=1 DEPTH_STUDY=1` disc here needs `STREAM=36864,4096,30` as Midas did (HIGHRAM at boot without it).
+- **Fixed in the level data (2026-12-18, branch `cistern-splits`):** the nine underside squares cut in two along x (`saturn/face_splits/LEVEL7A.txt`, `tools/pack_level.py` split_faces): each half sorts by its own far corner. The halves draw two textures cut from texture 44 (64 x 64 into 32 x 64), which the packer makes and keeps in step with it through the PS1 art, the crunch lab and the mip levels; their near split draws 16 x 32 quadrants and 8 x 16 tiles, found as they should be in texture 44's texels. No code changed. Mednafen, 340 views round the spot: 205 with a patch to see -> 0. Saturn, release layout (MEASURE, the same program, the level packed with and without, `FACE_SPLITS=0`), ms a frame: at the balcony master 9.23 -> 9.28, slave 6.94 -> 7.09, 30 fps; the Cistern spot 23.59 -> 23.55, 24.40 -> 24.37. The Cistern's level files +3 KB (low work RAM spare 45.4 KB left, Remix). Other levels pack byte for byte as before.
+- **The hall's arches by the stairs (2026-12-18, the user's, branch `cistern-hall-splits`):** the sloped underside of each arch (room 95 q26, room 94 q37; the same faces in flip rooms 125 and 119) drops 768 over 1024 to the walls beside it, which stand on its low edge; measured by its farthest corner it lay past the wall's whenever the camera turned a little sideways (1024 x the sine of the turn), and the wall painted over it. Cuts along x don't help, cuts across land off the 256 grid; triangles worked offline but need stretched textures. **Fixed by one bit in the face's record** (`room quad near` in `saturn/face_splits/LEVEL7A.txt`): the game measures a marked face by its nearest corner (`renderer/facesroom.s` FACES, the run of faces square to no axis only, the packer refuses others; the dark-face path; within 4096 C's `roomQuadNear` and `nearSplit`). Mednafen, the game's own frames: the user's four views 1,031 px -> 0; 570 views round the hall, room 95 over room 95 12,979 -> 3,822 (the rest is the stair risers over the stairs' side walls, seen and skipped), room 94 over room 94 3,802 -> 0, no view worse; six close views along the user's sight lines (C's path) 353 -> 0. Saturn, release layout (MEASURE, 30.0 fps), ms a frame master / slave: the Cistern spot 23.63 / 24.42 -> 23.58 / 24.43, the ledge 25.43 / 18.74 -> 25.18 / 18.72 (the hot code after the room loop 44 bytes later; the Caves mark nothing). +192 bytes of code.
+- **The stair railings coming off the balcony (2026-12-18, the user's):** each railing slab (static 36, two to a step, rooms 95 and its flip room 125, statics 0 to 5) stands with its up-stair end against the step above, whose floor is 256 above the slab's; the end's lower 259 lie behind that floor, yet the end sorts by its mean depth into the floor's far edge's bucket, after it, and two posts showed through the top step. **Fixed in the level data** (`saturn/static_trims/LEVEL7A.txt`, `tools/pack_level.py` trim_statics): those placements draw a copy of the mesh whose end is cut at the floor's height, with the end texture's top 12 rows of 40 (the same texels, no new ones); a static of its own for each turn (ids 0 and 1). Mednafen, the game's own frames: the user's two views 1,873 px -> 0; 240 views coming off the balcony down the stairs, at the balcony's camera height 15,335 px -> 0, no view worse. Left: with the camera low over the top step (130 above it, 200 below the user's), the balcony's own railings (rooms 8 and 84) show over the kerbs beside the top step, about 11,700 px over 24 of 120 such views; not reported, not touched. The Cistern's level +112 bytes, the meshes for the renderer +508, one texture entry more.
+- How it was chosen: a rule drawing every room wholly above (or below) the camera room before it fixed the balcony but, over the whole game's 9,595 captured frames repainted, made room over room worse (28,800 px fixed, 110,700 made). A room face stamp (branch `cistern-stamps`, not merged) fixed it too, at 0.57 ms of the slave and 2.9 KB of code. Cut in four, rather than two, repainted worse (1,983 px against 896).
+- Each stamp costs a wait: the slave can't start the next frame's rooms until the master has placed the stamped faces (`renderer/frame.cpp`, the slave waits on `hintsFree`). Saturn: at the ledge the slave's jobs 0.36 -> 2.13 ms with its stamps on; at the Midas walkway the master 11.12 -> 12.43 ms with six pillar stamps. The Cistern is short of CPU (440), so price its stamps on the Saturn, the slave's wait beside the master's work. An idea not built, which would remove the wait: work out each stamp's room-face depth as soon as that room is projected.
+
+### 446. Items brighter than the room round them, more than on the PlayStation; a keyhole past the fog
+*Severity: visible · Confidence: confirmed (the PlayStation at the same spots) · Fix: on branch `item-light` (2026-12-22), in the level data, on main; far items left to the levels' draw distance*
+
+- Reported 2026-12-21, the user, after playing Tihocan: items generally a lot brighter than what is round them, and a keyhole drawn far beyond the fog line.
+- **The keyhole:** most likely item 48 (KEYHOLE_1, room 75, the end of the flooded corridor), seen from room 77 up to 19,486 away (the other KEYHOLE_1, item 87, room 111: 14,599). An item has a shade of its own, here 4096 (its texture's own colours), where the wall it hangs on is dark. Both darken by the same fog, so the wall is black well before the keyhole, on the PlayStation too: 15,360 off, the wall 0, the keyhole 30 of 255 there. Ours was 53, and never went black.
+- **`tools/itemlight.py` finds the class:** every item of every level (1,406) as bright as the game draws it and as the PlayStation does, against the room's faces round it on each, near and at three distances past the fog's start (only those it can be seen from). With Remix lighting.
+- **Cause, near:** the game darkens or brightens an object by the same steps on every colour, where the PlayStation multiplies: a bright texture in dim light comes out too bright, one lit past its own colours too pale.
+- **Fix, in the level data (the user, 2026-12-22: offline, not in the game; bytes, not KB):** `saturn/item_lights/<level>.txt`, written by `tools/itemlight.py --fit`, read by the packer (`tools/itemtables.py`). An item with a shade of its own gets the one that brings its colours, texel by texel, nearest the PlayStation's: a byte it already has. A kind that takes its room's light (switches, keyholes, blocks, some doors and traps) and still stood out has its colour tables stored for the light it stands in. No change to the game's code. At most 32 bytes more in a level (the Colosseum), most none. Original lighting is untouched.
+- **Counts,** items standing out from their room by more than 8 of 255 more than on the PlayStation, main -> this: near 235 -> 29 (16 of them Atlantis's eggs and the Great Pyramid's, which are creatures; then switches that stand in several lights, magnum clips); `tools/itemlight_known.txt`.
+- **Not fixed here, far:** pickups don't darken with distance (retail Saturn's S_DrawSprite, as 206 made ours; the PlayStation's do, `8004f548`): 91 at 15,360, 67 at 17,408, 47 at 19,456, as on main. The user's choice is to cut objects at each level's fog distance (the fog line work), not to darken them.
+- **Tomb of Tihocan's flooded alligator pit** (rooms 35 dry, 10 flooded), the user's worst: its magnum clips 139 of 255 on main, 75 on the PlayStation, now 74 (35 @ 42850, -256, 71000, heading F400; START_TRIGGER=flip0 floods it). The PlayStation tints an item under water with the room, ours doesn't: not touched.
+- Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
+- Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
+- Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
+*Severity: visible · Confidence: confirmed (in play, and in retail to the unit) · Fix: on main (2026-12-23), a change from retail; the user is still trying it in play; not run on the Saturn*
+
+- Reported in play, 2026-12-23: LEVEL8C room 12, 34304 -8704 49800, by the large medipack: look held shows her feet. Retail Saturn puts eye and target in the same places, 18 looks of 18.
+- Cause, retail's: while the camera looks for its place, slopes steeper than 2 are read flat (ChunkyFlag). In a nook whose ceiling comes down to the floor that leaves no room, and LookCamera puts its target halfway between the two, at her feet.
+- **Fix:** `LOOK_SLOPES` 2 in `openlara/camera.h`, LookCamera only: where the flat reading leaves less than her height at the target, the slopes are read as they are.
+- Against retail's way, `LOOKCOMPARE=1` (host/looktest.h), 2,078,064 looks at 57,724 places in all 15 levels: 99.2% settle in the same place; at her feet 14,400 -> 0; no change away from steep slopes. Worse where retail was fine: 447 looks. The worst of the Caves: room 3 @ 71168, 0, 44144, heading 0, look and down, the camera right behind her head.
+- Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
+- The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
+
+### 466. Stretched walls in the Sanctuary's sphinx hall and secret water room
+*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these two rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
+
+- Reported in play, 2026-12-23: climbing the outer wall before the Sphinx's left paw (LEVEL8C), and behind the secret door to its right. One texture is pulled over a wall 1.45 to 4.25 times too tall.
+- **Fix, in the level data:** `saturn/wall_cuts/LEVEL8C.txt` cuts the walls into pieces, each with the whole texture. A line may now name its cut heights (`room quad at Y ...`), for walls with a sloped top or foot. Sphinx hall (rooms 0, 1, 3, 6 to 15): version A, 55 walls, 65 faces more, about half of the stretch seen; the walls chosen by picture gained a face. Secret room (33 to 37): 70 walls, 93 faces, 99%.
+- Cost: about 2.8 KB of low RAM in this level, nothing in the program. Saturn, 240p, the hall's heaviest view (room 13), master / slave / VDP1 ms: 21.3 / 26.3 / 23.2 before, 22.5 / 27.0 / 23.8 with A, 30.0 fps both. The secret room only in slowed Mednafen: 30 fps in all 9 views.
+- The hall's black ceiling (462) looks the same after it.
+- Fuller versions of the hall: 126 walls (about 85%; the rock repeats in rows from afar) and 235 (99%). Alan took A.
+- **Left:** the two-statue hall (4/51, 5/55, 21/53, 22/54) and room 52, versions on branch `sanctuary-walls`, for Alan to look at; and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
+
+### 467. The Obelisk's ledge with three pillars is slow looking down
+*Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
+
+- Reported in play at 240p, 2026-12-22, with a photo: LEVEL8B room 49, 46400 -8448 61445, heading 1C00, look held and down. Worst straight down: 47950, z 61800, heading 3000. The whole height of the shaft and the rooms at its foot are drawn.
+- **Fix, two commits:** 5b5f8a5, `saturn/view_faces/LEVEL8B.txt`: 237 faces of 15 rooms that can't show from some of the ledge's 10 camera squares aren't drawn from there. e8a2588: a list can hold an item (`still 66` in the file), and the wrapped creature at the hall's end (item 66, a mutant, 22 meshes) isn't drawn from the 6 squares it can't show from. Only its drawing is skipped, and only while it is wrapped: once it wakes it is drawn as before, so the view can drop below 30 again.
+- Saturn, 240p, a run each, before, with the list, with both: straight down 28.41, 28.73, 29.97 fps, master work 33.5, 33.8, 26.4 ms, slave 31.7, 31.6, 24.9, VDP1 31.3, 30.0, 29.4. The photo's view 30 fps before and with the list, VDP1 31.6 to 28.3 ms.
+- Cost: 1.1 KB of the Obelisk's data; 0.5 KB of the program in every level, 1.0 KB of high RAM as it rounds.
+- Checked in Mednafen with the list off and on from the same moment: no hole, normal and flipped level. The list names faces by number: a change to one of its rooms' faces stops the packer until `python -I tools/viewfaces.py make LEVEL8B` is run again.
+
+### 465. The Sanctuary's sphinx hall is slow from the Sphinx's back
+*Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
+
+- Reported in play at 240p, 2026-12-22: LEVEL8C room 1, 39450 -6912 48640, heading 4000, on the Sphinx's back facing its head: 20 fps. The hall behind the head and under the back was drawn and then covered: 725 of 943 VDP1 commands left no pixel.
+- **Fix:** four flat solid shapes in `saturn/occluders.txt`, the first ones the game uses, and a new word there, `above`: a shape that counts only with the camera above its top, as a tunnel runs inside the Sphinx's body.
+- Saturn, 240p, a run each: 20 to 30 fps there (slave work 39.5 to 24.9 ms, VDP1 34.8 to 23.6); 30 fps further back (38400) too.
+- Checked: random sight lines from the hall's air meet a drawn face before each shape; pictures with and without the shapes at 20 places in Mednafen, nothing missing.
+- Cost: 108 bytes of the program, in every level. Where the Sphinx hides nothing, 0 to 0.2 ms of slave work in 8 of 9 views, 0.7 at the ninth (38400, z 57000, heading 8000; 30 fps), Mednafen. No other level has shapes.
+- Still slow, Mednafen: falling past the face, 15 to 20 fps while the camera is pressed to it (a shape inside the face gained 1 to 2 ms, left out), and the shoulders (39450, z 46400 and 51000, turned to the head), about 20.
+
+### 464. A common wall in Khamoon, the Mines, Atlantis and the Pyramid shows its darker twin's picture in Remix
+*Severity: visible · Confidence: confirmed in Mednafen (the PlayStation in the Obelisk and the Great Pyramid) · Fix: on main; not looked at on the Saturn*
+
+- Found looking for 462's fault elsewhere. The PlayStation has these walls twice, once darker; the Saturn's colours are a tenth darker than their own, so `tools/ps1art.py`'s nearest match took the wrong twin. In Khamoon the wall came out orange and speckled where the PlayStation's is yellow sand with streaks.
+- Which: LEVEL8A texture 14 (265 quads), LEVEL8B 13 (790), LEVEL10A 54 (268), LEVEL10B 25 (122), LEVEL10C 25 (424). Read from the faces on the same corners in both levels' data; all 16 levels compared so.
+- **Fix, in the level data:** those five name their PlayStation texture (`PS1_PICTURES` in tools/pack_level.py). Original lighting's data is unchanged.
+- Cost: none found. LEVEL8A's and 8B's files packed with and without it are the same sizes, the other three the same as main's. Mednafen, 240p, LEVEL8B under water (room 70), the same program with either data, seven visits each: main CPU 21.6 to 21.9 ms both, second CPU 5.3 to 5.4, VDP1 27.4; 30 fps. The first visit with the new data read 33.1 ms for its first seconds, at 30 fps: taken for a wait the counters miss (it fills the two fields exactly), not proven.
+- **462's other candidates, looked into:** Mines 80 and Atlantis 94 get the same rock at a slightly different scale, not worth a change. The near-black textures of LEVEL2, 6, 7A and 7B are water flecks, their black see-through. The Colosseum's two underwater grilles (LEVEL5 texture 44, rooms 31 and 39) show dark grey between the bars; left.
+- **Pictures by place (on main, c507c88, 2026-12-23; Alan's question why the packer guesses at all):** Remix takes each solid room texture's picture from the PlayStation's face on the same corners (`faces_there`, `picture` in tools/ps1art.py), brought to the Saturn's size where the PlayStation's is narrower (16 for 32, 48 for 64: colour matching never considered those, so about 1,500 faces had another picture, and some 500 kept the Saturn's colours). All 112,428 solid faces with a counterpart in the 16 levels read back as the PlayStation's; colour matching is left for textures with no face there and for see-through ones, unchanged. PS1_PICTURES and OWN_PICTURES are gone. Files the same sizes, program unchanged; Mednafen, 17 spots in 11 levels: main CPU -0.16 to +0.32 ms, VDP1 the same within 0.2 ms. Not run on the Saturn. Replaces the branch picture-check. Still the Saturn's colours: 1,462 see-through faces (the same drawings and holes on both). Objects keep the Saturn's drawings and take only colours: no wrong pictures, 475 of about 68,000 faces compared more than 1 of 31 off, most visibly Natla's Mines' skater's skin and lava boulder.
+- **The see-through faces (on main, 2026-12-23, Alan's OK by the pictures):** 1,462 faces drawn see-through kept the Saturn's colours: 1,299 as the bright colour that marks the Saturn's holes was counted when the pictures were compared, 163 as the PlayStation's picture has no holes. They take the PlayStation's picture by place too, holes as they were; 4,733 see-through faces read back exact, 125 with 0.3 to 3.1% of texels a neighbouring colour (two colours made one, to free the see-through index). 958 of the 1,462 are water's sparkle, which never reaches the screen: `take_water` has every one of its 3,820 faces out of the rooms for our own flecks. The flecks keep the colour of the Saturn's texture (`water_art`), as they were: the PlayStation's, 2 to 4 of 31 lighter, was tried and left out. No size or program change. Mednafen, 14 spots in 11 levels: main CPU within 0.1 ms but for 0.4 ms less at one in the Mines. Khamoon's room 66 reads 18 ms more a frame but draws more frames (23 against 20 in the same time): VDP1 takes 49.8 ms there against 50.5, on either side of three fields, so some frames wait elsewhere than in the counted wait. Not run on the Saturn.
+- **Objects and enemies by place (on main, 2026-12-23, Alan's OK by the pictures, the Mines block included):** their colour tables were matched by looks; now each texture's PlayStation picture is the one on the same face of the same mesh (`object_faces_there`). The same drawing: its colours. Another drawing: the picture itself, brought to the Saturn's size (309 textures in 16 levels), but not where a trimmed triangle draws it, as colour 15 ends its lines. Of some 68,000 compared faces 475 were more than 1 of 31 off, 147 are; the rest are mostly triangles and pictures of another size. Most seen: the push block of the Mines loses the Saturn's grey letters and orange marks for the PlayStation's blue NATLA, so it looks like the walls round it, as there; the lava boulders and the skater's skin. Level files within 16 bytes, no program byte. Mednafen, 31 spots in 9 levels: CPU and VDP1 within 0.3 ms. Not run on the Saturn.
+- **What the Lighting choice changes, counted for Alan (2026-12-23):** 115,293 of 117,287 room faces changed palette before pictures by place, 1,507 of them to another picture than the PlayStation's. Remix's light still adds or subtracts away from its base light (13), where the PlayStation multiplies: about 15% less blue over the solid walls by the plain rule (no fog, no rebase), seen in the game on LEVEL8B room 24's wall. Not worked on.
+- **The dark rock, on main too (Alan has seen the pictures):** the dark rock of the Mines, Atlantis and the Pyramid turned grey in its cracks where brightly lit; the PlayStation's stays black. Same cause as 462's grey: a level added to every channel past the base light, where the PlayStation multiplies. Those textures (9 to 12 a level, a fifth black or more) now keep the PlayStation's own colours (light 128 of 128, not 104) and the game fits their steps at every light, not only below the base (`DARK_ROCK` in tools/pack_level.py, `rockCurve` in saturn/render.cpp, `rock_adds` in tools/planepack.py). Reckoned for the two main rocks over their faces' lights past the base, the brightness is off by 0.6 to 0.9 of 31, 2.9 to 3.8 before. Seen next to the PlayStation at LEVEL10A room 33 (96768, -7168, 28160, heading 0) and LEVEL10B room 98 (59904, 11520, 38400, heading 4000); the Pyramid's brightly lit rock not seen in the game.
+- Its cost: the level files are the same sizes, the program 684 bytes more. Mednafen, 240p, 8 spots in the three levels: CPU work within 0.3 ms either way, VDP1 the same or up to 1.3 ms less. A first build read 10 ms more of the main CPU at LEVEL10C room 46, at 30 fps: a trace showed the CPU in vdp1Drawn, waiting for VDP1 outside the counted wait; the final build reads as before. The odd reading of LEVEL8B above looks like the same. Not run on the Saturn.
+
+### 462. Grey squares and pale streaks on the ceiling of the Sanctuary's sphinx hall
+*Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: done, on main (2026-12-23); not looked at on the Saturn*
+
+- Reported in play on the Saturn at 240p, 2026-12-22, with a photo: from the top of the sphinx (LEVEL8C room 3, 43520, -11876, 47500, heading 7000), square tiles at the edge of the open black over the hall. Remix lighting.
+- Not the black faces that plug the holes up there (issue 447): those are the black round the tiles.
+- **The streaks:** room texture 66 is 32x16 on the Saturn and 16x16 on the PlayStation, so `tools/ps1art.py`'s match took another texture's picture for it, 3.16 of 31 off and under its limit of 3.5.
+- **The grey:** textures 26, 33 and 66 are rock running out into black, lit 14 to 17 there. Remix lights past 13 add a step to every texel where the PlayStation multiplies, so black turned grey (446's and 448's cause).
+- **Fix, in the level data:** texture 66 keeps the Saturn's picture (`OWN_PICTURES`), and 80 corners of those three are held at 13 (`SKY_EDGES`, both in tools/pack_level.py). LEVEL8C's files keep their sizes, and no other level's change (LEVEL10A, 10B and GYM packed both ways; neither table names another level).
+- Cost: none. The same program size; Mednafen at 240p, release discs without and with it, 240 fields a spot, medians: main CPU 23.27 and 22.94 ms at the reported view (it swings by frame), 14.03 and 13.99, 8.22 and 8.23 at two more; second CPU 25.27 and 25.49, 22.96 and 22.99, 12.13 and 12.15; VDP1 32.99 and 32.97, 30.11 and 29.97, 24.10 and 24.12. Before and after pictures from four spots.
+- The other levels: issue 464.
+
+### 456. The Load Game list fills the screen late in the game, over "GAME OVER" and "Load Game"
+*Severity: visible · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-23)*
+
+- Reported 2026-12-22, the user, on the Saturn at 240 lines: dead in the Obelisk of Khamoon, the list's 12 rows ran from the top of the screen over GAME OVER at one end and the page's name at the other, with the passport behind the text. All 15 levels and Current Position would be 16 rows, 292 lines tall.
+- Retail's requester (`06028198`, its record at `06062484`) shows five rows of 18, scrolled to the chosen one, with a mark at the top or bottom where there is more. Its panel is a black rectangle with a blue glow drawn half-transparent three times (`0603b25c`): the passport shows through very faintly, the room, which is VDP2's, not at all.
+- **Fix:** the list is retail's (the user's choice, 2026-12-22): its place, five rows, panel, "Select Level" heading, chosen row's glow and outline, marks for more above and below, and its colours. As there, A on the passport's page opens it, only up and down work in it, B goes back to the page, and GAME OVER and the page's name are hidden while it is up. In play, after dying and for the title's Start Game list of levels.
+- Current Position comes chosen, as there. Differs from retail: up from the first row goes to the last, down from the last to the first (retail stops); the heading, the chosen row and the marks are drawn once, not blended several times; the page before the list keeps our plain name and GAME OVER.
+- 1,036 bytes of code and data, 1,056 less for a level. The drawing code whose place in the cache is chosen hasn't moved.
+- Mednafen, a game saved at the Obelisk's crystal: after dying and in play, at 240 lines with 3, 11 and 15 levels reached, at 224 with 11; at the title, 224 lines, both lists, where a level picked from the scrolled one (City of Khamoon) is the one that loaded. Lightning, the other user of the changed quad code, in Thor's room (Folly): 36 pictures, the same before and after. Not run on the Saturn.
+
+### 454. The health bar loses its frame and background when the scene is full
+*Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
+
+- The draw list holds 256 draws, and a bar asked for 14, one a rectangle, last of all: with the list full its rectangles were left out.
+- Found by PERF_SOAK's count of the tables (`tools/perfsoak.py tables`) on the bot's route: only the Colosseum (from tick 319270) and Palace Midas (443816). On 2026-12-21's main the list was full for 457 and 28 vertical blanks. On fdcb26d's the Colosseum asks for 259 draws at most, over 256 for 8 vertical blanks, and Midas for 246.
+- **Fix:** a rectangle straight after another in the same bucket is one more face of its draw, so a bar takes 1 place. The most at the two fights: 246 and 233. The bar whole in every picture taken of both. 88 bytes of code (draws.s 48, frame.cpp 40).
+- Speed, slowed Mednafen, 120 frames, release builds without and with it (not measured on the Saturn; differences under 0.2 ms are not to be trusted). Main CPU: Caves ledge with the bar on screen 24.28 and 24.08 ms, without the bar 24.48 and 24.41, Cistern with the bar 30.01 and 29.90. Second CPU: 17.74 and 17.68, 18.26 and 18.20, 26.78 and 26.74. VDP1 the same within 0.03.
+
+### 463. The game runs faster than the clock for a moment
+*Severity: play and look, now and then · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-23), counted on the Saturn*
+
+- Reported in play in the Sanctuary of the Scion: Lara climbs a corner of the big hall faster than elsewhere. In the recording the same climb is played three times at a steady 30 pictures a second; the first gains 3 ticks on the others, 10 ticks in 7 pictures as she pulls herself up.
+- Cause, since 33102ae (2026-11-01): the slave reads the clock partway through the frame before the one it updates, and runs one tick at least. Two frames that read the same tick ran one each, and the next still caught up its own: a tick more than the time that passed. It takes a reading near a tick's edge, which moves with the load of the view and with `renderTickSlip`'s slips of a vertical blank. Items, creatures, effects and the level's time all run fast; the CD's music doesn't.
+- Retail can't: its ControlPhase (`0600f66c`) adds up the vertical blanks and keeps the rest.
+- **Fix:** a tick run ahead of the clock is taken off the next frame's. The cap of 5 ticks a frame is as it was.
+- Mednafen, Sanctuary room 6 at 55190, 54784, 240 lines, up and action, one slip asked for: 144 ticks in 140 frames of 2 vertical blanks before, 140 after. With no slip, or the reading 1.3 ms later: 140 in both.
+- The same with nothing forced: on the Sphinx's back (room 3 at 39450, -6912, 48640), turning on the spot, 900 frames at 27 pictures a second in slowed Mednafen: 1,034 ticks where the clock allows 996 before, 995 after.
+- On the Saturn, the same spot and turning, 3,600 frames (about 129 s), two runs each: 4,089 and 4,073 ticks where the clock allows 3,869 before (5.7 and 5.3% fast); 3,856 and 3,855 after, the clock's own count. 27.9 pictures a second before, 28.0 after.
+- A second one beside it: the menu's closing (and any hand-over back to play) gave the slave the master's clock, which has `renderTickSlip`'s slips taken off, and the slave compared it with the clock as it is: up to 5 ticks at once in the first frame back. Ten slips forced: 5 ticks before, 1 after. The slave now gets the clock it reads.
+- Not touched: cutscenes, the menu and the title update on the master, whose count was right. The level's time counts the ticks run, so it now keeps to the clock too. The CD's music plays by itself.
+- The bot's routes and the soaks run one tick a frame (`TICK_REPLAY`), so they never showed this, and nothing in that build reads what the fix changes: their game code compiles the same, only main() reads the clock once more. 12 bytes more in the object file. Its cost in ms is not priced: all four Saturn runs were out of step with VDP1. The code is a few instructions a frame.
+
+### 458. The top lines dark for one field as the game comes back from the inventory
+*Severity: visible · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-22), not run on the Saturn*
+
+- Reported in play in the Sanctuary of the Scion at 240 lines. The recording shows it at both unpauses in it: the top four or so lines dark for one field. Not 453, whose fix was in that build.
+- Cause, since 7ac9e3f (2026-10-25): what VDP2 shows changed with the first frame back (the picture off, the frames' dim of 64 lifted) in the vblank-out interrupt, after its wait for the screen's first line, and after the start of a plot if one was queued. Until then that frame showed through the inventory's dim.
+- Now in the vertical blank before it, as soon as the buffer change is certain, where the planes' own registers change. The menu's opening and a level's first frame go the same way.
+- Mednafen, release builds, every field compared with the next. Sanctuary's start, three unpauses at 224 lines and three at 240: 3 or 4 dark lines at all six before, none after. Fixed build at the starts of the Cistern and the Colosseum (planes), both heights: menu opened and closed twice each and the level's start, no such lines. 88 bytes of high RAM; a frame's work is the same but for one test a vertical blank.
+
+### 453. Wrong quads for one frame as the game comes back from the inventory
+*Severity: visible · Confidence: confirmed in Mednafen and on the Saturn · Fix: done, on main (2026-12-22)*
+
+- Reported in play, long standing: on unpausing, some quads drawn wrong for one frame, once or twice, then never again.
+- Cause, since b1c990c (2026-10-26): the shaded copies of colour tables were all forgotten as the first list back went to VDP1, their slots free as if never drawn. The next frame's faces then built their copies over the ones VDP1 was drawing that list from. Each slot pair fills in the order the view asks, so after an unpause or two from one view nearly every copy lands where it already was, and little or nothing shows.
+- They were forgotten in case the inventory's item textures covered them. Those can't reach them: `tools/pack_level.py` `vram_check` stops a level whose items pass the 40 slots the copies lie above. In every level at 86100bc, all three sets of data, 58,048 bytes or more lie between them (Lost Valley the closest). So they now hold for the level.
+- Mednafen, release builds, the tables the first list back draws from compared as it is plotted and once drawn. Caves ledge, four views: overwritten on the first unpause in all four (32 to 73 faces of the 478 to 1,011 drawn), 0 to 3 faces by the fourth. The same saved moments with only the clearing taken out of the running program: none, and the wrong quads gone from the picture. Rebuilt with the fix, three of the views: none. Tihocan by the last statues, three views: up to 18 faces before, none after; under water no face takes a copy, so nothing shows there.
+- The Saturn, by discs that pause and unpause themselves and count (Caves ledge, six unpauses): 51, 24, 0, 0, 0, 0 overwritten before, none at any of the six with the fix.
+
+### 449. Push blocks: sides missing beside ramps, and sides drawn over what stands before them
+*Severity: visible · Confidence: confirmed in Mednafen (the PlayStation at Atlantis's cases and Midas's ramp) · Fix: done, on main (2026-12-22); two small patches left*
+
+- A side beside a ramp was left out as hidden (a sector's floor is its slope's highest corner): City of Khamoon's block by the small sphinx, Palace Midas room 42, Natla's Mines. Since c9e6bbb (2026-12-05).
+- Sides sorted by their own depths came out over the wall, ledge or web in front: St. Francis' Folly, the Mines, the three glass cases in Atlantis room 47.
+- **Fix:** saturn/blocks.cpp reads what stands round a block (at rest every fourth frame), renderer/blocks.cpp sorts each such side past what hides it, and cuts off the strip a level ledge hides. Only for push blocks in rooms being drawn; a frame without one runs none of it.
+- Seen in Mednafen, 256 views of the blocks in six levels (`tools/depthsee.py rings --walk`). Main CPU on the Saturn, before and after: ledge 24.50 and 24.50 ms, Khamoon room 3 8.82 and 8.58, Atlantis's alcove 16.56 and 16.82. Slowed Mednafen: the Obelisk's four blocks 16.63 and 15.94, Atlantis's three cases 16.48 and 16.90. 3.2 KB of high RAM.
+- **Left:** in Midas room 42, close and low, a triangle of about 80 pixels at the far end of the side: the ramp before it and the wall behind it share their farthest corner, so nothing sorts between them (wrong before too). In Atlantis the web on one side of a case is modelled 11 units inside the block; it is drawn over the block, as on the other side.
+
+### 448. The title's items and text 64 of 255 too dark; the sunglasses black or pink in both menus
+*Severity: visible · Confidence: confirmed in Mednafen (the retail Saturn and the PlayStation on the same screen) · Fix: done, on main (2026-12-22); not looked at on the Saturn*
+
+- Seen 2026-12-21 on a release disc: the passport nearly black on the title's ring, its opened pages too. The black cover is the art's (both originals); the missing brightness is not.
+- **Cause:** `screenClosing` (saturn/screen.cpp) dims VDP1's frames to `PICTURE_DIM` as the inventory closes over the paused scene; the scene's next frame clears it. The title's backup memory and Press START pages call `closeBackground()` too and open the next page over the same picture, so colour offset B stayed at -64 on everything VDP1 draws there, the text included. Since those pages came in (3ccc2ed, e9bafec, 2026-11-18, by reading; main da1dc42 and 4bae689 both show it).
+- **Fix:** the frames are dimmed only when the picture is the paused scene (`gCaptured`). No work a frame.
+- Checked in Mednafen, main against this: the title's offset -64 -> 0, on the first boot and after the soft reset from the Caves; the Caves' inventory opening and closing with the same offsets as main's at every step.
+- **The sunglasses, in the title's ring and the game's alike:** the same model, colours and light in both, and drawn alike at the same angle. Two dark colours, which the game lights by adding and taking steps where the PlayStation multiplies (446's cause): black away from the ring's light, pale pink towards it. The boost of their light (4f12700, 586a122), put in when 448's dimming hid them on the title, traded black for pink.
+- **Fix, in the level data (`GLASSES_NORMALS`, `GLASSES_COLOURS` in tools/pack_level.py), the boost gone:** normals 0.4 as long and the two colours held as given, fitted over every side the ring shows. By calculation off the PlayStation's by 20 of 255 (root mean square) where the boost was 64 off and no boost at all 37. No byte more in any level, less code. Both lighting choices. Seen in Mednafen in both menus beside the PlayStation.
 
 ## Rendering: the new renderer's open work
 
@@ -362,12 +843,58 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
-### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
-*Kind: picture · Size: Lost Valley, a few px at a dip from 4 sectors off; the fix measured 0.65 ms of the slave a frame on the Saturn · Fix: medium*
+### 468. Looking down by the Sphinx's keyhole, black covers the view
+*Kind: picture · Size: up to the whole view, one spot measured · Fix: done, on main; not run on the Saturn*
 
-- **Lost Valley's dips** (rooms 51 and 56, 256 deep, one ring of masks): from the camera about 4 sectors off (Lara at 51@40562:3584:29276, yaw 0xD5A4, camera settled) the dip's hidden faces show below the masks, grey specks in the ground, 404 px. Two rings (17 masks, 6 today) cover it, pixel for pixel: branch `plane-masks` (../trs_mainview), `MASK_SLOPE` 8, floors only (a ceiling's dip keeps its rule: the Caves vine room stays at 28 masks).
-- **The cost of two rings**, Saturn, `valley-dip` spot, the same binary with one ring or two: the slave's rooms 7.91 -> 8.69 ms a frame. Not the fog's interrupts (the slave's time is the same with them on, off, or touching no VDP2 register). Mednafen's profile: the 11 masks make 9 more commands, all dropped outside the dip's box, about 1,500 cycles each before that, mostly the near split in C (`facesRoomNear`, `nearProject`, `roomQuadNear`). Testing each mask against the dip's box first (`facesFloorMasksNear`, on `plane-masks`) brings it to 8.56: the masks nearest the camera stay, their corners too near to trust where they fall.
-- **Suggested next:** pick the masks in world space from where the camera is: a dip's hidden faces land on the floor no further toward the camera than its distance x depth / (height + depth), about a sector with the camera close, two rings from far off, where the masks are far and never split. Needs each dip's sector box and depth with its room.
+- Reported 2026-12-23, the user on the Saturn. LEVEL8C room 3, Lara at 42496, -12032, 48640 facing the block with the keyhole, Look held with Up.
+- **Cause:** the black lid that closes the hole over the hall (`sky_lid`, `plug-holes`). A quad with a corner behind the camera is cut into tiles, but the black texture is too small to cut, so it was drawn whole with its corners held at the near plane, over what stands in front.
+- **Fix:** such a piece is cut at the frame's sides and drawn in its place in the order (`nearBlack`). Behind everything instead, rooms past it showed through in Khamoon and Atlantis. Retail and the PlayStation show the floor and the block there, and so do we now.
+- The jump at the block is the same as in retail: Lara rises 154 units in both, and room 3's ceiling is at -13056 in retail and PlayStation data, the height of our lid.
+- Checked by the Sphinx, Mednafen, 240p, six looks from each of six places: five looks uncovered, no new black. VDP1 at the keyhole 42.3 -> 35.9 ms. 736 bytes.
+- Checked at the black pieces of the 8 levels that have them, 435 views, 44 of them from the game's own camera and the rest made up right against a piece. Views with over 30 undrawn pixels: 61 before, 21 after; from the game's own camera 2 before, none after.
+- **Left:** six made-up views gained cracks 1 to 3 pixels wide beside a piece (LEVEL8B, LEVEL7B, LEVEL8C, up to 326 pixels in all); a more exact cut didn't change them. LEVEL8C room 15 leaves up to 8,000 pixels undrawn from right under its ceiling, before and after.
+
+### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
+*Kind: picture � Size: a face at a time, a few frames, up to 14,368 px seen � Fix: done, on main (2026-12-23); not run on the Saturn*
+
+- Reported 2026-12-22, the user's recording. LEVEL8C room 12, the medipack at 34304, -8704, 49664; the face is the steep ceiling over it, (34816,-12288,50176) to (33792,-8704,49152). Lara at 34550, 49500 facing 0xC000: gone while the camera closes from x 35007 to 34906, about 20 vertical blanks.
+- **Cause:** the projection holds screen coordinates to -1024..1023. Two corners of the ceiling lie far past that; held, the quad winds the other way on the frame and `facesroom.s` drops it as seen from behind. The test in room space that saves such faces ran only with a corner at the near plane.
+- **Fix:** a face wound the wrong way with one of its first three corners at a limit is tested in room space too (`.Lheld`, `roomQuadNear`). No level data.
+- Why `tools/voidsweep.py` missed it: it casts rays at the level's own faces, and this one is there and faces the camera.
+- Checked, Mednafen, Holes view: the closing camera 13,288 px undrawn -> 0 at all 30 steps. 61 random places and headings round the medipack: three holes (13,288 to 14,368 px) -> none; two slivers of 21 and 64 px at the frame's edge are there before and after, not looked into.
+- Cost, Mednafen slowed to the Saturn's speed, HW_LOG build, 240p: 0.02 to 0.24 ms of the slave in six views from the spot, the master and VDP1 the same. Where the hole was, the ceiling is drawn now: 5 or 6 commands, VDP1 14.4 -> 16.8 ms, the slave 2.9 -> 3.9, 30 fps. The program file is 16 bytes longer.
+- **Elsewhere:** by calculation over the bot's run (every 100th view, the camera's room and its neighbours, what stands in front ignored, so upper bounds) every level loses a face this way at times. Over 1000 px: LEVEL1 room 15, LEVEL4 47 62 19, LEVEL5 29 8, LEVEL6 56 24 45, LEVEL7B 111, LEVEL8A 5 52 41, LEVEL8C 1, LEVEL10C 59. None looked at in the game.
+- **Not checked:** the same winding test in `facesmesh.s` (objects); the PlayStation at this spot.
+
+### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
+*Kind: picture · Size: one shaft, four trapdoors · Fix: done, the trapdoors (d2cbc88) and the other holes (branch `plug-holes`), on main*
+
+- Reported 2026-12-21, the user: the big box room sand floods into; a trapdoor in the ceiling opens and there is a hall of mirrors behind it.
+- Where: LEVEL8A room 34, trapdoors 40-43 at y -1280, each opened by its own sector (1:7, 1:8, 2:7, 2:8). The shaft over them goes up to y -1536 and has sides but no top in retail's data. Khamoon isn't an erase level, so the last frame shows there (267). Flooded, room 62 takes the room's place and has a portal up, so there is no hole then.
+- Colour: black. PS1 disc in Mednafen at `34@40448:2304:44544`, trapdoor open, looking up: solid black.
+- Why 442's check missed it: `mark_empty` marks rooms with nothing in them at all. Room 34 has about 200 faces; only one is missing.
+- Fix: `BLACK_GAPS` in `tools/pack_level.py`, one quad over the shaft with four corners at no light and an all-black texture of its own, so `.Ldark` draws it as a plain black polygon in Original and in Remix. (With the room's own sand texture, Original's darkest shade would by calculation still leave it dimly lit.) No program change.
+- Checked, Mednafen: before, the last frame shows, magenta in the Holes view; with a first version of the face, 0 magenta; the final version is black in Remix and Original as on the PS1. Remix Anti-Crunch wasn't run in the game (its colours are black in the packed file).
+- Cost, Mednafen, looking straight up at the trapdoors: 0.65 ms of VDP1 (12,320 px), 0.85 ms (15,441 px) in a slightly different view, shut trapdoors included, 30 fps in both. Normal camera at the spot: no command more. The CPU's share (one face, four corners) not measured. Khamoon's Remix pack +48 bytes PKD, +96 TEX, +336 SUB. Clearing the whole frame would be 3.39 ms on the Saturn (267), all through the level.
+- Saturn, 2026-12-21, looking up at the trapdoors, one trace of 45 frames each (`trapvoid_before`, `trapvoid_after`): VDP1 13.56 -> 14.14 ms (+0.58), the master's work 9.34 -> 9.35, 29.9 fps both.
+- With main 4bae689 merged in: every level packed again in all three sets, only LEVEL8A's files differ from before the fix; the final face, Holes view on, 0 magenta (Mednafen).
+- **The rest of the game:** `tools/voidsweep.py` casts rays from all over every room with doors and trapdoors taken as open, and lists where they meet nothing. It finds this shaft, 442's two rooms and those below, in levels whose frame isn't erased. The user, 2026-12-22: plug them all, by a black face or a screen clear. All have black faces (`BLACK_GAPS`, `BLACK_BACKS`); how much play sees comes from the bot's 100% run's camera.
+  - **LEVEL8C (Sanctuary), the sky and the openings round it:** about 322 s of the run, up to 57% of a view. 99 faces: lids over rooms 3, 11 and 15, a missing piece of 11's ceiling, the openings in rooms 21 and 53, single ones in 52, 54 and 60.
+  - **The Saturn, 240p, the camera held at three of the run's views, VDP1 ms a frame (as it is / 36 of the lid's faces / the frame cleared):** the courtyard, no sky in view, 20.08 / 20.08 / 22.11; the roof 20.08 / 20.92 / 22.08; straight up at the sky 8.87 / 13.94 / 10.92. All 29.9 fps. The clear costs the same in every frame of a level, and its lists must end sooner besides; the lid costs only where sky shows, and little else is drawn there. Those runs had the first 36 faces; with all 99 (`sanct_*_full2`; not 0101-0103, Lara out of the view): 20.08, 20.96 and 13.94, 29.9 fps.
+  - **The master's 0.9 ms at the roof with the faces:** its share of the rooms' corners (`chunks`) takes 8.4 -> 9.3 ms, and its wait for the slave after that 7.0 -> 6.3; its whole render 28.66 -> 28.87, one trace each: mostly out of a wait. With all 99 the render is 29.34 (+0.68), 3.5 ms of the frame left; at the courtyard and the sky it is as before.
+  - **Looked at in the game, Holes view:** LEVEL8C from 22 places, closed but for specks of 1, 7 and 20 px, seams between the level's own faces right by the camera, nothing missing there. LEVEL10B's ten, LEVEL8B, LEVEL10A, LEVEL2 and LEVEL3B 0 px; LEVEL7B by eye. With the fog lines (ced9f65) in, the same, LEVEL7B not looked at again; five views across Sanctuary's sky from corner to corner, past its line, 1 px at most.
+  - **LEVEL8B (Obelisk):** room 59's recess over the pool (one face, +0.56 ms of VDP1 looking up from the water, Mednafen 224 lines); the tall shaft's east side, rooms 19 to 21 (10 faces); small ones in 8, 25, 28, 75, 76.
+  - **Slivers and places the run hardly sees:** LEVEL2 room 21 (the floor under a bed), the doorways behind doors with no trigger found (LEVEL8A room 12, LEVEL8B room 9, LEVEL2 room 90; two faces each, seen in the game with the doors shut only), LEVEL3B 0, 8, 18, LEVEL7B 29, 109, 112, LEVEL10A 45, 82, 90, LEVEL10B 83 and the edges of the grates in 7, 96 and 13. LEVEL10A 88 and 96 to 98: the bars' top row over four doorways, their texture's empty texels made black, so no face more.
+  - A face near the camera is cut 4 x 4 at most, so one of several sectors right by the camera shows a gap: those are a sector or two a side. The sweep takes a face turned the wrong way for rock and calls the hole closed: check the winding.
+  - Not holes: LEVEL2 room 41 (the sweep's own, 0 px in the game), the Gym's window rooms (open only on the side nobody can stand on).
+
+### 432. Plane masks: dips and pits show under the VDP2 floor in places, and the fix costs the slave
+*Kind: picture · Size: two places not yet looked at again (below) · Fix: small*
+
+- **Merged 2026-12-12 (branch `plane-masks`):** each room under a VDP2 floor kept to its own openings, column by column (per-opening windows: pit 27's walls no longer paint black from the upper gallery); the Colosseum's tunnels 68 and 69 kept to their doorways; rooms past the floor walked through any window (a skipped tiny window showed the floor in their place); a dip's faces cut to its mouth, so one ring of flat masks covers Lost Valley's dips (within 1 px of two rings); the plane's fog from each floor's own curve, its changes written in the hblank before their line (no 60 Hz shimmer) and started by a late frame change (no field without fog); the Colosseum skirted on all four sides. Saturn against main at the branch point, 29.9 fps everywhere, ms a frame: Lost Valley dip VDP1 21.00 -> 20.54, slave 16.12 -> 16.16; Colosseum pit view slave 24.88 -> 26.39, VDP1 12.54 -> 13.07; arena, Caves vine room, ledge unchanged or better; the Cistern 0.2 more of the master, once the tick slip (branch `tick-slip`) keeps its frame loop in step.
+- **Still to look at:** the Caves vine room's ceiling dip on screen (its faces cut to the mouth, never seen from a camera that shows it), and pit 0's corner triangle below.
+
+- **Before the merge, Lost Valley's dips** (rooms 51 and 56, 256 deep; Lara at 51@40562:3584:29276, yaw 0xD5A4): one ring of masks let the dip's hidden faces show as grey specks, 404 px; two rings covered them at 0.65 ms of the slave (7.91 -> 8.69 ms, Saturn `valley-dip`). Flat masks tested against the dip's box and the faces cut to the mouth replaced both.
 - **The Colosseum's pits** (`rims 2`): a small floor-coloured triangle in pit 0's corner where the polygons show black; pits 27 and 29 not looked at one by one.
 
 ### 429. XL2's two CPU vertex ideas, not yet tried here
@@ -394,6 +921,26 @@ issue says otherwise.
   2. Share the mesh drawing with the slave: it idles 11 to 16 ms a frame here while the master runs 12 to 22 ms over.
   3. Lighter lion and gorilla meshes, as the geometry diet did for the raptor and the T-rex (memory: geometry-diet).
   Measure each at tick 345,820 on the Saturn. Bodies only pile up as a level goes on, so this is the level's worst state, not a passing one.
+- **Fixed on branch `body-poses` (2026-12-14), the design in [docs/body-poses.md](docs/body-poses.md):** a body at rest is posed at its root alone and drawn as one DSP job, meshrot.dsp placing its pieces from a record made once per death animation (every creature with 10 pieces or more, not only these); the lion's and lioness's diets (the user's viewer choices); lions, lionesses and gorillas 6 blocks off and more drawn as box silhouettes in their death pose (the user's). Saturn, the seats spot from its spot save (LOAD_SPOT, a trace): 44.1 ms a frame on main 4200a61, 33.4 on the branch, 30 fps with 3.5 to 4.3 ms of the master's to spare; the user played it there: "a huge difference", some drops here and there. Whole game in Mednafen (perfsoak, both builds): the Colosseum's frames past two vertical blanks 5.3% -> 0.7%, no level worse. Its RAM, the shipping build with Remix lighting: the box silhouettes 13.3 KB of high work RAM where all three animals are (Folly, Colosseum, Cistern), 8.6 to 8.9 where two are (Midas, Tihocan), the lion diets 3 KB back, the code 5.4 KB everywhere; Tihocan the tightest at 34 KB free (47 on main). Debug discs that replay into the Colosseum (HW_LOG with REPLAY) no longer fit its 48 KB room block: about 61.5 KB of debug code and rings on top of the game's.
+- **Over the mesh budget here (2026-12-13, branch `seam-fix`):** the scene wants more mesh vertices than gMeshOut holds (2,816; the overlay's mv 2881 at room 74). Draws that don't fit are left out; before `seam-fix` a later, smaller dieted gorilla segment could still get the last slots with its parent left out, and its seam read leftover vertices: bodies stretched up the screen, VDP1 at 8 fps, then the watchdog's blue screen (seen on the Saturn and in Mednafen, main with no fog DMA). Now a joined segment goes with its parent. What's left out is the draw list's last pieces, not the farthest, and piece by piece: the user wants objects dropped rather than RAM added; dropping whole animals or the farthest first stays open if part-drawn bodies show.
+
+### 440. The Cistern fills with creatures as the Colosseum's arena does, and the CPUs have little to spare there
+*Kind: speed · Size: not measured with the creatures about · Fix: unknown, measure first*
+
+- Reported 2026-12-17, the user: the Cistern "fills with a lot of enemies similar to the Colosseum arena, and we're deeply CPU challenged here". Said together with 439; whether they mean the last hall or the level at large isn't recorded.
+- What the level holds (retail's item list, LEVEL7A): 37 creatures, against the Colosseum's 29. The lions are all in the last hall (rooms 60-67, see 439): two lionesses in room 61, three lions in room 66. Elsewhere: 3 gorillas (rooms 15, 21, 21), 6 crocodiles (3 on land in rooms 32 and 33, 3 in the water in rooms 0, 0 and 55), 20 rats (17 on land, 3 in water, across the level), Pierre at 3 places (rooms 9, 21, 40).
+- Already on main from 431 (5595c78): a dead body of 10 pieces or more posed once and drawn as one DSP job; the lion and lioness diets; lions, lionesses and gorillas 6 blocks off or more drawn as box silhouettes. Its whole-game soak (Mednafen, the bot's route, `../trs_poses/build/b431/soak_report.txt`): the Cistern's CPU margin at the 1st percentile 6.5 -> 8.5 ms; frames over two vertical blanks 3.2% before and after.
+- Without the creatures the Cistern is close already. Saturn, standing: the hall (`cistern`) 3.7 ms a frame to spare on the master, the flooded look-down (`cistern-flood-down`) 36.4 ms frames, over (437, 2026-12-16); the release's own layout at the Cistern spot, the master's work 23.38 ms (12655ec). 255 has the long views at 20-27 fps (from before most of the CPU work).
+- Next: the user saves a state with the hall's creatures awake, and one with their bodies down; then a Saturn trace from a spot save (`LOAD_SPOT`, `HW_TRACE_AT`), the master, slave and DSP side by side, work split from waits. The creatures count as the scene's load: no fix tuned to where they happen to stand. The lever named so far for scenes full of objects is 438 (the slave builds the faces of the objects it projects; parked for its 5.1 KB of RAM).
+- The bot's run (2026-12-18, `build/bot/CHAIN_late.rpl`): its CPU peak is at ticks 77,550-78,450, shooting water crocodile 65 from the room 102 platform in the flooded hall (Mednafen master 34.1 ms, 20.7 once the croc is dead). Profiled, the crocodile's own logic is about 0.5 ms; the rest is the view, the combat camera turned out over the hall: room projection +3.7 ms, room faces +3.3, draws +1.3, shimmers +0.7.
+- The test spot is the user's own (2026-12-18): room 16 in the flooded hall, two water crocodiles and water rats about, Lara at 32552:-3328:57857 facing 0x45EB, made from a state of their debug window (`tools/spotfile.py state`) and written to the Saturn's system memory by a `SPOT_WRITE` disc (5d19b6d); a `LOAD_SPOT HW_LOG HW_TRACE_AT=900` disc measures it. Saturn: 38.2 ms a frame, 26.2 fps. Master: draws 14.3, room chunks 7.0, pose 3.2, list 2.8; slave: room faces 16.3, game update 7.8, walk 4.7, ahead 4.2, shimmers 3.2; DSP 6.7.
+- Rooms the picture doesn't need, at that spot (each room's faces painted magenta in turn in Mednafen, a poke at `render::stagesTogether`): of 25 listed, 93, 51, 83, 92 show nothing; 87, 88, 89, 96, 98, 103 (the hall's far side) show only black, fogged past their doorways; 97 and 105 show black but for 36 and 66 lit pixels (the user saw them go); 95, 104, 8, 106 show 55-311 px. Leaving out those twelve (a debug test switch; their things kept, as `renderWalk` doesn't today): Saturn 38.2 -> 33.4 ms, 29.9 fps, the master 8.8 ms to spare, the slave now the limit by 0.8.
+- A bake of it doesn't scale (study 2026-12-18, `tools/occmodel` litbake/littest, the level exported as the packer leaves it, flooded, the VDP2 planes' faces hiding but no room's): from every camera sector of the flooded Cistern, by eighth of a turn and pitch up/level/down, 24 views each (1.6 M), the rooms listed and those giving a lit pixel; tested on 20,000 random views and the bot's flooded cameras. On heavy views (1,800+ room vertices) leaving out every room with no lit pixel would save 3.2 ms (random) / 3.6 ms (bot) of room work on both CPUs; bakes that lose no lit pixel on the bot's views save 0.25-0.29 ms, a sector bake without spreading to the next eighths 0.8-0.9 ms but loses pixels on 1-3% of views (up to 18,000 px), and the tables take 140-430 KB. At the user's spot the safe bakes leave out only 93, 96 and 83. Fog goes by depth, so a far wall turned to the frame's edge comes some 20% nearer in depth and lights; and from somewhere in each sector most rooms show. As the November study found for hidden rooms (`perfect rooms -3.7 / baked per sector -0.7`), now with black counted as hidden too.
+- The game's update at that spot, split (2026-12-18). Saturn, a test disc whose slave traces each rat's, crocodile's and Lara's update (switch `TRACE_ITEMS`, kept in a stash, not on the branch): 7.0 ms a tick = 7 rats 3.24 (5 in the water, 2 on land, one of them waiting each tick for a creature slot) + 2 water crocodiles 1.54 + Lara 1.48 + crystals, door, trap doors, sound and the loop 0.75. At 30 fps that is one tick a frame; at 26 fps one frame in seven runs two ticks (13.5 ms on the slave). The Saturn runs the update 1.24 times as long as Mednafen (rats x1.17, crocodiles x1.47, Lara x1.30), against x0.94 for the slave's other work. Inside it (Mednafen, `tools/callprof.py` on branch cistern-cpu: costs by call path, a creature's update with all it calls): a creature's animation and the wall and floor checks after it 35% of a rat / 33% of a crocodile, its view of its target 19% / 11%, its path 15% / 43% (the crocodile's box search, 5 steps a tick), its mood 10% / 6%; Lara's camera half of hers, her collision a third. Across the whole update by function's own cost: room and sector lookups (getRoom, getSector, getFloor, getSectorBelow, getNextRoom, getWaterSector) 17%, the box search 15%, animation frames and bounds 13%, target info 7%, a creature's wall checks (updateLocation) 6%; nothing else past 3%. The work is retail's: 8 creature slots (TR1X 2.0 `NUM_SLOTS`), the same 5 search steps.
+- Where the update's time goes (2026-12-18): cache misses, not instructions. Mednafen's cache study (`../mednafen_cache_v2.exe`, both caches in full) at the spot: the update's code and data take about 4,700 line fills a tick, 67% its own code (each creature runs about 5 KB of code, more than the SH-2's 4 KB cache holds, so each of the 9 reloads it), 12% the constants GCC keeps beside the code (literal pools), 13% high work RAM data (the items, the stack, `level`, `rooms`, the target info, the sine and arctangent tables) and 7% the level's data in low work RAM. By Mednafen's prices the fills are about half the update's time.
+- Low against high work RAM, on the Saturn (2026-12-18): a test switch (`LOGIC_HIGH`, kept in a stash with `TRACE_ITEMS`) copies the rooms' infos, the boxes and the creatures' AI slots (15 KB, the low RAM data with the most misses; a debug disc has 17 KB of high RAM spare at the Cistern) to high work RAM, the same block taken either way and one data word apart: 7.04 -> 6.87 ms a tick (Mednafen 5.65 -> 5.42). Low RAM costs the Saturn what Mednafen says it does, so it isn't why the Saturn runs the update 1.24 times as long; all the update's low RAM data moved up would be worth about 0.4 ms a tick by the same rate.
+- Fat taken off the update (2026-12-18, exact: the bot's two chains replayed on the host, 1.29 M ticks, Lara, every active item, both seeds and the camera alike tick for tick): `Room::getSector`'s two shifts by 10 inline (`X_ASR`; GCC calls a library routine for an arithmetic shift by 6 to 15 on the SH-2, 272 calls a tick here), `getRoom`'s last sector kept for its caller (`gRoomSector`) where it then asked for that same sector (32 of 128 `getSector` calls a tick), a creature's top read alone where the whole interpolated box was (`getBoundsTop`), the random numbers' shift logical. Mednafen 6% fewer instructions in the update; Saturn, two runs each: 7.00, 7.01 -> 6.75, 6.75 ms a tick (rats 3.24 -> 3.14, crocodiles 1.54 -> 1.38, Lara and the rest as they were). Release code +28 bytes, level arena -16. Tried and dropped: linker relaxation (`-mrelax` for the C++, 355 of 4,088 calls turned short, code -2.7 KB) broke the renderer in Mednafen.
+- No floor lookup asked twice in a row (2026-12-22, on top of the trim above): nearly every caller that finds a room takes the sector `getRoom` ended on, and a ceiling asked right after the floor takes the lowest sector the floor found (`getCeilingToo`). Both together against main 2b98ff5, Saturn, the live flooded hall, two runs each of 1,800 frames: 28.84, 28.84 -> 28.97, 28.98 fps; master 33.33, 33.34 -> 32.92, 32.84 ms; slave 28.55, 28.55 -> 28.19, 28.16; late frames 141, 141 -> 124, 123 of 1,800; the slowest frame's master work 43.1, 43.1 -> 42.5, 42.3. 16 bytes of high work RAM, code 96 bytes smaller. Exact on the host in all 15 levels: replays and random play, every tick alike. Merged 2026-12-23 (Alan's yes). The frames still late were traced on the Saturn (HW_TRACE_LATE=1, on branch late-frames): no single cause, both CPUs full, so the hall is left at this for now.
 
 ### 430. Sample replays hang on the Saturn at Qualopec as drawing resumes after a long skip
 *Kind: test tool · Size: one sample of the 87 left out · Fix: unknown*
@@ -885,7 +1432,7 @@ over 14.6, at most 188 · Fix: medium, parked*
   It can't help a face that pokes out over the rim, which is what the kept faces are for.
 
 ### 283. VDP1's faces show through a plane where they lie past it
-*Kind: look · Size: Cistern room 103 from the start, a green patch of pool wall on the floor · Fix: rooms under the floor built, Saturn read to come; dips and meshes left*
+*Kind: look · Size: Cistern room 103 from the start, a green patch of pool wall on the floor · Fix: rooms under the floor built, Saturn read to come; dips built; things under the floor by hand hints on main (bcd43e9)*
 
 - VDP1 is always in front of VDP2. A floor face used to hide what lay past it; on the plane (269) it can't, so a pit's far wall paints over the near floor when it reaches past the rim on screen.
 - The user's plan, 2026-11-04: nearly all of them just want trimming, which solid boxes (281) can do with a flat rectangle at the floor's height. A face flush against a ledge, straddling a view above and below the plane, can't be trimmed that way and wants a mask: a colour 0 polygon in its place in the list, as Sonic World does at its river (docs/vdp2-lab.md). Pinned till solid boxes are better understood.
@@ -896,6 +1443,11 @@ over 14.6, at most 188 · Fix: medium, parked*
 - What's left in the valley is rooms 56 and 51 painting over themselves, a dip 256 deep with no opening to go by. Their worst 10 floor faces back on VDP1 (`tools/floor_paint.py`) take 96% of it for 2.6% of the plane's pixels.
 - The dip, `tools/hwtest.sh valley-dip`: 2 sectors, 6 faces, at sectors x 36, z 27-28 across rooms 56 and 51; retail and the floor on polygons show floor to the rock. Kept to its rim like a room under the floor (tried): it clears most of it but VDP1's clip is a rectangle and the rim a diagonal on the frame, so a wedge stays. Built: the plane's tiles round a dip stay in their rooms as quads too, drawn as polygons of colour 0 in a floor face's own place in the draw order, which clears what the dip painted and shows the plane. Picture at the spot the same as the floor on polygons, VDP2's pixels kept. `pack_level.py take_masks` finds them with no hand data: any face wholly at or under the floor in a room with part of its floor on the plane. The Cistern has none.
 - Neither way covers meshes or sprites: items, creatures and room sprites under the floor still paint over it. The user's report, 2026-11-04, `cistern-stamp` walked to room 105: the pool's plants (sprite 142 on room 0's bottom, 3 px by 10 at that view) showing through the plane left of Lara. The plan: tag what's wholly under the floor, by its room and its top, and send its commands through the same column check. A thing poking above the floor stays out of it, or the check would cut off the part above: Lara treading water, a crocodile surfacing.
+- The user's report, 2026-12-13, the Colosseum in Mednafen with a photo: "spikes are drawing through the plane here if you look down", a tiny white spike painted over the floor. Lara in room 66 at 49197, -768, 54697, heading dc16; the camera above her at 49920, -2510, 54101, pitch e656 (looking down). `tools/hwtest.sh colosseum-spikes` starts there; Y + UP looks down. The pit under the rim, room 27 (top at the floor's -768, bottom 2816), has four spikes on its bottom (items 28-31). The rims (`rims 2`) cover what lies under the floor 2 sectors round the opening; looking down this steeply the spikes land past them.
+- First try (0bc51b0, branch `under-floor`): every thing whose top lay under the floor kept to the openings command by command, as the rooms' faces. It fixed the spike, but cost the master on every frame such things showed, leak or none: Saturn at the spike spot 11.27 -> 11.83 ms (54 commands, about 13 us each); Mednafen counted 40-65 such commands a frame at the Cistern rim.
+- Built instead, the user's idea (2026-12-14: a hand hint, as the draw order hints; the plane levels are bespoke): `saturn/depth_hints.txt` names a thing `under` (`LVL_TR1_5 * item 28 under`). `tools/depth_hints.py` finds, from the level as it starts, the ways into the rooms wholly under the floor joined to its room (the portals from them to a room that isn't); render.cpp `underThing` projects the item's box from the camera onto each way's plane, and where it misses them all the floor hides it, so it isn't drawn at all: no pose, no projection, no faces. Anywhere else it is drawn whole; a part past the rim is left to the rims (`rims 2`), and keeping those parts to the openings changed no pixel at this spot (Mednafen, every second frame through both looks). The four spikes, items 28-31, are hinted.
+- Mednafen: at `colosseum-spikes`, looking down slowly, the spike by Lara's feet gone in every frame main shows it, nothing else changed; that spot, `colosseum-arena` and `colosseum-pits` played looking about: one frame differs from main in 570, main's spikes by Lara's feet. Saturn, master work, 7 frames each, look + UP held (HW_LOOK=IK_UP) then frozen: 15 ticks (the user's view, two spikes hidden) 11.27 -> 10.63 ms; 40 ticks (looking straight into the pit, all four seen) 11.13 -> 11.32 ms, the judging of four items. Shipping build +1,064 bytes code, +102 rodata, +48 data and bss: the level arena 1,184 bytes smaller.
+- Not covered: a thing not hinted, a thing in a dip, a thing poking above the floor, a hinted item that walks into another room (judged in the room it starts in), rooms a flip map changes (the ways are the level's as it starts), and the ceiling.
 - Built on that rule with a table of the frame's columns in place of a rectangle cut per face (docs/vdp2-production.md, `Under floor` in the menu): hall 0.7 / 0 / 0, worst 260 px. Master 0.5 ms at room 103, 1.2 ms with the pool in front of Lara, in C.
 
 ### 284. On a plane level the trace holds about 8 frames
@@ -1049,6 +1601,11 @@ over 14.6, at most 188 · Fix: medium, parked*
 - **Open, the list asks for more than is seen:** a room is listed by its window's rectangle; the model
   (`tools/roomstream.py`) lists 27 rooms in a closed Khamoon corridor. Which listed rooms put pixels on
   screen is not measured.
+- **What a waiting room leaves on screen, 2026-12-22:** City of Khamoon, the level with most rooms waiting,
+  the bot's route from tick 675,900 to 712,581 of 740,200, each of the 270 moments with a room waiting played
+  twice in Mednafen, as built and with everything copied at once. In 261 of them at most 114 of 84,480 pixels
+  differ. In the other nine 4,425 to 52,164 do; the pictures of all nine show no room missing (the four
+  largest are the same view a frame apart). The other levels not looked at.
 - **Parked (the user, 2026-12-04: only if seen in play testing):** a quad keeps its turn and mip level in
   its flags' top byte; a room thrown out and copied again has lost them, so single faces near their
   tipping point differ from main's (27 of 155 sampled ticks, 17 to 1,251 pixels; a build that throws
@@ -1145,64 +1702,111 @@ given where it is known. The sound data the Saturn lost (380, 381) is fixed on
 branch `psx-sounds`.
 
 ### 402. Pickups and traps only the PS1 has
-*PS1 gap · Severity: gameplay · Confidence: confirmed (both files read) · Fix: small (packer)*
+*Closed 2026-12-13: the PS1's taken (the user's call), branch `ps1-gaps`: tools/ps1gaps.py writes saturn/ps1_gaps/<level>.txt, the packer's ps1_gaps step reads it.*
 
-- PS1 only: save crystals in St Francis' Folly (LEVEL6) room 41, the Obelisk
-  of Khamoon (LEVEL8B) room 41, the Sanctuary of the Scion (LEVEL8C) rooms 9
-  and 44; a large medipack in the Folly room 45; two spike traps and a small
-  medipack in the Cistern (LEVEL7A) room 61.
-- Saturn only: a keyhole in the Obelisk room 24 that no trigger names.
-- Fix: the packer appends the PS1's items at the end of the item list, so no
-  trigger's item number moves (none names them). `build/ps1audit/data/out/crystals.txt`.
+*PS1 gap · Severity: gameplay · Confidence: confirmed (both files read; the PC's files have them too) · Fix: small (packer)*
 
-### 403. City of Khamoon: secret 2 can't be collected once the map is flipped
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data both files) · Fix: small (packer)*
+- PS1 only: save crystals in Palace Midas (LEVEL6) room 41, the Obelisk of
+  Khamoon (LEVEL8B) room 41, the Sanctuary of the Scion (LEVEL8C) rooms 9
+  and 44; a large medipack in Palace Midas room 45; two spike traps and a
+  small medipack in the Cistern (LEVEL7A) room 61, in the pits under three
+  of its five crumbling tiles.
+- The Midas medipack lies in a nook in room 45's north wall that the Saturn
+  leaves shut (ceiling on the floor, sectors 11-13,1): the PS1's ceilings,
+  floor data and ten faces for it come along (that part of 409).
+- Saturn only: a keyhole in the Obelisk's room 24, a square from Lara's
+  start, that no trigger names (a key put in it is lost): hidden.
+- The items go after the level's last, so no trigger's item number moves.
+  Stella's pickup counts (Midas 23, the Cistern 28) are the PS1's.
 
-- Room 60 is room 54's flipped version. The PS1 has the secret's trigger in
-  both; the Saturn only in room 54, so with the map flipped stepping there
-  gives nothing.
-- Fix: copy the PS1 sector's floor data. Check retail Saturn (and the bot's
-  route, which collects it unflipped) before calling the level 100% either way.
+### 403. City of Khamoon: secret 3 can't be collected once the map is flipped
+*Closed 2026-12-13: the PS1's taken, branch `ps1-gaps`.*
 
-### 404. Palace Midas: the second gorilla wakes with the first
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
 
-- Saturn: room 3's trigger wakes both gorillas at once. PS1: the second wakes
-  from rooms 4 and 16.
+- Room 60 is room 54's flipped version, the lit hall (trapdoor switch 25
+  flips it in). The PS1 and the PC have the secret's trigger (index 2, Stella's
+  third) in both; the Saturn only in room 54, so with the map flipped
+  stepping there gives nothing (the bot's route pulled switch 25 twice).
+
+### 404. Palace Midas: the courtyard's gorillas
+*Closed 2026-12-13: the PS1's taken, branch `ps1-gaps`.*
+
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
+
+- Saturn: room 3's west doorway squares wake both courtyard gorillas (9, 10).
+  PS1 and PC: they wake gorilla 9 only; gorilla 10 (the south-west one)
+  wakes from room 4's squares and room 16's, a square or two before the
+  courtyard, from the west or the north. From the east both versions wake
+  both at once.
 
 ### 405. Natla's Mines: triggers the PS1 redid
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+*Closed 2026-12-13: the cowboy's and Mr T's taken from the PS1, branch `ps1-gaps`.*
 
-- The PS1 adds a second trigger that wakes the cowboy, in lava room 23, with
-  music track 52.
-- Mr T's music trigger (rooms 67 and 68) also works a door on the PS1.
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
+
+- The cowboy wakes from a ring of squares round the fuse in room 17; one of
+  them, (6,2), is a hole down to the lava river, and a hole's own triggers are
+  never read (the floor at its bottom's are). The PS1 puts the same trigger
+  (music 52, the cowboy) on the lava under it, room 23 (6,2), so a jump over
+  the hole wakes him too.
+- Mr T's music squares (rooms 67, 68) also open gold door F (item 70) for
+  good on the PS1; the Saturn's opens only while Lara stands on one spot.
 - The hidden pistols' trigger (rooms 96-98) fires once on the PS1, every
-  time on the Saturn.
+  time on the Saturn: no effect in play (a picked-up item has left its
+  room's list), not taken.
 
 ### 406. Atlantis: flip and Uzi-room triggers the PS1 redid
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+*Closed 2026-12-13: the PS1's taken, flip effect 16 (Flicker) back in the game, branch `ps1-gaps`.*
 
-- Rooms 88 and 89: the Saturn's triggers don't need the switch; walking onto
-  the square flips the map and the switches there do nothing. The PS1 needs
-  the switch.
-- The Uzi room (12, flipped 85): the Saturn's Uzis start hidden and appear
-  when Lara steps on a square, which also flips the map back. The PS1's are
-  visible from the start, and its flip adds a flicker and music track 5. In
-  the flipped room the mutant eggs hatch on the PS1 but not on the Saturn.
+*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data, all three files) · Fix: small (packer, and the flicker effect)*
 
-### 407. Sanctuary of the Scion: room 44's doors and centaur wait for the puzzle piece on the PS1
-*PS1 gap · Severity: gameplay · Confidence: confirmed (floor data) · Fix: small (packer)*
+- The start: Lara starts on the square that flips the start rooms (12, 9, 7)
+  to their black copies (85, 95, 96). The Saturn, whose program has no
+  flicker effect, brings the lights back when she walks five squares on
+  (rooms 85/12 (1-2,6)), the hidden Uzis appearing then. The PS1 and the PC
+  run flip effect 16 with the flip: about 3 s later the lights flicker back
+  by themselves (flips at its ticks 90, 92, 105, 107 and 126, PS1
+  80027d60); the Uzis lie there from the first; music 5 plays four squares
+  in, and the eggs hatch, in the dark copy too.
+- Rooms 88 and 89: the Saturn's triggers don't need the levers; walking onto
+  the square before each does its flip, and the levers do nothing. The PS1
+  and the PC need the levers pulled (Stella: "pulling a switch... alters the
+  terrain in the next room").
+- Room 78's lever (the egg room's door) holds its camera 2 s on the PS1;
+  the Saturn's timer 0 holds it only while she stands at the lever.
 
-- PS1: two doors and a centaur trigger when Lara picks up the puzzle piece.
-  Saturn: when she steps on the square.
+### 407. Sanctuary of the Scion: the Scarab's gate waits for the pickup on the PS1
+*Closed 2026-12-13: the PS1's taken, branch `ps1-gaps`.*
 
-### 408. Obelisk of Khamoon: room 83's mutants wake with Lara in the air
-*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data) · Fix: small (packer)*
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files) · Fix: small (packer)*
 
-- The Saturn's trigger fires with Lara in the air; the PS1's needs her on the
-  floor.
+- PS1 and PC: the gate (item 54) opens and the centaur and two mutants come
+  when Lara picks up the Scarab (Stella: "When you pick up the SCARAB the gate
+  opens"). Saturn: when she steps on its square.
+
+### 408. Obelisk of Khamoon: room 83's mummies wake with Lara in the air
+*Closed 2026-12-13: the PS1's pads taken (the user's call), branch `ps1-gaps`; the bot drops into the room to wake them, then shoots them from the block above.*
+
+*PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (floor data, all three files; the PS1's trigger code) · Fix: small (packer)*
+
+- Room 83's two mummies (101, 102) start hidden, an ambush in the room under
+  the dark room's opening (room 30, its save crystal). Their 49 squares are
+  plain triggers on the Saturn, so they wake with Lara anywhere over the room:
+  jumping across the opening above, or hanging from its edge. The PS1 and the
+  PC make them pads, which need her on the floor (PS1 8001fea4 returns unless
+  Lara's height is the floor's; TR1X control.c and TRX floor_data.c the same).
+  TRX plays the PC's file and leaves these squares alone.
+- Stella's "hang from the edge of the doorway to rouse the 2 mummies in the
+  room below and then pull up" ("don't slide down or you'll be ambushed") is
+  this pair, and the bot's route did it on the Saturn's data. With the pads
+  it no longer wakes them: on the PS1's and PC's files, by the code of all
+  three, they need Lara on the floor. Not seen on a running PS1 (the
+  automation reads no PS1 memory).
 
 ### 409. Room shapes the PS1 changed
+*Closed 2026-12-13: the PS1's taken in five places, the Mines corner kept the Saturn's (the user's calls, after tools/shape_view.py showed them side by side), branch `ps1-shapes`.*
+
 *PS1 gap · Severity: visible / gameplay · Confidence: confirmed (both files) · Fix: medium (packer: that level's rooms, floor data, boxes, overlaps and zones from the PS1, re-textured)*
 
 - Sanctuary room 53: the Saturn has an open shaft 15,360 tall over 5 squares
@@ -1219,8 +1823,29 @@ branch `psx-sounds`.
 - Matched faces give a one-to-one texture lookup PS1 to Saturn in 5 of the 6
   levels (the Sanctuary has one ambiguous texture); in the Obelisk 3 of the 4
   PS1-only faces have no Saturn match. `build/ps1audit/data/out/geometry.txt`, `texmap.txt`.
+- These are every room whose faces differ (all 16 levels compared by the
+  faces' corners); the PC has the PS1's shape everywhere but the Mines corner.
+- Taken (saturn/ps1_gaps, tools/ps1gaps.py `TAKE`): Midas room 78, the Obelisk
+  doorway, the Sanctuary's opening and its flooded room's shaft, the Atlantis
+  dip; Midas room 45 came with 402. Faces, floor data, heights, the rooms
+  through floors and ceilings, and the pathfinding (boxes, overlap lists,
+  sectors' boxes, zones) mapped onto the Saturn's box numbers: the Sanctuary
+  gets an 844th box, Atlantis leaves one box unused. After the packer's step
+  the five places' faces, sectors and pathfinding equal the PS1's.
+- Kept the Saturn's: the Mines rooms 45 and 90. The PS1 opens four nooks off
+  its two corridors (1,536 high where the Saturn's sloping ceilings leave 256
+  to 768) with a box for creatures, and makes a 381-high object an invisible
+  wall 1,381 high; the PC keeps the Saturn's.
+- The Obelisk's new lintel face takes the texture of the face it replaces (the
+  same 64 x 48 picture).
+- **The Obelisk doorway's opening, 2026-12-22 (Alan saw a black square over it on the Saturn; branch `obelisk-doorway`):** the PS1's faces and floor data
+  were taken, but not its portal, so the walk still saw through the lower 1,024 only: a hole above it from 2026-12-13, closed in black by 447. Now
+  `portal` lines take the PS1's opening (tools/ps1gaps.py), and 447's two faces there are gone. Every opening in all 16 levels compared with the PS1's:
+  no other differs, and none of 447's other faces covers one. Mednafen, from Alan's spot: the square is gone, 30 fps before and after; not timed on
+  the Saturn. The small black patch at the hole in room 76's floor is the tiny-window rule (under 256 px), not a hole.
 
 ### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
+*Closed 2026-12-14: the PS1's taken (the user's call, with 40): its last frame, commands and keyframes 21-96 (the PC's are the same) written over the Saturn's in every level (saturn/ps1_gaps/LARA.txt from tools/ps1gaps.py, pack_level.py ps1_lara). On the host, the Obelisk's first hang: the handstand ends where the plain pull-up does; the Saturn's animation ran 15 frames longer and left her 111 to the side.*
 *PS1 gap · Severity: visible · Confidence: confirmed (keyframes both files) · Fix: small (packer)*
 
 - The first 21 keyframes match; after them the Saturn's runs 15 frames
@@ -1231,6 +1856,9 @@ branch `psx-sounds`.
 - Only reachable if 40's handstand comes back (retail Saturn never does it).
 
 ### 411. Sound settings the PS1 has otherwise
+*2026-12-15, the Uzis' fire restarts with each shot, the PS1's and the PC's setting (the user's call, from the comparison clips: the Saturn's, waiting for the last shot's sound to play out, "doesn't sound right"): tools/pack_level.py RESTART_SOUNDS, every level. Lara's landing kept at the Saturn's full volume (the user's call: it sounds fine). The mummy's growl, the lava fountain and fire kept at the Saturn's (the user's call: no difference heard, the Saturn's better in places), from recordings of the PS1 game itself at the same spots (build/ps1compare/411_ps1real_mummy.mp4, _lava.mp4, _fire.mp4): fire the same loudness on both; the PS1's fountain starts at 30% and fades out within about 2.4 squares, about 35 dB under ours 2 squares away; the mummy kills Lara about 11 s in on both. Thunder not compared: in Mednafen the Folly's lightning struck once at the spot, where the host build strikes every 4-5 s; to look at.*
+*2026-12-14, the PS1's mix taken to try (the user's call): openlara/item.h soundMix, the PS1's levels at its start-up setting and its stereo law (a sound in front 0.625 each side, to one side 1.0 near and 0.25 far), a sound with no place squared; the music in at 0.5 under a master volume of 0.75 (saturn/sound.cpp), the levels the PS1's times 1.28 to match. Measured on the attract demo in Mednafen: the sounds as the PS1's (median of 88 matched peaks 0.0 dB), the title music 0.7 dB over (Mednafen's own scaling, +1 dB for the Saturn). The pan still comes from the camera (179); the PS1's comes from Lara's facing. The six settings in the table stay the Saturn's.*
+*2026-12-14, the study (nothing changed; docs/sound-balance.md): the data is the same on both consoles (CD tracks 2-56 the same audio at the same level, ours plays the PS1's samples, the PC's six settings above are the PS1's: the Saturn's data is the odd one). The mix is not: a sound in front of Lara plays at 0.49 of full on the PS1 (its centre pan 0.625 on each side, its effects setting 200 of 255), 0.99 on ours and retail Saturn, 0.68 on the PC (TR1X 2.0); the music at 0.39, 0.25 and 0.80. Sounds over music: PS1 +1.9 dB, PC -1.4 dB, ours and retail Saturn +12 dB. Measured in Mednafen on the attract demo (the same input file on both): ours' sounds 6.4 dB louder than the PS1's, its music 2.9 dB quieter. Clips: build/ps1compare/411_*.wav. The user's call: keep the Saturn's mix or move toward the PS1's or the PC's.*
 *PS1 gap · Severity: audible · Confidence: confirmed (sound infos both files) · Fix: small (packer)*
 
 | Sound | Saturn | PS1 | Levels |
@@ -1246,6 +1874,8 @@ branch `psx-sounds`.
   Saturn's own mix. The user's ears decide.
 
 ### 412. Lara doesn't gasp as she surfaces
+*Closed 2026-12-14: not a gap. Both consoles' Lara animation 114 (under water to treading) plays sound 36 on its first frame, so retail Saturn gasps from the animation, and ours too (host `SOUNDS=1`: the Cistern's 12 surfacings each play it). The PS1's call in its code asks for the same sound in the same tick: tried in ours, the second of the two is dropped as a repeat, so nothing more is heard.*
+
 *PS1 gap · Severity: audible · Confidence: confirmed (both decompiles) · Fix: small*
 
 - PS1 LaraControl (`80033aac`), the underwater-to-surface branch, plays sound
@@ -1263,6 +1893,8 @@ branch `psx-sounds`.
   difference we already don't copy, recorded here.
 
 ### 414. The attract demo ends only on START
+*Closed 2026-12-14: any button ends the demo, as the PS1 and TRX (the user's call); the words stay the Saturn's "Press START button". game.h demoTick; both demos play on the host as before.*
+*2026-12-14: the PS1 shows "DEMO MODE" top left and "Press any button to exit" flashing at the bottom (`800224e8`'s caller); the Saturn "DEMO PLAY" and "Press START button". Any button with the Saturn's words still reads true (START ends it too).*
 *PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
 
 - Saturn ControlPhase checks only `input & 0x100` and shows "Press START
@@ -1270,11 +1902,15 @@ branch `psx-sounds`.
   it on any input.
 
 ### 415. Natla's Mines: the stats screen comes after CUT3 on the Saturn, before it on the PS1
+*Closed 2026-12-14: the PS1's order (the user's call): the Mines' statistics and "Save Game?" come before CUT3, which runs on into Atlantis's opening video (game.h statsBeforeCutscene). The bot's Mines route reaches Atlantis so, with the same totals. To see on the next whole-game retail run: retail plays CUT3 first, then its statistics and "Save Game?" from the same script presses.*
+*2026-12-14: TRX (and TR1X 2.0, the PC's order) follow the PS1: the Mines' stats, then CUT3, then Atlantis's opening video. Qualopec, Tihocan and Atlantis show their cutscene before the stats on every version; only the Mines is the other way round off the Saturn.*
 *PS1 gap · Severity: subtle · Confidence: confirmed (both decompiles) · Fix: small*
 
 - Saturn `060163d8` / PS1 `80028090`.
 
 ### 416. CUT4: actor 4 and its length
+*2026-12-15, the rest fixed on ps1-round3 (5f12877; the user's call): ours drew a cutscene's items only in rooms the walk reached, under their windows, and the renderer hid a model whose room it saw no portal to it through. A cutscene's actors keep the rooms they start in, so Natla, of room 16, stood in room 15 unseen (15.8-26.1 s), and Lara in the pit (48-57 s, not noticed before). Now every room's items are drawn on the whole screen, untested by portals, as retail's DrawPhaseCinematic draws every room's objects. Mednafen against retail Saturn picture by picture: both show at those times; CUT1-3 the same as main every fourth frame. The "second ahead" below was a misreading: lined up by the track's first sound, ours keeps time with retail's within a frame or two; ours fades in from black over about 0.4 s where retail takes 0.1, so lining the clips up by their first bright picture put ours 0.25 s early. Video: ../trs_shapes build/ps1compare/416_cut4_fixed.mp4.*
+*2026-12-14, looked at (four ways side by side, ../trs_shapes build/ps1compare/416_cut4.mp4): actor 4 is a one-mesh object both rules put at the same place with the Saturn's data, so nothing shows. What does show: ours lost Natla and Lara for much of 15.8-41.8 s, where retail Saturn and the PS1 show them. Retail draws every room in a cutscene; ours walks the rooms from the camera's, and CUT4's camera sits in the doorway strip between rooms 15 and 16. 26.1-41.8 s (both gone, the camera in room 16 with its follow left in room 15): fixed on ps1-round3 (8f87e5c, camera.h cinematicRoom). 15.8-26.1 s (Natla gone, the camera in room 15 with the doorway to 16 behind it): open. Ours also runs about a second ahead of both consoles around 22-26 s, in step again by 47 s: not looked into.*
 *PS1 gap · Severity: visible · Confidence: likely (code read, not watched) · Fix: none in code (ours is the PS1's); data left*
 
 - The Saturn gives actor 4 (object 80) the control of actors 1-3
@@ -1287,6 +1923,8 @@ branch `psx-sounds`.
   Saturn's audio track; leave it.
 
 ### 417. A save crystal makes Restart Level load that save on the PS1
+*Closed 2026-12-14: kept the Saturn's (the user's call): Restart Level goes back to the level's start; the crystal's save stays Load Game's Current Position.*
+*2026-12-14: both consoles' Load Game list every level reached and, after its level, "Current Position" (the crystal's save), chosen first (PS1 `800288ec`, Saturn's 06016a58). The PS1's rule makes Restart Level a second Current Position; the level's start stays in the Load Game list on both.*
 *PS1 gap · Severity: gameplay (minor) · Confidence: confirmed (both decompiles) · Fix: small*
 
 - PS1 crystal collision (`80043b7c`) sets `DAT_8008766c = 0x15` after the
@@ -1311,6 +1949,9 @@ branch `psx-sounds`.
   and ours zero it.
 
 ### 420. Some rooms' object lights sit elsewhere on the PS1
+*Closed 2026-12-14: kept the Saturn's (the user's call): its lights sit on the rooms' own bright spots.*
+*2026-12-14, which is right: the PC's five lights are the PS1's (both released after the Saturn: the later edit). The rooms' own corner light, baked once, is the same on all three, and the Saturn's lights sit where it is brightest; the PS1's and the PC's sit where the room shows no light. Khamoon 28: the Saturn's on the floor, 256 from corners lit 25 of 31; the PS1's 2,112 lower, under the floor inside room 32, 2,188 from any of room 28's corners. Sanctuary 1: the Saturn's at the floor's level on the room's edge; the PS1's 5,150 under the lowest corner, in rock. Khamoon 8: the PS1's in a wall square. In Khamoon 28 the Saturn's lights Lara 27% of full on the two squares by the floor's bright patch, 22-23% round them; the PS1's 21-22% there, so she reads darker than the bright floor she stands on. The user's call: the room's look (Saturn) or the later edit (PS1, PC, TRX). Scratchpad why420.py, spread420.py.*
+*2026-12-14: one light moved in each room. Lit by the packed rule (lightfix.object_bright) on every square Lara stands on: Gym 12 and Tihocan 59 change nothing (0% and under 1% of full light); Khamoon 8 is open floor onto room 9, so only Lara in the air above it; Khamoon 28 a 2 x 2 patch by the light, up to 7% of full light darker (a quarter of her light there); Sanctuary 1 up to 4% darker on its north ledge. Pictures: ../trs_shapes build/ps1compare/420_item_lights.png (discs from scratchpad build420.sh).*
 *PS1 gap · Severity: visible (items only) · Confidence: confirmed (both files) · Fix: small (packer)*
 
 - GYM room 12, the Cistern's twin LEVEL7B room 59, Khamoon (8A) rooms 8 and
@@ -1318,6 +1959,8 @@ branch `psx-sounds`.
   geometry's own light is the same data on both.
 
 ### 421. The Saturn splits big faces the PS1 keeps whole: 158 door, bridge and static meshes
+*Kept the Saturn's 2026-12-14 (the user's call): nothing to see, and doors may be cut finer still for depth sorting.*
+
 *PS1 gap · Severity: none (speed lever) · Confidence: confirmed (both files) · Fix: medium*
 
 - Same size and shape; the PS1's vertices are a subset of the Saturn's (a
@@ -1326,6 +1969,8 @@ branch `psx-sounds`.
   face, near faces) before taking it. `build/ps1audit/data/out/geometry.txt`.
 
 ### 422. Obelisk of Khamoon: 7 models and 3 statics nothing places
+*Closed 2026-12-14 (the user's call): the packer leaves them out with their meshes, animations, frames, state changes and commands (`unplaced` lines in saturn/ps1_gaps/LEVEL8B.txt, pack_level.py drop_objects). tools/ramaudit.py, Original: the Obelisk's spare low work RAM 31.8 -> 50.7 KB, its arena 184.6 -> 173.2 KB used; its VDP1 textures 31 KB fewer. The bot's Obelisk route plays the same replay as before.*
+*2026-12-14: the models are the spikes (37), the boulder (38), the slamming doors (42), the underwater switch (56), doors 3 and 4 (59, 60) and trapdoor 1 (65); the statics 31, 38 and 39. City of Khamoon places six of the models and static 31, the Sanctuary the slamming doors and statics 38 and 39: the Saturn's Obelisk file carries its neighbours' sets. About 25 KB of the file (meshes 4.7 KB, animations 17 KB, statics 3.6 KB), their textures besides.*
 *PS1 gap · Severity: none (memory) · Confidence: confirmed · Fix: small*
 
 - Saturn-only data in LEVEL8B that no item uses: RAM the packer could drop.
@@ -1350,6 +1995,94 @@ Decided 2026-11-29 (the user): 374 make room for retail's 100 effects (320 slots
 Decided 2026-11-18 (the user, all as suggested, with what TRX does beside each): 88 keep the torso's no-turn walk; 99 fix the gorilla's sidestep as TRX; 11 keep the combat camera's stale distance; 139 the Saturn's 150 hits; 179 pan smoothly as TRX; 183 neither the loop restart nor the octave-down loops; 253 keep the shimmers.
 
 ## Closed
+
+### 442. Tomb of Tihocan: the skylights show the old frame (a hall of mirrors)
+*Closed 2026-12-18: 889e326 (merged with branch `skylights`). The empty rooms over Tihocan's two grates marked by the packer and painted black behind the grates, as retail's cleared frame shows them; the user checked both grates against the PS1 in release builds.*
+
+*Severity: visible · Confidence: confirmed (both grates, ours and the PS1's at the same spots) · Fix: done*
+
+- Reported 2026-12-17, the user: the level after the Cistern has skylights with a hall of mirrors behind them. No spot recorded.
+- Why: Tihocan is not an erase level (`renderLevelInit` erases Lost Valley and the plane levels only), so where no face covers the frame the last frame shows. Retail clears every frame, so the same places are black there (267). The voids fills don't help: they cover only what a VDP2 plane cuts away.
+- The likely skylights (retail's data, LEVEL7B): two rooms with no faces at all, each reached by a portal in the ceiling of the room below. Room 48 (x 45056-50176, z 13312-17408, y -8192 to -7424) over room 17; room 51 (x 38912-44032, z 76800-81920, y -8704 to -8192) over room 38, the top of a tall stack of rooms (33/34, 36, 37, 38). Looking up through either portal, nothing is drawn. `tools/levelgaps.py LEVEL7B` also lists rooms 34 and 61 (one room's two states) as mostly open at the top. Which of these the user saw isn't known.
+- Ways to fix, none chosen: the packer closes each shaft with black faces, as it does for Lost Valley's gap (`GAPS` in `tools/pack_level.py`), at no per-frame cost but a face or two; or Tihocan becomes an erase level (271), each list then ending 2.47 ms sooner and paying the 0.59 ms strip.
+- Next: a window at each of the two portals looking up, to confirm these are the user's skylights and that nothing else shows the old frame there.
+- **Fixed on branch `skylights` (2026-12-18), a third way:** both skylights are grates over those empty rooms. The packer marks a room with nothing to draw (no faces, sprites, statics or items, as the level comes) `ROOM_EMPTY`, in levels whose frame isn't erased (`mark_empty`: not the title, Lost Valley or the plane levels, so of the six such rooms in the game only Tihocan's 48 and 51); `roomsInit` lists them hidden, so the walk drops them and makes each one's window a fill, black behind everything, the grate drawn over it. Mednafen, looking up through each grate (spots `17@47616:-4864:15872` and `38@39424:-5376:79360`, look held): with the debug holes view, 6,206 and 7,103 magenta pixels through the grate without the marks, 0 with them, the gaps black as retail's. A debug build's stamps hook keeps the marks (`renderRoomFilled`). Every other level packs byte for byte as before. Release code +24 bytes, the level arena unchanged (.text 32 bytes short of its next 1 KB step). Debug builds load Tihocan only with a smaller room block (`STREAM=36864,4096,30`), as on main.
+
+### 436. Models across the water's surface from the camera don't wobble as retail's; treading, Lara should split at the waterline
+*Closed 2026-12-14: merged 9f7a2d5. Retail's wobble on every model across the water's surface from the camera, folded into meshProjectAsm; treading, Lara split at a waterline worked out as the level is packed, both ways round. Saturn, Lara treading: +0.28 ms of the master's draws, 29.9 fps.*
+
+*Severity: visible · Confidence: confirmed (both read; the user watched retail's with the wobble switched off and on) · Fix: done on branch `lara-caustics`*
+
+- **Retail Saturn as the user remembers it (2026-12-13):** with Lara under
+  water and the camera above it, the moving ripples of light (caustics) that
+  play over the underwater rooms play over Lara too.
+- **Ours:** only rooms get them. Each vertex of a water room has its shade
+  raised by a wave table that moves each tick (`renderer/roomproject.s`,
+  phase `gCausticsFrame`, table made in `saturn/render.cpp`). A mesh in a
+  water room gets the teal fade alone: `setPaletteIndex` sets `FACE_WATER`
+  (`saturn/render.cpp`), which picks the water shading (`MESH_WATER`,
+  `renderer/facesmesh.s`), so nothing moves on her.
+- **The user's step past retail:** treading water with her head above the
+  surface, her head stays as it is and only the part of her body under the
+  surface gets the caustics.
+- **Read in retail, 2026-12-13 (0MAIN disassembled, `docs/retail-anchors.md`):
+  no mesh gets caustics, Lara included.** Two flags pick how the next rooms
+  and meshes are drawn: shade (`06063b20`) and wibble (`06063b1c`). Before
+  Lara (`DrawLara` `06013438`) and before each room, retail sets them from
+  that room's water flag and the camera's, as TR1 PC does: a water room gets
+  shade on and wibble when the camera is dry (`0603944c`); a dry room gets
+  both only when the camera is under water (`0603947c`).
+  - Shade on: rooms take the caustics' shade offsets (`06042440`, reading
+    the table `0608c2f4` and each vertex's offset `06063b24`); a mesh takes
+    the underwater lighting `060417e2`, which only fades red by 2 a 1024
+    units past 1024. The caustics tables are read nowhere else.
+  - Wibble on: the mesh draw (`0603e1a4`) projects through `06041678`,
+    which moves each projected vertex by the ripple table (`0608930c`,
+    phase `06063b18`): x by the entry at y + phase, y by the entry at
+    x + phase. Lara in water seen from above the surface wobbles with the
+    room around her.
+- **Ours against that:** the red fade matches (`waterColour`,
+  `renderer/faces.cpp`), on the same rule. The wobble is missing on meshes:
+  only rooms ripple (`kWibble`, `renderer/faces.cpp` and `facesroom.s`). So
+  what the user saw on Lara in retail is either that wobble or the room's
+  caustics around her; a look at retail settles which. Caustics on Lara
+  herself would go past retail.
+- **The user's call, 2026-12-14:** it was the wobble (retail's Gym pool,
+  the models' wobble switched off and on: no caustics on her, her light
+  steady). Add retail's wobble to every model; treading water, only what of
+  Lara is across the surface from the camera wobbles, by a divide worked out
+  offline, nothing reckoned at run time.
+- **Built (branch `lara-caustics`):** `setPaletteIndex` gives a model
+  `FACE_WOBBLE` when its room's water flag and the camera's differ (retail's
+  rule); `verticesDraw` moves each of its projected vertices on the frame by
+  retail's ripple table (`kWobble`, `renderer/vertices.cpp`), x by the entry
+  at y, then y by the entry at the new x, at the rooms' ripple phase.
+  Treading, Lara's call gets `FACE_WATERLINE`: each point above the water
+  (a bit a point in the mesh store's waterline section, MSH4) wobbles only
+  with the camera under water, each point under it only with the camera
+  above. `tools/waterline.py` works the bits out as the level is packed: her
+  surface animations' keyframes posed, a point above the water when it
+  stands higher than the surface (her origin - 1) in most of them. The water
+  reaches her neck: her body, arms and legs are under it, 32 of her head's
+  46 points above. Only meshes with a point above get bits: 3 or 4 a level.
+- **Saturn price, 2026-12-14** (self-tracing discs, `hwtable.py`, branch
+  `lara-caustics-measure`; the master's draws stage, mean of 45 frames, Lara
+  treading at 30@68623:1:30629 heading E3E9 (LEVEL2), camera above, 29.9 fps
+  in every run): the first C loop +0.44 ms (5.55 -> 5.99); a separate pass
+  in assembly +0.37; the wobble folded into `meshProjectAsm` for meshes
+  wholly inside the frame (`.LinsideW`, `WOBBLE_REG`), the pass kept for
+  meshes across the frame's edge and for her waterline split: +0.33 against
+  a disc without the code, +0.28 against the same code with the wobble
+  dropped by a data word (5.66 -> 5.94), so +0.28 is the wobble's work and
+  the rest code placement. About 330 of her points wobble a frame: about 24
+  cycles a point all in. The Cistern rim (`cistern-look`), two crocodiles in
+  the pool (7 frames): +0.1 to +0.2 ms, 29.9 fps both; its master's wait
+  for the slave takes it. Checked in Mednafen against the C it replaced
+  (`CHECK_WOBBLE`): 407,160 points, none different. Shipping build: code
+  +620 in C, the loops in assembly besides; the level's high RAM -1,104
+  bytes (.rodata starts on the next 1 KB); each level's store +44 to +56.
+- **Spot:** LEVEL2 room 30 at 68623:1:30629, heading E3E9, treading (the
+  user's); `tools/hwtest.sh pool` starts in the underwater tunnel beside it.
 
 ### 433. Khamoon room 17: near walls left undrawn, the old frame shows through (issue 428's share too small)
 *Closed 2026-12-11: listShare guesses both shares from last frame's with half the spare each and gives the rooms their faces' count when that is more and fits (687e3a8, branch issue433). Mednafen: the spot drawn whole, no share full in 428's bridge sweep or two Cistern sweeps; Saturn at the spot 29.9 fps, VDP1 12.3 -> 18.1 ms (the missing wall drawn).*
@@ -1534,6 +2267,78 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - **Ours:** `getItemFloorCeiling` also gave the handle a floor two blocks up on the head's square. The hammer's own trigger is a pad on that square, so Lara standing there re-triggered the handle every tick (retail's TestTriggers re-activates a finished item too), and each run of its done state raised the sector floor two more blocks; the item floor kept her "on the floor" so it never stopped, and the int8 floor wrapped round. Mednafen, the head poked away so she can stand there: the square's floor 67, -127, 51, 43 ... -125, 123, a step every tick.
 - **Fix:** the handle's item floor removed, as retail.
 
+### 443. Atlantis can't be saved at a crystal: its save is longer than the file
+*Severity: blocks saving in one level · Confidence: confirmed (Mednafen, a Saturn build) · Fix: done, a packed save (branch `bot-blindspots`)*
+
+- Since 2ac568a (2026-11-30, issues 393 and 394) the 18 creatures of Atlantis' pods are saved, as retail does: 210 items, 5,660 bytes, and `SAVE_FILE_BYTES` was 5,120. `osSaveGame` refuses, and the crystal says "The file could not be saved!". The next longest is Palace Midas, 4,104.
+- Retail's file is 3,452 bytes for every level (0xD7C, 3,072 of them for items). Read from its item table in Mednafen: Atlantis takes 2,132, as each type saves only what it needs (a pickup 2 bytes, a door 8, a creature 32); ours takes 22 or more for every item.
+- Found by `tools/savesweep.py` (host/savetest.h): a save and a load in a fork of the bot's replays, all over the game, and what didn't come back.
+- **Fix:** the file holds the save packed (`saturn/savepack.h`), 3,456 bytes, 61 blocks where it took 89. The largest of 1,052 saves over Atlantis packs to 2,988, 468 to spare. A file from before loads as it is, and a save over it writes the new kind.
+- Cost: 400 bytes of code, no RAM, nothing in a frame. Saving in Atlantis packs in 14 vblanks (Mednafen), loading unpacks in under 1.
+- Mednafen, the finished build: saved at Atlantis' last crystal and loaded; a 5,120-byte Vilcabamba file loaded.
+
+### 444. After a load: rolling blocks' floors, used puzzle holes, one-time cameras, dying creatures, blocks taken away, creatures' floors
+*Severity: a creature in a wall, reading memory past the level's path data, at worst · Confidence: confirmed (the host's saves, retail's code) · Fix: done, on main (2026-12-22)*
+
+- Rolling blocks (Qualopec room 27, Folly room 25) left their raised floor where the level has them: `MovingBlock::load` moves it, as retail's 0602c5ac (AlterFloorHeight 0x800 either side of the position).
+- Used puzzle holes came back empty: `PuzzleHole::load`, as retail's +4 to the type.
+- Cameras that look once looked again: their flags are saved after the items, as retail's.
+- A creature saved as it died stood frozen halfway (`Enemy::activate` refused it): now only `trigger()` refuses the dead. One dead in the water takes no slot from the living.
+- An item of the level taken away for good (Natla's Mines' block 47) freed its slot, an effect took it, and a save then put the block back at the effect's place: `ItemObj::remove` keeps the slot, as retail's KillItem (0601a764).
+- Every item kept the floor height of its start in the level: a gorilla of Palace Midas saved in the middle of a step "climbed" from it on its first tick, into a wall with no path box, and the host stopped on a read past the zones. `gameLoad` reads the floor under each once all are in place, as retail's 0602c5ac does.
+- 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
+
+### 455. Items taken are back after "Current Position"
+*Severity: a second relic, cog or key in the inventory, nothing lost · Confidence: confirmed (the user on the Saturn, the host's saves, retail's code) · Fix: done, on main (2026-12-22)*
+
+- An item taken turns invisible and leaves its room's list (`Pickup::collide`). Where its sector has a pickup trigger, the trigger then makes it inactive (`Pickup::use`), so that it runs once, and only the list keeps the item away. `ItemObj::load` puts every item back on its room's list: such an item was there to take again after each load, with the inventory still holding the first.
+- 14 items in six levels: Obelisk of Khamoon's four relics, Lost Valley's three cogs, Qualopec's scion, a key in Folly, three in the Cistern, and the Sanctuary's uzi clips and scarab. In the game since the vendored core. A level started from the list was never touched by it.
+- **Fix:** `Pickup::load` takes one saved inactive off its room's list, as retail's load does (0602c5ac at 0602ca00: PickUpCollision and a status of 2, then RemoveDrawnItem). Retail leaves the scions out, whose collision is another; ours takes them too. A save from before loads right; a second item already taken stays in the inventory.
+- Cost: 48 bytes of code, no other RAM, nothing in a frame.
+- Checked: 348 saves loaded over the six levels on the host, none of the 14 back; Mednafen, the release's program in the Obelisk: a relic taken, saved, Lara killed, "Current Position" loaded, 2 relics before the fix and 1 with it, also from a save the old program wrote. The level's own row starts afresh, none held.
+- The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
+
+### 459. A cutscene's camera starts where the last level left its count
+*Severity: visible, and the scene ends early · Confidence: confirmed (the host, all four cutscenes; Mednafen, CUT1) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
+
+- A cutscene uses Lara's own camera, and `Camera::initCinematic` didn't reset its `timer`, the camera frame shown. It went on from her last camera trigger's time: on the bot's route 60 frames in after Qualopec, -1 after Tihocan (the 16 bytes before the list read as a camera), 2 after the Mines, 90 after Atlantis. Another route can leave another count.
+- **Effect:** the camera's cuts run that far ahead of the actors and the sound, and the scene, which ends with its camera's last frame, ends that much early. After Qualopec: at 51.3 s, where the track's last words are at 52.5 to 53 s (issue 382).
+- Mednafen, the release's program, the count put at 60 as the bot's Qualopec leaves it: at the same camera frame the actors stand as in retail's pictures (`build/cutcmp/retailB_*`, seven frames from 260 to 1400) with the fix, 2 s behind without; the camera's last frame comes at 53.3 s and 51.3 s.
+- **Fix:** the count set to 0 as a cutscene starts.
+- Found by the host's logic built with GCC's address and undefined-behaviour checks (`host/sanitize.sh`): an overflow in the view's scale from a camera frame that was none.
+
+### 460. The bang of a bursting body part is lost
+*Severity: audible · Confidence: confirmed (the host) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
+
+- A sound that isn't a loop keeps the address of its place while it plays, and its level and pan follow it every tick (`soundSlotsUpdate`). `BodyPart::burst` gave it a local variable's address, gone as the function returns: level and pan came from whatever lay there after. On the host it read as out of hearing and the bang was stopped in the tick it started. In 7B, 8B, 8C, 10B and 10C on the bot's route. What the Saturn's stack holds there isn't looked at.
+- **Fix:** the sound plays from the explosion the piece becomes. All 15 levels play the same tick for tick.
+- Found by the same check, clean on all 15 levels with both fixes.
+- 2026-12-23: the same mummy (Obelisk, item 70) killed on the PlayStation in Mednafen bangs for a bit under 3 s, as ours does with the fix (levels of the recordings compared). Retail Saturn (`0603202c`) and the PS1 (`0x8004cb74`) both play sound 104 there. The bang likely went silent with 76575ee (2026-11-19), when sounds began to follow their place's address: read from the history, not tried.
+
+### 457. "Current Position" counts the level played as finished: its statistics come up
+*Severity: a screen that shouldn't be there · Confidence: confirmed (the host, every level; Mednafen) · Fix: done, on main (2026-12-22)*
+
+- `nextLevel` takes any level past this one for the level's end, and `LVL_LOAD`, the passport's "Current Position", is past them all: the statistics are due after every load picked in play (since 7cf974a, 2026-11-17, issue 163).
+- In Natla's Mines, whose statistics come before its cutscene, they come up in front of the load itself, which follows once they are put away. In every level they are still due after it, and "Exit to Title" shows them first. Loaded from the title, it doesn't happen.
+- **Fix:** `nextLevel` leaves `LVL_LOAD` out. One compare as a level ends or loads, nothing in a frame.
+- Found by `tools/savesweep.py death` (host/deathtest.h): a save, random play, a death, then each row of the passport.
+- Checked: on the host, 443 spots over every level, no menu in front of a load, none due after it. Mednafen, the release's program: the Obelisk, a load then "Exit to Title", the statistics without the fix and the title with it; a load in the Mines goes straight in; a level's end still shows its statistics, then "Save Game?".
+- Left as it is: the Great Pyramid's Scion, shot, is back whole after a load. Its hit points aren't saved, nor in the PC game's code (TR1X's SetupScion3 saves its flags alone). Retail's own load not read for it.
+
+### 451. Lost Valley: Lara freezes in mid-slide on a slope beside another
+*Severity: she hangs on the slope, the slide starting again every tick · Confidence: confirmed (retail played beside the host) · Fix: done, on main (2026-12-22)*
+
+- Room 35, sliding at 29797, 1279, 9676: where one steep slope meets the next, the slide took the next for a wall (`cinfo.stopOnSlant`), was put back, stopped and started again, tick after tick. Retail slides on, turning to the new slope's way.
+- Retail's LaraSlideSlope (0601d658) sets none of the collision's slope flags (+0x68), as walk, run, roll and the rest do; `c_slide` set it since OpenLara. The other handlers' flags read beside retail's: none other differs in what it does.
+- **Fix:** the line removed. The 2,400 random ticks that found it now run as retail to the last. Every level's own route plays as before.
+- Found by `tools/retailmonkey.py`: random play off the bot's route, on the host and on retail, tick for tick.
+
+### 452. Walk pressed in the middle of a turn: Lara turns further than in retail
+*Severity: some degrees of turn · Confidence: confirmed (retail played beside the host) · Fix: done, on main (2026-12-22)*
+
+- Turning on the spot past the slow turn's speed, with walk then pressed: retail's LaraAsTurnR and LaraAsTurnL (0601b5e8, 0601b66c) hold the turn to 4 degrees a tick at once. Ours held it only while no other state was asked for, and the fast turn had been the tick before, so the turn went on at its speed: 945 where retail turned 364, and three ticks to end where retail took one.
+- **Fix:** the speed is held whenever the fast turn isn't asked for on this tick, as retail. The 2,400 random ticks that found it (Colosseum) run as retail to the last. Every level's own route plays as before.
+
 ### 394. After a load, everything that was moving stands frozen (creatures, traps, doors)
 *Closed 2026-11-30: 2ac568a, gameLoad clears ITEM_FLAG_ACTIVE before activate(). Mednafen: after a load at the Caves crystal the active list holds the two woken wolves and the crystal again.*
 
@@ -1659,6 +2464,8 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - With the fix its whole fight matches retail's, 14,000 ticks. The chains before the Pyramid are unchanged.
 
 ### 378. A dart's smoke lasts 3 ticks in Atlantis, where retail's lasts 21 from an earlier level's sprite count
+*Closed 2026-12-14: the PS1's taken (the user's call): Atlantis gets the dart puff's 7 pictures, copied at pack time from the Great Pyramid's file (`sprites 160 LEVEL10C` in saturn/ps1_gaps/LEVEL10B.txt, pack_level.py borrow_sprites), so its puff shows and lasts 21 ticks as in the other dart levels and on retail. The retail runs now set retail's object 160 to 7 pictures as Atlantis comes (tools/retailrun.py SMOKE_LEVELS), its count there after Tihocan. The bot's Atlantis run parts from the old one about 79,000 ticks in (both die in room 55 at the same route line, before and after: the route needs a pass).*
+*2026-12-14: Caves, Vilcabamba, Qualopec, Tihocan and the Great Pyramid carry the puff's 7 pictures (sequence 160); Atlantis, with 3 dart traps, is the only dart level without. A test pack copied the Great Pyramid's in (scratchpad pack378.py): pictures in ../trs_shapes build/ps1compare/378_dart_puff.png.*
 *PS1 gap (2026-12-05): the PS1's Atlantis has the dart puff's sprite (type 160, 7 frames); the Saturn's file lacks it. The packer could take it.*
 *Closed 2026-11-29: kept ours (the user's call): no smoke in Atlantis, which lays out no smoke pictures. The retail runs clear retail's object 160 as Atlantis comes (NO_SMOKE_LEVELS in tools/retailrun.py); only Atlantis has dart traps and no smoke pictures.*
 
@@ -2352,6 +3159,7 @@ Audit: SND-8*
   - Spheres and joints turn with a creature's head and neck (GetSpheres, GetJointAbsPosition), and an item's floor is set as it's created (item->floor) - 19c82ab.
 
 ### 139. The Gym ending waits 90 trigger hits; retail waits 150
+*2026-12-14: kept as it is (the user's call, again).*
 *PS1 gap (2026-12-05): the PS1 (`800217dc`) and TRX end the Gym after 120 hits and reset the count.*
 *Closed 2026-11-18: the Saturn's 150 trigger hits (5 s), counted from 0 each visit as TRX's (retail never resets its count, so a second visit would end at once); the user's call.*
 
@@ -2488,6 +3296,7 @@ Audit: SND-C9*
   room face of the next room; not traced.
 
 ### 177. Retail's per-sample volume halving isn't reproduced
+*2026-12-14: with the PS1's mix (411) the halving gives way to the PS1's square law, which every sound with no place that isn't a loop takes.*
 *Closed 2026-11-18 (see git log): unplaced plays of the halved sounds at half level.*
 
 *Severity: subtle to audible · Confidence: confirmed · Fix: small · Audit:
@@ -2521,6 +3330,7 @@ SND-3*
 
 ### 216. The flickering-lights effect is off by 1–3 frames
 *PS1 gap (2026-12-05): the PS1 has flip effect 16, Flicker (`80027d60`, table `8007180c`, 17 entries); no Saturn level uses it.*
+*2026-12-13: back in the game with 406 (Atlantis' start takes the PS1's trigger), at the PS1's ticks 90, 92, 105, 107, 126.*
 *Closed 2026-11-18 (see git log): the Saturn has no flicker effect (its table ends at 15, no level uses 16): removed.*
 
 *Severity: subtle · Confidence: confirmed against TR1X (Saturn not checked) ·
@@ -2700,6 +3510,7 @@ INV-36*
 - **Ours:** there's no Gamma item; see issue 145.
 
 ### 171. The medipack sound plays at the wrong moment and place
+*Reopened and done the PS1's way 2026-12-14 (the user's call): the sound with a heal only (lara.h useItem), as the PS1 and TRX.*
 *PS1 gap (2026-12-05): the PS1 and TRX play the medipack sound only after a real heal (UseItem), not on choosing it at full health.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
@@ -2914,6 +3725,7 @@ checked) · Fix: small · Audit: GUN-16*
 - **Ours:** `openlara/enemy.h:449` uses speed 0 and angle 0.
 
 ### 60. Selecting the current, holstered weapon in the ring draws it
+*Reopened and done the PS1's way 2026-12-14 (the user's call): the gun she has, holstered, chosen again is drawn (lara.h changeWeapon). The 502,111-tick bot chain replays as before; a route that picks its holstered gun would now draw it, and a retail run would need retail patched to follow.*
 *PS1 gap (2026-12-05): the PS1 (`800343a4`) and TRX draw the gun: `if (gun_status == 0 && gun_type == req) gun_type = 0`.*
 *Closed 2026-11-18 (see git log): as retail's.*
 
@@ -3129,6 +3941,7 @@ LARA-15*
 - **Fix:** always 61.
 
 ### 40. Walk+Up while hanging does a handstand retail Saturn never does
+*Reopened and done the PS1's way 2026-12-14 (the user's call): Walk + Up while hanging does the handstand, as the PS1 (`800301f8`), the PC and TRX (lara.h STATE_HANG). Two whole bot chains (502,111 and 1,065,310 ticks) replay tick for tick the same: no route climbs out with Walk held, so retail's runs aren't touched.*
 *PS1 gap (2026-12-05): the PS1 (`800301f8`) and TRX do the handstand on Walk+Up; the Saturn never does. Its climb-out animation also differs on the Saturn: 410.*
 *Closed 2026-11-18 (see git log): always the plain pull-up.*
 
@@ -5989,6 +6802,7 @@ decision) · Audit: CAM-1, MATH-1, GFX near plane*
   original so far measured our narrower view.
 
 ### 9. The chase camera catches up 1/8 per tick; retail's catches up 1/12
+*Closed 2026-12-14: kept ours (the user's call): it catches up 1/12 (camera.h CHASE_SPEED), as retail Saturn, TR1X 2.0 (the PC's) and TRX's TR1 camera; the PS1's 10 is TRX's TR2 camera's.*
 *PS1 gap (2026-12-05): the PS1 passes 10 to MoveCamera here (`8001a894`), the Saturn and TRX 12: a PS1 retune, not a Saturn bug.*
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: CAM-2*
 

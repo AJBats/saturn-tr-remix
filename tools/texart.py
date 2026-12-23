@@ -18,7 +18,6 @@ along the tile's edge. Changing what any function here draws changes the
 game's textures and the lab's (bump the lab's art.ART_VERSION with it).
 """
 import numpy as np
-from scipy import ndimage
 
 WEIGHTS = np.array([3.0, 4.0, 2.0])     # colour distance: red, green, blue (mip_texture's)
 LUM = np.array([0.299, 0.587, 0.114])
@@ -156,6 +155,7 @@ def tidy(fit, fixed=None, passes=2):
 
 def gauss(a, sigma):
     """Gaussian blur, mirrored at the edges."""
+    from scipy import ndimage     # here, not at the top: the level packer's default looks never blur, and it costs a quarter second
     if a.ndim == 3:
         return np.stack([ndimage.gaussian_filter(a[..., c], sigma, mode='reflect') for c in range(a.shape[2])], -1)
     return ndimage.gaussian_filter(a, sigma, mode='reflect')
@@ -188,6 +188,7 @@ def filled(rgb, solid):
     code's colour."""
     if solid.all() or not solid.any():
         return rgb
+    from scipy import ndimage
     iy, ix = ndimage.distance_transform_edt(~solid, return_distances=False, return_indices=True)
     return rgb[iy, ix]
 

@@ -121,6 +121,7 @@ enum DetailVariant { DETAIL_WHOLE, DETAIL_QUADS, DETAIL_TURNED, DETAIL_MIP1, DET
                      DETAIL_MIP2_TURNED,
 #ifndef RENDER_LAB
                      DETAIL_TILES,  // the lab's captures hold the others'
+                     DETAIL_QUADS_TURNED,   // the transposed texture's quadrants: a near quad split along its other side
 #endif
                      DETAIL_VARIANTS };
 
@@ -134,7 +135,7 @@ struct DetailSlot
 // a face's table with a gouraud value added to its colours draws as gouraud
 // would, all corners taking that value, without its cost. Two-way set
 // associative by table and value, in VDP1 VRAM. A key 0 holds nothing: the
-// keys and frames are cleared when the copies go stale.
+// keys and frames are cleared as a level starts, and only then.
 struct ShadeCache
 {
     uint32_t frame;         // the frame being built
@@ -179,7 +180,8 @@ struct DrawScene
     uint32_t flags;         // MeshFaces.flags
     int32_t base;           // its first vertex
     int32_t first, count;   // its faces in MPOL
-    int32_t bucket;         // DRAW_COPY's
+    int32_t bucket;         // DRAW_COPY's; a body piece's first vertex in its job; a tree's plane left out, its
+                            // run (MeshPlant.run: first corner << 24 | corners << 16 | first quad << 8 | quads)
 };
 
 // A draw's thing (render.cpp depthHintObject's: an item, or a room's static)
@@ -248,7 +250,7 @@ struct PoseItem
     uint8_t weapon;
     uint8_t matrix;         // the frame's matrix it is drawn under, + 1 (draw.h drawNodesLerp's); 0: placed
                             // and turned by its pos and angle (drawModel's)
-    uint8_t pad[2];
+    uint16_t item;          // its index in the level (0xFFFF: none), what its light eases by (pose.h PoseEased)
     PoseArm arms[2];        // Lara's right and left
 };
 
@@ -257,14 +259,16 @@ struct PoseLight
     int16_t roomX, roomZ;   // its room's place, in sectors
     uint8_t intensity;      // the item's own (0: lit by its room)
     uint8_t ambient;        // its room's
-    uint8_t lights, pad;    // its room's lights, from first in LGHT
+    uint8_t lights;         // its room's lights, from first in LGHT
+    uint8_t room;           // the room, what it fades with (rooms.h roomsFades)
     uint32_t first;
 };
 
 struct PoseStatic
 {
     uint16_t draw;          // DRAW's
-    uint8_t quadrant, pad;  // its quarter turn (STATIC_MESH_QUADRANT)
+    uint8_t quadrant;       // its quarter turn (STATIC_MESH_QUADRANT)
+    uint8_t room;           // its room, what it fades with (rooms.h roomsFades)
     int32_t intensity;      // STATIC_MESH_INTENSITY
     int32_t x, y, z;        // its place in the world
 };
@@ -306,6 +310,43 @@ struct RoomLevel
     uint32_t first;         // its first portal in RPRT
 };
 
+// RoomLevel.flags: entered from a room with tiles of a floor on VDP2 by a doorway with its foot at the floor's
+// height, it goes on under the floor: a tunnel's mouth (pack_level.py take_floor_rooms).
+#define ROOM_DOORWAY    2
+// ... wholly under that floor: the walk enters it through any window, however small, as nothing would
+// show in its stead but the floor (rooms.s ROOM_PAST_FLOOR)
+#define ROOM_UNDER      4
+// ... nothing in it to draw, in a level whose frame isn't erased (a skylight's shaft, pack_level.py
+// mark_empty): its window is painted black, as retail's cleared frame shows it (rooms.cpp roomsInit)
+#define ROOM_EMPTY      8
+
+// The rooms a walk saw only through a floor's openings and doorways (rooms.h roomsUnderOnly), each with the
+// openings it was seen through, and those openings: each a room over the floor and a portal of it.
+#define UNDER_LISTED    8
+#define UNDER_OPENINGS  8
+struct UnderOnly
+{
+    uint8_t count, openings;
+    uint8_t rooms[UNDER_LISTED];
+    uint8_t through[UNDER_LISTED];          // a bit for each of the openings
+    uint8_t from[UNDER_OPENINGS];
+    const int16_t* portal[UNDER_OPENINGS];  // as rooms.s reads it: to, normal, corners
+};
+
+// A portal (as rooms.s reads it: to, normal, corners, int16_t each) out of room 'from' over a floor on VDP2 at
+// height y, that what lies past it shows only through: an opening at the floor's height into a room wholly
+// under it, or a doorway with its foot at that height into a room that goes on under it.
+static inline bool floorOpening(const int16_t* p, const RoomLevel* level, uint32_t from, int32_t y)
+{
+    const RoomLevel &to = level[uint16_t(p[0])];
+    if (level[from].yTop >= y - 2)
+        return false;
+    if ((((const uint8_t*)p)[2] & 12) == 4)     // its normal's on y
+        return uint32_t(p[5] - (y - 2)) <= 4 && to.yTop >= y - 2;
+    const int32_t a = p[5] > p[8] ? p[5] : p[8], b = p[11] > p[14] ? p[11] : p[14];
+    return (to.flags & ROOM_DOORWAY) && uint32_t((a > b ? a : b) - (y - 2)) <= 4;
+}
+
 // A room queued: its window (x0 y0 x1 y1) and matrix (the view placed at the
 // room, Matrix's 12 int32).
 struct RoomSeen
@@ -318,11 +359,12 @@ struct RoomSeen
 
 // A shape nothing can be seen through (saturn/occluders.txt), lo <= hi, world units: a solid
 // box, or a flat rectangle (lo = hi on one axis) with side k + 1 above its plane on axis k, or
-// -(k + 1) below, the side it can be seen from.
+// -(k + 1) below, the side it can be seen from. above: only looked at with the camera above its top
+// (over the body of a Sphinx with a tunnel in it, which is no solid thing to a camera inside).
 struct SolidBox
 {
     int32_t lo[3], hi[3];
-    int32_t side;
+    int16_t side, above;
 };
 
 // One on the frame (rooms.s roomsBoxesAsm): a rectangle wholly inside its outline, its nearest
@@ -348,6 +390,39 @@ struct RoomGeometry
 };
 
 #define NO_GEOMETRY     0xFFFFFFFF
+
+// The faces that can't show from where the camera is, by the square sector it is in, for some of a level's sectors
+// (saturn/view_faces/, tools/viewfaces.py), in its mesh store: each face with the rectangles of sectors it can't show
+// from. The rooms' copies of their faces (roomstream.h) are marked by it, FACE_UNSEEN, and facesroom.s passes the
+// marked over in a job with JOB_VIEWED.
+struct ViewRoom
+{
+    uint16_t data;          // the room whose geometry this is, by its place in the file; VIEW_ITEM | an item on its
+                            // spot, after the rooms: first and count are its rectangles alone
+    uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
+    uint16_t first, count;  // its faces: where the first's words are, and how many
+    uint16_t marked;        // the two sectors its copy is marked for, one << 8 | the other
+    uint16_t some;          // faces that marked
+};
+struct ViewFaces
+{
+    uint16_t rooms;
+    uint16_t roomsAt, sectorsAt, facesAt;   // bytes from here
+    uint8_t x0, z0, nx, nz; // the sectors' bounds, at most 15 by 16
+    int8_t y0, y1;          // the camera's heights, in 256 world units
+                            // sectors: a uint16 for each x, bit z set if the camera's sector there is one of them
+                            // faces: VIEW_TRIANGLE | rectangles << VIEW_RECTS | its place in its room's quads or
+                            // triangles, then as many rectangles, x0 << 12 | 15 - x1 << 8 | z0 << 4 | 15 - z1 from the
+                            // bounds' corner, x1 and z1 in it; no rectangles: it can't show from any of the sectors
+};
+#define VIEW_TRIANGLE   0x8000
+#define VIEW_ITEM       0x8000  // in ViewRoom.data
+#define VIEW_RECTS      12
+#define VIEW_PLACE      0xFFF
+#define JOB_VIEWED      (1u << 31)      // in FaceRoom.phase, which is read by its low 5 bits
+#define FACE_UNSEEN     0x40    // in a room face's flags' byte 1: can't show from here (facesroom.s .Lbehind)
+#define FACE_MARKED     0x20    // ... in the room's first of the ids: this copy has been marked
+#define NO_VIEW_ROOM    0xFFFF
 
 // The caustics under water: a vertex's shade offset is the wave at its start
 // (its index's) plus the frame's phase.
@@ -506,7 +581,7 @@ struct FaceRoom
 // normals' bytes + 128 then the vertices' int16 x y z, 10 longwords; else
 // the vertices alone, 6), its shades (a byte a vertex, to a longword), its
 // faces; then the save crystal's (CrystalArt).
-#define MESH_STORE_MAGIC    0x4D534832  // 'MSH2'
+#define MESH_STORE_MAGIC    0x4D53483B  // 'MSH;'
 #define NO_MESH             0xFFFF
 
 struct MeshStore
@@ -520,6 +595,63 @@ struct MeshStore
     uint32_t faceSets;          // the uint32 offsets of the records' faces from here
     uint32_t materials;
     uint32_t crystal;           // the CrystalArt's offset; 0: none
+    uint32_t bodies;            // the distant dead bodies' table's offset (bodies.h BodyFar); 0: none
+    uint32_t waterline;         // the MeshWaterline's offset; 0: none
+    uint32_t mips;              // the MeshMips' offset; 0: none
+    uint32_t plants;            // the trees' MeshPlants' offset; 0: none
+    uint32_t reach;             // the statics reaching through a portal of their room (tools/pack_level.py
+                                // static_reaches_out): a count and a pad, then for each room beyond, the static's
+                                // room << 8 | its index there and that room (REACH_SEEN while in view, draws.cpp),
+                                // uint16 pairs in order; 0: none
+    uint32_t view;              // the ViewFaces' offset; 0: none
+    uint32_t ring;              // the records and faces only the inventory's ring draws, to the store's end
+                                // (saturn/render.cpp ringLevel); 0: none
+};
+
+// A tree (tools/diet.py tree_diet: upright planes through its trunk, the trunk a card): its level mesh; the radius
+// of its sphere on the screen in pixels it's drawn small below; its record, and the one drawn small (half its texels
+// across, plant_far; the same corners); its planes' normals in the mesh (x, z; 16384 = 1), and each plane's run of
+// corners and of quads (first, count). Each placement leaves out the run of the plane most nearly edge on to the
+// camera (draws.s .Lplant: DrawScene.bucket). The section: their count and a pad, then these.
+#define PLANT_PLANES 3
+
+struct MeshPlant
+{
+    uint16_t mesh;
+    uint16_t px;
+    uint16_t record, small;
+    int16_t plane[PLANT_PLANES][2];
+    uint8_t run[PLANT_PLANES][4];
+};
+
+// A static's panel drawn simpler far off (saturn/mips/<level>.txt, tools/
+// pack_level.py mip_records): its level mesh, its levels, its panel's side
+// points in the world (the middles of its left and right edges, as its one
+// static places them), then each level's record and the width on screen in
+// pixels it is drawn below, the mesh's own first. The section: their count
+// and a pad, then these.
+struct MeshMipLevel
+{
+    uint16_t record;
+    uint16_t below;
+};
+
+struct MeshMip
+{
+    uint16_t mesh;
+    uint16_t levels;
+    int32_t left[3], right[3];
+    MeshMipLevel level[];
+};
+
+// Lara's points above the water while she treads (tools/waterline.py, worked
+// out from her surface animations as the level is packed): the records that
+// have them, each with its first word; then the words, bit k of word k >> 5
+// for the record's vertex k.
+struct MeshWaterline
+{
+    uint32_t count;
+    struct { uint16_t record, first; } entries[1];  // count of them, then the words
 };
 
 // The save crystal's shine (tools/crystalart.py): its record, faces and

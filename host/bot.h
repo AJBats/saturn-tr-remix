@@ -76,6 +76,8 @@
 #include <sys/wait.h>
 #include <math.h>
 #include <setjmp.h>
+#include <signal.h>
+#include <errno.h>
 
 namespace bot {
 
@@ -293,7 +295,8 @@ static int32 droppedItem(int32 type)
     return -1;
 }
 
-// On from the level's end to the next level she plays: Action through the
+// On from the level's end to the next level she plays (or, the game
+// finished, the title): Action through the
 // statistics (and any film between), No at "Save Game?" (a QA run leaves the
 // backup memory alone).
 static void throughLevelEnd()
@@ -301,7 +304,7 @@ static void throughLevelEnd()
     printLeft();
     gInLevelEnd = true;
     LevelID was = gLevelID;
-    for (int32 i = 0; i < 30 * 600 && (gLevelID == was || !players[0] || !isPlayLevel(gLevelID)); i++)
+    for (int32 i = 0; i < 30 * 600 && gLevelID != LVL_TR1_TITLE && (gLevelID == was || !players[0] || !isPlayLevel(gLevelID)); i++)
     {
         bool ask = inventory.state != INV_STATE_NONE && inventory.page == INV_PAGE_SAVE && inventory.optionIndex == 0;
         step((i % 8) == 0 ? (ask ? IK_RIGHT : IK_A) : 0);
@@ -356,7 +359,7 @@ static bool turnTo(int16 heading, int32 tol = ANGLE(2))
         if (abs(d) <= tol)
             return true;
         int32 sign = d > 0 ? 1 : -1;
-        if (lastSign && sign != lastSign && ++flips >= 4)
+        if (lastSign && sign != lastSign && ++flips >= 6)
             return false;   // each turn overshoots the other way (guns out she turns fast): no nearer
         lastSign = sign;
         uint32 k = (d > 0) ? IK_RIGHT : IK_LEFT;
@@ -369,8 +372,20 @@ static bool turnTo(int16 heading, int32 tol = ANGLE(2))
         } else {
             // held n ticks: from standing a turn of 45 n (n + 1) / 2 units
             int32 n = 1;
-            while (n < 12 && 45 * n * (n + 1) / 2 < abs(d) * 3 / 4) {
-                n++;
+            if (lara()->extraL->weaponState == WEAPON_STATE_READY)
+            {
+                // guns out, the third tick on is the fast turn: 135 + 1092
+                // (n - 1) units in all, or 2 ticks, about 135, at a time
+                n = (abs(d) + tol / 2 - 135) / 1092 + 1;
+                if (n < 3) {
+                    n = 2;
+                }
+            }
+            else
+            {
+                while (n < 12 && 45 * n * (n + 1) / 2 < abs(d) * 3 / 4) {
+                    n++;
+                }
             }
             for (int32 i = 0; i < n; i++) {
                 step(k);
@@ -3846,10 +3861,30 @@ static uint32 shootKeys(ItemObj* foe, int32 i)
     return k;
 }
 
+// Whether a side jump lands where she stands now, not down off a ledge: the
+// floor along its way (a jump covers about 2,000) no lower than a click, or a
+// wall that stops her first.
+static bool sideJumpLands(bool left)
+{
+    const Lara* l = lara();
+    int16 a = int16(l->angle.y + (left ? -ANGLE_90 : ANGLE_90));
+    for (int32 d = 512; d <= 2048; d += 512)
+    {
+        int32 x = l->pos.x + (sinRetail(a) * d >> FIXED_SHIFT), z = l->pos.z + (cosRetail(a) * d >> FIXED_SHIFT);
+        Spot sp = spotAt(l->room, x, l->pos.y - 256, z);
+        if (sp.floor == WALL || sp.floor < l->pos.y - 256)
+            return true;
+        if (sp.floor > l->pos.y + 256)
+            return false;
+    }
+    return true;
+}
+
 // Shot at while she jumps side to side facing it, as Stella fights the
 // centaur: a rocket flies to where she was when it fired. Turned to it
 // between jumps; a jump that met a wall (straight up) sends the next one the
-// other way. Only an aimed gun fires (the uzis' ammo is short).
+// other way, and one that would take her off a ledge goes the other way (or
+// not at all). Only an aimed gun fires (the uzis' ammo is short).
 static bool dodge(ItemObj* foe, int32 most)
 {
     bool left = true;
@@ -3883,7 +3918,12 @@ static bool dodge(ItemObj* foe, int32 most)
             if (abs(d) > ANGLE(turning ? 8 : 20)) {
                 k |= d > 0 ? IK_RIGHT : IK_LEFT;
             } else if (l->state == Lara::STATE_STOP && distTo(foe->pos.x, foe->pos.z) < 8192) {
-                k |= IK_A | (left ? IK_LEFT : IK_RIGHT);
+                if (!sideJumpLands(left)) {
+                    left = !left;
+                }
+                if (sideJumpLands(left)) {
+                    k |= IK_A | (left ? IK_LEFT : IK_RIGHT);
+                }
             }
         } else if (l->state == Lara::STATE_COMPRESS) {
             k |= IK_A | (left ? IK_LEFT : IK_RIGHT);    // the jump's way is read as she crouches
@@ -4618,10 +4658,170 @@ static void writeReplay(const char* path, const char* levelName, bool newGame)
     fclose(f);
 }
 
+// Spare runs: at a step's start, where Lara stands still, the run forks a copy of itself that sleeps there. When a
+// step fails, the last copy with tries left is woken and plays on in the failed run's place, a moment later than it
+// did (other creatures' moves, other rolls of the dice); with none left the route has failed. The last SPARE_KEPT
+// steps have one, each woken SPARE_TRIES times at most. BOT_SPARES=0: none.
+#define SPARE_KEPT  12
+#define SPARE_TRIES 6
+#define SPARE_WAKES 60      // a level's in all
+
+struct SpareShared
+{
+    volatile int32 done, code, tick;
+    volatile pid_t playing;         // the process the run is in now
+    int32 wakes;
+    uint8 used[8192];               // times woken, by the route's line
+};
+static SpareShared* gSpareShared;
+
+struct Spare
+{
+    pid_t pid;
+    int fd, line;
+};
+static Spare gSpares[SPARE_KEPT];
+static int32 gSparesCount;
+
+static void spareDrop(int32 i)
+{
+    kill(gSpares[i].pid, SIGKILL);
+    waitpid(gSpares[i].pid, NULL, 0);
+    close(gSpares[i].fd);
+    gSparesCount--;
+    memmove(gSpares + i, gSpares + i + 1, (gSparesCount - i) * sizeof(Spare));
+}
+
+static void sparesClear()
+{
+    while (gSparesCount) {
+        spareDrop(gSparesCount - 1);
+    }
+    gSpareShared->wakes = 0;
+    memset(gSpareShared->used, 0, sizeof(gSpareShared->used));
+}
+
+// a spare left at this step; a woken one comes out of here too, leaving another in its place first
+static void spareLeave()
+{
+    int32 wait = 0;
+    for (;;)
+    {
+        if (gSparesCount == SPARE_KEPT) {
+            spareDrop(0);
+        }
+        int p[2];
+        if (pipe(p) != 0)
+            return;
+        fflush(stdout);
+        pid_t pid = fork();
+        if (pid < 0)
+        {
+            close(p[0]);
+            close(p[1]);
+            break;
+        }
+        if (pid > 0)
+        {
+            close(p[0]);
+            gSpares[gSparesCount++] = { pid, p[1], gLine };
+            break;
+        }
+        close(p[1]);
+        if (read(p[0], &wait, sizeof(wait)) != int(sizeof(wait))) {
+            _exit(0);
+        }
+        close(p[0]);
+        printf("AGAIN line %d tick %d: %d ticks later\n", gLine, gTick, wait);
+    }
+    for (; wait > 0; wait--) {
+        step(0);
+    }
+}
+
+// a step has failed: a spare plays on in this process's place (it doesn't come back), or false
+static bool spareWake()
+{
+    static const int32 kWaits[SPARE_TRIES] = { 11, 37, 83, 4, 160, 290 };
+    while (gSparesCount && gSpareShared->wakes < SPARE_WAKES)
+    {
+        const Spare s = gSpares[gSparesCount - 1];
+        uint8 &used = gSpareShared->used[s.line];
+        if (used == SPARE_TRIES)
+        {
+            spareDrop(gSparesCount - 1);
+            continue;
+        }
+        const int32 wait = kWaits[used++];
+        gSpareShared->wakes++;
+        gSpareShared->playing = s.pid;
+        fflush(stdout);
+        if (write(s.fd, &wait, sizeof(wait)) == int(sizeof(wait))) {
+            _exit(0);
+        }
+        spareDrop(gSparesCount - 1);
+    }
+    return false;
+}
+
+// a step a spare can be left at: Lara standing at rest, no sequence of keys under way
+static bool spareHere(const char* cmd, const char* last)
+{
+    static const bool on = !getenv("BOT_SPARES") || atoi(getenv("BOT_SPARES"));
+    static const char* const kNot[] = { "keys", "jumpkeys", "wait", "until", "untilfar", "expect", "face", "draw", "weapon",
+                                        "aimedfire", "ignore", "lures", "probe", "explain" };
+    const Lara* l = lara();
+    if (!on || !l || l->health <= 0 || l->state != Lara::STATE_STOP || (l->flags & ITEM_FLAG_GRAVITY))
+        return false;
+    for (uint32 i = 0; i < X_COUNT(kNot); i++)
+    {
+        if (!strcmp(cmd, kNot[i]) || (i < 7 && i != 5 && !strcmp(last, kNot[i])))
+            return false;
+    }
+    return true;
+}
+
+static int32 runRoutes(const char* routePaths, const char* outPath, const char* levelName, bool newGame);
+
+// the routes, played in a process of their own that spares can take the place of
+static int32 run(const char* routePaths, const char* outPath, const char* levelName, bool newGame)
+{
+    gSpareShared = (SpareShared*)mmap(NULL, sizeof(SpareShared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        gSpareShared->playing = getpid();
+        int32 code = runRoutes(routePaths, outPath, levelName, newGame);
+        sparesClear();
+        fflush(stdout);
+        gSpareShared->code = code;
+        gSpareShared->tick = gTick;
+        gSpareShared->done = 1;
+        _exit(0);
+    }
+    while (!gSpareShared->done)
+    {
+        usleep(50000);
+        waitpid(pid, NULL, WNOHANG);
+        if (gSpareShared->playing && !gSpareShared->done && kill(gSpareShared->playing, 0) != 0 && errno == ESRCH)
+        {
+            usleep(200000);
+            if (!gSpareShared->done && kill(gSpareShared->playing, 0) != 0)
+            {
+                printf("ROUTE FAILED: the game crashed or stopped\n");
+                return 3;
+            }
+        }
+    }
+    gTick = gSpareShared->tick;
+    return gSpareShared->code;
+}
+
 // The routes played from the first's level's start (already loaded), each on
 // from where the last left her (its endlevel took her into the next level;
 // the start line is the first's alone): 0 if every step was met.
-static int32 run(const char* routePaths, const char* outPath, const char* levelName, bool newGame)
+static int32 runRoutes(const char* routePaths, const char* outPath, const char* levelName, bool newGame)
 {
     for (int32 d = 0; d < int32(X_COUNT(gTrialOut)); d++)
     {
@@ -4646,7 +4846,14 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
     printf("route %s from tick %d: medipacks %d big %d small, shotgun shells %d, magnum shots %d, uzi shots %d\n", routePath,
            gTick, inventory.counts[SLOT_MEDIKIT_BIG], inventory.counts[SLOT_MEDIKIT_SMALL], playersExtra[0].ammo[WEAPON_SHOTGUN] / 6,
            playersExtra[0].ammo[WEAPON_MAGNUMS], playersExtra[0].ammo[WEAPON_UZIS]);
-    char line[256];
+    // the route in this process's own memory: the spares read on from it, each at its own place
+    static char text[1 << 18];
+    size_t length = fread(text, 1, sizeof(text), f);
+    fclose(f);
+    f = fmemopen(text, length, "r");
+    sparesClear();
+    char last[32] = "";
+    char line[2048];    // a carry line holds the whole Progress in hex
     gLine = 0;
     bool levelEnded = false;
     while (ok && fgets(line, sizeof(line), f))
@@ -4657,8 +4864,12 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
         }
         char cmd[32], a[64], b[64], c[64], d[64], e[64], a6[64], a7[64], a8[64];
         int32 n = sscanf(line, "%31s %63s %63s %63s %63s %63s %63s %63s %63s", cmd, a, b, c, d, e, a6, a7, a8);
-        if (n <= 0 || !strcmp(cmd, "start"))
+        if (n <= 0 || !strcmp(cmd, "start") || !strcmp(cmd, "carry"))     // the host reads both (a level's carry)
             continue;
+        if (spareHere(cmd, last)) {
+            spareLeave();
+        }
+        strcpy(last, cmd);
         int32 t0 = gTick;
         // (the level's end, reached in the step, jumps back here)
         bool ended = false;
@@ -5231,11 +5442,20 @@ static int32 run(const char* routePaths, const char* outPath, const char* levelN
         }
         gLevelEndArmed = false;
         const Lara* l = lara();
+        if (!l)     // the game's end: the title is up, and no Lara
+        {
+            printf("line %3d %-7s ticks %5d..%5d ok   the game finished, back at the title\n", gLine, cmd, t0, gTick);
+            levelEnded = true;
+            break;
+        }
         printf("line %3d %-7s ticks %5d..%5d %s room %3d pos %6d %6d %6d yaw %5d health %4d\n", gLine, cmd, t0, gTick,
                ok ? "ok  " : "FAIL", int32(l->room - rooms), l->pos.x, l->pos.y, l->pos.z, uint16(l->angle.y), l->health);
         if (ok && l->health <= 0) {
             fail("Lara died");
             ok = false;
+        }
+        if (!ok) {
+            spareWake();
         }
         if (ended) {
             levelEnded = true;

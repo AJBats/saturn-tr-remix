@@ -87,8 +87,7 @@ struct Codebooks
     uint32_t v4[256][2];
 };
 
-// In the frame's command buffer while a video plays (renderScratch)
-static Codebooks* gBooks;
+static Codebooks gBooks[MAX_STRIPS] FMV_TABLE;
 
 static uint32_t rgb(int32_t r, int32_t g, int32_t b)
 {
@@ -321,10 +320,10 @@ static const char* gVideoName;
 static int32_t gStillShown;
 static uint32_t gStillSince;
 
-// high work RAM past the program (the level's, free between levels) holds the
-// picture as it's decoded
+// A video's tables (saturn.ld's .fmvbss), then its picture as it's decoded, go over the renderer's buffers
+// (.levelbss) and the high work RAM the level takes past them, all free while a video plays
 #define MASTER_STACK        (8 * 1024)      // as os.cpp keeps
-extern "C" uint8_t _fmvbss_end[], _stack_top[];  // saturn.ld's __fmvbss_end, __stack_top
+extern "C" uint8_t _levelbss_start[], _bss_end[], _fmvbss_end[], _stack_top[];     // saturn.ld's
 
 // A video that can't play: the disc lacks it, high work RAM can't hold it, the
 // drive failed at its start or the file isn't one. A crash screen, as for a
@@ -342,14 +341,6 @@ static void videoFailed(const char* name, uint32_t why)
 #define WHY_NO_ROOM         2
 #define WHY_NOT_STARTED     3
 #define WHY_BAD_FILE        4
-
-// A depth study build (tools/depthstudy.py) keeps tables in high work RAM that leave the longer videos no
-// room: it goes on without them, the game after a video being the same.
-#ifdef DEPTH_STUDY
-#define NO_ROOM(name)   return
-#else
-#define NO_ROOM(name)   videoFailed(name, WHY_NO_ROOM)
-#endif
 
 #ifndef FMV_PS1
 // --- The retail videos: sound -----------------------------------------------
@@ -591,9 +582,8 @@ static void playFilm(const char* name)
 
     uint32_t* picture = (uint32_t*)((uintptr_t(_fmvbss_end) + 15) & ~15u);
     if (uintptr_t(picture) + width * height * 2 > uintptr_t(_stack_top) - MASTER_STACK)
-        NO_ROOM(name);
+        videoFailed(name, WHY_NO_ROOM);
     memset(picture, 0, width * height * 2);
-    gBooks = (Codebooks*)renderScratch(sizeof(Codebooks) * MAX_STRIPS);
 
     gVideoName = name;
     crashLog(name, 0);
@@ -749,9 +739,11 @@ static void playFilm(const char* name)
 #define STREAM_RING_BYTES   (256 * 2336)
 #define STREAM_FRAME_BYTES  (128 * 1024)
 static_assert(STREAM_LOW + STREAM_RING_BYTES + STREAM_FRAME_BYTES <= LOW_LEVEL_TOP, "the stream runs into the save area");
-// high work RAM past the program (the level's, free between levels): the
-// picture, CORELOGO's 320 x 208 in 24-bit, and the CPUs' codebooks
+// the picture, CORELOGO's 320 x 208 in 24-bit, past the tables; the link
+// checks it fits (saturn.ld)
 #define STREAM_PICTURE_BYTES (320 * 208 * 4)
+asm(".global __fmv_picture_bytes\n.set __fmv_picture_bytes, 320 * 208 * 4");
+static uint8_t gStreamBooks[2 * FMV_BOOK_BYTES] FMV_TABLE __attribute__((aligned(16)));    // the CPUs' codebooks
 
 #define SMPC_SNDON          0x06
 #define SMPC_SNDOFF         0x07
@@ -825,9 +817,7 @@ void fmvHostOnVblank(void (*fn)())
     onVblank(fn ? videoVblank : nullptr);
 }
 
-// The PlayStation's video name, from its Form 2 track. Its tables (saturn.ld's
-// .fmvbss) and then the picture and codebooks take the high work RAM past the
-// program, which the level that comes next takes again.
+// The PlayStation's video name, from its Form 2 track.
 static void playStream(const char* name)
 {
     if (!fmvHas(name))
@@ -839,9 +829,9 @@ static void playStream(const char* name)
     mem.frame = (uint8_t*)(STREAM_LOW + STREAM_RING_BYTES);
     mem.frameBytes = STREAM_FRAME_BYTES;
     mem.picture = (uint32_t*)high;
-    mem.books = high + STREAM_PICTURE_BYTES;
-    if (uintptr_t(high) + STREAM_PICTURE_BYTES + 2 * FMV_BOOK_BYTES > uintptr_t(_stack_top) - MASTER_STACK)
-        NO_ROOM(name);
+    mem.books = gStreamBooks;
+    if (uintptr_t(high) + STREAM_PICTURE_BYTES > uintptr_t(_stack_top) - MASTER_STACK)
+        videoFailed(name, WHY_NO_ROOM);
 
     gVideoName = name;
     crashLog(name, 0);
@@ -862,11 +852,17 @@ void fmvPlay(const char* name, bool skippable)
 #ifdef FMV_SKIP_AT
     gSkipAt = gVblankCount + FMV_SKIP_AT;
 #endif
+    // the players' timing is 224 lines' (fmvplay.cpp's blank from line 224 on)
+    const int32_t lines = SCREEN_HEIGHT;
+    renderLines(SCREEN_LINES_LOW);
+    renderStop();       // the renderer's buffers are the video's
 #ifdef FMV_PS1
     playStream(name);
 #else
     playFilm(name);
 #endif
+    memset(_levelbss_start, 0, _bss_end - _levelbss_start);     // and zeroed, as at power-on, for the level after
+    renderLines(lines);
 }
 
 void fmvPicture(const char* name, int width, int frames)

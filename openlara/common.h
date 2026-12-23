@@ -171,11 +171,14 @@
 
     #define MODEHW
     #define FRAME_WIDTH  352
-    #define FRAME_HEIGHT 224
+    #define FRAME_HEIGHT gFrameHeight   // 224 lines, as the original, or 240 (saturn/system.h)
+    #define LAYOUT_HEIGHT 224           // the 2D's (text, bars, borders, screen sprites): the original's
+                                        // lines, centred on a taller frame (saturn/render.cpp)
 
     #define USE_FMT     (LVL_FMT_PKD)
 
     #include <stdint.h>
+    extern "C" int32_t gFrameHeight;
 #else
     #error unsupported platform
 #endif
@@ -369,6 +372,9 @@ X_INLINE int32 sar(int32 v) {
 #if defined(__WIN32__) || defined(__GBA_WIN__)
     #define ASSERT(x) { if (!(x)) { DebugBreak(); } }
     #define STATIC_ASSERT(x) typedef char static_assert_##__COUNTER__[(x) ? 1 : -1]
+#elif defined(TRS_HOST)
+    #define ASSERT(x) { if (!(x)) { hostAssert(__FILE__, __LINE__, #x); } }     // told, and the run goes on (host/host.cpp)
+    #define STATIC_ASSERT(x)
 #else
     #define ASSERT(x)
     #define STATIC_ASSERT(x)
@@ -555,6 +561,15 @@ X_INLINE void X_SWAP(T &a, T &b)
 }
 #define X_SQR(x)         ((x) * (x))
 #define X_COUNT(x)       int32(sizeof(x) / sizeof(x[0]))
+
+// x >> n for n from 6 to 15, exact for any x, as the SH-2 does it fastest: it
+// shifts by 1, 2, 8 and 16 bits only, and GCC makes an arithmetic shift by 6
+// to 15 a call to a library routine (__ashiftrt_r4_n), a dozen instructions
+template <int n>
+X_INLINE int32 X_ASR(int32 x)
+{
+    return int32((uint32(x >> 16) << (16 - n)) | ((uint32(x) >> n) & ((1u << (16 - n)) - 1)));
+}
 
 // The product of two values that fit 16 bits. The SH-2 multiplies those with
 // muls.w, where GCC takes mul.l, several cycles slower.
@@ -935,6 +950,8 @@ struct Sector
     const Sector* getSectorAbove(int32 posX, int32 posZ) const;
     int32 getFloor(int32 x, int32 y, int32 z) const;
     int32 getCeiling(int32 x, int32 y, int32 z) const;
+    int32 getCeilingToo(int32 x, int32 y, int32 z) const;
+    int32 getCeilingOver(const Sector* lowerSector, int32 x, int32 y, int32 z) const;
     Room* getNextRoom() const;
     void getTriggerFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int32* ceiling) const;
 };
@@ -1522,9 +1539,9 @@ struct Camera {
 };
 
 // The view from where the camera is, with retail's field of view (camera.h).
-// gFocalScale, 2^14: what the view's x and y rows are scaled by
-// (renderer/draws.cpp).
-extern "C" int32 gFocalScale;
+// gFocalScale, 2^14: what the view's x row is scaled by, gFocalScaleY its y
+// row, the same at 224 lines, 240 / 224 times it at 240 (renderer/draws.cpp).
+extern "C" int32 gFocalScale, gFocalScaleY;
 void cameraView(const vec3i &pos, int32 angleX, int32 angleY);
 void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov);
 
@@ -1768,13 +1785,12 @@ struct ExtraInfoEnemy
 #define LOW_RAM_TOP         (0x00300000 - 256)  // the trace's header above (saturn/trace.cpp)
 
 // Low work RAM from the top down: the trace's header, the creatures' AI
-// slots, the save library's work area (saturn/backup.cpp, only while it's
-// used), the saved game's file (SAVE_AREA_ADDR: written as the game saves,
-// read as it loads, kept through the level's load between), then what the
-// level's pack and texture set leave (osLowAlloc), up to LOW_LEVEL_TOP.
-#define BACKUP_WORK_BYTES   (24 * 1024)
-#define BACKUP_WORK_ADDR    (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - BACKUP_WORK_BYTES)
-#define SAVE_AREA_ADDR      (BACKUP_WORK_ADDR - SAVEGAME_SIZE)
+// slots, the saved game's file (SAVE_AREA_ADDR: written as the game saves,
+// read as it loads, kept through the level's load between; a demo's input
+// while one plays), then what the level's pack and texture set leave
+// (osLowAlloc), up to LOW_LEVEL_TOP. The save library's own 24 KB are
+// borrowed from the renderer at each use (saturn/backup.cpp).
+#define SAVE_AREA_ADDR      (LOW_RAM_TOP - ENEMIES_EXTRA_BYTES - SAVEGAME_SIZE)
 #define LOW_LEVEL_TOP       SAVE_AREA_ADDR
 
 struct ItemObj
@@ -1853,6 +1869,7 @@ struct ItemObj
     int32 getFrames(const AnimFrame* &frameA, const AnimFrame* &frameB, int32 &animFrameRate) const;
     const AnimFrame* getFrame() const;
     const AABBs& getBoundingBox(bool lerp) const;
+    int32 getBoundsTop() const;
     void move();
     const Anim* animSet(int32 newAnimIndex, bool resetState, int32 frameOffset = 0);
     const Anim* animChange(const Anim* anim);
@@ -1913,8 +1930,9 @@ struct ItemObj
 #define SAVEGAME_SIZE   (8 * 1024)  // the save buffer, in low work RAM (SAVE_AREA_ADDR)
 // The file is always this long, as retail's is always 0xD7C, so that the
 // space checked at boot is what any save takes, and a save writes over the
-// last in place: Atlantis' (LEVEL10B, 192 items) is the largest, 5,120.
-#define SAVE_FILE_BYTES 5120
+// last in place. It holds the save packed (saturn/savepack.h): Atlantis'
+// (LEVEL10B, 210 items), the largest, is 5,672 bytes and packs to 2,988.
+#define SAVE_FILE_BYTES 3456
 
 struct SaveGame
 {
@@ -2506,6 +2524,7 @@ enum StringID {
     , STR_OPT_DETAIL_FPS
     , STR_OPT_DETAIL_FILTER
     , STR_OPT_DETAIL_LIGHTING
+    , STR_OPT_DETAIL_ANTI_CRUNCH
     , STR_OPT_DETAIL_SHADOWS
     , STR_OPT_DETAIL_WATER
     , STR_OPT_DETAIL_VSYNC
@@ -2792,8 +2811,8 @@ struct Progress
     StartInfo starts[LVL_MAX];
     uint8 position;
     uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
-    uint8 ps1Colours;   // gPs1ColoursWanted as the game was saved
-    uint8 shadows;      // gShadowsOriginal as the game was saved
+    uint8 ps1Colours;   // gPs1ColoursWanted (bit 0) and gAntiCrunchWanted (bit 1) as the game was saved
+    uint8 shadows;      // gShadowsOriginal (bit 0) and gResolutionTall (bit 1) as the game was saved
 };
 
 // The file in backup RAM: the level played's header (cleared at each
@@ -2847,11 +2866,15 @@ extern int32 gControlMethod;    // the Controls page's, 0..2 (retail's 0x060637f
 // is the choice as it was when it loaded.
 extern uint8 gPs1ColoursWanted;
 extern uint8 gPs1Colours;
+// Anti-Crunch: the Remix levels with the crunch lab's room textures (tools/texart.py), where the disc has them
+// (osAntiCrunch): the Graphics item's choice, saved with the game, which the next Remix level loaded takes
+extern uint8 gAntiCrunchWanted;
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
-// the Graphics items changed since power-on (GRAPHICS_LIGHTING, GRAPHICS_SHADOWS): a load keeps
-// the player's choice for those and takes the saved game's for the rest
+extern uint8 gResolutionTall;       // the Graphics item's Resolution: 240 lines, not the original's 224
+// the Graphics items changed since power-on (GRAPHICS_LIGHTING, ...): a load keeps the player's choice for those
+// and takes the saved game's for the rest
 extern uint8 gGraphicsChanged;
-enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2 };
+enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2, GRAPHICS_RESOLUTION = 4, GRAPHICS_ANTI_CRUNCH = 8 };
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
@@ -2877,6 +2900,8 @@ struct CpuState
     FloorData lastFloorSlant;
     AABBs tmpBox;           // ItemObj::getBoundingBox's
     bool chunky;            // retail's ChunkyFlag: steep slopes read flat (the camera's look for a place)
+    const Sector* roomSector;   // Room::getRoom's, for the caller: the sector at x, z of the room it found
+    const Sector* floorSector;  // Sector::getFloor's, for getCeilingToo: the lowest sector under it
 };
 
 #ifdef TRS_HOST
@@ -2909,6 +2934,8 @@ inline CpuState* cpuState()
 #define gLastFloorSlant (cpuState()->lastFloorSlant)
 #define tmpBox          (cpuState()->tmpBox)
 #define gChunky         (cpuState()->chunky)
+#define gRoomSector     (cpuState()->roomSector)
+#define gFloorSector    (cpuState()->floorSector)
 extern int16 gViewRotation[9];
 extern int32 gRandTable[MAX_RAND_TABLE];
 extern int32 gCaustics[MAX_CAUSTICS];
@@ -3178,6 +3205,7 @@ void clear();
 // given (drawn if the model is), a room's static mesh.
 Room** renderWalk(Room* cameraRoom);
 void renderModel(const ItemObj* item);
+bool renderItemUnseen(int32 item);      // the level's list (saturn/view_faces/) has it hidden from the camera's place
 void renderModelUnder(const ItemObj* item);    // the inventory's: under the matrix on top, lit by gLight*
 void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop = false);   // a level mesh under the matrix on top, lit along gLightView; onTop: sorted over what it lies on
 void renderMeshSwap(int32 a, int32 b);          // two level meshes trade places for drawing
@@ -3189,7 +3217,7 @@ void renderRoomsFlipped();  // after flipMap, at levelCommit
 void renderTexturesShifted();   // after animTexturesShift
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room);
 void renderGlyph(int32 vx, int32 vy, int32 index);
-void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index);
+void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph = false);
 void pickupShow(int32 type);    // a picked-up item's sprite, bottom right a while (draw.h)
 void pickupsClear();
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z);
@@ -3317,6 +3345,7 @@ void osDrawDebug(); // the platform's debug menu and lines, and the fps counter,
 #endif
 void osSetGamma(int32 gamma);   // the screen's colour offsets on gGamma
 bool osPs1Colours();            // the disc has the levels in the PlayStation's colours
+bool osAntiCrunch();            // ... and those again with the crunch lab's room textures
 void osDimTitle(bool dim);      // the title's picture dimmed under the Controls page
 void osFadeOut();               // the frame shown to black, returning when it is
 bool osCheckSave();
@@ -3365,6 +3394,7 @@ extern Nav::Cell* gLaraNavCells;
 extern int32 dynSectorsCount;
 extern int32 dynSectorsMax;
 const void* osMeshStore();
+const void* osRingMeshes(uint32 &bytes);
 const uint8* osLevelFile();
 #endif
 

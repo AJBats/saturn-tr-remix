@@ -1,12 +1,14 @@
 // The draw list (draws.h): the frame's calls through draws.s.
 #include "draws.h"
+#include "rooms.h"
 
 #include <stddef.h>
 #include <string.h>
 
 // What the game's view scales x and y by, 2^14 (camera.h cameraView): the
-// sprites' and cards' sizes, in the game's units, go by it too.
-extern "C" { int32_t gFocalScale = 1 << 14; }
+// sprites' and cards' sizes, in the game's units, go by it too. The y row's
+// own: more at 240 lines, the 224 lines' view over them.
+extern "C" { int32_t gFocalScale = 1 << 14, gFocalScaleY = 1 << 14; }
 
 namespace render {
 
@@ -19,17 +21,26 @@ static_assert(offsetof(DrawsContext, camera) == 60 && offsetof(DrawsContext, vie
               offsetof(DrawsContext, modelDrawn) == 228 && offsetof(DrawsContext, meshFar) == 232 &&
               offsetof(DrawsContext, given) == 236 && offsetof(DrawsContext, givenMax) == 244 &&
               offsetof(DrawsContext, divNear) == 248 && offsetof(DrawsContext, divScaled) == 252 &&
-              offsetof(DrawsContext, bare) == 256 && offsetof(DrawsContext, actors) == 260,
+              offsetof(DrawsContext, bare) == 256 && offsetof(DrawsContext, actors) == 260 &&
+              offsetof(DrawsContext, fades) == 264 && offsetof(DrawsContext, windowed) == 268 &&
+              offsetof(DrawsContext, plants) == 272 && offsetof(DrawsContext, reach) == 276,
               "draws.s's DrawsContext");
 static_assert(sizeof(DrawScene) == 24 && sizeof(PoseItem) == 104 && sizeof(PoseLight) == 12 &&
+              offsetof(PoseItem, item) == 70 && offsetof(PoseLight, room) == 7 && offsetof(PoseStatic, room) == 3 &&
               sizeof(PoseStatic) == 20 && sizeof(PoseShadow) == 8 && sizeof(Face) == 16 && sizeof(Vertex) == 8 &&
               sizeof(Sprite) == 16 && sizeof(HintedCall) == 8 && offsetof(ItemRecord, index) == 78 && sizeof(ItemRecord) == 80 &&
-              sizeof(PoseFlash) == 12 && sizeof(PoseMesh) == 4,
+              sizeof(PoseFlash) == 12 && sizeof(PoseMesh) == 4 && sizeof(MeshPlant) == 32 &&
+              offsetof(MeshPlant, small) == 6 && offsetof(MeshPlant, plane) == 8 && offsetof(MeshPlant, run) == 20,
               "draws.s's records");
 
 #define X_MAX(a, b)         ((a) > (b) ? (a) : (b))
 
 static DrawsContext gCtx;
+
+// The store's statics reaching through a portal of their room (types.h MeshStore.reach), or none: a room beyond
+// in the frame's walk is flagged, its static drawn whole (draws.s .Lreach); else it's cut to its room's window.
+#define REACH_SEEN  0x8000
+static uint16_t* gReach;
 static int32_t gView[12];
 static DrawList gList;
 static_assert(MAX_DRAWS == 256 && MAX_DRAW_ITEMS == 64 && MAX_DRAW_STATICS == 128 && MAX_DRAW_SHADOWS == 32 &&
@@ -90,6 +101,9 @@ void drawsInit(const DrawsLevel &level)
     gCtx.sprites = level.sprites;
     gCtx.flashMesh = level.flashMesh;
     gCtx.actors = level.actors;
+    gCtx.plants = level.plants && level.plants[0] ? level.plants : nullptr;
+    gCtx.reach = level.reach && level.reach[0] ? level.reach : nullptr;
+    gReach = const_cast<uint16_t*>(gCtx.reach);
     gCtx.flashMax = MAX_DRAW_FLASHES;
     gCtx.givenMax = MAX_DRAW_MESHES;
     gCtx.view = gView;
@@ -160,6 +174,25 @@ void draws(const CallRecord* calls, uint32_t count, ItemRecord* items, int32_t f
     gCtx.calls = calls;
     gCtx.callCount = count;
     gCtx.items = items;
+    gCtx.fades = roomsFades();
+    if (gReach)
+    {
+        // each room a static reaches into flagged while the frame's walk lists it: only then is its draw whole
+        uint32_t listed;
+        const FaceRoom* jobs = roomsJobs(listed);
+        for (uint16_t *r = gReach + 3, *end = r + 2 * gReach[0]; r < end; r += 2)
+        {
+            *r &= ~REACH_SEEN;
+            for (uint32_t k = 0; k < listed; k++)
+            {
+                if (jobs[k].room == *r)
+                {
+                    *r |= REACH_SEEN;
+                    break;
+                }
+            }
+        }
+    }
     drawsRun(gCtx, gList, fills);
 }
 

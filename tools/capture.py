@@ -38,8 +38,11 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# (a worktree has no toolchain of its own: the main checkout's beside it)
-TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else os.path.join(ROOT, '..', 'TombRaiderSaturn')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import maintree  # noqa: E402
+import medguard  # noqa: E402
+# (a worktree has no toolchain of its own: the main checkout's)
+TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else maintree.MAIN
 NM = os.path.join(TOOLS, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
 LWRAM = 0x00200000
 HWRAM = 0x06000000
@@ -97,17 +100,36 @@ def symbol(syms, name, array=False):
     return found[0]
 
 
+def soak_exe():
+    """The Mednafen that can leave frames undrawn ('draw last N'), MEDNAFEN_SOAK or the main checkout's."""
+    exe = os.environ.get('MEDNAFEN_SOAK')
+    for name in ('mednafen_pgo.exe', 'mednafen_fast.exe'):
+        path = os.path.join(maintree.MAIN, 'tools/mednafen', name)
+        if not exe and os.path.exists(path):
+            exe = path
+    if not exe or not os.path.exists(exe):
+        sys.exit('no soak Mednafen: build it (tools/mednafen: build_fast_wsl.sh, then build_pgo_wsl.sh)')
+    return exe
+
+
 class Mednafen:
     """A Mednafen of our own, driven through its automation files in
-    build/NAME_ipc, its settings in build/NAME_home."""
+    build/NAME_ipc, its settings in build/NAME_home. It ends with the script
+    and is stopped after life seconds (medguard.py): pass a longer life for a
+    run known to take more than medguard.LIFE, and life=None for a window
+    left open for a person after the script ends (window())."""
 
-    def __init__(self, cue, name='capture', sound=None, fast=False):
+    def __init__(self, cue, name='capture', sound=None, fast=False, life=medguard.LIFE, soak=False):
         # sound: a WAV file the game's sound is recorded to, from boot on, at
         # full level (the speakers get none); fast: no wait for real time
-        # (without sound only)
-        exe = None
-        # (a worktree has no Mednafen of its own: the main checkout's beside it)
-        for root in (ROOT, os.path.join(ROOT, '..', 'TombRaiderSaturn')):
+        # (without sound only); soak: for many at once, a Mednafen that draws
+        # only the last frame of each frame_advance or run_to_frame (the only
+        # one a screenshot can show) and reads the disc from the drive, not
+        # held in memory (500 MB each), after the PC's other work. The game runs the same, cycle for cycle
+        self.name = name
+        exe = soak_exe() if soak else os.environ.get('MEDNAFEN_EXE')     # (a build of the fork other than tools/mednafen's)
+        # (a worktree has no Mednafen of its own: the main checkout's)
+        for root in (ROOT, maintree.MAIN):
             for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
                 path = os.path.join(root, 'tools/mednafen', rel)
                 if not exe and os.path.exists(path):
@@ -143,9 +165,11 @@ class Mednafen:
             audio = ['--sound', '1', '--sound.volume', '0', '--soundrecord', sound] if sound else ['--sound', '0']
             if fast and not sound:
                 audio += ['-nothrottle', '1']
-            self.proc = subprocess.Popen([exe] + audio + ['-cd.image_memcache', '1', '--automation', self.ipc, cue],
+            self.proc = subprocess.Popen([exe] + audio + ['-cd.image_memcache', '0' if soak else '1', '--automation', self.ipc, cue],
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                         stderr=stderr, env=env)
+                                         stderr=stderr, env=env,
+                                         creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if soak else 0)
+        medguard.guard(self.proc, name, life)
         deadline = time.time() + 60
         while 'ready' not in self.ack():
             exited = self.proc.poll() is not None
@@ -157,6 +181,8 @@ class Mednafen:
                 with open(stderr_path, encoding='utf-8', errors='replace') as f:
                     sys.exit(f'Mednafen {why}: {f.read().strip()}')
             time.sleep(0.2)
+        if soak:
+            self.send('draw last 1', 'ok draw', 10)
 
     def ack(self):
         try:
@@ -182,8 +208,25 @@ class Mednafen:
             reply = self.ack()
             if reply and reply != before and expect in reply:
                 return reply
+            if medguard.ended(self.proc):
+                sys.exit(f'{cmd}: Mednafen {self.name} has ended (code {self.proc.returncode})')
             time.sleep(0.005)
         sys.exit(f'{cmd}: no reply with "{expect}" (last: {self.ack()})')
+
+    def post(self, cmd):
+        """cmd given without waiting for its reply (run has none until it stops)."""
+        self.seq += 1
+        tmp = self.action + '.tmp'
+        with open(tmp, 'w', newline='\n') as f:
+            f.write(f'# capture {self.seq}{"." * (self.seq % 16)}\n{cmd}\n')
+        os.replace(tmp, self.action)
+        time.sleep(1.0)     # read before the next is written
+
+    def window(self):
+        """Its window shown and the game running in it, for a person to play
+        (made with life=None, it stays open after the script ends)."""
+        self.post('show_window')
+        self.post('run')
 
     def read(self, address, size):
         part = os.path.join(self.ipc, 'part.bin')

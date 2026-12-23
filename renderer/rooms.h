@@ -11,6 +11,11 @@
 
 namespace render {
 
+#ifdef PERF_SOAK
+// testing: the rooms dropped so far for want of vertices, and for having no copy of their geometry yet
+extern uint32_t gRoomsMadeWay, gRoomsUncopied;
+#endif
+
 // The rooms a walk may list: the game's MAX_ROOM_LIST is 32; room for more,
 // so views that see further (the lab's made-up ones) can't overrun it.
 #define ROOMS_LISTED    128
@@ -35,7 +40,7 @@ struct RoomsContext
     int32_t camera[3];          // +12
     const int32_t* view;        // +24 the view's matrix (12 int32, no translation)
     int32_t (*clip)[4];         // +28 each room's window, x0 y0 x1 y1 (empty between frames)
-    uint8_t* visible;           // +32 each room's listing (0 between frames)
+    uint8_t* visible;           // +32 each room's listing: due, walked (0 between frames)
     uint16_t* list;             // +36 the rooms listed, in order
     int32_t listed;             // +40
     RoomSeen* seen;             // +44 their windows and matrices, as queued
@@ -67,11 +72,26 @@ struct RoomsContext
     int32_t solidCount;         // +180
     const uint16_t* divFrom;    // +184 the divide table from its entry 32 (z 512)
     int32_t zTop;               // +188 z >> 18 at the far plane, less 32
+    uint8_t* reach;             // +192 by room: how the walk came to it, REACH_* (0 between walks)
+    const uint8_t* faded;       // +196 by room: its fade (0 between walks); a tiny window into one
+                                //      faded ROOM_FADE_DARK is filled, not entered
 };
+
+// How the walk came to a room (RoomsContext.reach): through a window of roomsTiny's pixels or
+// more (or one roomsTiny doesn't judge), through a tiny one.
+#define REACH_CLEAR     1
+#define REACH_TINY      2
+
+// A room's fade, from 0 (as lit) to ROOM_FADE_DARK (black): a step a game tick.
+#define ROOM_FADE_DARK  8
 
 extern "C" void roomsSeenAsm(RoomsContext* ctx);
 extern "C" void roomsBoxesAsm(RoomsContext* ctx);
 extern "C" void roomsJobsAsm(RoomsContext* ctx);
+
+// A room's vertices as projected, darkened by its fade (1 .. ROOM_FADE_DARK): each shade
+// fade / ROOM_FADE_DARK of the way to black (127).
+extern "C" void roomsFadeAsm(Vertex* vertices, int32_t count, int32_t fade);
 
 // The rooms want over more vertices than there are: those showing least, by
 // their windows' size, dropped until they fit (roomsJobsAsm's); never the camera's.
@@ -158,21 +178,41 @@ void roomsFar(int32_t far);
 // as it is. 0: every window entered.
 void roomsTiny(int32_t pixels);
 
+// Rooms past tiny windows fade, where the original cut them at once. A room the walk finds only
+// through windows under roomsTiny's pixels is still entered while it darkens, a step a game tick,
+// its window filled only once it is black; one it finds again through a larger window starts
+// black and lightens. A room seen only through rooms fading is as dark as the darkest room on the
+// lightest way the walk came to it. What stands in a room darkens with it (roomsFades), Lara apart.
+
+// The frame's fades by room (its walk's), 0 .. ROOM_FADE_DARK; none at all if no room fades. And a
+// walk's, by its jobs (roomsJobs, roomsJobsAhead). Cache-through: either CPU reads them.
+const uint8_t* roomsFades();
+const uint8_t* roomsFadesOf(const FaceRoom* jobs);
+
+// The game tick the frame's walk was made at (the caustics' phase).
+uint32_t roomsTick();
+
 // The level's solid boxes, seen afresh for each walk. What lies wholly behind one on the
 // frame isn't drawn: a portal isn't entered, room faces aren't made (faces.h facesRoom).
 void roomsSolidBoxes(const SolidBox* boxes, uint32_t count);
+
+// The faces that can't show from some boxes (types.h ViewFaces), or null: a walk from a camera in one marks them
+// in the rooms' copies, and they aren't drawn.
+void roomsViewFaces(const ViewFaces* faces);
+
+// Whether an item on the spot the level has it at is one of theirs that can't show from the camera's sector.
+bool viewItemUnseen(uint32_t item, const int32_t camera[3]);
 
 // The boxes of a walk, by its jobs (roomsJobs, roomsJobsAhead).
 const BoxSeen* roomsBoxes(const FaceRoom* jobs, int32_t &count);
 
 // A floor on VDP2 (faces.h facesFloorSet), its height or FACES_NO_FLOOR. After each walk, from a camera
-// over it: the rooms wholly under it that the walk saw only through its openings, the portals at its
-// height from a room over it into one under it. Those show only through the openings. A room under it
-// that the walk also reached some other way, down through the air of a room its height crosses, can
-// show anywhere on the frame, as can every room when the walk kept too few of its entries to tell.
-#define UNDER_LISTED    8       // the most such rooms kept (faces.cpp UNDER_MAX)
+// over it: the rooms that the walk saw only through its openings and doorways (types.h floorOpening), and so
+// show only through them. A room past one that the walk also reached some other way, down through the air of
+// a room the floor's height crosses, can show anywhere on the frame, as can every room when the walk kept too
+// few of its entries to tell.
 void roomsFloorSet(int32_t y);
-const uint8_t* roomsUnderOnly(const FaceRoom* jobs);      // by a walk's jobs: their count, then the rooms
+const UnderOnly* roomsUnderOnly(const FaceRoom* jobs);    // by a walk's jobs
 
 // The walk's context, for checks.
 RoomsContext& roomsContext();

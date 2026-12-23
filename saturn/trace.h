@@ -63,6 +63,7 @@ enum TraceId
     // the slave's, past where its own run out
     TR_SLAVE_SHIMMERS,  // the water's shimmers, its share of them
     TR_AHEAD,           // the next frame's rooms projected while the master ends this one
+    TR_SLAVE_HELP,      // its share of the draws' projection
     // the master's interrupts
     TR_IRQ_VBLANK_IN = 48,
     TR_IRQ_VBLANK_OUT,
@@ -83,7 +84,7 @@ enum TraceId
 // No two alike in the font by fewer than 6 of their 64 pixels.
 //                      0         1         2         3         4         5         6
 //                      01234567890123456789012345678901234567890123456789012345678901234567
-#define TRACE_LETTERS  ".TUGRVQLOSMIYFWABXDHNjJKZc......bxfmkhuydqn.....z...............p..s"
+#define TRACE_LETTERS  ".TUGRVQLOSMIYFWABXDHNjJKZc......bxfmkhuydqnt....z...............p..s"
 
 enum TraceLane { TRACE_MASTER, TRACE_IRQ, TRACE_SLAVE, TRACE_DSP, TRACE_LANES };
 
@@ -99,6 +100,8 @@ void traceInit();
 void traceLevel(const void* start, const void* end);
 void traceStop();
 void traceResume();
+// The level's area moved (the frame's lines changed), the rings stopped: traceResume starts them there.
+void traceMove(const void* start, const void* end);
 
 // The overlay's Trace option: no events (each costs a Saturn a timer read,
 // about 110 cycles, and a few stores), the stages, or the stages and the

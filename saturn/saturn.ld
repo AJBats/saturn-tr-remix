@@ -28,9 +28,39 @@ SECTIONS
         *pose.s.o(.text)
         *draws.s.o(.text)
         *rooms.s.o(.text)
+        /* The master's C that runs for every draw, together and in this order, at 0x300 into a 1 KB way of the
+           cache (an offset in .text, which starts on a kilobyte): placed as the release measured fastest
+           (tools/relmeasure.py, the ledge; 2026-12-17). Without it each change to the renderer's C moved
+           these and the frame's time with them, up to half a millisecond. The gap before is zeros. Testing:
+           make DRAW_CODE_AT=N tries another place. */
+        . += ((DEFINED(DRAW_CODE_AT) ? DRAW_CODE_AT : 0x300) - .) & 0x3FF;
+        *(.text._ZN6renderL14stagesTogether*)
+        /* a function given its old size, so that what follows stays (a larger one is an error) */
+        __frame_mesh = .;
+        *(.text._ZN6render9frameMeshE*)
+        *(.blockflags)
+        . = __frame_mesh + 0x168;
+        *(.text._ZN6render15frameMeshHinted*)
+        *(.text._ZN6renderL16frameMeshNearCut*)
+        *(.text._ZN6render13verticesDrawsE*)
+        *(.text._ZN6render19verticesMeshesStart*)
+        *(.text._ZN6render22verticesMeshesTryStart*)
+        *(.text._ZN6render18verticesMeshesFeed*)
+        *(.text._ZN6render17verticesCardShade*)
+        *(.text._ZN6render15verticesCountOf*)
+        *(.text._ZN6render16verticesInsideOf*)
+        *(.text._ZN6render17verticesRoomFaces*)
+        *(.text._ZN6render19verticesWobblePhase*)
+        *(.text._ZN6renderL10jobWritten*)
+        *(.text._ZN6renderL11meshNormals*)
+        *(.text._ZN6renderL8seenFrom*)
         *(.text._ZN6render*)
         *(.text.*shadeTableMiss*)
         *(.text.*flush_c*)
+        __render_model = .;
+        *(.text._Z11renderModelPK*)
+        *(.blockfaces)                   /* push blocks' small ones, in the room renderModel leaves */
+        . = __render_model + 0x388;
         *(.text.*renderModel*)
         *(.text.*renderStatic*)
         *(.text.*renderSprite*)
@@ -42,6 +72,11 @@ SECTIONS
         *gamexform.s.o(.text)
         __hot_end = .;
         *(.text .text.*)
+        *(.itemsight)                    /* openlara/item.h floorHides: no code that runs each frame moved */
+        *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
+                                            code every frame runs, which they don't move */
+        *(.slivers)                      /* room faces seen at a low angle, as two triangles (renderer/facesroom.s) */
+        KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;
     } > HWRAM
 
@@ -60,24 +95,42 @@ SECTIONS
 
     .data : { *(.data .data.*) } > HWRAM
 
+    /* the frame's height in the code (renderer/resfix.inc) */
+    .resfix : {
+        . = ALIGN(4);
+        __resfix_start = .;
+        KEEP(*(.resfix))
+        __resfix_end = .;
+    } > HWRAM
+
+    /* what lives from boot to power-off; the renderer's buffers come last, in .levelbss */
     .bss (NOLOAD) : {
         . = ALIGN(4);
         __bss_start = .;
-        *(.bss .bss.*)
+        *(.bss._ZN6render12gStreamStatsE)      /* test builds' numbers, kept as the next level starts */
+        EXCLUDE_FILE(*renderer/*.cpp.o) *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(16);
+    } > HWRAM
+
+    /* The renderer's buffers (renderer/*.cpp), each level's and each frame's, are idle while a video plays:
+       the video takes them and the high work RAM the level takes past them (os.cpp highReset), then zeroes
+       them again, as at power-on (saturn/fmv.cpp fmvPlay) */
+    .levelbss (NOLOAD) : {
+        __levelbss_start = .;
+        *(.bss .bss.*)
+        *(.blockbss)
         . = ALIGN(4);
         __bss_end = .;
     } > HWRAM
 
-    /* tables a video needs while it plays, between levels (fmvplay.h FMV_TABLE): past bss, in the high work
-       RAM the level takes (os.cpp highReset), filled again for each video */
-    .fmvbss (NOLOAD) : {
-        . = ALIGN(16);
-        __fmvbss_start = .;
+    /* tables a video needs while it plays (cinepak.h FMV_TABLE), filled again for each: over the renderer's
+       buffers, its picture after them */
+    .fmvbss __levelbss_start (NOLOAD) : {
         *(.fmvbss .fmvbss.*)
         . = ALIGN(16);
         __fmvbss_end = .;
-    } > HWRAM
+    }
 
     __stack_top = ORIGIN(HWRAM) + LENGTH(HWRAM);
 
@@ -85,6 +138,12 @@ SECTIONS
        went 780 bytes deep through boot, a level's load, play and the
        inventory (Mednafen, 2026-10-27, HW_LOG build) */
     ASSERT(__stack_top - __bss_end >= 0x1000, "less than 4 KB of high work RAM left for the master's stack")
+
+    /* a PlayStation video's picture past its tables, the master's 8 KB
+       stack kept (saturn/fmv.cpp playStream); 0 in a build that doesn't ask */
+    PROVIDE(__fmv_picture_bytes = 0);
+    ASSERT(__stack_top - 0x2000 - ALIGN(__fmvbss_end, 16) >= __fmv_picture_bytes,
+           "no room for a PlayStation video's picture (saturn/fmv.cpp)")
 
     /DISCARD/ : { *(.comment) *(.eh_frame) *(.eh_frame_hdr) }
 }

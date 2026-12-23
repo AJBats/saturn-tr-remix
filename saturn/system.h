@@ -4,9 +4,13 @@
 
 #include <stdint.h>
 
-// Display mode set by systemInit: 352x240 non-interlaced, like the original.
+// Display mode: 352 dots, non-interlaced, 224 lines as the original shows
+// (systemInit) or 240 (systemLines), the Graphics item's Resolution.
 #define SCREEN_WIDTH    352
-#define SCREEN_HEIGHT   224
+#define SCREEN_LINES_LOW    224
+#define SCREEN_LINES_TALL   240
+extern "C" int32_t gFrameHeight;    // the lines shown: 224 or 240
+#define SCREEN_HEIGHT   gFrameHeight
 
 // Counts vblank-ins once systemInit has installed the interrupt.
 extern volatile uint32_t gVblankCount;
@@ -38,8 +42,17 @@ struct FrameStats
 
 extern FrameStats gStats;
 
+#ifdef PERF_SOAK
+#define PERF_TABLES     15
+extern int32_t gPerfTablesLeft[PERF_TABLES];    // the last frame's: what it left of each fixed table (render.cpp)
+#endif
+
 void systemInit();
 void waitVblank();
+
+// The lines shown from the next field (224 or 240): VDP2's mode, written in
+// the vertical blank's lines past both heights' last, and VDP1's erase.
+void systemLines(int32_t lines);
 
 #ifdef HW_LOG
 // The display's health (the HW_LOG overlay's sync row), since last taken:
@@ -64,14 +77,22 @@ uint32_t smpcCommands();
 // minute, second (BCD), as the SMPC's status gives them.
 void smpcClock(uint8_t out[7]);
 
-// Calls fn from an interrupt at that line of every field (SCU timer 0).
+// Calls fn from an interrupt at that line of every field (SCU timer 0's match, by the end of the DMA it starts:
+// atLines).
 void onLine(uint32_t line, void (*fn)());
 
-// Before it, each field: fn(i) from the same interrupt in the hblank before lines[i], for i from 0 to
-// count - 1, the lines ascending and above onLine's (line 0's from onLine's interrupt the field before).
-// A call late for its line comes at once. Set from the vblank-in interrupt or with its own masked;
-// lines must stay as they are till the next set (count 0, nullptr: none).
-void atLines(const uint8_t* lines, uint32_t count, void (*fn)(uint32_t i));
+// A change of the VDP2 plane's fog (plane.cpp): from line on, colour offset A as screen.cpp's
+// screenPlaneFog sets it for these steps.
+struct LineFog { uint8_t line, red, greenBlue; };
+
+// Before onLine's, each field: each change written in the hblank before its line by the SCU's DMA, which
+// the same timer's match starts (system.cpp fogTaken), the lines ascending and above onLine's (line 0's from
+// onLine's call the field before). One late for its line comes at once. A list set mid-field starts at the
+// next field; fog must stay as it is till then (count 0, nullptr: none, the field's changes left dropped).
+void atLines(const LineFog* fog, uint32_t count);
+
+// The fog's next words again, screen.cpp's offsets having changed; interrupts masked.
+void fogOffsetsChanged();
 
 // Calls fn from the vblank-in interrupt, each field (nullptr stops).
 void onVblank(void (*fn)());
@@ -92,8 +113,8 @@ void vdp1Plot();
 // transparent clear and void fills): black.
 void vdp2SetBackColor(uint16_t color);
 
-// Calls fn from the vblank-out interrupt once the next frame VDP1 draws is on
-// screen (nullptr cancels). Call with VDP1 idle, so that frame is a new one.
+// Calls fn from an interrupt in the vertical blank the next frame VDP1 draws is to
+// come on screen in (nullptr cancels). Call with VDP1 idle, so that frame is a new one.
 void vdp1OnNextFrame(void (*fn)());
 
 // The frame of the next vdp1Plot (not of a plot queued before it) stays in
@@ -115,7 +136,7 @@ void vdp1OnShown(void (*fn)(uint32_t plot));
 
 // While on, each frame buffer change also erases the buffer the next list draws
 // on: VDP1 sweeps it in the vertical blank, costing the list no time, and reaches
-// 185 of the 224 lines. A change the erase can't catch (the list ended inside the
+// 185 lines (105 at 240 lines, whose blank is shorter). A change the erase can't catch (the list ended inside the
 // vertical blank, or the request reached VDP1 past its start) leaves the buffer
 // as it was.
 void vdp1EraseFrames(bool on);

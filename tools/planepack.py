@@ -44,6 +44,10 @@ import math
 import os
 import struct
 
+import numpy as np
+
+import trsat
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLANES_FILE = os.path.join(ROOT, 'saturn', 'planes.txt')
 PAINT_DIR = os.path.join(ROOT, 'saturn', 'plane_paint')
@@ -72,12 +76,19 @@ TABLE_AT = 0x57D00          # saturn/plane.cpp: where bank B0's room for the .PL
 NAMES_AT = 0x60000          # saturn/plane.cpp
 B1_END = 0x7FF00            # saturn/plane.cpp
 NO_ORIGIN = -32768          # saturn/plane.cpp: a set's map repeats
-INFO_BYTES = 12 + 2 * MAP_PLANES * MAP_PLANES + 8
+FOG_LEVELS = 32             # saturn/plane.cpp: the room shades' levels of fog
+DIPS = 8                    # ... PLANE_DIPS: each a room's dip, its mouth (pack_level.py take_masks)
+LINE_FOG_MOST = 14          # the deepest line-colour fog planes.txt's default takes: past 17 of 31 cut
+INFO_BYTES = 16 + 2 * MAP_PLANES * MAP_PLANES + 8 + 2 * FOG_LEVELS + DIPS * 10
+FLOODS = 1          # saturn/plane.cpp PLANE_FLOODS: the flip map puts the floor under water
+UNION_CLIP = 2      # ... PLANE_UNION_CLIP: the level keeps the union clip (planes.txt clips union)
 
 
 class Plan:
-    def __init__(self, level, heights, region, look='', rims=0):
+    def __init__(self, level, heights, region, look='', rims=0, fog=None, clips='plane'):
         self.level = level
+        self.clips = clips          # planes.txt's clips: 'union', the level keeps the union clip; 'plane', not
+        self.fog = fog              # planes.txt's fog: 'lines', a line-colour depth, or None for the default
         self.rims = rims            # planes.txt's rims: sectors round an opening into a room under the floor masked
         self.heights = heights      # set -> y
         self.region = region        # 'x', 'z' -> first and last sector of the stretch
@@ -112,7 +123,7 @@ def levels_planned():
             words = line.split('#')[0].split()
             if not words:
                 continue
-            heights, region, look, rims, i = {}, {}, '', 0, 1
+            heights, region, look, rims, fog, clips, i = {}, {}, '', 0, None, 'plane', 1
             while i < len(words):
                 if words[i] in ('x', 'z'):
                     region[words[i]] = (int(words[i + 1]), int(words[i + 2]))
@@ -123,10 +134,18 @@ def levels_planned():
                 elif words[i] == 'rims':
                     rims = int(words[i + 1])
                     i += 2
+                elif words[i] == 'fog':
+                    fog = words[i + 1] if words[i + 1] == 'lines' else int(words[i + 1])
+                    i += 2
+                elif words[i] == 'clips':
+                    clips = words[i + 1]
+                    if clips not in ('plane', 'union'):
+                        raise ValueError(f'{words[0]}: clips {clips}: plane or union')
+                    i += 2
                 else:
                     heights[words[i]] = int(words[i + 1])
                     i += 2
-            plans[words[0]] = Plan(words[0], heights, region, look, rims)
+            plans[words[0]] = Plan(words[0], heights, region, look, rims, fog, clips)
     return plans
 
 
@@ -210,9 +229,14 @@ def tile_of(tex, c):
     return (x0 // SECTOR, z0 // SECTOR), Tile(tex, turned, flip_h, flip_v, levels)
 
 
-def map_origin(sectors):
+def map_origin(sectors, skirt=False):
     """The first sector (x, z) of a map that holds these without repeating: of those that do, the one on
-    fewest pages of names (4 KB each), then with most room round them (the skirt's); None if none does."""
+    fewest pages of names (4 KB each), then with most room round them; None if none does. With a skirt,
+    placed for them and the ring round them where that fits, so that the ring falls on their pages."""
+    if skirt:
+        placed = map_origin({(sx + dx, sz + dz) for sx, sz in sectors for dx in (-1, 0, 1) for dz in (-1, 0, 1)})
+        if placed:
+            return placed
     xs, zs = [sx for sx, _ in sectors], [sz for _, sz in sectors]
     if max(xs) - min(xs) >= MAP_SECTORS or max(zs) - min(zs) >= MAP_SECTORS:
         return None
@@ -243,6 +267,27 @@ def openings(lvl, height):
     return out
 
 
+def doorways(lvl, height, plane_rooms):
+    """The sectors just past each doorway with its foot at a floor at this height, out of a room with the plane's
+    tiles into one without them that goes on under the floor (pack_level.py take_floor_rooms): the tunnel's first."""
+    out = set()
+    for room in lvl.rooms:
+        if room.index not in plane_rooms or room.y_top >= height - 2:
+            continue
+        for to, normal, verts in room.portals:
+            other = lvl.rooms[to]
+            if normal[1] != 0 or abs(max(v[1] for v in verts) - height) > 2 or to in plane_rooms or \
+                    other.y_top >= height - 2 or max((v[1] for v in other.vertices), default=height) <= height + 2:
+                continue
+            axis, along = (0, 2) if normal[0] else (2, 0)
+            origin = (room.x, 0, room.z)
+            past = (verts[0][axis] + origin[axis] - (512 if normal[axis] > 0 else -512)) >> 10    # the normal's into room
+            cs = [v[along] + origin[along] for v in verts]
+            for c in range(min(cs) >> 10, (max(cs) - 1 >> 10) + 1):
+                out.add((past, c) if axis == 0 else (c, past))
+    return out
+
+
 def take_faces(lvl, plan):
     """The plane's faces out of lvl's rooms, with the vertices nothing else uses; each
     set's tiles, {(map x, map z) in sectors: Tile}, and the heights under 'heights'."""
@@ -252,7 +297,8 @@ def take_faces(lvl, plan):
     rooms = lvl.rooms
     primary = {r.alternate: r.index for r in rooms if 0 <= r.alternate < len(rooms)}
     gone = {}           # room index -> quad indices
-    tiled = {'heights': plan.heights, 'floods': False, 'origin': {}, 'look': plan.look}
+    tiled = {'heights': plan.heights, 'floods': False, 'origin': {}, 'look': plan.look, 'fog': plan.fog,
+             'clips': plan.clips}
     for kind in SETS:
         height = plan.heights.get(kind)
         if height is None:
@@ -319,6 +365,18 @@ def take_faces(lvl, plan):
                     tile = wanted[min(near)[2]][0]
                     wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
 
+        # past a doorway at the floor's height into a room that goes on under it, which VDP1 keeps to the
+        # doorway, the nearest tile of the floor, for the same reason: it shows only along the doorway's foot
+        if floor:
+            for sx, sz in sorted(doorways(lvl, height, {v[1] for v in wanted.values() if v[1] is not None})):
+                if (sx, sz) in wanted or not plan.within(sx, sz):
+                    continue
+                near = [(max(abs(x - sx), abs(z - sz)), abs(x - sx) + abs(z - sz), (x, z)) for x, z in wanted]
+                if near:
+                    tile = wanted[min(near)[2]][0]
+                    wanted[(sx, sz)] = [Tile(tile.tex, tile.turned, tile.flip_h, tile.flip_v, tile.levels), None, None]
+                    print(f'{lvl.name}: the sector past a doorway, x {sx} z {sz}, given the floor tile at {min(near)[2]}')
+
         # the map's spots: the first of two that differ takes one, the other stays a polygon
         def first(item):
             (sx, sz), (_, r, q_i) = item
@@ -330,7 +388,7 @@ def take_faces(lvl, plan):
         # edges; else the map repeats across the level
         xs, zs = [sx for sx, _ in wanted] or [0], [sz for _, sz in wanted] or [0]
         ox = oz = 0
-        placed = map_origin(wanted) if wanted else None
+        placed = map_origin(wanted, 'skirt' in os.environ.get('PLANE_LIGHT', plan.look)) if wanted else None
         if placed:
             ox, oz = tiled['origin'][kind] = placed
 
@@ -547,28 +605,27 @@ def ps1_channel(v, light):
 
 
 LUMA = (77, 150, 29)    # of 256: the brightness the eye sees in red, green, blue
+PS1_CHANNELS = np.array([[ps1_channel(v, light) for v in range(32)] for light in range(PS1_BASE + 1)], np.int64)
 
 
 def rebase_curve(colours, counts):
     """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture of these colours
     (RGB 555) used counts[i] times: the least squared difference from the PlayStation's brightness as the
     eye sees it (luma), texel by texel with its dither, never lighter as the light falls. In integers, as
-    the game works it out at level load."""
+    the game works it out at level load (here every step's error at once, the least the first of equals)."""
     total = sum(counts)
     used = [([(c >> s) & 31 for s in (0, 5, 10)], n * 256 // total) for c, n in zip(colours, counts) if n]
     top = max((max(ch) for ch, _ in used), default=0)
+    channels = np.array([ch for ch, _ in used], np.int64).reshape(-1, 3)
+    weights = np.array([w for _, w in used], np.int64)
+    luma = np.array(LUMA, np.int64)
+    # each colour's luma with d steps off, d = 0 .. top, times 16; and as the PlayStation draws it at each light
+    seen = (np.maximum(channels[None, :, :] - np.arange(top + 1)[:, None, None], 0) @ luma) * 16
+    drawn = PS1_CHANNELS[:, channels] @ luma
     curve, last = [0] * (PS1_BASE + 1), 0
     for light in range(PS1_BASE - 1, -1, -1):
-        want = [sum(y * ps1_channel(v, light) for y, v in zip(LUMA, ch)) for ch, _ in used]
-        best = None
-        for d in range(last, max(top, last) + 1):
-            err = 0
-            for (ch, w), p in zip(used, want):
-                diff = (sum(y * max(v - d, 0) for y, v in zip(LUMA, ch)) * 16 - p) >> 8
-                err += w * diff * diff
-            if best is None or err < best[0]:
-                best = (err, d)
-        last = curve[light] = best[1]
+        diff = (seen[last:] - drawn[light]) >> 8
+        last = curve[light] = last + int(np.argmin((weights * diff * diff).sum(axis=1)))
     return curve
 
 
@@ -603,6 +660,25 @@ def rebase_curve_channels(channels):
     return curve
 
 
+ROCK_BASE = 16      # the light the dark rock's colours are held at (pack_level.DARK_ROCK_LIGHT / 8)
+
+
+def rock_adds(colours, rows):
+    """rebase_adds for a dark rock, its colours held at ROCK_BASE: the least squared difference from the
+    PlayStation's brightness at every light, past the base too (saturn/render.cpp rockCurve)."""
+    counts = np.bincount(np.array(rows).ravel(), minlength=16)
+    channels = np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in colours], np.int64)
+    luma, last, adds = np.array(LUMA, np.int64), -15, [0] * LEVELS
+    for light in range(LEVELS - 1, -1, -1):
+        lit = channels * 8 * light // ROCK_BASE
+        want = sum(np.clip(lit + d, 0, 255) >> 3 for d in PS1_DITHER) @ luma
+        steps = np.arange(last, 32)
+        diff = ((np.clip(channels[None] - steps[:, None, None], 0, 31) @ luma) * 16 - want) >> 8
+        last = int(steps[np.argmin((counts * 256 // counts.sum() * diff * diff).sum(axis=1))])
+        adds[light] = -last
+    return adds
+
+
 def rebase_adds(colours, rows, curve=None):
     """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
     colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398). With the PlayStation's light:
@@ -628,21 +704,19 @@ def add_at(adds, level):
     return adds[lo] + (adds[hi] - adds[lo]) * (level - lo)
 
 
-# A level on hue rows (tools/huerows.py) lights its floor as its walls (LevelRows.channel).
-MULTIPLY = None
-
-
-def lit_channel(v, adds, level):
-    """A channel of 31 at a light level: the texture's adds, or MULTIPLY's."""
-    if MULTIPLY:
-        return max(0, min(31, round(MULTIPLY(v, level))))
-    return max(0, min(31, round(v + add_at(adds, level))))
+def adds_at(table, levels):
+    """add_at for rows of adds (n x LEVELS) each at its level, its arithmetic the same."""
+    levels = np.maximum(0.0, np.minimum(float(LEVELS - 1), levels))
+    lo = levels.astype(np.int64)
+    hi = np.minimum(lo + 1, LEVELS - 1)
+    rows = np.arange(len(table))
+    return table[rows, lo] + (table[rows, hi] - table[rows, lo]) * (levels - lo)
 
 
 def painted_palette(colours, groups, low, adds):
     """A painted tile's 16 colours: colour 0 at its middle rung, then each rung's groups."""
     def lit(c, level):
-        return [lit_channel(v, adds, level) for v in c]
+        return [max(0, min(31, round(v + add_at(adds, level)))) for v in c]
     out = [lit(rgb(colours[0]), low + PAINT_LADDER[1])]
     for rung in PAINT_LADDER:
         out += [lit(g, low + rung) for g in groups]
@@ -689,9 +763,34 @@ def cells_of(rows):
     return bytes(out)
 
 
-def hue_first():
-    import huerows
-    return huerows.CRAM_FIRST
+def line_fog(chosen, fog, cells, names, cram, maps, name):
+    """The line colour screen's fog depth, steps of 8 (saturn/plane.cpp Info lineSteps), or 0 for the fog by
+    line: planes.txt's or PLANE_FOG's choice, else the deepest of the sets' fog, LINE_FOG_MOST at most. Says
+    how much of each set's tiles it cuts (a channel past 31 less it)."""
+    chosen = os.environ.get('PLANE_FOG', chosen)
+    if chosen == 'lines':
+        print(f'{name}: the plane\'s fog by line')
+        return 0
+    sets = [s for s in range(len(SETS)) if any(maps[s * MAP_PLANES * MAP_PLANES:(s + 1) * MAP_PLANES * MAP_PLANES])]
+    steps = int(chosen) if chosen is not None else min(LINE_FOG_MOST, max(fog[s][-1] for s in sets))
+    first = CELLS_AT // 0x20
+    top = np.array([max(c & 31, (c >> 5) & 31, (c >> 10) & 31) for c in cram])
+    for s in sets:
+        texels, over = 0, 0
+        for page in maps[s * MAP_PLANES * MAP_PLANES:(s + 1) * MAP_PLANES * MAP_PLANES]:
+            if not page:
+                continue
+            for n in range(PAGE_TILES * PAGE_TILES):
+                palette, char = struct.unpack_from('>HH', names, page * PAGE_BYTES + n * 4)
+                at = (char - first) * 0x20
+                tile = np.frombuffer(bytes(cells[at:at + TILE_BYTES]), np.uint8)
+                texel = np.concatenate([tile >> 4, tile & 15])
+                texel = texel[texel != 0].astype(np.int32) + (palette & 0x7F) * 16
+                texels += len(texel)
+                over += int((top[texel] > 31 - steps).sum())
+        print(f'{name}: the {SETS[s]}\'s fog by line colours, {steps} steps: {100 * over / max(texels, 1):.2f}% of its '
+              f'texels cut at {31 - steps} of 31 (its own fog {fog[s][-1]} steps deep)')
+    return steps
 
 
 def write_art(base, lvl, textures, tiled):
@@ -699,7 +798,7 @@ def write_art(base, lvl, textures, tiled):
     VDP1 draws. Both empty for a level with no plane."""
     if tiled is None:
         for ext in ('.PLC', '.PLN'):
-            with open(base + ext, 'wb'):
+            with trsat.write_new(base + ext):
                 pass
         return
 
@@ -765,15 +864,10 @@ def write_art(base, lvl, textures, tiled):
             return tex_of[key], int(v + 1 - (BAYER[mz % 4][mx % 4] + 0.5) / 16)
         return tex_of[key], int(v + 0.5)
 
-    # the light's steps: as fine as the palettes allow with every sector plain; on a level on hue
-    # rows, the palettes below the rows' CRAM
-    global MULTIPLY
-    hue = getattr(textures, 'hue', None)
-    MULTIPLY = hue.channel if hue else None
-    limit = min(BLACK_PALETTE, hue_first() // 16) if hue else BLACK_PALETTE
+    # the light's steps: as fine as the palettes allow with every sector plain
     for step in range(1, LEVELS):
         used = {level_of(key, step) for key in lit}
-        if len(used) <= limit:
+        if len(used) <= BLACK_PALETTE:
             break
     else:
         raise ValueError('too many palettes')
@@ -801,7 +895,7 @@ def write_art(base, lvl, textures, tiled):
     for key in order:
         more = rungs | {(key[0], low) for low in tile_lows(key[4])}
         trial = set(painting) | {key}
-        if len(more) <= limit - len(used) and                 TILE_BYTES + (len(plain_images(trial)) + len(trial)) * TILE_BYTES * 16 <= room:
+        if len(more) <= BLACK_PALETTE - len(used) and                 TILE_BYTES + (len(plain_images(trial)) + len(trial)) * TILE_BYTES * 16 <= room:
             painting.append(key)
             rungs = more
     left = len(order) - len(painting)
@@ -826,17 +920,29 @@ def write_art(base, lvl, textures, tiled):
         k = round(add_at(adds(tex), kq * step))
         for i, c in enumerate(textures.sources[tex][1]):
             r, g, bl = c & 31, (c >> 5) & 31, (c >> 10) & 31
-            if MULTIPLY:
-                r, g, bl = [lit_channel(v, None, kq * step) for v in (r, g, bl)]
-            else:
-                r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
+            r, g, bl = [max(0, min(31, v + k)) for v in (r, g, bl)]
             cram[p * 16 + i] = (bl << 10) | (g << 5) | r
+    # each set's fog (saturn/plane.cpp fogWrite): the steps a room shade takes off a texel when the fog takes its
+    # light down so many levels, by its texture's curve from its own light, on average over the set's tiles; the
+    # colour offset takes them off every pixel of a line alike
+    fog = []
+    for s in range(len(SETS)):
+        keys = [key for key in lit if key[0] == s]
+        steps = [0]
+        # each tile's adds (by its texture) and light, for add_at's arithmetic on them all at once; the
+        # differences summed tile by tile as sum() adds them
+        table = np.array([adds(tex_of[k]) for k in keys], float).reshape(-1, LEVELS)
+        light = np.array([lit[k] for k in keys], float)
+        at_light = adds_at(table, light)
+        for f in range(1, FOG_LEVELS):
+            off = sum((at_light - adds_at(table, np.maximum(light - f, 0))).tolist())
+            steps.append(min(31, max(steps[-1], round(off / len(keys)))) if keys else min(31, f))
+        fog.append(steps)
+        if keys:
+            print(f"{lvl.name}: the {SETS[s]}'s fog, steps off by level: {steps}")
     groups_of = {tex: colour_groups(picture(tex), textures.sources[tex][1]) for tex in {k[0] for k in painting}}
     for (tex, low), p in rung_of.items():
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
-    if hue:
-        for at, colour in hue.cram().items():
-            cram[at] = colour
 
     # the cells: a blank tile first
     cells = bytearray(TILE_BYTES)
@@ -898,15 +1004,23 @@ def write_art(base, lvl, textures, tiled):
     if len(cells) > room:
         raise ValueError(f'{len(cells)} bytes of cells, room for {room}')
 
-    info = struct.pack('>iii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), int(tiled['floods']))
+    line_steps = line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
+    flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0)
+    info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), flags, line_steps)
     origins = [v for kind in SETS for v in tiled['origin'].get(kind, (NO_ORIGIN, NO_ORIGIN))]
-    with open(base + '.PLC', 'wb') as f:
+    with trsat.write_new(base + '.PLC') as f:
         f.write(bytes(cells))
         f.write(struct.pack(f'>{len(cram)}H', *cram))
         f.write(info)
         f.write(bytes(maps))
         f.write(struct.pack('>4h', *origins))
-    with open(base + '.PLN', 'wb') as f:
+        f.write(bytes(v for steps in fog for v in steps))
+        dips = getattr(lvl, 'plane_dips', [])
+        if len(dips) > DIPS:
+            raise ValueError(f'{len(dips)} rooms\' dips, room for {DIPS}')
+        for room, ceiling, x0, z0, x1, z1 in dips + [(0xFF, 0, 0, 0, 0, 0)] * (DIPS - len(dips)):
+            f.write(struct.pack('>2B4h', room, int(ceiling), x0 >> 3, z0 >> 3, x1 >> 3, z1 >> 3))
+    with trsat.write_new(base + '.PLN') as f:
         f.write(bytes(names))
     print(f'plane art: {len(images)} pictures, {len(cells) // 1024} KB cells, {pages} pages of names '
           f'({len(names) // 1024} KB), {len(palette_of)} palettes at light steps of {step}, '

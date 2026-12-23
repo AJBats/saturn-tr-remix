@@ -2,6 +2,7 @@
 #include "frame.h"
 #include "draws.h"
 #include "platform.h"
+#include "bodies.h"
 #include "pose.h"
 #include "rooms.h"
 #include "vertices.h"
@@ -53,6 +54,16 @@ static int32_t roomsBottom()
 }
 #endif
 
+void frameClearLines(int32_t lines)
+{
+    gClear.w[5] = (gClear.w[5] & ~0xFFFFu) | uint32_t(lines - 1);  // corner C's y
+}
+
+#if defined(SLIVERS) && SLIVERS == 0
+#define EDGE_ONE EDGE_ON
+#else
+#define EDGE_ONE EDGE_SLIVERS
+#endif
 void frameInit(const FrameLevel &level)
 {
     gLevel = level;
@@ -66,6 +77,7 @@ void frameInit(const FrameLevel &level)
     t.slots = texturesSlots();
     t.frame = level.frame;
     t.lod = level.lod;
+    t.edgeLines = level.edges == 2 ? EDGE_LINES : level.edges ? EDGE_ONE : EDGE_NONE;
     t.pmod = level.pmod;
     for (int32_t l = 0; l < 3; l++) {
         t.pools[l] = level.pools[l];
@@ -116,7 +128,7 @@ void frameSplit(const DrawScene* draws, uint32_t count, int32_t fills)
 {
     int32_t meshes = verticesFaces() + fills, rooms = verticesRoomFaces(), slots = MAX_CMDS - 2;
     for (uint32_t i = 0; i < count; i++) {
-        meshes += draws[i].type == DRAW_COPY;
+        meshes += draws[i].type == DRAW_COPY ? draws[i].count : 0;
     }
     gMeshFirst = rooms + meshes <= slots ? MAX_CMDS - 1 - meshes : 1 + int32_t(int64_t(slots) * rooms / (rooms + meshes));
 }
@@ -126,6 +138,33 @@ static uint16_t gFillColour;
 void frameFillColour(uint16_t colour)
 {
     gFillColour = colour;
+}
+
+// What lies past the camera's room is drawn clipped to the windows it's seen through (frameUnionClip): VDP1's user
+// clip, the list's second command, set to the box round every window smaller than the frame, and the commands of
+// those rooms and of the draws that reach past their room's window drawn inside it. VDP1 leaves a line once it
+// passes out of the clip, so a face's tail behind the walls round an opening costs nothing. Where VDP2's floor sets
+// user clips of its own mid list (its masks, what's under it), each is followed by one setting this again
+// (faces.cpp clipMoved); planes.txt says which plane levels have it (clips union).
+static volatile bool gUnionClip;    // the master's to set; the slave reads it uncached
+static int32_t gListClip[4];   // the list's user clip: x0 y0 x1 y1, inclusive
+#define UNION_PMOD  (0x0400u << 16)     // hw.h PMOD_USER_CLIP, in a command's second longword
+
+void frameUnionClip(bool on)
+{
+    gUnionClip = on;
+}
+
+static inline bool frameWindowed(const int32_t* clip)
+{
+    return clip[0] > 0 || clip[1] > 0 || clip[2] < 352 || clip[3] < gFrameHeight;    // faces.cpp FRAME_WIDTH, FRAME_HEIGHT
+}
+
+static inline void frameUnionMark(Command* c, Command* end)
+{
+    for (; c < end; c++) {
+        c->w[1] |= UNION_PMOD;
+    }
 }
 
 #ifdef HW_LOG
@@ -239,9 +278,28 @@ void frameHinted(const HintedDraw* hinted, int32_t count)
     gNextHinted = count ? hinted[0].draw : ~0u;
 }
 
+// Whether draw i is the next the hints move. The draws come in order, but one can draw nothing (its vertices past its
+// room's window, or past gMeshOut's end) and never reach frameMesh: the hints of those passed are let go.
+static __attribute__((noinline)) void frameHintsPassed(uint32_t i)
+{
+    while (gNextHinted < i)
+    {
+        gHintedNext++;
+        gNextHinted = gHintedNext < gHintedCount ? gHintedList[gHintedNext].draw : ~0u;
+    }
+}
+
+static inline bool frameHintedAt(uint32_t i)
+{
+    if (gNextHinted < i) {
+        frameHintsPassed(i);
+    }
+    return i == gNextHinted;
+}
+
 bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode)
 {
-    if (i != gNextHinted)
+    if (!frameHintedAt(i))
         return false;
     HintFaces hints;
     hintsOf(gHintedList[gHintedNext++].thing, hints);
@@ -254,9 +312,35 @@ bool frameMeshHinted(uint32_t i, const FaceSet* set, const Vertex* vertices, uin
 // whole of a quad, what's see-through and off the frame too, and a hanging vine's close by are the dearest there are.
 int32_t gFaceNearCut = 700;
 
-// A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner.
-static __attribute__((noinline)) void frameMeshNearCut(const FaceSet* set, const Vertex* vertices, uint32_t mode)
+// Whether a vertex of count from v lies nearer than gFaceNearCut.
+static bool frameNear(const Vertex* v, int32_t count)
 {
+    for (const Vertex* const end = v + count; v < end; v++)
+    {
+        if (v->z < gFaceNearCut)
+            return true;
+    }
+    return false;
+}
+
+// A mesh of quads alone, those with a corner nearer than that left out: as a near plane would, but sooner. Drawn as
+// it is when no vertex of draw i is that near (the garden's trees, a dozen at once and mostly far). Its cards (a
+// tree's trunk) are placed first, and go as its other quads do. run: a tree's plane left out (DrawScene.bucket, its
+// corners unprojected), or 0. A draw the frame's hints move (saturn/depth_hints.txt) goes through them with the
+// quads kept.
+static __attribute__((noinline)) void frameMeshNearCut(uint32_t i, const FaceSet* set, const Vertex* vertices,
+                                                       uint32_t mode, uint32_t run)
+{
+    if (set->cards) {
+        facesMeshCardsAsm(set, const_cast<Vertex*>(vertices), mode, gSplit.divTable, verticesCardShade(i));
+    }
+    const int32_t from = run >> 24, to = from + (run >> 16 & 0xFF);
+    if (!frameHintedAt(i) && !frameNear(vertices, from) && !frameNear(vertices + to, verticesCountOf(i) - to))
+    {
+        // FaceSet.back's FACE_NEAR_CUT it doesn't read; the run's quads in mode's high half
+        facesMeshAsm(set, vertices, mode | (run & 0xFFFF) << 16, &gMeshList);
+        return;
+    }
     struct
     {
         FaceSet set;
@@ -264,26 +348,69 @@ static __attribute__((noinline)) void frameMeshNearCut(const FaceSet* set, const
     } kept;
     const FaceQuad* q = (const FaceQuad*)(set + 1);
     const uint8_t* const at = (const uint8_t*)vertices;
-    int32_t n = 0;
+    const int32_t firstCard = set->quads - set->cards;
+    const int32_t skip = run >> 8 & 0xFF, skipEnd = skip + (run & 0xFF);
+    int32_t n = 0, cards = 0;
     for (int32_t k = 0; k < set->quads; k++, q++)
     {
+        if (k >= skip && k < skipEnd)
+            continue;
         if (((const Vertex*)(at + q->corners[0]))->z < gFaceNearCut || ((const Vertex*)(at + q->corners[1]))->z < gFaceNearCut ||
             ((const Vertex*)(at + q->corners[2]))->z < gFaceNearCut || ((const Vertex*)(at + q->corners[3]))->z < gFaceNearCut)
             continue;
         kept.quads[n++] = *q;
+        cards += k >= firstCard;
     }
     kept.set.quads = uint16_t(n);
     kept.set.triangles = 0;
-    kept.set.cards = 0;
+    kept.set.cards = uint16_t(cards);
     kept.set.back = 0;
-    facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
+    if (i < gNextHinted || !frameMeshHinted(i, &kept.set, vertices, mode)) {
+        facesMeshAsm(&kept.set, vertices, mode, &gMeshList);
+    }
 }
 
-void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode)
+// A draw seen through its room's window, smaller than the frame (draws.s .Ldraw: DrawScene.first x0 << 16 | x1, count
+// y0 << 16 | y1; count 0 for none): its vertices flagged past the window's edges as the projection flags those past
+// the frame's, so that a face wholly past one is left out as one wholly off the frame is. What lies past its room's
+// window is behind the nearer rooms' faces that frame the window, so nothing seen goes. False when every vertex lies
+// past one edge: the draw draws nothing; mode loses MESH_INSIDE once it crosses an edge.
+#define WINDOW_LEFT     0x02    // faces.cpp CLIP_LEFT ..
+#define WINDOW_RIGHT    0x04
+#define WINDOW_TOP      0x08
+#define WINDOW_BOTTOM   0x10
+#define WINDOW_EDGES    0x1E
+
+static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t draw, const FaceSet* set, Vertex* v,
+                                                  uint32_t &mode)
+{
+    const int32_t x0 = int32_t(d.first) >> 16, x1 = int16_t(d.first);
+    const int32_t y0 = int32_t(d.count) >> 16, y1 = int16_t(d.count);
+    const int32_t n = verticesCountOf(draw) - 4 * set->cards;    // a card's corners are made after (frameMesh)
+    if (n <= 0)
+        return true;
+    uint32_t all = WINDOW_EDGES, any = 0;
+    for (int32_t k = 0; k < n; k++, v++)
+    {
+        const int32_t x = v->x, y = v->y;
+        uint32_t past = (x < x0 ? WINDOW_LEFT : x > x1 ? WINDOW_RIGHT : 0) |
+                        (y < y0 ? WINDOW_TOP : y > y1 ? WINDOW_BOTTOM : 0);
+        v->clip |= uint8_t(past);
+        all &= past;
+        any |= past;
+    }
+    if (all)
+        return false;
+    if (any)
+        mode &= ~MESH_INSIDE;
+    return true;
+}
+
+void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
 {
     if (set->back & FACE_NEAR_CUT)
     {
-        frameMeshNearCut(set, vertices, mode);
+        frameMeshNearCut(i, set, vertices, mode, run);
         return;
     }
     vertices = (const Vertex*)((const uint8_t*)vertices - set->back);
@@ -298,13 +425,11 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
         return;
     }
     const uint32_t plain = mode & (MESH_GRID - 1);
-    if (frameMeshHinted(i, set, vertices, plain))
+    if (i >= gNextHinted && frameMeshHinted(i, set, vertices, plain))     // most draws: no call
         return;
-    if (mode >> MESH_HIDDEN_SHIFT)
+    if (mode & MESH_GRID)
     {
-        HintFaces block = {};
-        block.hidden = mode >> MESH_HIDDEN_SHIFT;
-        facesMeshHinted(set, vertices, plain, gMeshList, block, gHeld, gHeldCount, MAX_HELD);
+        facesMeshBlock(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
         return;
     }
     facesMeshAsm(set, vertices, plain, &gMeshList);
@@ -339,6 +464,7 @@ struct SlaveStages
     volatile uint32_t early, listFree;
     volatile uint32_t drawListDone, hintsFree;
     volatile uint32_t slaveJoins, joined;
+    volatile uint32_t fed;      // the draws' meshes fed and the DSP started on them: the slave may help (verticesHelp)
 } __attribute__((aligned(16)));
 static SlaveStages gSlaveStages;
 
@@ -387,6 +513,9 @@ enum { WALK_NONE, WALK_SLAVE, WALK_MASTER };   // SlaveStages.walks
 // The frame's split between the CPUs, beside the rooms' chunks: the items the
 // slave poses.
 static uint8_t gPoseSlave[MAX_DRAW_ITEMS];
+
+// The frame's bodies at rest (bodies.h), each drawn as one job.
+static BodyRun gBodies[MAX_DRAW_ITEMS];
 
 // The next frame's rooms (walked ahead) laid out and the DSP started on them,
 // this frame's rooms done (every chunk projected from the DSP's rotations)
@@ -455,6 +584,29 @@ static void listShare()
     gMeshFirst = 1 + rooms;
 }
 
+// The slave's: the draws' meshes projected from the last back, the master's draws taking them from the first on
+// (verticesHelp), once fed and unless the master's draws are done; waiting to be fed (waitFed) or not. Whether it
+// has (the cycles waiting added to wait).
+static __attribute__((noinline)) bool slaveHelp(bool waitFed, uint32_t &wait)
+{
+    SlaveStages* shared = uncached(&gSlaveStages);
+    if (waitFed)
+    {
+        uint32_t w0 = ticks();
+        while (!shared->fed && !shared->drawsDone) {
+            busPause();
+        }
+        wait += ticksCycles(w0, ticks());
+    }
+    if (!shared->fed || shared->drawsDone)
+        return false;
+    stageBegin(STAGE_SLAVE_HELP);
+    cachePurge();   // the draws and their jobs as the master fed them
+    verticesHelp(drawsList().drawCount, wait);
+    stageEnd(STAGE_SLAVE_HELP);
+    return true;
+}
+
 static void slaveRooms(void*)
 {
     uint32_t t0 = ticks(), wait = 0;
@@ -514,6 +666,12 @@ static void slaveRooms(void*)
         shared->posed = 1;
         stageEnd(STAGE_SLAVE_POSE);
     }
+    bool helped = false;
+    const auto help = [&](bool waitFed) {
+        if (!helped) {
+            helped = slaveHelp(waitFed, wait);
+        }
+    };
     stageBegin(STAGE_ROOMS);
     void (*work)() = *uncached(&gNextWork);
     // the next frame's work while the master projects a room's chunks
@@ -534,6 +692,7 @@ static void slaveRooms(void*)
         }
         verticesRoom(i, wait, from);
     };
+    const uint8_t* fades = roomsFadesOf(gFrameRooms);
     for (uint32_t i = 0; i < gFrameRoomCount; i++)
     {
         if (work && i >= projected && i && shared->drawListDone && verticesRoomMasters(i)) {
@@ -587,7 +746,13 @@ static void slaveRooms(void*)
 #ifdef HW_LOG
         gRoomSlots[i][0] = slot;
 #endif
+        if (fades && fades[gFrameRooms[i].room]) {
+            roomsFadeAsm(const_cast<Vertex*>(gFrameRooms[i].vertices), gFrameRooms[i].verticesCount, fades[gFrameRooms[i].room]);
+        }
         facesRoom(gFrameRooms[i], gRoomRun);
+        if (*uncached(&gUnionClip) && frameWindowed(gFrameRooms[i].clip)) {
+            frameUnionMark(gFrameCmds + slot, gFrameCmds + facesSlot(gRoomList.link));
+        }
 #ifndef RENDER_LAB
         facesFloorRoom(gFrameRooms[i], gFrameCmds, slot, facesSlot(gRoomList.link));
         const uint16_t* after = (const uint16_t*)roomsGeometryTable()[gFrameRooms[i].room].water;
@@ -604,7 +769,7 @@ static void slaveRooms(void*)
             part.trianglesCount = after[1];
             const int32_t dip = facesSlot(gRoomList.link);
             facesRoom(part, gRoomRun);
-            facesFloorDip(gFrameCmds, dip, facesSlot(gRoomList.link));
+            facesFloorDipRoom(gFrameRooms[i], gFrameCmds, dip, facesSlot(gRoomList.link));
         }
 #endif
 #ifdef HW_LOG
@@ -618,15 +783,9 @@ static void slaveRooms(void*)
         const uint16_t* after = (const uint16_t*)roomsGeometryTable()[gFrameRooms[i].room].water;
         if (after && after[2])
         {
-            FaceRoom part = gFrameRooms[i];
-            for (int32_t k = 0; k < 6; k++) {
-                part.facing[k] = 0;
-            }
-            part.quads += part.quadsCount + after[0];
-            part.quadsCount = after[2];
-            part.trianglesCount = 0;
+            const FaceRoom &room = gFrameRooms[i];
             const int32_t masks = facesSlot(gRoomList.link);
-            facesRoom(part, gRoomRun);
+            facesFloorMasksFlat(room, room.quads + room.quadsCount + after[0], after[2], gRoomList);
             facesFloorMasks(masks, facesSlot(gRoomList.link));
         }
     }
@@ -637,9 +796,12 @@ static void slaveRooms(void*)
     // out of the cache
     stageBegin(STAGE_SLAVE_SHIMMERS);
     *uncached(&gSlaveShimmers) = facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(),
-                                                    gRoomList, gRoomRun.frame);
+                                                    fades, gRoomList, gRoomRun.frame);
     stageEnd(STAGE_SLAVE_SHIMMERS);
 #endif
+    if (!dspBusy()) {
+        help(false);    // the DSP done with the meshes (else the next frame's work first, while it ends them)
+    }
     if (*uncached(&gNextWork))
     {
         // the frame's numbers before the next frame's work (the master reads
@@ -659,6 +821,7 @@ static void slaveRooms(void*)
             after = ticksCycles(a, ticks());
         }
         *uncached(&gNextAfter) = after;
+        help(true);
         // the near half the slave's: at once if the master's waiting on it, else after the next rooms'
         // start, which needn't wait for the master's draws
         const auto join = [&]() {
@@ -698,6 +861,7 @@ static void slaveRooms(void*)
         return;
     }
     *uncached(&gSlaveStages.roomsDone) = 1;
+    help(true);
     stageBegin(STAGE_DRAWS_WAIT);
     uint32_t w0 = ticks();
     while (!*uncached(&gSlaveStages.drawsDone)) {
@@ -730,6 +894,13 @@ static uint32_t slaveShare(int32_t &part)
     return slaveItems;
 }
 
+// The draws whose vertices are projected before their faces are made: each
+// half's code then stays in the 4 KB cache from draw to draw, where a draw's
+// two halves in turn put each other's out.
+#ifndef DRAWS_AHEAD
+#define DRAWS_AHEAD 32
+#endif
+
 // Stages 1, 2 and 3 together (calls: the draw list made and posed here, the
 // slave walking meanwhile), or 2 and 3 on draws given.
 static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* given, int32_t bias)
@@ -745,7 +916,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         facesShimmersReset();
 #endif
         shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
-        shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
+        shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = shared->fed = 0;
         shared->roomsReady = !posed;
         shared->walks = !posed ? WALK_NONE : calls->walked ? WALK_MASTER : WALK_SLAVE;
         shared->poses = 0;
@@ -766,9 +937,10 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             slaveRun(slaveRooms, nullptr);
         }
         stageBegin(STAGE_DRAW_LIST);
-        roomsItemsTest(calls->walked);     // the walk's entries there to test the items by
+        roomsItemsTest(calls->walked && !gLevel.itemsAnywhere);    // the walk's entries there to test the items by
         draws(calls->calls, calls->count, calls->items, calls->base);
-        verticesDrawsSet(list.draws, list.drawCount, poseXforms());
+        int32_t bodyCount = bodiesFrame(calls->calls, calls->count, calls->items, list, gBodies);
+        verticesDrawsSet(list.draws, list.drawCount, poseXforms(), gLevel.faceSets, gBodies, bodyCount);
         poseUse(list);
         shared->drawListDone = 1;
         stageEnd(STAGE_DRAW_LIST);
@@ -835,6 +1007,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         verticesMeshesStart(s.masterWait);
     }
     stageEnd(STAGE_CHUNKS);
+    if (posed && !calls->inventory) {
+        shared->fed = 1;    // the slave may project the draws' meshes from the last back
+    }
     stageBegin(STAGE_DRAWS);
     const uint8_t* sets = gLevel.faceSets;
     uint32_t slaveEnd = 0;
@@ -871,8 +1046,15 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             facesOtherAsm(&face, v, OT_SIZE - 1, &gMeshList);
         }
     }
+    const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
+    uint32_t madeEnd = 0;
     for (uint32_t i = 0; i < drawCount; i++)
     {
+        if (i == madeEnd)
+        {
+            madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
+            verticesDraws(i, madeEnd, made, s.masterWait);
+        }
         if (!slaveEnd && shared->roomsDone) {
             slaveEnd = ticksCycles(t0, ticks());
         }
@@ -882,24 +1064,36 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
 #endif
         if (d.type == DRAW_COPY)
         {
-            // a sprite's or rectangle's face: the draw list's made, or given
+            // a sprite's face or a run of rectangles: the draw list's made, or given
             if (posed) {
-                facesOtherAsm(list.faces + d.first, list.vertices + 2 * d.first, d.bucket, &gMeshList);
+                for (int32_t f = d.first, end = d.first + d.count; f < end; f++) {
+                    facesOtherAsm(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
+                }
             } else {
                 facesOtherAsm(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
             }
             continue;
         }
-        if (posed && verticesJobOfDraw(i) < 0)
-            continue;   // its vertices past gMeshOut's end (verticesDrawsSet)
-        const Vertex* vertices = verticesDraw(i, s.masterWait);
+        const Vertex* vertices = made[i % DRAWS_AHEAD];
+        if (!vertices)
+            continue;
         const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
                                                    : (const FaceSet*)(sets + ((const uint32_t*)sets)[d.mesh]);
         int32_t inside = posed ? verticesInsideOf(i) : d.inside;
-        uint32_t mode = (inside ? MESH_INSIDE : 0) | (d.flags & FACE_WATER ? MESH_WATER : 0) |
-                        (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                        (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
-        frameMesh(i, set, vertices, mode);
+        uint32_t mode = inside ? MESH_INSIDE : 0;
+        if (d.flags & (FACE_WATER | FACE_ON_TOP | FACE_GRID))
+        {
+            mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
+                    (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+        }
+        const bool windowed = posed && d.count;     // draws.s .Ldraw gives none for the whole frame
+        if (windowed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode))
+            continue;
+        Command* const first = (Command*)gMeshList.cmd;
+        frameMesh(i, set, vertices, mode, d.type == DRAW_MESH ? d.bucket : 0);
+        if (windowed && gUnionClip) {
+            frameUnionMark(first, (Command*)gMeshList.cmd);
+        }
     }
     frameHintsPlace(true, s.masterWait);
     shared->hintsFree = 1;
@@ -907,8 +1101,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     if (posed)
     {
         stageBegin(STAGE_SHIMMERS);
-        facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(), gMeshList,
-                           gRoomTextures.frame);
+        facesShimmersFrame(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsGeometryTable(),
+                           roomsFadesOf(gFrameRooms), gMeshList, gRoomTextures.frame);
         stageEnd(STAGE_SHIMMERS);
     }
 #endif
@@ -967,8 +1161,32 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         *farLast = shared->nearHead;
         *nearLast = facesLink(gFrameEnd);
     }
+    gListClip[0] = gListClip[1] = 0;
+    gListClip[2] = 352 - 1;
+    gListClip[3] = gFrameHeight - 1;
+    if (gUnionClip)
+    {
+        int32_t box[4] = { 0x7FFF, 0x7FFF, -0x7FFF, -0x7FFF };
+        for (uint32_t i = 0; i < gFrameRoomCount; i++)
+        {
+            const int32_t* clip = gFrameRooms[i].clip;
+            if (!frameWindowed(clip))
+                continue;
+            box[0] = clip[0] < box[0] ? clip[0] : box[0];
+            box[1] = clip[1] < box[1] ? clip[1] : box[1];
+            box[2] = clip[2] > box[2] ? clip[2] : box[2];
+            box[3] = clip[3] > box[3] ? clip[3] : box[3];
+        }
+        if (box[0] <= box[2])
+        {
+            gListClip[0] = box[0] < 0 ? 0 : box[0];
+            gListClip[1] = box[1] < 0 ? 0 : box[1];
+            gListClip[2] = box[2];     // a window's right and bottom are past its last pixel: one more kept
+            gListClip[3] = box[3];
+        }
+    }
 #ifndef RENDER_LAB
-    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), roomsPortalTable(), gRoomList, gFrameCmds);
+    facesUnderFloor(gFrameRooms, gFrameRoomCount, roomsLevelTable(), gRoomList, gFrameCmds, gUnionClip ? gListClip : nullptr);
 #endif
 #ifdef HW_LOG
     paintRoom();
@@ -1015,7 +1233,7 @@ void frameRoomsStart(bool listFree)
 {
     SlaveStages* shared = uncached(&gSlaveStages);
     shared->roomsDone = shared->drawsDone = shared->posed = shared->walked = 0;
-    shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = 0;
+    shared->drawListDone = shared->hintsFree = shared->slaveJoins = shared->joined = shared->fed = 0;
     shared->roomsReady = 1;
     shared->walks = WALK_MASTER;
     shared->poses = 0;
@@ -1141,6 +1359,11 @@ uint32_t frameUpload()
 #endif
     texturesUpload(gFrameTextures);
     int32_t rooms = gListRooms, first = gListMeshFirst, meshes = gListEnd + 1 - first;
+    volatile uint16_t* const userClip = (volatile uint16_t*)(VDP1_VRAM + 0x20);  // render.cpp: the list's second
+    userClip[6] = uint16_t(gListClip[0]);
+    userClip[7] = uint16_t(gListClip[1]);
+    userClip[10] = uint16_t(gListClip[2]);
+    userClip[11] = uint16_t(gListClip[3]);
     dmaToVdp1(gFrameCmds, VRAM_FRAME_CMDS, rooms * sizeof(Command));
     dmaToVdp1(gFrameCmds + first, VRAM_FRAME_CMDS + first * sizeof(Command), meshes * sizeof(Command));
     dmaToVdp1(gFrameGrd, VRAM_GOURAUD_BASE, rooms * sizeof(gFrameGrd[0]));

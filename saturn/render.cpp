@@ -3,6 +3,7 @@
 
 // The renderer's headers before the game's: common.h's viewport macro would
 // rename their fields of that name.
+#include "bodies.h"
 #include "draws.h"
 #include "frame.h"
 #include "hints.h"
@@ -15,17 +16,18 @@
 
 #include "render.h"
 #include "detail.h"
+#include "dsp.h"
 #include "plane.h"
 #include "screen.h"
 #include "crash.h"
 #include "hw.h"
+#include "input.h"
 #include "slave.h"
 #include "system.h"
 #include "trace.h"
 #include "vram.h"
 
-static_assert(FRAME_WIDTH == SCREEN_WIDTH && FRAME_HEIGHT == SCREEN_HEIGHT,
-              "OpenLara frame size must match the display mode");
+static_assert(FRAME_WIDTH == SCREEN_WIDTH, "OpenLara frame size must match the display mode");
 static_assert(((VIEW_MAX_F >> (FIXED_SHIFT + OT_SHIFT)) + 1) == OT_SIZE && VRAM_MAX_CMDS == MAX_CMDS,
               "the renderer's limits are the game's");
 static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == sizeof(render::Texture) &&
@@ -38,13 +40,12 @@ static_assert(sizeof(ItemObj) == sizeof(render::GameItem) && sizeof(Texture) == 
 #define FACE_WATER      (1u << 30)  // the faces' flags: under water
 #define FACE_ON_TOP     (1u << 28)  // ... sorted nearer (renderer/frame.cpp)
 #define FACE_GRID       (1u << 27)  // ... a push block's (renderer/faces.h MESH_GRID)
-#define FACE_HIDDEN_SHIFT   18      // ... and what of it isn't drawn (renderer/faces.h MESH_HIDDEN_SHIFT's bits: sides, top, sides' lower halves)
 #define FACE_TYPE_FILL_S    7       // render::facesOther's 2D faces
 #define FACE_TYPE_LINE_H    8
 #define FACE_TYPE_LINE_V    9
 #define BAR_HEIGHT      5
 #define ROOM_TEXELS     6       // room faces' mip level: 4 x 1.5 texels a pixel along their lines
-#define DRAW_FAR        (20 * 1024) // the draw distance: 20 sectors, retail's
+#define DRAW_FAR        (20 * 1024) // the draw distance: 20 sectors, retail's (drawFar)
 #define TINY_WINDOW     256     // a portal's window under so many pixels isn't entered
 #define MAX_CALLS       384         // a frame's: its draws, and a viewport for each room seen
 #define NO_INDEX        0xFFFFFFFF
@@ -64,8 +65,9 @@ static render::PoseLit gGivenLights[MAX_GIVEN];     // and the light each is lit
 static uint32 gGivenCount;
 static uint32 gDrawStart;       // the frame's drawing began (clear)
 
-// Meshes drawn while this is set (items in water rooms, or everything while
-// the camera is under water) get FACE_WATER.
+// Meshes drawn while this is set get FACE_WATER (items in water rooms, or
+// everything while the camera is under water), and FACE_WOBBLE across the
+// water's surface from the camera (renderer/vertices.h).
 #define gMeshFaceFlags  (cpuState()->meshFaceFlags)
 static bool gCameraWater;
 static bool gSceneClear;        // the scene's frame cleared all the same (setSceneClear)
@@ -97,10 +99,13 @@ void setViewport(const RectMinMax &vp)
     }
 }
 
-// OpenLara selects palette 1 for whatever is in a water room.
+// OpenLara selects palette 1 for whatever is in a water room. Retail's water
+// effects for the meshes drawn next (S_SetupBelowWater 0603944c,
+// S_SetupAboveWater 0603947c): the red fade for a water room's or with the
+// camera under water, the wobble when one of them is.
 void setPaletteIndex(int32 index)
 {
-    gMeshFaceFlags = index || gCameraWater ? FACE_WATER : 0;
+    gMeshFaceFlags = (index || gCameraWater ? FACE_WATER : 0) | ((index != 0) != gCameraWater ? FACE_WOBBLE : 0);
 }
 
 void setCameraWater(bool water)
@@ -114,50 +119,114 @@ void setSceneClear(bool clear)
     gSceneClear = clear;
 }
 
-// What of a push block nothing can see: a side standing against a wall, a ledge or another block at least as
-// tall, both ends of the side (a block on its way between two squares has a side against two neighbours), or
-// its lower half against one half as tall; and its top, where the ceiling over every corner of it is no
-// higher (a block that fills a passage).
-// Where it is drawn is its frame's box, which a push carries along the way the block is turned.
-static uint32 blockHidden(const ItemObj* item)
+uint32 blockFaces(const ItemObj* item);     // blocks.cpp
+
+// --- things under the floor on VDP2, named by hand ------------------------------
+
+// An item lying wholly under the floor on VDP2 that the floor hides from some views (saturn/depth_hints.txt
+// "under"), and the ways into the rooms wholly under the floor joined to its room (tools/depth_hints.py, from
+// the level as it starts): the portals from them to a room that isn't, each a rectangle on a plane across one
+// axis. A line from a camera over the floor to the item comes in by one of them. Seen from the camera, where the
+// item misses them all the floor hides it, and it isn't drawn: VDP1 would paint it over the floor, and the
+// renderer keeps only room faces to the openings. Anywhere else it is drawn whole, a part of it past a rim too
+// (the Colosseum's rims cover that).
+#define UNDER_THINGS    8
+#define UNDER_SLACK     64      // round the item's frame's box: the frames it lerps to, the reckoning's steps
+struct UnderWay
 {
-    const AABBs &box = item->getBoundingBox(true);
-    const int32 bx = (box.minX + box.maxX) >> 1, bz = (box.minZ + box.maxZ) >> 1;
-    const uint32 turn = uint16(item->angle.y + 0x2000) >> 14;
-    static const int8 across[4][4] = { { 1, 0, 0, 1 }, { 0, 1, -1, 0 }, { -1, 0, 0, -1 }, { 0, -1, 1, 0 } };    // the mesh's x, z in the level
-    const int8* m = across[turn];
-    const int32 x = item->pos.x + m[0] * bx + m[1] * bz, z = item->pos.z + m[2] * bx + m[3] * bz;
-    const int32 floor = item->pos.y + box.maxY, top = floor - 1024 + 16;
-    static const int8 sides[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };     // the mesh's -x +x -z +z
-    uint32 hidden = 0;
-    for (int32 s = 0; s < 4; s++)
+    int32 axis;                 // across which the portal lies: 0 x, 1 y, 2 z
+    int32 at;                   // where on it
+    int32 lo[2], hi[2];         // its rectangle on the other two, in their order
+};
+struct UnderHint
+{
+    uint8 level;
+    uint8 room;                 // the item's as the level starts
+    uint8 first, count;         // its ways in gUnderWays
+    uint16 item;
+};
+static const UnderHint* gUnderThings[UNDER_THINGS];     // the level's
+static const UnderWay* gUnderWayTable;          // depth_hints.h's gUnderWays
+static uint32 gUnderThingCount, gUnderMask;     // the mask: a bit for each item's index & 31
+static int32 gUnderY = 0x7FFFFFFF;              // the floor on VDP2's height (none: past every room)
+
+// a * b / c by the divider, its 64 bit dividend (renderer/faces.cpp mulDiv)
+static inline int32 underMulDiv(int32 a, int32 b, int32 c)
+{
+    const int64_t n = int64_t(a) * b;
+    volatile int32_t* const divider = (volatile int32_t*)0xFFFFFF00;
+    divider[0] = c;                 // DVSR
+    divider[4] = int32_t(n >> 32);  // DVDNTH
+    divider[5] = int32_t(n);        // DVDNTL: divides
+    return divider[5];
+}
+
+// a * b >> 16 (renderer/faces.cpp mulQ16)
+static inline int32 underMulQ16(int32 a, int32 b)
+{
+    int32_t high, low;
+    asm volatile("dmuls.l %2, %3\n\tsts mach, %0\n\tsts macl, %1\n\txtrct %0, %1"
+                 : "=&r"(high), "=&r"(low) : "r"(a), "r"(b) : "macl", "mach");
+    return low;
+}
+
+// Whether the floor hides a hinted item this frame.
+static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
+{
+    const vec3i &c = gCameraViewPos;
+    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
+        return false;
+    // its box in the world, as far round as it turns, from the camera
+    const AABBs &box = item->getBoundingBox(false);
+    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
+    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
+    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
+    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
+    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
+    const int32 cam[3] = { c.x, c.y, c.z };
+    static const uint8 kOther[3][2] = { { 1, 2 }, { 0, 2 }, { 0, 1 } };
+    int32 planeAxis = -1, planeAt = 0, fNear = 0, fFar = 0;
+    for (uint32 k = t.first; k < uint32(t.first + t.count); k++)
     {
-        const int32 nx = m[0] * sides[s][0] + m[1] * sides[s][1], nz = m[2] * sides[s][0] + m[3] * sides[s][1];
-        int32 ledge = 1024;     // how far up the side the lower of its two neighbours stands
-        for (int32 end = -1; end <= 1; end += 2)
+        const UnderWay &w = gUnderWayTable[k];
+        const int32 a = w.axis, p = w.at - cam[a];
+        const int32 near = p < 0 ? hi[a] : lo[a], far = p < 0 ? lo[a] : hi[a];
+        if (p < 0 ? far > p : far < p)
+            continue;       // the box on the camera's side of its plane: no line from one to the other crosses it
+        if (p < 0 ? near >= p : near <= p)
+            return false;   // the box across its plane: can't tell
+        // seen from the camera on the plane: the box's near side spreads it most, its far side least, so each
+        // bound from the one its sign takes (the last way's, if it was on the same plane)
+        if (a != planeAxis || p != planeAt)
         {
-            const int32 px = x + nx * 640 - nz * end * 448, pz = z + nz * 640 + nx * end * 448;
-            const Sector* sector = item->room->getRoom(px, floor - 512, pz)->getSector(px, pz);
-            if (sector->floor != NO_FLOOR) {
-                ledge = X_MIN(ledge, floor - (sector->floor << 8));
-            }
+            planeAxis = a;
+            planeAt = p;
+            fNear = underMulDiv(p, 1 << 16, near);
+            fFar = underMulDiv(p, 1 << 16, far);
         }
-        hidden |= ledge >= 1024 - 16 ? 1u << s : ledge >= 512 - 16 ? 32u << s : 0;
+        bool seen = true;
+        for (int32 o = 0; o < 2 && seen; o++)
+        {
+            const int32 j = kOther[a][o];
+            seen = underMulQ16(hi[j], hi[j] > 0 ? fNear : fFar) + cam[j] >= w.lo[o] &&
+                   underMulQ16(lo[j], lo[j] < 0 ? fNear : fFar) + cam[j] <= w.hi[o];
+        }
+        if (seen)
+            return false;   // seen through it
     }
-    bool open = false;
-    for (int32 corner = 0; corner < 4 && !open; corner++)
-    {
-        const int32 px = x + (corner & 1 ? 448 : -448), pz = z + (corner & 2 ? 448 : -448);
-        const Sector* sector = item->room->getRoom(px, floor - 512, pz)->getSector(px, pz);
-        open = sector->roomAbove != NO_ROOM || (sector->ceiling << 8) < top - 32;
-    }
-    return hidden | (open ? 0 : 16);
+    return true;
 }
 
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
         return;
+    const uint32 index = uint32(item - items);
+    for (uint32 i = 0; gUnderMask >> (index & 31) & 1 && i < gUnderThingCount; i++)
+    {
+        if (gUnderThings[i]->item == index && underThing(item, *gUnderThings[i]))
+            return;     // the floor hides it
+    }
     render::CallRecord* c = call(render::CALL_MODEL, gItemCount);
     if (!c)
         return;
@@ -166,8 +235,14 @@ void renderModel(const ItemObj* item)
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
+    if (item == (const ItemObj*)(const void*)players[0] && item->waterState == WATER_STATE_SURFACE)
+    {
+        // treading water: what of her is under the surface wobbles seen from above it, what
+        // is above it seen from under it (renderer/vertices.h FACE_WATERLINE)
+        c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
+    }
     if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
-        c->flags |= FACE_GRID | blockHidden(item) << FACE_HIDDEN_SHIFT;
+        c->flags |= FACE_GRID | blockFaces(item);
     }
 }
 
@@ -255,6 +330,92 @@ void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room
     }
 }
 
+static int32 gObjectsRoom = -1;       // renderObjectsRoom's
+static render::PoseEased* gEased;       // renderLevelLow's
+
+static_assert(BODY_STATUS == ITEM_FLAG_STATUS && BODY_INACTIVE == ITEM_FLAG_STATUS_INACTIVE, "bodies.h's status");
+
+// Whether anim's commands at its end make its item inactive (ANIM_CMD_KILL: a death animation's).
+static bool animKills(const Anim &anim)
+{
+    const int16* ptr = level.animCommands + anim.commandsStart;
+    for (int32 i = 0; i < anim.commandsCount; i++)
+    {
+        switch (*ptr++)
+        {
+            case ANIM_CMD_KILL:
+                return true;
+            case ANIM_CMD_OFFSET:
+                ptr += 3;
+                break;
+            case ANIM_CMD_JUMP:
+            case ANIM_CMD_SOUND:
+            case ANIM_CMD_EFFECT:
+                ptr += 2;
+                break;
+        }
+    }
+    return false;
+}
+
+// The animations the level's creatures rest in once dead (renderer/bodies.h): of each creature model the level
+// places, the animation after each of its death animations, its records in low work RAM.
+static void bodiesLevelLow()
+{
+    render::BodyAnim anims[32];
+    int32 count = 0;
+    for (int32 type = ITEM_WOLF; type <= ITEM_NATLA; type++)
+    {
+        const Model &model = level.models[type];
+        bool placed = false;
+        for (int32 i = 0; i < level.itemsCount && !placed; i++) {
+            placed = level.itemsInfo[i].type == type;
+        }
+        if (!placed || model.count <= 0)
+            continue;
+        // its animations: from its first to the next model's first (the last's, to the states, which the
+        // pack (pack_level.py) lays right after the animations)
+        int32 end = int32(((const uint8*)level.animStates - (const uint8*)level.anims) / sizeof(Anim));
+        for (int32 m = 0; m < ITEM_MAX; m++)
+        {
+            if (level.models[m].count > 0 && level.models[m].animIndex > model.animIndex && level.models[m].animIndex < end) {
+                end = level.models[m].animIndex;
+            }
+        }
+        for (int32 a = model.animIndex; a < end && count < 32; a++)
+        {
+            if (!animKills(level.anims[a]))
+                continue;
+            uint16 rest = level.anims[a].nextAnimIndex;
+            bool known = false;
+            for (int32 k = 0; k < count; k++) {
+                known = known || anims[k].anim == rest;
+            }
+            if (!known) {
+                anims[count++] = { rest, uint16(model.count) };
+            }
+        }
+    }
+    render::bodiesLevel(anims, count, [](uint32_t bytes) { return osLowAlloc(bytes); });
+}
+
+void renderLevelLow()
+{
+    gEased = (render::PoseEased*)osLowAlloc(POSE_EASED_ITEMS * sizeof(render::PoseEased));
+    bodiesLevelLow();
+}
+
+void renderObjectsRoom(int32 room)
+{
+    gObjectsRoom = room;
+}
+
+bool renderItemUnseen(int32 item)
+{
+    const int32_t camera[3] = { gCameraViewPos.x, gCameraViewPos.y, gCameraViewPos.z };
+    return render::viewItemUnseen(item, camera);
+}
+
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
@@ -264,23 +425,30 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
         c->args[1] = vy;
         c->args[2] = vz;
         c->args[3] = vg;
+        c->args[4] = gObjectsRoom + 1;
     }
 }
 
 void renderGlyph(int32 vx, int32 vy, int32 index)
 {
-    renderScreenSprite(vx, vy, 0x10000, index);
+    renderScreenSprite(vx, vy, 0x10000, index, true);
 }
 
-// A sprite on the screen at (vx, vy), its size scale / 65536 of its own
-// (retail's S_DrawScreenSprite, 0603b3c8).
-void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index)
+// The 2D's lines (LAYOUT_HEIGHT, the original's) centred on the frame's
+#define LAYOUT_TOP  ((FRAME_HEIGHT - LAYOUT_HEIGHT) >> 1)
+
+// A sprite on the screen at (vx, vy), its size scale / 65536 of its own, to
+// its right and bottom (retail's S_DrawScreenSprite, 0603b3c8: the pickups);
+// a glyph to a pixel short of them (retail's text, 0603abd0), its texels one
+// to a pixel at its own size, where the other way repeats a row and a column.
+void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph)
 {
+    vy += LAYOUT_TOP;
     const Sprite* sprite = level.sprites + index;
     int32 l = vx + (sprite->l * scale >> 16);
-    int32 r = vx + (sprite->r * scale >> 16);
+    int32 r = vx + ((sprite->r - glyph) * scale >> 16);
     int32 t = vy + (sprite->t * scale >> 16);
-    int32 b = vy + (sprite->b * scale >> 16);
+    int32 b = vy + ((sprite->b - glyph) * scale >> 16);
     if (l == r || t == b || r < 0 || b < 0 || l >= FRAME_WIDTH || t >= FRAME_HEIGHT)
         return;
     if (render::CallRecord* c = call(render::CALL_GLYPH, index))
@@ -297,7 +465,7 @@ static void renderRect(int32 x, int32 y, int32 width, int32 height, uint32 type,
     if (render::CallRecord* c = call(render::CALL_RECT, type))
     {
         c->args[0] = x;
-        c->args[1] = y;
+        c->args[1] = y + LAYOUT_TOP;
         c->args[2] = width;
         c->args[3] = height;
         c->args[4] = color;
@@ -357,6 +525,46 @@ void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int
     renderRect(x + width - 1, y, 1, height, FACE_TYPE_LINE_V, c2, z);
 }
 
+// A box or a line between two corners in the colours of the four at glow in facesother.s's kGlow: a box's
+// go round from its top left; a line's first two are its ends'.
+static void glowQuad(int32 x0, int32 y0, int32 x1, int32 y1, int32 glow, int32 z)
+{
+    if (render::CallRecord* c = call(render::CALL_QUAD, glow))
+    {
+        y0 += LAYOUT_TOP;
+        y1 += LAYOUT_TOP;
+        const bool line = x0 == x1 || y0 == y1;
+        const int32 a = x0 << 16 | y0, b = x1 << 16 | y1;
+        c->args[0] = a;
+        c->args[1] = line ? b : x1 << 16 | y0;
+        c->args[2] = b;
+        c->args[3] = line ? a : x0 << 16 | y1;
+        c->args[5] = z;
+    }
+}
+
+// Retail's shaded box (0602edc0, 0603b25c): its four quarters, from the top left round.
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z)
+{
+    const int32 w = width >> 1, h = height >> 1;
+    glowQuad(x,     y,     x + w - 1, y + h - 1, glow,      z);
+    glowQuad(x + w, y,     x + width - 1, y + h - 1, glow + 8,  z);
+    glowQuad(x + w, y + h, x + width - 1, y + height - 1, glow + 16, z);
+    glowQuad(x,     y + h, x + w - 1, y + height - 1, glow + 24, z);
+}
+
+// Retail's shaded outline (0602edc0, 0603b0f0): eight half sides from the top left round, a colour a corner and
+// a middle.
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z)
+{
+    static const uint8 kRound[9][2] = { {0, 0}, {1, 0}, {2, 0}, {2, 1}, {2, 2}, {1, 2}, {0, 2}, {0, 1}, {0, 0} };
+    for (int32 i = 0; i < 8; i++)
+    {
+        glowQuad(x + (kRound[i][0] * width >> 1), y + (kRound[i][1] * height >> 1),
+                 x + (kRound[i + 1][0] * width >> 1), y + (kRound[i + 1][1] * height >> 1), glow + i * 2, z);
+    }
+}
+
 // Bar rows top to bottom: health and air retail's (its base (15, 15, 15)
 // through the gouraud tables at 0x06063abc and 0x06063ad8).
 static const uint16 BAR_COLORS[BAR_MAX][BAR_HEIGHT] = {
@@ -409,6 +617,47 @@ static void view(int32_t camera[3], int32_t m[12])
 // its own after the scene behind it).
 static int32_t gSceneCamera[3], gSceneView[12];
 
+// The store's panels drawn simpler far off (MeshMip); none: null.
+static const uint8* gMips;
+
+#define MIP_UNSEEN  0x7FFFFFFF
+
+// World point p's x on the screen from its centre, in the scene's view; MIP_UNSEEN too near or behind it.
+// In quarter units, so that no product overflows within 2^19 units of the camera.
+static __attribute__((noinline)) int32 mipsScreenX(const int32_t* p)
+{
+    const int32 dx = (p[0] - gSceneCamera[0]) >> 2, dy = (p[1] - gSceneCamera[1]) >> 2;
+    const int32 dz = (p[2] - gSceneCamera[2]) >> 2;
+    const int32_t* m = gSceneView;
+    const int32 z = (m[8] * dx + m[9] * dy + m[10] * dz) >> FIXED_SHIFT;
+    if (z < 16)
+        return MIP_UNSEEN;
+    return (((m[0] * dx + m[1] * dy + m[2] * dz) >> FIXED_SHIFT) << 8) / z;    // the view's x row: a focal length of 256
+}
+
+// Each panel's record for the frame (MeshMip): the simplest whose width is
+// still past how wide across the screen the panel's middle line is. The mesh
+// stands in one placed static alone (the packer's check), so its slot in the
+// mesh table is that static's.
+static void mipsPick()
+{
+    const uint8* at = gMips + 4;
+    for (uint32 n = *(const uint16*)gMips; n; n--)
+    {
+        const render::MeshMip* mip = (const render::MeshMip*)at;
+        at += sizeof(render::MeshMip) + mip->levels * sizeof(render::MeshMipLevel);
+        const int32 left = mipsScreenX(mip->left), right = mipsScreenX(mip->right);
+        int32 k = 0;
+        if (left != MIP_UNSEEN && right != MIP_UNSEEN)
+        {
+            while (k + 1 < mip->levels && abs(right - left) < mip->level[k + 1].below) {
+                k++;
+            }
+        }
+        gMeshIndex[mip->mesh] = mip->level[k].record;
+    }
+}
+
 // The next frame's walk, what it walked from and that it has been: the
 // slave's, in this frame's render (main.cpp nextFrame); renderWalk takes it
 // if the frame's view is that.
@@ -445,6 +694,9 @@ Room** renderWalk(Room* cameraRoom)
 {
     static Room* visible[ROOMS_LISTED + 1];
     view(gSceneCamera, gSceneView);
+    if (gMips) {
+        mipsPick();
+    }
     planeView(gSceneCamera, gSceneView, gSaveGame.flipped != 0);
     int32_t vp[4] = { viewport.x0, viewport.y0, viewport.x1, viewport.y1 };
     uint32_t room = uint32(cameraRoom - rooms);
@@ -464,6 +716,7 @@ Room** renderWalk(Room* cameraRoom)
     gAheadWalked = false;
     gWalked = true;
     renderPoll();   // the last list up if VDP1 is done: the slave's faces may follow at once
+    render::frameUnionClip(!planeLevel() || planeUnionClip());  // planes.txt says which plane levels keep it
     render::frameRoomsStart(!gListPending);  // the slave on them at once
 
     const render::RoomsContext &walk = render::roomsContext();
@@ -574,9 +827,84 @@ static void shadesBuild(int32 now)
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
 
+#ifdef VRAM_STUDY
+// testing (issue 435, tools/vramstudy.py): each frame's use of VDP1 VRAM as its list was made, the last 256 kept
+// for a driver to read (tools/perfsoak.py beside gPerfRing). Every level is given the shaded copies.
+namespace render { extern uint32_t gTexturesRefused[4]; }
+static uint32 gCopiesRefused[2];
+static uint32 gDeepRefused[2];     // of them, darker than gouraud's 16 steps
+struct VramFrame
+{
+    uint16 faces;               // commands in the list
+    uint8 full, mip1, mip2;     // the room texture cache's slots drawn from, by pool
+    uint8 uploads;              // textures sent to it
+    uint8 refusedFull, refusedMip, refusedQueue;    // textures it had no slot for (all drawn from), or no upload room
+    uint8 fullSlots;            // the full-res pool's slots this level
+    uint16 copies[2];           // the master's and the slave's shaded copies drawn from
+    uint16 deep[2];             // of them, darker than gouraud's 16 steps
+    uint16 live[2];             // drawn from in this frame or the last: not to be replaced
+    uint16 refused[2];          // copies wanted with both their slots live
+    uint16 refusedDeep[2];      // of them, darker than gouraud's 16 steps: drawn 16 steps down at most that frame
+};
+extern VramFrame gVramRing[256] asm("_gVramRing");
+extern uint32 gVramRingAt asm("_gVramRingAt");
+VramFrame gVramRing[256];
+uint32 gVramRingAt;
+
+static void vramStudyFrame()
+{
+    VramFrame &f = gVramRing[gVramRingAt & 255];
+    f.faces = uint16(gStats.faces);
+    const render::DetailSlot* slots = render::texturesSlots();
+    const uint32 frame = render::gRoomTextures.frame;
+    uint32 used[3] = {};
+    for (uint32 i = 0; i < DETAIL_SLOTS; i++)
+    {
+        if (slots[i].frame == frame)
+            used[i < DETAIL_FULL_SLOTS ? 0 : i < DETAIL_FULL_SLOTS + DETAIL_MIP_SLOTS ? 1 : 2]++;
+    }
+    f.full = uint8(used[0]);
+    f.mip1 = uint8(used[1]);
+    f.mip2 = uint8(used[2]);
+    f.uploads = uint8(render::gFrameTextures.count);
+    f.refusedFull = uint8(X_MIN(render::gTexturesRefused[0], 255u));
+    f.refusedMip = uint8(X_MIN(render::gTexturesRefused[1] + render::gTexturesRefused[2], 255u));
+    f.refusedQueue = uint8(X_MIN(render::gTexturesRefused[3], 255u));
+    memset(render::gTexturesRefused, 0, sizeof(render::gTexturesRefused));
+    f.fullSlots = uint8(detailFullSlots());
+    for (int32 c = 0; c < 2; c++)
+    {
+        const render::ShadeCache &cache = gShadeCaches[c];
+        uint32 copies = 0, deep = 0, live = 0;
+        for (int32 i = 0; i < 256; i++)
+        {
+            if (!cache.keys[i])
+                continue;
+            if (cache.frames[i] == cache.frame)
+            {
+                copies++;
+                deep += cache.keys[i] >> 31;
+            }
+            live += cache.frames[i] + 1 >= cache.frame;
+        }
+        f.copies[c] = uint16(copies);
+        f.deep[c] = uint16(deep);
+        f.live[c] = uint16(live);
+        f.refused[c] = uint16(X_MIN(gCopiesRefused[c], 0xFFFFu));
+        f.refusedDeep[c] = uint16(X_MIN(gDeepRefused[c], 0xFFFFu));
+        gCopiesRefused[c] = 0;
+        gDeepRefused[c] = 0;
+    }
+    gVramRingAt++;
+}
+#endif
+
 // A copy for the key, in the pair of slots holding index whose copy was drawn
 // longest ago, unless both are drawn this frame or the last (VDP1 may be
-// drawing that one): its table address / 8, or 0.
+// drawing that one): its table address / 8, or 0. The copies hold for the
+// level: their tables come with it, and the inventory's item textures never
+// reach them (tools/pack_level.py vram_check). Forgetting them in play would
+// let this write over those VDP1 is drawing from.
 #ifdef DEEP_STATS
 namespace render { extern "C" { extern volatile uint32_t gDeepStats[2][8]; extern const ShadeCache* gStatMaster; } }
 #endif
@@ -594,6 +922,10 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     {
 #ifdef DEEP_STATS
         render::gDeepStats[cache == &gShadeCaches[0] ? 0 : 1][5]++;
+#endif
+#ifdef VRAM_STUDY
+        gCopiesRefused[cache == &gShadeCaches[0] ? 0 : 1]++;
+        gDeepRefused[cache == &gShadeCaches[0] ? 0 : 1] += key >> 31;
 #endif
         return 0;
     }
@@ -621,24 +953,13 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
     return table >> 3;
 }
 
-// Every copy stale: the tables they copy, or the VRAM they live in, changed.
-// Their slots free, as if never drawn.
-static void shadeTablesReset()
-{
-    for (int32 i = 0; i < 2; i++)
-    {
-        memset(gShadeCaches[i].keys, 0, sizeof(gShadeCaches[i].keys));
-        memset(gShadeCaches[i].frames, 0, sizeof(gShadeCaches[i].frames));
-    }
-}
-
 // --- the level --------------------------------------------------------------
 
 // The draw order hints (saturn/depth_hints.txt), the level's in hints.h's
 // layout.
 typedef render::DepthHint DepthHint;
 enum DepthHintKind { DEPTH_HINT_ITEM, DEPTH_HINT_STATIC };
-#include "depth_hints.h"
+#include "depth_hints.h"     // ... and its things under the floor on VDP2 (underThing)
 
 #define MAX_LEVEL_HINTS 32
 static DepthHint gLevelHints[MAX_LEVEL_HINTS];
@@ -754,6 +1075,13 @@ static uint16 roomBlack(const Room &room)
     return uint16(FOG_MIN + (31 - (brightest >> SHADE_FINE)) * 256);
 }
 
+// What can't show from some boxes in the level (tools/viewfaces.py), null for none.
+static render::ViewFaces* viewFaces()
+{
+    const render::MeshStore* store = (const render::MeshStore*)osMeshStore();
+    return store->index < sizeof(render::MeshStore) || !store->view ? NULL : (render::ViewFaces*)((uint8*)store + store->view);
+}
+
 // The rooms' tables from rooms[] as they stand (again after a flip map).
 static void roomTables()
 {
@@ -796,6 +1124,19 @@ static void roomTables()
         g.water = after[0] | after[1] | after[2] | after[3] ? uint32(after) : 0;
     }
     render::roomsPortalsPrepare(gPortals, portals);
+
+    render::ViewFaces* v = viewFaces();
+    for (uint32 k = 0; v && k < v->rooms; k++)
+    {
+        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
+        r.room = NO_VIEW_ROOM;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            if (rooms[i].info == level.roomsInfo + r.data) {
+                r.room = i;
+            }
+        }
+    }
 }
 
 // A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
@@ -848,6 +1189,11 @@ void renderTexturesShifted()
 void renderHideWith(RenderHide hide)
 {
     render::roomsHideWith(hide);
+}
+
+bool renderRoomFilled(int32 room)
+{
+    return gRoomLevel[room].flags & ROOM_EMPTY;
 }
 
 int32 renderListCopy(uint16_t* out, int32 max)
@@ -963,6 +1309,61 @@ static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const ui
     }
 }
 
+// A dark rock's (tools/pack_level.py DARK_ROCK): its table holds its colours at light ROCK_BASE, and its steps
+// off, below 0 a level brighter each, are fitted so at every light, as a level added to all of them past the
+// base would turn its black grey (tools/planepack.py rock_adds, the same).
+#define TEX_ATTR_DARK_ROCK  0x0800
+#define ROCK_BASE           16
+
+static void rockCurve(const uint16* colours, const uint32* counts, int8* curve)
+{
+    static const int32 luma[3] = { 77, 150, 29 };
+    static const int8 dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };
+    uint32 total = 0;
+    for (int32 c = 0; c < 16; c++) {
+        total += counts[c];
+    }
+    int32 last = -15;
+    for (int32 l = 31; l >= 0; l--)
+    {
+        int32 want[16];
+        for (int32 c = 0; c < 16; c++)
+        {
+            want[c] = 0;
+            for (int32 k = 0; k < 3; k++)
+            {
+                const int32 lit = ((colours[c] >> (5 * k)) & 31) * 8 * l / ROCK_BASE;
+                int32 sum = 0;
+                for (int32 i = 0; i < 16; i++) {
+                    sum += X_CLAMP(lit + dither[i], 0, 255) >> 3;
+                }
+                want[c] += luma[k] * sum;
+            }
+        }
+        uint32 least = 0xFFFFFFFF;
+        for (int32 d = last; d < 32; d++)
+        {
+            uint32 err = 0;
+            for (int32 c = 0; c < 16; c++)
+            {
+                int32 seen = 0;
+                for (int32 k = 0; k < 3; k++) {
+                    seen += luma[k] * X_CLAMP(((colours[c] >> (5 * k)) & 31) - d, 0, 31);
+                }
+                const int32 diff = (seen * 16 - want[c]) >> 8;
+                err += (counts[c] * 256 / total) * uint32(diff * diff);
+            }
+            if (err < least)
+            {
+                least = err;
+                last = d;
+            }
+        }
+        curve[l] = int8(last);
+    }
+    curve[32] = curve[31];
+}
+
 // What a table k steps down is off by over the texels: at a corner as lit as the texture, where the
 // gouraud lifts the channels the table took to 0, and at one hi steps down, past what it can darken.
 static uint32 pickLight(const uint32* counts, int32 k)
@@ -1001,8 +1402,24 @@ static void rebasePicks(const uint32* counts, uint8* picks)
 namespace render { void facesStepShades(); }
 #endif
 static_assert(REBASE_TEXTURES == MAX_ROOM_TEXTURES, "a room texture's shades by its material");
+#ifdef VRAM_STUDY
+// testing (issue 435): how the level's room textures came out of rebaseInit, for a driver to read
+struct RebaseReport
+{
+    uint32 materials, rebased, noTexels, outOfTables, outOfRam, pastSlots, off, classes;
+};
+extern RebaseReport gRebaseReport asm("_gRebaseReport");
+RebaseReport gRebaseReport;
+#define REBASE_REPORT(field) (gRebaseReport.field++)
+#else
+#define REBASE_REPORT(field) ((void)0)
+#endif
 static void rebaseInit(uint32 count)
 {
+#ifdef VRAM_STUDY
+    memset(&gRebaseReport, 0, sizeof(gRebaseReport));
+    gRebaseReport.materials = count;
+#endif
     render::ShadeRebase &r = render::gShadeRebase;
     const render::Texture* textures = (const render::Texture*)level.textures;
     uint32 lo = 0xFFFF, hi = 0;
@@ -1036,7 +1453,10 @@ static void rebaseInit(uint32 count)
     return;
 #endif
     if (lo > hi || !gPs1Colours || !PS1_LIGHTING || render::gHue.byShade)
+    {
+        REBASE_REPORT(off);
         return;
+    }
     static uint16 ps1[PS1_BASE][32];
     for (int32 l = 0; l < PS1_BASE; l++)
     {
@@ -1055,8 +1475,13 @@ static void rebaseInit(uint32 count)
     for (uint32 i = 0; i < count; i++)
     {
         const render::RoomMaterial &m = render::gRoomMaterials[i];
-        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD) || !textures[i].reserved)
+        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
             continue;
+        if (!textures[i].reserved)
+        {
+            REBASE_REPORT(noTexels);
+            continue;
+        }
         uint16 colours[16];
         const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
         for (int32 c = 0; c < 16; c++) {
@@ -1085,16 +1510,22 @@ static void rebaseInit(uint32 count)
             rebaseCurve(ps1, colours, counts, own);
             curve = own;
         }
+        const bool rock = textures[i].attr & TEX_ATTR_DARK_ROCK;
+        int8 rocks[33];
+        if (rock) {
+            rockCurve(colours, counts, rocks);
+        }
         uint16 shades[ROOM_SHADES];
         for (int32 s = 0; s < ROOM_SHADES; s++)
         {
 #ifdef FINE_LIGHT
             const int32 q = 1 << SHADE_FINE, fine = X_MAX(31 * q - s, 0), light = fine >> SHADE_FINE, part = fine & (q - 1);
-            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
+            const int32 d = rock ? (rocks[light] * (q - part) + rocks[light + 1] * part + q / 2) >> SHADE_FINE
+                          : light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
                                               : (curve[light] * (q - part) + curve[light + 1] * part + q / 2) >> SHADE_FINE;
 #else
             const int32 light = 31 - s;
-            const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
+            const int32 d = rock ? rocks[light] : light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
 #endif
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }
@@ -1108,20 +1539,34 @@ static void rebaseInit(uint32 count)
         if (cls == rebaseClasses)
         {
             if (rebaseClasses == REBASE_CLASSES)
+            {
+                REBASE_REPORT(outOfTables);
                 continue;       // out of tables: the level's shades
+            }
 #ifdef FINE_LIGHT
             if (!osHighAlloc(sizeof(shades)))
+            {
+                REBASE_REPORT(outOfRam);
                 continue;       // out of high work RAM: the level's shades
+            }
 #endif
             memcpy(CLASS(cls), shades, sizeof(shades));
             memcpy(render::gRebasePicks[cls], picks, sizeof(picks));
             rebaseClasses++;
         }
         const uint32 slot = ((m.w1 & 0xFFFF) - lo) / 4;
+        if (slot < slots) {
+            REBASE_REPORT(rebased);
+        } else {
+            REBASE_REPORT(pastSlots);
+        }
         for (int32 level = 0; level <= m.mips && slot + level < slots; level++) {
             render::gRebaseClassOf[slot + level] = uint8(cls);
         }
     }
+#ifdef VRAM_STUDY
+    gRebaseReport.classes = rebaseClasses;
+#endif
 #ifdef FINE_COMPACT
     render::facesCompactInit(rebaseClasses);
 #endif
@@ -1138,38 +1583,34 @@ static void rebaseInit(uint32 count)
 }
 
 // Hue rows (faces.h HueShading, tools/huerows.py): a level whose room colour tables hold palette
-// numbers, every entry with the top bit clear and priority bit 13 set. VDP2 reads them as sprite type
-// 4 from CRAM HUE_CRAM_FIRST on (the rows the plane's colours bring, plane.cpp), and darkens those
-// pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with the line colour
-// screen, black, inserted under the sprites (its table plane.cpp writes). Other pixels, RGB ones
-// among them, stay at priority 6 and aren't mixed.
-#define HUE_CRAM_FIRST      768         // tools/huerows.py CRAM_FIRST
-#define HUE_CODES_AT        1568        // tools/huerows.py CODES_AT: each room shade's step code, a word each
-#define HUE_PIXEL_MASK      0xE000      // a pixel on hue rows: top bit clear, priority bit 13 set
-#define HUE_PIXEL           0x2000
+// numbers. VDP2 reads them as sprite type 4 from colour RAM in its 1024-colour mode, 8 bits a channel,
+// and darkens those pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with
+// the line colour screen, black, inserted under the sprites. Other pixels, RGB ones among them, stay at
+// priority 6 and aren't mixed. The rows, step codes and copies' distances come in a block of the
+// level's textures, found by its first words. A trial: not on a level with a VDP2 floor.
+struct HueBlock                             // tools/huerows.py block
+{
+    uint32 magic[4];
+    uint32 rgb, fine;                       // the copies' distances, 8 bytes each
+    uint8 codes[ROOM_SHADES];               // each room shade's step code
+    uint32 rows[1024];                      // CRAM, 0x00BBGGRR
+};
 #define SPCTL_TYPE4         0x0004      // sprite type 4: PR 14-13, CC 12-10, DC 9-0
 #define SPCTL_CALC_PRI5     0x1500      // colour calculation where the priority number is 5
 #define CCCTL_SPCCEN        0x0040      // colour calculation on sprites, by ratio, the top image's
 #define LNCLEN_SPLCEN       0x0020      // the line colour screen inserted under the sprites
-#define CRAOFB_SPRITE_ROWS  0x0030      // sprite colour RAM offset 3: CRAM 768 on (RBG0's 0)
+#define LINE_COLOUR_ADDR    0x7FFFC     // its table, a word: CRAM 0, black; before the back screen's colour
 #define VDP2_CCRS(n)        REG16(0x25F80100 + 2 * (n))
 
-static bool hueLevel(uint32 count)
+static const volatile HueBlock* hueBlock()
 {
-    for (uint32 i = 0; i < count; i++)
+    for (uint32 at = VDP1_VRAM; at + sizeof(HueBlock) <= VDP1_VRAM + 0x80000; at += 32)
     {
-        const render::RoomMaterial &m = render::gRoomMaterials[i];
-        if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
-            continue;
-        const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + (m.w1 & 0xFFFF) * 8);
-        for (int32 c = 0; c < 16; c++)
-        {
-            if ((table[c] & HUE_PIXEL_MASK) != HUE_PIXEL)
-                return false;
-        }
-        return true;
+        const volatile HueBlock* b = (const volatile HueBlock*)at;
+        if (b->magic[0] == 0x48554532 && b->magic[1] == 0x524F5753 && b->magic[2] == 0x5A5A1234 && b->magic[3] == 0xC3C3A5A5)
+            return b;
     }
-    return false;
+    return nullptr;
 }
 
 // The scene behind the inventory (screen.cpp screenCapture) is the frame buffer's words in VDP2's
@@ -1177,37 +1618,49 @@ static bool hueLevel(uint32 count)
 static void hueCapture(uint16_t* pixels, uint32_t count)
 {
     volatile uint16* p = uncached(pixels);
-    const volatile uint16* cram = (const volatile uint16*)VDP2_CRAM + HUE_CRAM_FIRST;
+    const volatile uint32* cram = (const volatile uint32*)VDP2_CRAM;
     for (uint32 i = 0; i < count; i++)
     {
         const uint32 w = p[i];
         if ((w & 0x8000) || !(w & 0x6000))
             continue;           // RGB, or nothing drawn
         const uint32 c = cram[w & 0x3FF], k = (w & 0x4000) ? 32 : render::gHueStrengths[(w >> 10) & 7];
-        p[i] = uint16(0x8000 | ((((c >> 10) & 31) * k) >> 5) << 10 | ((((c >> 5) & 31) * k) >> 5) << 5 |
-                      (((c & 31) * k) >> 5));
+        p[i] = uint16(0x8000 | ((((c >> 16) & 255) * k) >> 8) << 10 | ((((c >> 8) & 255) * k) >> 8) << 5 |
+                      (((c & 255) * k) >> 8));
     }
 }
 
-static void hueInit(uint32 count)
+static void hueInit()
 {
-    const bool on = gPs1Colours && PS1_LIGHTING && planeLevel() && hueLevel(count);
+    const volatile HueBlock* b = gPs1Colours && PS1_LIGHTING && !planeLevel() ? hueBlock() : nullptr;
+    const bool on = b != nullptr;
     uint8 codes[ROOM_SHADES];
-    const volatile uint16* cram = (const volatile uint16*)VDP2_CRAM + HUE_CODES_AT;
     for (int32 s = 0; on && s < ROOM_SHADES; s++) {
-        codes[s] = uint8(cram[s]);
+        codes[s] = b->codes[s];
     }
-    const uint32 rgb = on ? (cram[ROOM_SHADES] & 0xFF) | (cram[ROOM_SHADES + 1] & 0xFF) << 8 : 0;
-    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, codes, rgb);
-    VDP2_SPCTL = SPCTL_SPCLMD | (on ? SPCTL_TYPE4 | SPCTL_CALC_PRI5 : 0);
-    VDP2_CRAOFB = on ? CRAOFB_SPRITE_ROWS : 0;
-    for (int32 n = 0; n < 4; n++) {
-        // (strength 0 is never mixed: priority register 2)
-        VDP2_CCRS(n) = uint16((31 - render::gHueStrengths[2 * n + 1]) << 8 | (31 - X_MIN(render::gHueStrengths[2 * n], 31)));
-    }
-    VDP2_LNCLEN = on ? LNCLEN_SPLCEN : 0;
-    VDP2_CCCTL = on ? CCCTL_SPCCEN : 0;
+    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, codes, on ? b->rgb : 0, on ? b->fine : 0);
     screenSpriteCalc(on);
+    if (on)
+    {
+        volatile uint32* cram = (volatile uint32*)VDP2_CRAM;
+        for (int32 n = 0; n < 1024; n++) {
+            cram[n] = b->rows[n];
+        }
+        REG16(VDP2_VRAM + LINE_COLOUR_ADDR) = 0;
+        VDP2_LCTAU = (LINE_COLOUR_ADDR >> 17) & 7;
+        VDP2_LCTAL = (LINE_COLOUR_ADDR >> 1) & 0xFFFF;
+        VDP2_CRAOFB = 0;
+        for (int32 n = 0; n < 4; n++) {
+            // (strength 0 is never mixed: priority register 2)
+            VDP2_CCRS(n) = uint16((31 - render::gHueStrengths[2 * n + 1]) << 8 | (31 - X_MIN(render::gHueStrengths[2 * n], 31)));
+        }
+        VDP2_LNCLEN = LNCLEN_SPLCEN;
+        VDP2_CCCTL = CCCTL_SPCCEN;
+    }
+    else if (!planeLevel()) {
+        VDP2_LNCLEN = VDP2_CCCTL = 0;
+    }
+    VDP2_SPCTL = SPCTL_SPCLMD | (on ? SPCTL_TYPE4 | SPCTL_CALC_PRI5 : 0);
     screenCaptureConvert(on ? hueCapture : nullptr);
     crashLog("HUE", on);
 }
@@ -1270,7 +1723,74 @@ static render::Command clearCommand()
     return c;
 }
 
+static void ringLevel(uint8* store);
 static void crystalLevel(const uint8* store, uint32 offset);
+
+// A level's draw distance with the PlayStation's light, whose fog ends in black, where that is short of DRAW_FAR: the
+// rooms, what stands in them and the planes all end there, nothing past it left to show but a save crystal's speck.
+// By half sectors, the farther of what the bot's play of the level needs to look as it does at DRAW_FAR
+// (tools/picsoak.py) and what the light and the open space let be seen from anywhere she can stand (tools/fogsight.py,
+// its worst places looked at). The Colosseum has none: from its stands the arena's sand and pillars show to DRAW_FAR.
+// None is nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
+static const struct { LevelID level; int32 far; } gFogLines[] = {
+    { LVL_TR1_1,   17408 },
+    { LVL_TR1_2,   17408 },
+    { LVL_TR1_3A,  19968 },
+    { LVL_TR1_3B,  17408 },
+    { LVL_TR1_4,   16384 },
+    { LVL_TR1_6,   18432 },
+    { LVL_TR1_7A,  17408 },
+    { LVL_TR1_7B,  17408 },
+    { LVL_TR1_8A,  18944 },
+    { LVL_TR1_8B,  17920 },
+    { LVL_TR1_8C,  19968 },
+    { LVL_TR1_10A, 17408 },
+    { LVL_TR1_10B, 16896 },
+    { LVL_TR1_10C, 16896 },
+};
+
+int32 renderDrawFar(LevelID level)
+{
+    if (!gPs1Colours || !PS1_LIGHTING)
+        return DRAW_FAR;
+#ifdef FOG_LINE     // testing: a word of the program's data, so that builds that differ in it alone lie alike
+    static volatile int32 line = FOG_LINE;
+    return line;
+#endif
+    for (uint32 i = 0; i < sizeof(gFogLines) / sizeof(gFogLines[0]); i++) {
+        if (gFogLines[i].level == level)
+            return gFogLines[i].far;
+    }
+    return DRAW_FAR;
+}
+
+#if defined(HW_LOG) || defined(PERF_SOAK)
+static int32 gDrawFar;      // the frames' now
+
+// Testing: the draw distance to change to at the next frame's top, 0 as it is (the debug menu, tools/picsoak.py).
+extern "C" { volatile int32 gDrawFarWanted; }
+
+void renderDrawFarStep()
+{
+    const int32 far = *uncached(&gDrawFarWanted);
+    if (far && far != gDrawFar)
+    {
+        gDrawFar = far;
+        render::frameFar(far);
+        planeFar(far);
+    }
+}
+
+bool renderFogLineOn()
+{
+    return gDrawFar != DRAW_FAR;
+}
+
+void renderFogLineSet(bool on)
+{
+    *uncached(&gDrawFarWanted) = on ? renderDrawFar(gLevelID) : DRAW_FAR;
+}
+#endif
 
 void renderLevelInit()
 {
@@ -1281,6 +1801,11 @@ void renderLevelInit()
     gSceneSwept = gLevelID == LVL_TR1_3A || planeLevel();
     render::facesFloorSet(planeFloorY());
     render::roomsFloorSet(planeFloorY());
+    gUnderY = planeFloorY();
+    int32_t dips;
+    const PlaneDip* dip = planeDips(dips);
+    static_assert(sizeof(PlaneDip) == sizeof(render::FloorDip), "faces.h FloorDip");
+    render::facesFloorDips((const render::FloorDip*)dip, dips, planeCeilingY());
     vdp1EraseFrames(gSceneSwept);
     *uncached(&render::gFacesVoidWay) = gSceneSwept ? render::FACE_VOIDS_NONE : render::FACE_VOIDS_BOXED;
 
@@ -1288,7 +1813,11 @@ void renderLevelInit()
 
     // the shaded copies, at the top of the cache, if it can spare them
     uint32 shadeBytes = 2 * 256 * SHADE_TABLE_SIZE;
+#ifdef VRAM_STUDY
+    uint32 vram = detailReserveTop(shadeBytes);     // in every level, to count what they use
+#else
     uint32 vram = detailSpareBytes() >= shadeBytes ? detailReserveTop(shadeBytes) : 0;
+#endif
     for (int32 i = 0; i < 2; i++)
     {
         render::ShadeCache &c = gShadeCaches[i];
@@ -1333,7 +1862,10 @@ void renderLevelInit()
         while (1);  // TODO error screen
     }
     const uint8* storeBytes = (const uint8*)store;
+    ringLevel((uint8*)store);
     crystalLevel(storeBytes, store->crystal);
+    render::bodiesFar(store->bodies ? (const uint16_t*)(storeBytes + store->bodies) : nullptr);
+    gMips = store->mips ? storeBytes + store->mips : nullptr;
 
     render::DrawsLevel d;
     d.anims = (const render::GameAnim*)level.anims;
@@ -1354,12 +1886,15 @@ void renderLevelInit()
     d.flashMesh = flash.count > 0 ? d.meshIndex[flash.start] : NO_MESH;
     extern bool isCutsceneLevel();      // level.h
     d.actors = isCutsceneLevel();
+    d.plants = store->plants ? (const uint16_t*)(storeBytes + store->plants) : nullptr;
+    d.reach = store->reach ? (const uint16_t*)(storeBytes + store->reach) : nullptr;
     render::drawsInit(d);
 
     render::PoseLevel p;
     p.sines = (const uint32_t*)gSinCosTable;
     p.nodes = (const uint8_t*)level.nodes;
     p.lights = gLights;
+    p.eased = gEased;
     render::poseInit(p);
 
     render::RoomsLevel r;
@@ -1381,7 +1916,11 @@ void renderLevelInit()
         crashLog("VERTS", uint32(failed));
         while (1);  // TODO error screen
     }
-    render::frameFar(DRAW_FAR);
+    render::frameFar(renderDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
+#if defined(HW_LOG) || defined(PERF_SOAK)
+    gDrawFar = renderDrawFar(gLevelID);
+    *uncached(&gDrawFarWanted) = 0;
+#endif
     render::roomsTiny(TINY_WINDOW);
 
     uint32 hints = 0;
@@ -1393,6 +1932,17 @@ void renderLevelInit()
     }
     render::hintsInit(gLevelHints, hints);
 
+    gUnderThingCount = gUnderMask = 0;
+    gUnderWayTable = gUnderWays;
+    for (uint32 i = 0; i < sizeof(gUnderHints) / sizeof(gUnderHints[0]) && gUnderThingCount < UNDER_THINGS; i++)
+    {
+        if (gUnderHints[i].level == gLevelID && gUnderY != 0x7FFFFFFF)
+        {
+            gUnderThings[gUnderThingCount++] = gUnderHints + i;
+            gUnderMask |= 1u << (gUnderHints[i].item & 31);
+        }
+    }
+
     uint32 boxes = 0;
     for (uint32 i = 0; i < sizeof(gOccluders) / sizeof(gOccluders[0]) && boxes < MAX_LEVEL_BOXES; i++)
     {
@@ -1401,6 +1951,7 @@ void renderLevelInit()
         }
     }
     render::roomsSolidBoxes(gLevelBoxes, boxes);
+    render::roomsViewFaces(viewFaces());
 
     // the room textures: those the rooms' faces take
     uint32 roomTextures = 0;
@@ -1429,6 +1980,15 @@ void renderLevelInit()
     f.shade[1] = vram ? &gShadeCaches[1] : nullptr;
     f.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_HSS;
     f.lod = ROOM_TEXELS;
+    // room faces seen edge on, and thin strips VDP1 walks dear, left out (faces.h EDGE_LINES) where VDP1 needs it:
+    // Palace Midas's garden (OPEN_ISSUES 437). Tihocan leaves out the faces edge on alone: a thin strip there is the
+    // statues' platform's top. Every other level draws every face, and the test costs it nothing.
+    // Tihocan's slivers are drawn as two triangles: the fight at its end, seen from the water
+#if defined(SLIVERS) && SLIVERS > 0
+    f.edges = SLIVERS >> gLevelID & 1;      // testing
+#else
+    f.edges = gLevelID == LVL_TR1_6 ? 2 : gLevelID == LVL_TR1_7B;
+#endif
     for (int32 l = 0; l < 3; l++) {
         f.pools[l] = gDetailPoolVram[l];
     }
@@ -1438,9 +1998,10 @@ void renderLevelInit()
     f.vertices = gVertices;
     extern bool isCutsceneLevel();      // level.h
     f.meshesByDepth = isCutsceneLevel();
+    f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
-    hueInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
+    hueInit();
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
@@ -1507,6 +2068,61 @@ static int32 gCrystalNearest;           // its, -1: none yet
 static bool gCrystalColours;            // its colours to VDP1 with the faces
 static uint32 gCrystalFaces[CRYSTAL_FACES_MAX * CRYSTAL_SIDE * CRYSTAL_SIDE / 8];   // the list's, staged
 static bool gCrystalStaged;
+
+// --- the inventory ring's meshes ----------------------------------------------
+
+// Those only the ring draws lie in VDP2's VRAM (os.cpp osRingMeshes), and are read in the rooms' rotations
+// (verticesRoomsRoom), which the ring's frames don't use: copied there before the first of them, and again
+// after any frame with rooms (the scene behind the ring drawn again).
+static const void* gRing;       // none: with the level's others
+static uint32 gRingBytes;
+static bool gRingIn;            // they're in the rooms' rotations
+
+static void ringCopy()
+{
+    uint32_t room;
+    uint32* out = (uint32*)render::verticesRoomsRoom(room);
+    const volatile uint32* in = (const volatile uint32*)gRing;
+    for (uint32 i = 0; i < gRingBytes / 4; i += 4)
+    {
+        out[i] = in[i];
+        out[i + 1] = in[i + 1];
+        out[i + 2] = in[i + 2];
+        out[i + 3] = in[i + 3];
+    }
+    gRingIn = true;
+}
+
+// The level's store with the ring's records where they're read, copied there for the renderer's tables (verticesInit).
+static void ringLevel(uint8* store)
+{
+    const render::MeshStore* s = (const render::MeshStore*)store;
+    gRing = osRingMeshes(gRingBytes);
+    gRingIn = false;
+    if (!gRing)
+        return;
+    uint32_t room;
+    const uint32 at = uint32(render::verticesRoomsRoom(room));
+    if (gRingBytes > room)
+    {
+        crashLog("RING", gRingBytes);
+        while (1);  // TODO error screen
+    }
+    ringCopy();
+    // an offset from the store, past its end or before its start
+    const uint32 move = at - (uint32(store) + s->ring);
+    uint32* records = (uint32*)(store + s->records);
+    uint32* sets = (uint32*)(store + s->faceSets);
+    for (uint32 i = 0; i < s->recordCount; i++)
+    {
+        if (records[i] >= s->ring) {
+            records[i] += move;
+        }
+        if (sets[i] + s->faceSets >= s->ring) {
+            sets[i] += move;
+        }
+    }
+}
 
 static void crystalLevel(const uint8* store, uint32 offset)
 {
@@ -1715,7 +2331,6 @@ static void listUpload()
     if (gListResume)
     {
         detailResume();
-        shadeTablesReset();     // the item textures may have covered them
         gListResume = false;
     }
     if (gListOpening)
@@ -1759,11 +2374,18 @@ static void listUploadWaiting()
 #define SLIP_FRAMES         8                       // ... for so many frames
 #define SLIP_GAP            60                      // at most so often: each one costs a field, once
 
+static bool gTickBehind;    // the last list was still drawing as this frame's tick came
+
+void renderTickCame()
+{
+    gTickBehind = !vdp1Drawn();
+}
+
 bool renderTickSlip()
 {
     static int32 waited, since;
     since++;
-    const bool hurts = gStats.waitTicks > SLIP_WAIT_TICKS && gStats.vdp1Ticks < SLIP_VDP1_TICKS &&
+    const bool hurts = (gStats.waitTicks > SLIP_WAIT_TICKS || gTickBehind) && gStats.vdp1Ticks < SLIP_VDP1_TICKS &&
                        gStats.updateTicks + gStats.renderTicks > SLIP_TOOK_TICKS;
     waited = hurts ? waited + 1 : 0;
     if (waited < SLIP_FRAMES || since < SLIP_GAP)
@@ -1780,6 +2402,30 @@ void* renderScratch(uint32 size)
     return render::gFrameCmds;
 }
 
+// The rooms' vertices, for what runs between two frames (the save library):
+// the slave and the DSP done with them, no room projected ahead, and this
+// CPU's cache without them. The next frame with rooms writes them anew.
+static_assert(sizeof(gVertices) >= RENDER_BORROW_BYTES, "what the renderer lends");
+void* renderBorrow()
+{
+    render::frameNextDrop();
+    slaveWait();
+    gAheadWalked = false;
+    while (dspBusy()) {
+        busPause();
+    }
+    cachePurge();
+    return gVertices;
+}
+
+void renderStop()
+{
+    gRingIn = false;
+    render::frameNextDrop();
+    gAheadWalked = false;
+    gListPending = false;
+}
+
 void renderUploadReady()
 {
     if (vdp1Drawn()) {
@@ -1791,7 +2437,7 @@ void renderUploadReady()
 static const uint8 kStageIds[render::STAGE_COUNT] = {
     TR_DRAW_LIST, TR_WALK_WAIT, TR_PLAN, TR_POSE, TR_FEED, TR_POSE_WAIT, TR_CHUNKS, TR_DRAWS, TR_SLAVE_WAIT,
     TR_JOIN, TR_SHIMMERS, TR_JOBS, TR_PLAN_WAIT, TR_SLAVE_POSE, TR_ROOMS, TR_DRAWS_WAIT, TR_SLAVE_JOIN,
-    TR_SLAVE_SHIMMERS, TR_AHEAD
+    TR_SLAVE_SHIMMERS, TR_AHEAD, TR_SLAVE_HELP
 };
 
 void stageBegin(uint32_t stage)
@@ -1803,6 +2449,12 @@ void stageEnd(uint32_t stage)
 {
     traceEnd(stage < render::STAGE_JOBS ? TRACE_MASTER : TRACE_SLAVE, kStageIds[stage]);
 }
+
+#ifdef DEPTH_STUDY
+// tools/depthsee.py's views: while the first word is set, the game's frames are drawn from this room, place,
+// tilt and turn in place of the camera's (game.h gameRender); 2: with the push blocks whole (blockFaces)
+int32 gStudyView[7];
+#endif
 
 bool renderBackground(const void* background)
 {
@@ -1874,6 +2526,18 @@ void flush_c()
         render::roomsNone();
         render::frameNextDrop();
         gAheadWalked = false;
+        if (gInventoryFrame && gRing && !gRingIn)
+        {
+            slaveWait();
+            while (dspBusy()) {
+                busPause();
+            }
+            ringCopy();
+        }
+    }
+    else
+    {
+        gRingIn = false;    // the rooms' again
     }
     int32_t fills;
     render::roomsFills(fills);
@@ -1906,6 +2570,7 @@ void flush_c()
     calls.inventory = gInventoryFrame;
     calls.started = gWalked;
     shadesFade();
+    render::verticesWobblePhase(uint32(gCausticsFrame));    // the rooms' ripple's
     render::FrameTimes s = render::frameRun(calls, gBias);
     gBias = X_MAX(X_MIN(gBias + s.late / 2, BIAS_MAX), -BIAS_MAX);
     traceBegin(TRACE_MASTER, TR_CRYSTAL);
@@ -1977,6 +2642,32 @@ void flush_c()
     }
 
     gStats.faces = render::facesSlot(render::gRoomList.link) - 1 + render::gFrameEnd - render::gMeshFirst;
+#ifdef VRAM_STUDY
+    vramStudyFrame();
+#endif
+#ifdef PERF_SOAK
+    {
+        // what the frame left of each fixed table (tools/perfsoak.py TABLES): at none, things go undrawn in silence
+        static uint32 madeWay, uncopied;
+        const render::DrawList &d = render::drawsList();
+        int32 vertices = 0;
+        for (uint32 i = 0; i < render::gFrameRoomCount; i++) {
+            vertices += (render::gFrameRooms[i].verticesCount + 15) & ~15;
+        }
+        const uint32 way = *uncached(&render::gRoomsMadeWay), copy = *uncached(&render::gRoomsUncopied);
+        const int32 left[PERF_TABLES] = {
+            int32(MAX_CALLS - gCallCount), int32(MAX_DRAW_ITEMS - gItemCount), int32(MAX_GIVEN - gGivenCount),
+            int32(MAX_DRAWS - d.drawCount), int32(MAX_DRAW_STATICS - d.staticCount), int32(MAX_DRAW_SHADOWS - d.shadowCount),
+            int32(MAX_DRAW_FACES - d.faceCount), int32(MAX_DRAW_FLASHES - d.flashCount),
+            int32(MAX_DRAW_ITEMS + MAX_DRAW_STATICS - d.hintedCount), int32(MAX_FRAME_ROOMS - render::gFrameRoomCount),
+            int32(MAX_VERTICES - vertices), render::gMeshFirst - render::facesSlot(render::gRoomList.link),
+            MAX_CMDS - 1 - render::gFrameEnd, int32(madeWay - way), int32(uncopied - copy)
+        };
+        madeWay = way;
+        uncopied = copy;
+        memcpy(gPerfTablesLeft, left, sizeof(left));
+    }
+#endif
     gStats.rooms = render::gFrameRoomCount;
     gStats.meshes = render::drawsList().drawCount;
     gStats.roomVertices = 0;
@@ -2032,6 +2723,80 @@ void clear()
     gDrawStart = timerTicks();
 }
 
+// --- the frame's lines --------------------------------------------------------
+// 224, as the original shows, or 240 (the Graphics item's Resolution). The
+// assembly is built for 224: its places that hold the height, recorded with
+// their kinds (renderer/resfix.inc), are rewritten for the other.
+
+extern "C" const uint32 _resfix_start[], _resfix_end[];     // saturn.ld's __resfix_start, __resfix_end
+enum { RES_HALF8 = 1, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
+       RES_EDGE, RES_HALF_HIGH, RES_CENTRE };
+
+static uint32 resValue(uint32 kind, uint32 h)
+{
+    switch (kind)
+    {
+        case RES_HALF8:     return h / 2;
+        case RES_QUARTER8:  return h / 4;
+        case RES_LOW8:      return h & 0xFF;
+        case RES_HALF4_8:   return h / 2 - 4;
+        case RES_LAST8:     return (h - 1) & 0xFF;
+        case RES_WORD:      return h;
+        case RES_HALF_WORD: return h / 2;
+        case RES_HOLD_WORD: return h + 128;     // faces.cpp OFF_FRAME_MAX
+        case RES_EDGE:      return ((h + 1) << 16) - 1;
+        case RES_HALF_HIGH: return (h / 2) << 16;
+        default:            return (FRAME_WIDTH / 2) << 16 | h / 2;    // RES_CENTRE
+    }
+}
+
+// each place through the cache-through mirror, then the master's cache dropped (the slave drops its own as
+// each task starts, slave.cpp)
+static void codeLines(uint32 h)
+{
+    for (const uint32* r = _resfix_start; r < _resfix_end; r++)
+    {
+        const uint32 kind = *r >> 28;
+        uint8* at = uncached((uint8*)(*r & 0x0FFFFFFF));
+        const uint32 v = resValue(kind, h);
+        if (kind <= RES_LAST8) {
+            at[1] = uint8(v);   // an instruction's immediate, its low byte
+        } else if (kind <= RES_HOLD_WORD) {
+            *(uint16*)at = uint16(v);
+        } else {
+            *(uint32*)at = v;
+        }
+    }
+    cachePurge();
+}
+
+#ifdef HW_LOG
+// testing: every place holds 224 lines' as built, or a record is out of place
+static void codeLinesCheck()
+{
+    for (const uint32* r = _resfix_start; r < _resfix_end; r++)
+    {
+        const uint32 kind = *r >> 28;
+        const uint8* at = (const uint8*)(*r & 0x0FFFFFFF);
+        const uint32 held = kind <= RES_LAST8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
+        if (held != resValue(kind, SCREEN_LINES_LOW))
+        {
+            static const char* const labels[] = { "AT", "KIND", "HOLDS" };
+            const uint32_t values[] = { *r & 0x0FFFFFFF, kind, held };
+            crashReport(RGB(12, 0, 0), "A FRAME HEIGHT RECORD", labels, values, 3);
+        }
+    }
+}
+#endif
+
+// VDP1's system and user clips, every list's slots 0 and 1, to the frame
+static void clipSlots()
+{
+    volatile vdp1_cmd_t* cmds = (volatile vdp1_cmd_t*)VDP1_VRAM;
+    cmds[0].xc = cmds[1].xc = FRAME_WIDTH - 1;
+    cmds[0].yc = cmds[1].yc = FRAME_HEIGHT - 1;
+}
+
 void renderInit()
 {
     // The core's divide table holds 1 .. 1023 (its last entry is 0, past the
@@ -2055,17 +2820,56 @@ void renderInit()
         cmds[i].pmod = 0;
     }
     cmds[0].ctrl = CMD_SYSTEM_CLIP;
-    cmds[0].xc = FRAME_WIDTH - 1;
-    cmds[0].yc = FRAME_HEIGHT - 1;
     cmds[1].ctrl = CMD_USER_CLIP;
     cmds[1].xa = 0;
     cmds[1].ya = 0;
-    cmds[1].xc = FRAME_WIDTH - 1;
-    cmds[1].yc = FRAME_HEIGHT - 1;
+    clipSlots();
     cmds[2].ctrl = CMD_LOCAL_COORD;
     cmds[2].xa = 0;
     cmds[2].ya = 0;
     ((volatile vdp1_cmd_t*)(VDP1_VRAM + VRAM_FRAME_CMDS))->ctrl = CMD_END;
+#ifdef HW_LOG
+    codeLinesCheck();
+#endif
+}
+
+// The frame's lines, 224 or 240, between frames: the slave idle, no rooms
+// projected ahead, the last list on screen; the paused scene behind the
+// inventory drawn again at the new height.
+void renderLines(int32 lines)
+{
+    const int32 from = FRAME_HEIGHT;
+    if (lines == from)
+        return;
+    render::frameNextDrop();
+    slaveWait();
+    gAheadWalked = false;
+    vdp1WaitIdle();
+    codeLines(lines);
+    systemLines(lines);
+    clipSlots();
+    render::frameClearLines(lines);
+    planeLines();
+    padInit();
+    screenLines(from);
+#ifdef HW_LOG
+    // a plane level's trace in the bitmap's lines past those shown: the lines it leaves clear (a picture's
+    // moved over them, screenLines), its rings started again there if they were running (a video between
+    // levels has them stopped)
+    if (planeLevel())
+    {
+        const bool running = traceText() != nullptr;
+        traceStop();
+        volatile uint32* tail = (volatile uint32*)VDP2_BITMAP_TAIL(SCREEN_LINES_LOW);
+        for (int32 i = 0; screenOverlayFree() && i < (SCREEN_LINES_TALL - SCREEN_LINES_LOW) * 1024 / 4; i++) {
+            tail[i] = 0;
+        }
+        traceMove((const void*)VDP2_BITMAP_TAIL(lines), (const void*)VDP2_BANK_B);
+        if (running) {
+            traceResume();
+        }
+    }
+#endif
 }
 
 void renderFree()

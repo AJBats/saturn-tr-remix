@@ -13,6 +13,8 @@
 #               rooms near the start: its measurements are taken here (the
 #               user's pick, the CPU's worst they had found)
 #   cistern-straight  the same spot, Lara turned to look along the hall
+#   cistern-calm the cistern spot with every creature made a small medipack: to look round the hall in peace
+#               (and a DEPTH_STUDY window there fits its high work RAM: the creatures' bodies aren't loaded)
 #   cistern-rim LEVEL7A, room 111, on the first pool's rim: running forward
 #               from here Lara passes the corner of four rooms (issue 249)
 #   cistern-tunnel LEVEL7A, room 0, under water at the mouth of the 512 tall
@@ -59,6 +61,10 @@
 #               Lara and the crocodiles blew out white (issue 205)
 #   cistern-dark LEVEL7A, room 2: a dark wall (room 111 q89) with bright stone behind it,
 #               at the top left of the frame
+#   cistern-end LEVEL7A, room 60, the level's last hall (issue 439), by the shaft down to the end,
+#               looking up the hall; every creature made a small medipack, to look around in peace
+#   cistern-end-balcony LEVEL7A, room 66, in the last hall under the balcony that runs along its wall,
+#               looking along the hall (issue 441); every creature a small medipack
 #   valley      LEVEL3A, room 30, at the mouth of the valley with nothing awake:
 #               a raptor wakes at the first steps in, the T-rex further north
 #   valley-trex LEVEL3A, room 60, across the floor from the T-rex, him awake and
@@ -69,6 +75,30 @@
 #   valley-ledge LEVEL3A, room 56, high over the valley: the CPUs over on the Saturn (issue 285)
 #   arena-fog   LEVEL5, room 63, at the arena's south end looking down its long side: the far
 #               grandstand in fog to the cut (issue 398); best with look held (HW_LOOK=0)
+#   midas-hub   LEVEL6, room 29 (the hub, tall pillars, three gorillas), facing the dark
+#               doorway: the ceiling's last textured row steps into black (issue 435)
+#   midas-garden LEVEL6, room 68, in the passage to the garden of small trees (room 69), its gate
+#               (item 124) open, looking east into the garden: the view the room 78 switch's
+#               cutscene first shows
+#   midas-garden-in LEVEL6, room 69, two steps into the garden between its small trees, looking on east
+#   midas-garden-path LEVEL6, room 69, just through the gate on the path, the camera still in the
+#               passage, the near trees either side (the user's, 2026-12-15: 20 fps, VDP1 102%)
+#   midas-garden-tree LEVEL6, room 69, among the small trees, the camera inside a tree's
+#               leaves behind her (the user's, 2026-12-15: 20 fps, VDP1 136%)
+#   midas-gate-leaf LEVEL6, room 69, just inside the garden, the open gate's leaf (item 124, room 68's)
+#               on the left: it went when objects were cut to their room's window (the user's, 2026-12-15)
+#   midas-passage LEVEL6, room 68, back in the passage looking through the open gate into the garden:
+#               the master at 97-102% standing (the user's video, 2026-12-15)
+#   midas-gate-bars LEVEL6, room 68, at the open gate looking through it into the garden, the camera back
+#               in the passage: VDP1 103%, 20 fps (the user's, 2026-12-15, after the trees' rebuild)
+#   midas-look-down LEVEL6, room 68, in the passage before the open gate; held look down (Z + UP), the
+#               garden's trees showed over the passage's walls (the user's, 2026-12-15)
+#   midas-gate-near LEVEL6, room 68, a step before the open gate looking into the garden: VDP1 98%, 24 fps
+#               with the HW_LOG overlay, 28 without (the user's, 2026-12-15)
+#   midas-arcade LEVEL6, room 69, the garden's far end among its pillars, looking across the floor: VDP1
+#               102%, 20 fps (the user's, 2026-12-15, the union clip and the step's plane built)
+#   midas-gate-through LEVEL6, room 69, a step through the open gate, the camera back in the passage: black
+#               flickering at the far end's ceiling with the ceiling on VDP2 (the user's, 2026-12-15)
 #   valley-dark LEVEL3A, room 63: dark rock with a bright cave behind it, in the middle of
 #               the frame
 #   zoo         LEVEL7A, room 32, bright: three rats and a gorilla moved in beside the
@@ -81,6 +111,10 @@
 #   zoo-rex zoo-raptors zoo-dinos-none  LEVEL3A, room 60: the T-rex, or three raptors, standing in
 #               view, still, or neither: what each costs
 #
+#   atlantis-alcove LEVEL10B, room 47: a creature's alcove, its carved block before Lara
+#   atlantis-three the same room, before the middle one of its three glass cases: all three blocks in view
+#   khamoon-four LEVEL8B, room 39: its four push blocks in view, the most of any room
+#   midas-block LEVEL6, room 42: on the ramp beside the block, whose side by the ramp shows
 #   khamoon-block LEVEL8A, room 3: Lara one push from setting the carved block beside the
 #               tall square pillar, to climb the block and then the pillar
 #   khamoon-stack the same room, Lara on the block in the trench, three pulls from drawing
@@ -96,6 +130,8 @@
 #               arena's floor: the water's rooms, under that height, seen through no opening in it
 #   colosseum-arena LEVEL5, room 65, across the arena on its VDP2 floor to the pit in room 63
 #   colosseum-pits LEVEL5, room 63, the other way: the pits in rooms 65 and 13
+#   colosseum-spikes LEVEL5, room 66, at the spike pit's rim (room 27): looking down (Y + UP), its spikes
+#               painted over the floor past the rims (issue 283)
 #
 # PLANES=0 in the environment packs the level without its floor and ceiling on VDP2.
 #
@@ -116,6 +152,7 @@ case "${1:-ledge}" in
     wolves)     level=LEVEL1 id=LVL_TR1_1 start=14@28262:6656:50925 yaw=0xD257 trigger=26,27 ;;
     cistern)    level=LEVEL7A id=LVL_TR1_7A start=99@45157:-3328:63405 yaw=0x9965 ;;
     cistern-straight) level=LEVEL7A id=LVL_TR1_7A start=99@45157:-3328:63405 yaw=0x81B6 ;;
+    cistern-calm) level=LEVEL7A id=LVL_TR1_7A start=99@45157:-3328:63405 yaw=0x9965 creatures=MEDIKIT_SMALL ;;
     cistern-rim) level=LEVEL7A id=LVL_TR1_7A start=111@39375:-256:61648 yaw=0x1732 ;;
     cistern-tunnel) level=LEVEL7A id=LVL_TR1_7A start=0@43309:1183:53339 yaw=0x7A6A ;;
     cistern-look) level=LEVEL7A id=LVL_TR1_7A start=108@43468:-256:62565 yaw=0x905F trigger=0,1 ;;
@@ -142,6 +179,8 @@ case "${1:-ledge}" in
     cistern-feet-door) level=LEVEL7A id=LVL_TR1_7A start=97@50480:-3328:60035 yaw=0x31D0 trigger=25 ;;
     cistern-bright) level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 ;;
     cistern-dark) level=LEVEL7A id=LVL_TR1_7A start=2@38785:0:52052 yaw=0x0368 ;;
+    cistern-end) level=LEVEL7A id=LVL_TR1_7A start=60@40448:-6400:24064:0x0000 yaw=0x0000 creatures=MEDIKIT_SMALL ;;
+    cistern-end-balcony) level=LEVEL7A id=LVL_TR1_7A start=66@29826:-6400:22276:0x43B9 yaw=0x43B9 creatures=MEDIKIT_SMALL ;;
     valley)     level=LEVEL3A id=LVL_TR1_3A start=30@39424:3584:42496 yaw=0x6000 ;;
     valley-trex) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 trigger=55 ;;
     valley-sky) level=LEVEL3A id=LVL_TR1_3A start=56@41167:3584:27288 yaw=0xA136 ;;
@@ -154,6 +193,18 @@ case "${1:-ledge}" in
     valley-end) level=LEVEL3A id=LVL_TR1_3A start=51@41453:3584:35241 yaw=0x8143 trigger=end ;;
     vilcabamba-end) level=LEVEL2 id=LVL_TR1_2 start=15@66372:0:26074 yaw=0x1ADC trigger=end ;;
     arena-fog)  level=LEVEL5 id=LVL_TR1_5 start=63@42496:-768:38400 yaw=0x0000 ;;
+    midas-hub)  level=LEVEL6 id=LVL_TR1_6 start=29@26554:-4352:36646 yaw=0x09FB ;;
+    midas-garden) level=LEVEL6 id=LVL_TR1_6 start=68@56832:256:53760 yaw=0x4000 trigger=124 ;;
+    midas-garden-in) level=LEVEL6 id=LVL_TR1_6 start=69@59904:512:53760 yaw=0x4000 trigger=124 ;;
+    midas-garden-path) level=LEVEL6 id=LVL_TR1_6 start=69@59737:512:53783 yaw=0x4358 trigger=124 ;;
+    midas-garden-tree) level=LEVEL6 id=LVL_TR1_6 start=69@60653:512:53302 yaw=0x28e4 trigger=124 ;;
+    midas-gate-leaf) level=LEVEL6 id=LVL_TR1_6 start=69@59330:512:53694 yaw=0x0ae4 trigger=124 ;;
+    midas-passage) level=LEVEL6 id=LVL_TR1_6 start=68@56323:256:53598 yaw=0x3efa trigger=124 ;;
+    midas-gate-bars) level=LEVEL6 id=LVL_TR1_6 start=68@58200:512:53687 yaw=0x3e4a trigger=124 ;;
+    midas-look-down) level=LEVEL6 id=LVL_TR1_6 start=68@56388:256:53541 yaw=0x3c1b trigger=124 ;;
+    midas-gate-near) level=LEVEL6 id=LVL_TR1_6 start=68@58052:512:53730 yaw=0x4242 trigger=124 ;;
+    midas-arcade) level=LEVEL6 id=LVL_TR1_6 start=69@67813:0:50277 yaw=0xc038 trigger=124 ;;
+    midas-gate-through) level=LEVEL6 id=LVL_TR1_6 start=69@58477:512:53669 yaw=0x5144 trigger=124 ;;
     valley-dark) level=LEVEL3A id=LVL_TR1_3A start=63@60614:3584:15342 yaw=0x0000 ;;
     zoo)        level=LEVEL7A id=LVL_TR1_7A start=32@63367:-1280:50740 yaw=0xF1C1 trigger=41,30,31,21,36,37 wake=32:62976:51712 place=41@32:62976:-1280:52736,30@32:60928:-1280:52736,31@32:64000:-1280:51712,21@32:59904:-1280:54784 ;;
     zoo-wolves) level=LEVEL1 id=LVL_TR1_1 start=17@17920:6656:59904 yaw=0xC000 trigger=30,45,46 wake=17:16896:59904 place=45@17:13824:6656:59904,46@17:14848:6656:59904 ;;
@@ -165,6 +216,10 @@ case "${1:-ledge}" in
     zoo-dinos-none) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@30:39424:3584:42496,32@30:39424:3584:42496,34@30:39424:3584:42496,42@30:39424:3584:42496,43@30:39424:3584:42496,56@30:39424:3584:42496,57@30:39424:3584:42496 ;;
     zoo-rex)    level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@60:48640:3584:15872,32@30:39424:3584:42496,34@30:39424:3584:42496,42@30:39424:3584:42496,43@30:39424:3584:42496,56@30:39424:3584:42496,57@30:39424:3584:42496 ;;
     zoo-raptors) level=LEVEL3A id=LVL_TR1_3A start=60@45568:3584:15872 yaw=0x4000 place=55@30:39424:3584:42496,32@30:39424:3584:42496,34@30:39424:3584:42496,57@30:39424:3584:42496,42@60:48640:3584:14848,43@60:49664:3584:13824,56@60:50688:3584:15360 ;;
+    khamoon-four) level=LEVEL8B id=LVL_TR1_8B start=39@58880:0:53760 yaw=0x2000 ;;
+    atlantis-three) level=LEVEL10B id=LVL_TR1_10B start=47@51712:-13056:54784 yaw=0x4000 ;;
+    midas-block) level=LEVEL6 id=LVL_TR1_6 start=42@38250:-4950:29250 yaw=0x5000 ;;
+    atlantis-alcove) level=LEVEL10B id=LVL_TR1_10B start=47@51712:-13056:55808 yaw=0x6000 ;;
     khamoon-block) level=LEVEL8A id=LVL_TR1_8A start=3@26724:2304:17920 yaw=0xC000 place=1@3:26112:2304:17920 ;;
     khamoon-stack) level=LEVEL8A id=LVL_TR1_8A start=3@26112:2304:15460 yaw=0x8000 place=9@3:26112:3328:15872,1@3:26112:2304:14848 ;;
     khamoon-panther-pit) level=LEVEL8A id=LVL_TR1_8A start=55@56057:7424:33241 yaw=0xC488 place=67@5:31232:-1408:22016,68@5:31232:-1408:22016,87@5:31232:-1408:22016,88@5:31232:-1408:22016,91@5:31232:-1408:22016,92@5:31232:-1408:22016 ;;
@@ -172,6 +227,7 @@ case "${1:-ledge}" in
     colosseum-pool) level=LEVEL5 id=LVL_TR1_5 start=4@79360:-256:40448 yaw=0x4000 ;;
     colosseum-arena) level=LEVEL5 id=LVL_TR1_5 start=65@41472:-768:49664 yaw=0x6B62 ;;
     colosseum-pits) level=LEVEL5 id=LVL_TR1_5 start=63@43520:-768:44032 yaw=0x0C84 ;;
+    colosseum-spikes) level=LEVEL5 id=LVL_TR1_5 start=66@49197:-768:54697 yaw=0xDC16 ;;
     bear)       level=LEVEL1 id=LVL_TR1_1 start=17@16896:6656:60928 yaw=0xA000 trigger=30 ;;
 esac
 art=${OBJECT_ART:-0}
@@ -181,29 +237,47 @@ export CRUNCH_LAB=$lab PS1_PALETTE=$palette PS1_LIGHTING=$lighting     # to make
 # the game reads them in: the spot's level packed here too
 fine=${FINE_LIGHT:-1} steps=$([ "${FINE_EIGHTHS:-0}" = 1 ] && echo 8 || echo 4)
 
+# the game's files: this checkout's own, or the main one's
+[ -d external_resources ] || ER=${ER:-$(python -I tools/maintree.py)/external_resources}
 make levels OBJECT_ART=$art     # every level in that art, before the start's
-FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
+FINE_LIGHT=$fine FINE_STEPS=$steps PS1_PALETTE=0 PS1_LIGHTING=0 LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} OBJECT_ART=$art python -I tools/pack_level.py \
     ${ER:-external_resources}/disc/files/DATA $level build/data/$level.PKD \
     ${ER:-external_resources}/ps1/files/files/PSXDATA
 # REMIX=1: the spot with the game's Lighting choice at Remix, the disc's second set of levels; without
 # it at Original, the first set (the game's own start is Remix). Not PS1: a shell that isn't interactive
-# drops PS1, its prompt, from what it's given
+# drops PS1, its prompt, from what it's given. The third set, Remix with the crunch lab's room textures
+# (the game's Anti-Crunch choice; START_ANTI_CRUNCH=1 starts on it), has the spot too
 if [ "${REMIX:-0}" = 1 ]; then
-    make build/data_ps1/$level.PKD
-    FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+    make build/data_ps1/$level.made build/data_anti/$level.made
+    # SPOT_HUE=1: the level on hue rows (tools/huerows.py), this pack alone
+    HUE_CURVE=ps1 FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/$([ "${SPOT_HUE:-0}" = 1 ] && echo pack_hue || echo pack_level).py \
         ${ER:-external_resources}/disc/files/DATA $level build/data_ps1/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
+    CRUNCH_LAB=1 FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_level.py \
+        ${ER:-external_resources}/disc/files/DATA $level build/data_anti/$level.PKD \
+        ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
+# RELEASE=1: the release's own program at the spot, no HW_LOG (no overlay, chords or boot log), for a level
+# a debug build can't load (Tomb of Tihocan: its high RAM)
+log=HW_LOG=1
+[ "${RELEASE:-0}" = 1 ] && log=
 sleep 1     # make compares seconds
-touch build/data/$level.PKD
-if [ "${REMIX:-0}" = 1 ]; then
-    touch build/data_ps1/$level.PKD
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=1
-    touch -d 2000-01-01 build/data_ps1/$level.PKD
+touch build/data/$level.made
+if [ "${MEASURE:-0}" = 1 ]; then
+    # the release's own layout, measuring (tools/relmeasure.py): no test code, the boot taken to the level, Lara
+    # turned to the spot's heading; the release's lighting (Remix) only
+    [ "${REMIX:-0}" = 1 ] || { echo "hwtest.sh: MEASURE=1 needs REMIX=1 (the release starts at Remix)"; exit 1; }
+    touch build/data_ps1/$level.made build/data_anti/$level.made
+    make disc MEASURE=1 MEASURE_LEVEL=$id MEASURE_YAW=$yaw OBJECT_ART=$art
+    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made
+elif [ "${REMIX:-0}" = 1 ]; then
+    touch build/data_ps1/$level.made build/data_anti/$level.made
+    make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=1
+    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made
 else
-    make disc START_LEVEL=$id START_YAW=$yaw HW_LOG=1 OBJECT_ART=$art START_LIGHTING=0
+    make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=0
 fi
 
 # the level packed with the test's start dated older than what it is made
 # from, so that no later build takes it for the game's
-touch -d 2000-01-01 build/data/$level.PKD
+touch -d 2000-01-01 build/data/$level.made

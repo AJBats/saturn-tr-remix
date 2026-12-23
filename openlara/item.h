@@ -74,21 +74,59 @@ static int32 soundVolume(const SoundInfo* b, const vec3i* pos)
     return volume;
 }
 
-// A level as the driver takes it, 1..64; 0 below hearing (retail's lowest
-// level for any above none, its 06046d60)
-static int32 soundLevel(int32 volume)
+// The DIPAN steps' cuts (none, 2.5 dB, 6, 8.5, 12 and on), the ratio of the
+// far side's level to the near side's (of 4096) halfway between each step
+// and the next
+static const uint16 kPanSteps[14] = {
+    3547, 2508, 1774, 1254, 887, 627, 443, 314, 222, 157, 111, 78, 55, 39
+};
+
+// A sound's level as the PlayStation mixes it (issue 411,
+// docs/sound-balance.md), at its start-up effects setting (200 of 255, 50 of
+// 64): its two sides in 7 bits as its driver works them out (80058474), 0.625
+// of the level each for a sound in front, to one side 1.0 near and 0.25 far
+// by the pan's sine (of 0x4000). A sound with no place that isn't a loop
+// starts squared and stays so: its sound library starts every sound so
+// (80065520), and only a placed sound's or a loop's level is set again after.
+// The music goes in at 0.5 of full under the master volume's 0.75
+// (saturn/sound.cpp) where the PlayStation plays it at 0.39, so the levels are
+// its own times 1.28: both come out 0.4 dB under the PlayStation's.
+// Returns the driver's level for the near side, 1..64 (1 for a sound the
+// PlayStation leaves silent, as quiet as it gets), 0 for a volume of none,
+// and *pan the SCSP's DIPAN, the far side's cut (bit 4: the right's, for a
+// place on the left; 15 silent).
+static int32 soundMix(int32 volume, int32 sine, bool squared, int32* pan)
 {
+    *pan = 0;
     if (volume <= 0)
         return 0;
-    return (X_MIN(volume, 0x7FFF) >> 9) + 1;
+    int32 v = (X_MIN(volume, 0x7FFF) * 50) >> 6;
+    int32 centre = (v >> 1) + (v >> 3);
+    int32 side = (((v >> 2) + (v >> 3)) * abs(sine)) >> 14;
+    int32 nearSide = (centre + side) >> 8;
+    int32 farSide = (centre - side) >> 8;
+    int32 level = squared ? (nearSide * nearSide * 5326 + (1 << 19)) >> 20 : (nearSide * 661 + 512) >> 10;
+    if (farSide < nearSide)
+    {
+        int32 step = 15;
+        if (farSide > 0)
+        {
+            int32 ratio = (farSide << 12) / nearSide;
+            step = 0;
+            while (step < 14 && ratio < kPanSteps[step]) {
+                step++;
+            }
+        }
+        *pan = step | ((sine < 0) ? 0x10 : 0);
+    }
+    return X_CLAMP(level, 1, 64);
 }
 
-// The pan as TRX's (sound/common.c M_GetPan, issue 179): the place's turn
-// from the camera's heading, heard from a point the focal length in front
-// of the camera, its sine taken through TRX's curve (the far side down
-// 10 dB at the most, at 90 degrees) to the SCSP's pan steps; none with no
-// place or the sound's no-pan flag.
-static int32 soundPan(const SoundInfo* b, const vec3i* pos)
+// The pan's direction as TRX's (sound/common.c M_GetPan, issue 179): the
+// place's turn from the camera's heading, heard from a point the focal length
+// in front of the camera, as its sine (of 0x4000, negative on the left);
+// none with no place or the sound's no-pan flag.
+static int32 soundSine(const SoundInfo* b, const vec3i* pos)
 {
     if (!pos || SI_CAMERA(b->flags))
         return 0;
@@ -105,12 +143,7 @@ static int32 soundPan(const SoundInfo* b, const vec3i* pos)
 
     int16 turn = int16(phd_atan(dz, dx) - heading);
     sincos(turn, s, c);
-
-    // the steps nearest TRX's attenuation (1 - |sin| / 2) ^ (5/3): 0, 2.5,
-    // 6 and 8.5 dB; bit 4 attenuates the right, for a place on the left
-    int32 u = abs(s);
-    int32 step = (u < 2703) ? 0 : (u < 8323) ? 1 : (u < 12910) ? 2 : 3;
-    return step | ((s < 0) ? 0x10 : 0);
+    return s;
 }
 
 void soundSlotsClear()
@@ -138,14 +171,15 @@ void soundSlotsUpdate()
             continue;
 
         const SoundInfo* b = level.soundsInfo + level.soundMap[slot.id];
-        int32 volume = soundLevel(soundVolume(b, slot.pos));
+        int32 pan;
+        int32 volume = soundMix(soundVolume(b, slot.pos), soundSine(b, slot.pos), false, &pan);
         if (!volume)
         {
             sndStopHandle(slot.handle);
             slot.handle = -1;
             continue;
         }
-        sndSetSample(slot.handle, volume, soundPan(b, slot.pos));
+        sndSetSample(slot.handle, volume, pan);
     }
 }
 
@@ -192,15 +226,9 @@ void soundPlay(int16 id, const vec3i* pos, int32 where)
         volume -= rand_draw() >> 2;
     }
 
-    // retail halves these at key-on (its table at 0x06063218); its frame
-    // update gives a placed sound its full level back, so only an unplaced
-    // one stays halved: the ring's turn, the controls, the medipack, the
-    // earthquake's rumble
-    if (!pos && (id == 0 || id == 2 || id == 22 || id == 37 || id == 108 || id == 110 || id == 116 || id == 147)) {
-        volume >>= 1;
-    }
-
-    volume = soundLevel(volume);
+    int32 mode = SI_MODE(b->flags);
+    int32 pan;
+    volume = soundMix(volume, soundSine(b, pos), !pos && mode != LOOP, &pan);
     if (!volume)
         return;
 
@@ -217,9 +245,6 @@ void soundPlay(int16 id, const vec3i* pos, int32 where)
     if (SI_COUNT(b->flags) > 1) {
         index += (rand_draw() * SI_COUNT(b->flags)) >> 15;
     }
-
-    int32 pan = soundPan(b, pos);
-    int32 mode = SI_MODE(b->flags);
 
     if (mode == LOOP)
     {
@@ -436,6 +461,20 @@ const AABBs& ItemObj::getBoundingBox(bool lerp) const
     #undef COMP_LERP
 
     return tmpBox;
+}
+
+// getBoundingBox(true).minY alone: a creature's top as it moves (Enemy::updateLocation)
+int32 ItemObj::getBoundsTop() const
+{
+    const AnimFrame *frameA, *frameB;
+
+    int32 frameRate;
+    int32 frameDelta = getFrames(frameA, frameB, frameRate);
+
+    if (!frameDelta)
+        return frameA->box.minY;
+
+    return int16(frameA->box.minY + (frameB->box.minY - frameA->box.minY) * frameDelta / frameRate);
 }
 
 void ItemObj::move()
@@ -875,7 +914,15 @@ void ItemObj::remove()
         if (playersExtra[i].armL.target == this) playersExtra[i].armL.target = NULL;
     }
 
-        nextItem = ItemObj::sFirstFree;
+    // one the level came with keeps its slot, out of play for good (retail's
+    // KillItem, 0601a764): a save goes by the slots, and would bring it back
+    if (this < items + gLevelItemsCount)
+    {
+        flags |= ITEM_FLAG_STATUS_INVISIBLE | ITEM_FLAG_ONCE;
+        return;
+    }
+
+    nextItem = ItemObj::sFirstFree;
     ItemObj::sFirstFree = this;
     ItemObj::sFreeCount++;
     gEffectsCount -= isEffectType(type);
@@ -1018,6 +1065,7 @@ void ItemObj::fxSplash()
 void ItemObj::updateRoom(int32 offset)
 {
     Room* nextRoom = room->getRoom(pos.x, pos.y + offset, pos.z);
+    const Sector* sector = gRoomSector;     // the new room's, where it's added below
         
     if (room != nextRoom)
     {
@@ -1025,7 +1073,6 @@ void ItemObj::updateRoom(int32 offset)
         nextRoom->add(this);
     }
 
-    const Sector* sector = room->getSector(pos.x, pos.z);
     roomFloor = sector->getFloor(pos.x, pos.y, pos.z);
 }
 
@@ -1384,12 +1431,127 @@ void ItemObj::update()
     //
 }
 
+// Whether the solid floor an item stands over hides it whole: the camera under that floor, and every line from it
+// to the item through floor that is rock. The renderer's order can't tell: a ledge's underside sorts by its farthest
+// corner, so what stands on it was drawn over it, and a ceiling on VDP2 (saturn/planes.txt) lies behind all that's
+// drawn. A slope counts from its lowest corner. Yes only where it's sure: not over a trapdoor or an opening's edge.
+#define ITEM_SIGHT __attribute__((noinline, section(".itemsight")))     // after all the other code (saturn.ld)
+
+#ifdef DEPTH_STUDY
+int32 gFloorShows;  // a test: set, nothing is left out; the items left out counted after it
+int32 gFloorHid;
+#endif
+
+// Where a sector's floor is rock right across: its height, a slope's at its lowest corner.
+ITEM_SIGHT static int32 floorRock(const Sector* s)
+{
+    int32 floor = s->floor << 8;
+    if (s->floorIndex)
+    {
+        const FloorData* fd = level.floors + s->floorIndex;
+        if (FD_FLOOR_TYPE(fd[0]) == FLOOR_TYPE_FLOOR) {
+            floor += (abs(FD_SLANT_X(fd[1])) + abs(FD_SLANT_Z(fd[1]))) << 8;
+        }
+    }
+    return floor;
+}
+
+// Asked only of an item with its foot above the camera.
+ITEM_SIGHT static bool floorHides(const ItemObj* item)
+{
+#ifdef DEPTH_STUDY
+    if (*(volatile int32*)(uintptr_t(&gFloorShows) | 0x20000000))
+        return false;
+#endif
+    const vec3i &cam = gCameraViewPos;
+    if (item->angle.x || item->angle.z)
+        return false;
+    // its own sector first: most of what isn't hidden stops here
+    const RoomInfo* info = item->room->info;
+    const Sector* sectors = item->room->data.sectors;
+    const int32 rx = info->x << 8, rz = info->z << 8;
+    const Sector* own = sectors + ((item->pos.x - rx) >> 10) * info->zSectors + ((item->pos.z - rz) >> 10);
+    const int32 floor = floorRock(own);
+    if (own->roomBelow != NO_ROOM || cam.y <= floor || item->pos.y > floor)
+        return false;
+
+    int32 across, top;
+    bool set = false;   // set in a wall, as doors and keyholes are: a room behind the wall can show it
+    if (level.models[item->type].count > 0)
+    {
+        set = item->type > ITEM_ADAM;
+        const AABBs &box = item->getBoundingBox(false);
+        across = X_MAX(X_MAX(-box.minX, box.maxX), X_MAX(-box.minZ, box.maxZ));
+        across += across >> 1;      // turned any way
+        top = box.minY;
+    }
+    else
+    {
+        const Sprite* sprite = level.sprites + level.models[item->type].start + item->frameIndex;
+        across = X_MAX(-sprite->l, sprite->r);
+        top = sprite->t;
+    }
+    // less two lines of the frame: where no more than that would show, a thing half behind a ledge is better not drawn
+    // than drawn over it
+    top = floor - item->pos.y - top - (X_MAX(abs(cam.x - item->pos.x), abs(cam.z - item->pos.z)) >> 7);
+    if (top < 0) {
+        top = 0;
+    }
+
+    // where the lines to its top cross the floor: that much of the way to the camera; those to the rest of it
+    // cross between there and right under it
+    const int32 way = (top << 12) / (top + cam.y - floor);
+    int32 x0 = item->pos.x - across, x1 = item->pos.x + across;
+    int32 z0 = item->pos.z - across, z1 = item->pos.z + across;
+    x0 = X_MIN(x0, x0 + ((cam.x - x0) * way >> 12));
+    x1 = X_MAX(x1, x1 + ((cam.x - x1) * way >> 12));
+    z0 = X_MIN(z0, z0 + ((cam.z - z0) * way >> 12));
+    z1 = X_MAX(z1, z1 + ((cam.z - z1) * way >> 12));
+
+    const int32 sx0 = (x0 - rx) >> 10, sx1 = (x1 - rx) >> 10, sz0 = (z0 - rz) >> 10, sz1 = (z1 - rz) >> 10;
+    if (sx0 < 0 || sz0 < 0 || sx1 >= info->xSectors || sz1 >= info->zSectors || (sx1 - sx0 + 1) * (sz1 - sz0 + 1) > 12)
+        return false;
+    for (int32 sx = sx0; sx <= sx1; sx++)
+    {
+        for (int32 sz = sz0; sz <= sz1; sz++)
+        {
+            const Sector* s = sectors + sx * info->zSectors + sz;
+            if (s->floorIndex)
+            {
+                if (Room* next = s->getNextRoom()) {
+                    s = next->getSector(rx + (sx << 10) + 512, rz + (sz << 10) + 512);
+                }
+            }
+            if (s->roomBelow != NO_ROOM || floorRock(s) > floor || (set && s->floor == NO_FLOOR))
+                return false;
+        }
+    }
+#ifdef DEPTH_STUDY
+    gFloorHid++;
+#endif
+    return true;
+}
+
+ITEM_SIGHT static void drawModelSeen(const ItemObj* item)
+{
+    if (gCameraViewPos.y <= item->pos.y || !floorHides(item)) {
+        drawModel(item);
+    }
+}
+
+ITEM_SIGHT static void drawSpriteSeen(const ItemObj* item)
+{
+    if (gCameraViewPos.y <= item->pos.y || !floorHides(item)) {
+        drawSprite(item);
+    }
+}
+
 void ItemObj::draw()
 {
     if (level.models[type].count > 0) {
-        drawModel(this);
+        drawModelSeen(this);
     } else {
-        drawSprite(this);
+        drawSpriteSeen(this);
     }
 }
 
@@ -1621,10 +1783,10 @@ void ItemObj::collideRoom(int32 height, int32 yOffset) const
 
     #define CHECK_HEIGHT(v) {\
         nextRoom = nextRoom->getRoom(v.x, cy, v.z);\
-        const Sector* sector = nextRoom->getSector(v.x, v.z);\
+        const Sector* sector = gRoomSector;\
         floor = sector->getFloor(v.x, cy, v.z);\
         if (floor != WALL) floor -= p.y;\
-        ceiling = sector->getCeiling(v.x, cy, v.z);\
+        ceiling = sector->getCeilingToo(v.x, cy, v.z);\
         if (ceiling != WALL) ceiling -= y;\
     }
 

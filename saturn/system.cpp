@@ -7,11 +7,13 @@
 #include "vram.h"
 #include "trace.h"
 #include "slave.h"
+#include "screen.h"
 
 #define BACK_COLOR_ADDR 0x7FFFE  // last word of VDP2 VRAM
 
 // BIOS services (function pointers in the BIOS table)
-#define BIOS_SET_SINT   (*(void (**)(uint32_t, void (*)()))0x06000300)  // raw interrupt vector
+#define BIOS_SET_SINT   (*(void (**)(uint32_t, void (*)()))0x06000300)  // SCU interrupt, through the BIOS's dispatcher
+#define BIOS_SET_UINT   (*(void (**)(uint32_t, void (*)()))0x06000310)  // CPU interrupt vector, straight from its table
 #define BIOS_CHG_SCUIM  (*(void (**)(uint32_t, uint32_t))0x06000344)    // SCU mask = (mask & and) | or
 #define BIOS_CHG_SYSCK  (*(void (**)(uint32_t))0x06000320)  // 0: 320-dot clock, 1: 352-dot
 #define BIOS_SYSCK      (*(volatile uint32_t*)0x06000324)   // current clock setting
@@ -21,13 +23,18 @@
 #define VECTOR_SPRITE_END   0x4D
 #define VECTOR_TIMER0       0x43
 #define VECTOR_DSP_END      0x45
+#define VECTOR_DMA2_END     0x49
 #define SCU_IMS_VBLANK_IN   0x0001
 #define SCU_IMS_VBLANK_OUT  0x0002
 #define SCU_IMS_SPRITE_END  0x2000
 #define SCU_IMS_TIMER0      0x0008
 #define SCU_IMS_DSP_END     0x0020
+#define SCU_IMS_DMA2_END    0x0200
 #define T1MD_TENB           0x0001  // the timers run
-#define LINE_LEVEL          0xC0    // timer 0's interrupt level, in SR's I bits
+#define LINE_LEVEL          0xC0    // in SR's I bits: holds off onLine's call (FOG_LEVEL) and timer 0's level
+#define FOG_LEVEL           0x60    // level 2 DMA's end, the fog's interrupt and onLine's call (fogTaken)
+#define LINE_COUNT_FROM     1       // T0C n is met in the hblank before line n - 1: the vblank's end resets timer 0's
+                                    // count a line before line 0
 
 #define FRT_FTCSR   (*(volatile uint8_t*)0xFFFFFE11)
 #define FRT_FRCH    (*(volatile uint8_t*)0xFFFFFE12)
@@ -40,6 +47,9 @@
 #define TVMR_VBE    0x0008  // the erase sweeps the buffer on screen in the vblank
 #define EWRR_FRAME  ((SCREEN_WIDTH / 8) << 9 | (SCREEN_HEIGHT - 1))
 #define SWEEP_LINES 185     // its reach at 352 x 224, the Saturn's: about 65,000 pixels a vblank
+#define SWEEP_LINES_TALL 105    // ... at 352 x 240, a blank of 23 lines, not 39: the VDP1 manual's 37,260 pixels (Table 4.5)
+#define TVMD_LINES(lines) (TVMD_HRES_352 | ((lines) > SCREEN_LINES_LOW ? TVMD_VRES_240 : 0))
+#define LINES_BLANK_BOTH 256    // a line counter past it is in the blank at either height
 #define PLOT_FIRST_LINE 1   // the buffers change 335-540 cycles after the counter reads line 0; a line is 1,817
 
 // VDP1 frame sequencing (after libyaul's variable-interval mode): a plot is
@@ -80,23 +90,27 @@ static volatile uint32_t gFieldsShown = 2; // vblank-ins since the last change
 static volatile uint32_t gPlotsAsked;      // vdp1Plot calls
 static volatile uint32_t gPlotsStarted;    // plots started: the one drawing or last drawn
 static void (*volatile gOnLine)();
-static uint32_t gOnLineCompare;             // T0C for onLine's call
-static const uint8_t* volatile gLines;      // atLines': the field's lines, ...
-static volatile uint32_t gLineCount;        // ... how many ...
-static void (*volatile gAtLine)(uint32_t i);    // ... their call
-static uint32_t gLineNext;                  // the next of them; gLineCount: onLine's is next
+static const LineFog* volatile gLines;      // atLines': the next field's changes, ...
+static volatile uint32_t gLineCount;        // ... how many
+static volatile uint32_t gOnLineVblank;     // gVblankCount at onLine's last call
+// The field's change due, the field's end (at it, onLine's call is next), T0C for onLine's call
+struct LineFogState { const LineFog* at; const LineFog* end; uint32_t onLineCompare; };
+static volatile LineFogState gLineFog;
+static volatile uint16_t gFogNext[4] __attribute__((aligned(4)));  // what the fog's DMA writes at timer 0's next match
 static void (*volatile gOnVblank)();
 static uint32_t gSmpcCommands;
 static volatile bool gEraseFrames;  // vdp1EraseFrames
 static volatile bool gSweepAsked;   // TVMR's VBE is on, for this change
 static volatile bool gSwept;        // the buffer the next list draws on was swept
 static volatile bool gOpeningNext;  // the next plot's list opens with the polygon
+static uint16_t gSweepLines = SWEEP_LINES;  // the erase's reach at the lines shown
 #ifdef HW_LOG
 static volatile EraseCounts gEraseCounts;
 #endif
 
 volatile uint32_t gVblankCount;
 FrameStats gStats;
+int32_t gFrameHeight = SCREEN_LINES_LOW;
 
 #ifdef HW_LOG
 static SyncStats gSync = { 0xFFFF, 0, 0, 0xFFFF, 0 };
@@ -119,7 +133,7 @@ extern "C" void vblankInEntry();
 extern "C" void vblankOutEntry();
 extern "C" void spriteEndEntry();
 extern "C" void dspEndEntry();
-extern "C" void lineEntry();
+extern "C" void fogDmaEntry();
 
 #define MIN_FIELDS_SHOWN    2
 
@@ -134,7 +148,7 @@ static void changeAsk(bool sweep)
     {
         VDP1_TVMR = TVMR_VBE;
         gSweepAsked = true;
-        gSwept = vdp2Line() <= SCREEN_HEIGHT;
+        gSwept = vdp2Line() <= uint32_t(SCREEN_HEIGHT);
 #ifdef HW_LOG
         if (!gSwept) {
             gEraseCounts.tooLate++;
@@ -155,15 +169,26 @@ static void changeRequest(bool sweep)
     }
 }
 
-// In the vertical blank: the change asked goes with this one's end.
-static inline void changeTell()
+// In the vertical blank: the change asked goes with this one's end. True if one does.
+static inline bool changeTell()
 {
-    if (gChangeUntold)
+    if (!gChangeUntold)
+        return false;
+    gChangeUntold = false;
+    if (gOnChange) {
+        gOnChange(gPlotsStarted);
+    }
+    return true;
+}
+
+// ... and what VDP2 shows with it, once the blank's other work is done: after the
+// change itself this would be the screen's first lines late.
+static inline void nextFrameTell()
+{
+    if (gOnNextFrame)
     {
-        gChangeUntold = false;
-        if (gOnChange) {
-            gOnChange(gPlotsStarted);
-        }
+        gOnNextFrame();
+        gOnNextFrame = nullptr;
     }
 }
 
@@ -199,9 +224,12 @@ extern "C" void vblankInHandler(const uint32_t* irqStack)
             gStats.vdp1Late++;
         }
     }
-    changeTell();
+    const bool changes = changeTell();
     if (gOnVblank) {
         gOnVblank();
+    }
+    if (changes) {
+        nextFrameTell();
     }
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_IN);
 }
@@ -209,7 +237,7 @@ extern "C" void vblankInHandler(const uint32_t* irqStack)
 // The frame buffer change is complete by then.
 static void waitDisplayStart()
 {
-    while (vdp2Line() >= SCREEN_HEIGHT);
+    while (vdp2Line() >= uint32_t(SCREEN_HEIGHT));
 }
 
 // From the vblank-out interrupt or the master's flush: lane is the trace's. A
@@ -220,7 +248,7 @@ static void plotStart(int32_t lane, bool hold)
     if (gOpeningNext)
     {
         gOpeningNext = false;
-        const uint16_t top = gSwept ? SWEEP_LINES : 0;
+        const uint16_t top = gSwept ? gSweepLines : 0;
         REG16(VDP1_VRAM + VRAM_FRAME_CMDS + 0x0E) = top;    // CMDYA
         REG16(VDP1_VRAM + VRAM_FRAME_CMDS + 0x12) = top;    // CMDYB
 #ifdef HW_LOG
@@ -271,44 +299,71 @@ extern "C" void vblankOutHandler()
         plotStart(TRACE_IRQ, gHoldQueued);
     }
 
-    if (changed)
-    {
-        if (gOnShown) {
-            gOnShown(shown);
-        }
-
-        if (gOnNextFrame)
-        {
-            gOnNextFrame();
-            gOnNextFrame = nullptr;
-        }
+    if (changed && gOnShown) {
+        gOnShown(shown);
     }
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_OUT);
 }
 
-// Timer 0 at each of atLines' lines, then at onLine's; there the next field's line 0 too.
-extern "C" void lineHandler()
+// The plane's fog, a change of colour offset A at each line where it changes (atLines), is written by the SCU's
+// level 2 DMA, which timer 0's match starts in the hblank before the change's line: nothing of the CPU's between
+// the hblank and the write. An interrupt's handler took the hblank and more on the Saturn, the DSP and the slave
+// holding the bus (late in the line's first pixels, the fog's steps shimmering). The DMA writes four halfwords from
+// gFogNext, A's red, green and blue and B's red (the DMA reads longwords), which between changes hold the registers
+// as they stand (screen.cpp screenFogWords): at onLine's match it writes nothing new. Its end's interrupt takes the
+// change as shown and sets up the next: three lines at least for it (plane.cpp fogThin).
+static void fogNext()
 {
-    const uint32_t count = gLineCount;
-    const uint8_t* lines = gLines;
-    uint32_t i = gLineNext;
-    if (i < count)
+    const LineFog* at = gLineFog.at;
+    screenFogWords(at < gLineFog.end ? at : nullptr, gFogNext);
+}
+
+// Level 2's end, the fog's DMA done at timer 0's match: the change due shown, or after the field's last, onLine's
+// call, then the next field's changes at line 0; the next change's words and match.
+static void fogTaken()
+{
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    const LineFog* at = gLineFog.at;
+    const LineFog* end = gLineFog.end;
+    if (at >= end)
     {
-        do {
-            gAtLine(i++);
-        } while (i < count && lines[i] <= vdp2Line() + 1);   // their hblank passed: the timer won't meet them
-        gLineNext = i;
-        SCU_T0C = i < count ? lines[i] : gOnLineCompare;
-        return;
+        traceBegin(TRACE_IRQ, TR_IRQ_LINE);
+        gOnLine();
+        traceEnd(TRACE_IRQ, TR_IRQ_LINE);
+        asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+        at = gLines;
+        end = at + gLineCount;
+        for (; at < end && !at->line; at++) {
+            screenPlaneFog(at->red, at->greenBlue);
+        }
+        gOnLineVblank = gVblankCount;
     }
-    traceBegin(TRACE_IRQ, TR_IRQ_LINE);
-    gOnLine();
-    traceEnd(TRACE_IRQ, TR_IRQ_LINE);
-    for (i = 0; i < count && !lines[i]; i++) {
-        gAtLine(i);
+    else
+    {
+        asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+        screenFogShown(at->red, at->greenBlue);
+        at++;
+        for (uint32_t v; at < end && (v = vdp2Line()) < uint32_t(SCREEN_HEIGHT) && at->line <= v + 1; at++) {
+            screenPlaneFog(at->red, at->greenBlue);     // its line come before its match could be set: at once, late
+        }
     }
-    gLineNext = i;
-    SCU_T0C = i < count ? lines[i] : gOnLineCompare;    // met after the vblank's end sets the count to 0
+    gLineFog.at = at;
+    gLineFog.end = end;
+    fogNext();
+    SCU_T0C = at < end ? at->line + LINE_COUNT_FROM : gLineFog.onLineCompare;
+    asm volatile("ldc %0, sr" : : "r"(sr));
+}
+
+extern "C" void fogDmaHandler()
+{
+    fogTaken();
+}
+
+// The fog's words again, the offsets having changed (screen.cpp fadeWrite), interrupts masked.
+void fogOffsetsChanged()
+{
+    fogNext();
 }
 
 extern "C" void spriteEndHandler()
@@ -331,8 +386,10 @@ extern "C" void spriteEndHandler()
     {
         if (VDP2_TVSTAT & TVSTAT_VBLANK) {
             changeRequest(false);
-            changeTell();
-        } else if (gEraseFrames && gFieldsShown + 1 >= MIN_FIELDS_SHOWN && vdp2Line() < SCREEN_HEIGHT) {
+            if (changeTell()) {
+                nextFrameTell();
+            }
+        } else if (gEraseFrames && gFieldsShown + 1 >= MIN_FIELDS_SHOWN && vdp2Line() < uint32_t(SCREEN_HEIGHT)) {
             changeAsk(true);
         }
     }
@@ -442,10 +499,10 @@ uint32_t vdp1DebugState()
 static void displayOn()
 {
     uint32_t polls = 0;
-    while (vdp2Line() >= SCREEN_HEIGHT && ++polls < DISPLAY_POLLS);
-    while (vdp2Line() < SCREEN_HEIGHT && ++polls < DISPLAY_POLLS);
+    while (vdp2Line() >= uint32_t(SCREEN_HEIGHT) && ++polls < DISPLAY_POLLS);
+    while (vdp2Line() < uint32_t(SCREEN_HEIGHT) && ++polls < DISPLAY_POLLS);
     (void)VDP2_EXTEN;   // latch the counters
-    VDP2_TVMD = TVMD_DISP | TVMD_HRES_352; // 224 lines, non-interlaced, as the original
+    VDP2_TVMD = TVMD_DISP | TVMD_LINES(SCREEN_HEIGHT);   // non-interlaced
     crashLog("TVMD", (polls >= DISPLAY_POLLS ? 0x80000000u : 0) | (uint32_t(VDP2_VCNT & 0x1FF) << 16) |
                      (VDP2_HCNT & 0x3FF));
 }
@@ -467,6 +524,27 @@ static void vdp2Init()
     VDP2_BKTAL = (BACK_COLOR_ADDR >> 1) & 0xFFFF;
 
     displayOn();
+}
+
+void systemLines(int32_t lines)
+{
+    // the line read again with the interrupts held off: one taken after the poll could have run past the blank
+    uint32_t polls = 0, sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    while (true)
+    {
+        while (vdp2Line() < LINES_BLANK_BOTH && ++polls < DISPLAY_POLLS);
+        asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+        if (vdp2Line() >= LINES_BLANK_BOTH || polls >= DISPLAY_POLLS)
+            break;
+        asm volatile("ldc %0, sr" : : "r"(sr));
+    }
+    VDP2_TVMD = TVMD_DISP | TVMD_LINES(lines);
+    gFrameHeight = lines;
+    gSweepLines = lines > SCREEN_LINES_LOW ? SWEEP_LINES_TALL : SWEEP_LINES;
+    gSwept = false;     // the last erase reached the other height's lines: the next list's opening takes the frame
+    VDP1_EWRR = EWRR_FRAME;
+    asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
 void vdp2SetBackColor(uint16_t color)
@@ -528,27 +606,63 @@ uint32_t smpcCommands()
 
 void onLine(uint32_t line, void (*fn)())
 {
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     gOnLine = fn;
-    gOnLineCompare = line + 1;
-    gLineNext = gLineCount;
-    SCU_T0C = line + 1;     // timer 0 counts the lines' hblanks from the display's first
+    gLineFog.onLineCompare = line + LINE_COUNT_FROM;
+    gLineFog.at = gLineFog.end;
+    fogNext();
+    SCU_T0C = line + LINE_COUNT_FROM;
     SCU_T1MD = T1MD_TENB;
-    BIOS_SET_SINT(VECTOR_TIMER0, lineEntry);
-    BIOS_CHG_SCUIM(~SCU_IMS_TIMER0, 0);
+    SCU_D2EN = 0;
+    SCU_D2R = uint32_t(gFogNext);
+    SCU_D2W = uint32_t(&VDP2_COAR);
+    SCU_D2C = sizeof(gFogNext);
+    SCU_D2AD = 0x101;           // read +4; write +2, the B-bus's 16-bit units
+    SCU_D2MD = 0x03;            // direct, its addresses as set each time, started by timer 0
+    SCU_D2EN = 0x100;           // on, its factor starting it
+    BIOS_SET_SINT(VECTOR_DMA2_END, fogDmaEntry);
+    BIOS_CHG_SCUIM(~SCU_IMS_DMA2_END, SCU_IMS_TIMER0);
+    asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
-void atLines(const uint8_t* lines, uint32_t count, void (*fn)(uint32_t i))
+void atLines(const LineFog* fog, uint32_t count)
 {
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
-    if ((sr & 0xF0) < LINE_LEVEL) {
-        asm volatile("ldc %0, sr" : : "r"((sr & ~0xF0) | LINE_LEVEL));
-    }
-    gAtLine = fn;
-    gLines = lines;
+    asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+    gLines = fog;
     gLineCount = count;
-    gLineNext = count;      // onLine's call next, which starts them
-    SCU_T0C = gOnLineCompare;
+    if (gOnLineVblank == gVblankCount && vdp2Line() >= uint32_t(SCREEN_HEIGHT))
+    {
+        // onLine's call has come in this vertical blank (a list drawn late changes after it): the next field's
+        // changes start here, or that field would take the last list's; none of its matches has come
+        const LineFog* at = fog;
+        const LineFog* end = fog + count;
+        for (; at < end && !at->line; at++) {
+            screenPlaneFog(at->red, at->greenBlue);
+        }
+        gLineFog.at = at;
+        gLineFog.end = end;
+        fogNext();
+        SCU_T0C = at < end ? at->line + LINE_COUNT_FROM : gLineFog.onLineCompare;
+    }
+    else if (!count)
+    {
+        // no plane from now: the field's changes left go. A match's DMA done, its end not yet taken, first
+        while (SCU_DSTA & DSTA_D2_MOVING);
+        if (SCU_IST & SCU_IMS_DMA2_END)
+        {
+            SCU_IST = ~SCU_IMS_DMA2_END;
+            fogTaken();
+        }
+        gLineFog.at = gLineFog.end;
+        fogNext();
+        SCU_T0C = gLineFog.onLineCompare;
+    }
+    // (else the field's changes go on from the last list, onLine's call starts these: the DMA's match may be
+    // taking one now)
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
@@ -615,7 +729,7 @@ static uint32_t vblanksPerRtc()
 
 void systemInit()
 {
-    // 352x240; the 352-dot clock also runs the CPUs 6.6% faster. The BIOS
+    // 352 dots; the 352-dot clock also runs the CPUs 6.6% faster. The BIOS
     // handles the SMPC's NMI and resets the VDPs. On a Saturn booted from an
     // optical drive emulator's menu the change didn't always take (VDP2 then
     // runs 352-dot timing on the 320-dot clock: 56 Hz, and the TV can't hold
@@ -708,9 +822,66 @@ uint32_t ticksCycles(uint32_t t0, uint32_t t1)
     return ((t1 - t0) & 0xFFFF) * 128;
 }
 
+// SCU DMA into VRAM has the bus till it ends, and the master's interrupts wait for it. The fog's own DMA
+// (level 2) goes before it, but not the interrupt that sets up the next change (fogTaken): held past that
+// change's line it comes late, the plane taking the last fog down the lines between for a field (VDP1's
+// list, sent mid-screen at a heavy scene, ran up to 6 lines). So while the plane's fog changes by line, a
+// copy into VDP1's VRAM goes in pieces, each ending before the next change, or after the field's last,
+// onLine's match, which starts the next field's.
+#define DMA_QUARTER_BYTES   384     // the least SCU DMA into VDP1's VRAM moves in a quarter line: about half its
+                                    // slowest at the heavy Colosseum scene, 2,860 bytes a line (Mednafen 3,120)
+#define DMA_ANY             0x7FFFFFFF
+
+// The quarter lines till that interrupt, the beam anywhere in `line`, the interrupt in the hblank before
+// its line: 0 or less if it's due before a piece could end; DMA_ANY for none.
+static int32_t dmaQuarters(uint32_t line)
+{
+    const LineFog* at = gLineFog.at;
+    int32_t next;
+    if (at < gLineFog.end)
+    {
+        next = at->line;
+        if (line >= uint32_t(SCREEN_HEIGHT))
+            return next * 4 - 1;        // the next field's: at least from its first line's start
+    }
+    else
+    {
+        if (!gLineCount || (gOnLineVblank == gVblankCount && line >= uint32_t(SCREEN_HEIGHT)))
+            return DMA_ANY;             // no fog lines, or onLine's call has come and the field has none
+        next = gLineFog.onLineCompare - LINE_COUNT_FROM;
+    }
+    return (next - int32_t(line)) * 4 - 5;  // the line's rest may be all but gone, the hblank before next too
+}
+
 void dmaToVdp1(const void* src, uint32_t vram, uint32_t size)
 {
-    dmaCopy(src, VDP1_VRAM + vram, size);
+    uint32_t from = uint32_t(src), to = VDP1_VRAM + vram;
+    uint32_t sr;
+    asm volatile("stc sr, %0" : "=r"(sr));
+    const bool pieces = gLineCount && (sr & 0xF0) < FOG_LEVEL;      // (with it masked, the fog waits anyway)
+    while (size)
+    {
+        uint32_t n = size;
+        if (pieces)
+        {
+            dmaWait();      // the last piece's end: the beam from here, nothing in between
+            asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+            const int32_t quarters = dmaQuarters(vdp2Line());
+            if (quarters <= 0)
+            {
+                asm volatile("ldc %0, sr" : : "r"(sr));     // its interrupt comes
+                continue;
+            }
+            if (quarters != DMA_ANY && uint32_t(quarters) * DMA_QUARTER_BYTES < n) {
+                n = quarters * DMA_QUARTER_BYTES;
+            }
+        }
+        dmaCopy((const void*)from, to, n);
+        asm volatile("ldc %0, sr" : : "r"(sr));
+        from += n;
+        to += n;
+        size -= n;
+    }
 }
 
 // The DSP's ends: a renderer program ending with ENDI raises the SCU's DSP

@@ -11,8 +11,43 @@ usage: python tools/trsat.py <DATA dir> <LEVEL>   (prints a summary)
 """
 import json
 import os
+import re
 import struct
 import sys
+
+import links
+
+
+class write_new:
+    """open(path, "wb") for a packed level's file: a new file in the old one's place, never the old one written over.
+    That may be a link to a copy other checkouts share (tools/sharelevel.py)."""
+    def __init__(self, path):
+        self.path, self.temp = path, f"{path}.{os.getpid()}.tmp"
+
+    def __enter__(self):
+        self.file = open(self.temp, "wb")
+        return self.file
+
+    def __exit__(self, kind, *_):
+        self.file.close()
+        if kind is None:
+            links.put(self.temp, self.path)
+
+
+def item_types():
+    """ITEM_* enum from openlara/common.h, as {name: value}."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(root, "openlara", "common.h")).read()
+    block = src[src.index("#define ITEM_TYPES(E)"):src.index("#define DECL_ENUM")]
+    names = re.findall(r"E\(\s*(\w+)\s*\)", block)
+    return {name: i for i, name in enumerate(names)}
+
+
+# Every creature placed in a level, for a test that takes them out (pack_level.py CREATURES_AS,
+# ps1spot.py --creatures-as)
+CREATURES = ("WOLF", "BEAR", "BAT", "CROCODILE_LAND", "CROCODILE_WATER", "LION_MALE", "LION_FEMALE", "PUMA", "GORILLA",
+             "RAT_LAND", "RAT_WATER", "REX", "RAPTOR", "MUTANT_1", "MUTANT_2", "MUTANT_3", "CENTAUR", "MUMMY", "LARSON",
+             "PIERRE", "SKATER", "COWBOY", "MR_T", "NATLA", "ADAM", "DOPPELGANGER")
 
 
 class Reader:
@@ -61,6 +96,12 @@ class Reader:
     def raw(self, n):
         v = self.data[self.pos:self.pos + n]
         self.pos += n
+        return v
+
+    def many(self, kind, count):
+        """count values of a struct kind (H, h, i ...) at once, as a list."""
+        v = list(struct.unpack_from(f">{count}{kind}", self.data, self.pos))
+        self.pos += count * struct.calcsize(kind)
         return v
 
     def expect(self, value, what):
@@ -289,9 +330,9 @@ def read_sad(lvl, data):
             r.expect(8, tag)
             lvl.ranges = [(r.u16(), r.u16(), r.u16(), r.u16()) for _ in range(r.u32())]
         elif tag == "COMMANDS":
-            r.expect(2, tag); lvl.commands = [r.s16() for _ in range(r.u32())]
+            r.expect(2, tag); lvl.commands = r.many("h", r.u32())
         elif tag == "ANIBONES":
-            r.expect(4, tag); lvl.nodes = [r.s32() for _ in range(r.u32())]
+            r.expect(4, tag); lvl.nodes = r.many("i", r.u32())
         elif tag == "ANIMOBJ ":
             r.expect(0x38, tag)
             for _ in range(r.u32()):
@@ -311,9 +352,9 @@ def read_sad(lvl, data):
                 s["flags"] = r.u16()
                 lvl.static_meshes.append(s)
         elif tag == "FRAMES  ":
-            r.expect(2, tag); lvl.frames = [r.u16() for _ in range(r.u32())]
+            r.expect(2, tag); lvl.frames = r.many("H", r.u32())
         elif tag == "MESHPTRS":
-            r.expect(4, tag); lvl.mesh_offsets = [r.s32() for _ in range(r.u32())]
+            r.expect(4, tag); lvl.mesh_offsets = r.many("i", r.u32())
         elif tag == "MESHDATA":
             r.expect(2, tag); lvl.mesh_data = r.raw(r.u32() * 2)
         elif tag == "OTEXTINF":
@@ -389,6 +430,7 @@ def meshes(lvl, edited=True):
     """The level's meshes, with the edits kept for it in tools/mesh_edits/<level>/ made (edited=False: as the
     disc has them). An edit is a small file for one mesh, tools/blender_export.py's or written by hand:
       mesh      the mesh's number; every number sharing its data gets the edit
+      static    or, in its place, the static's id: for a level whose packing leaves meshes out and renumbers the rest
       expect    the disc mesh's vertex and face counts, so an edit never lands on another mesh
       vertices  vertices to add after the mesh's own, each x y z and its light (0 bright, 8191 black)
       remove    faces to take out, by their number in the disc mesh
@@ -399,10 +441,11 @@ def meshes(lvl, edited=True):
     for name in sorted(os.listdir(folder)) if edited and os.path.isdir(folder) else ():
         with open(os.path.join(folder, name)) as f:
             edit = json.load(f)
-        first = out[edit["mesh"]]
+        number = edit["mesh"] if "mesh" in edit else next(s["mesh"] for s in lvl.static_meshes if s["id"] == edit["static"])
+        first = out[number]
         if [len(first.vertices), len(first.faces)] != edit["expect"] or not first.intensities:
             raise ValueError(f"{lvl.name}/{name}: not the mesh this edit was made for")
-        for mesh in (m for m, off in zip(out, lvl.mesh_offsets) if off == lvl.mesh_offsets[edit["mesh"]]):
+        for mesh in (m for m, off in zip(out, lvl.mesh_offsets) if off == lvl.mesh_offsets[number]):
             mesh.vertices = mesh.vertices + [tuple(v[:3]) for v in edit["vertices"]]
             mesh.intensities = mesh.intensities + [v[3] for v in edit["vertices"]]
             mesh.faces = ([f for k, f in enumerate(mesh.faces) if k not in edit["remove"]]

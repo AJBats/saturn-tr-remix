@@ -57,10 +57,18 @@ typedef struct {
 #define SCU_D0EN    REG32(0x25FE0010)
 #define SCU_D0MD    REG32(0x25FE0014)
 #define SCU_DSTA    REG32(0x25FE007C)
+#define SCU_D2R     REG32(0x25FE0040)
+#define SCU_D2W     REG32(0x25FE0044)
+#define SCU_D2C     REG32(0x25FE0048)
+#define SCU_D2AD    REG32(0x25FE004C)
+#define SCU_D2EN    REG32(0x25FE0050)
+#define SCU_D2MD    REG32(0x25FE0054)
 #define SCU_T0C     REG32(0x25FE0090)
 #define SCU_T1MD    REG32(0x25FE0098)
+#define SCU_IST     REG32(0x25FE00A4)   /* a 0 written clears that request */
 
-#define DSTA_D0_BUSY 0x00000030 /* level 0 DMA waiting (D0WT) or moving (D0MV) */
+#define DSTA_D0_BUSY 0x00010030 /* level 0 DMA waiting (D0WT), moving (D0MV) or held by a higher level (D0BK) */
+#define DSTA_D2_MOVING 0x00001000 /* level 2 DMA moving (D2MV); armed by a factor it reads as waiting till then */
 
 /* VDP2 */
 #define VDP2_VRAM   0x25E00000
@@ -69,8 +77,8 @@ typedef struct {
 // back colour's at the end): a level's inventory item textures at its top
 // (os.cpp), what pictures stage between levels, the trace (HW_LOG) below
 // the item textures; on a plane level the plane's (plane.cpp), and the
-// trace in the bitmap's last 32 lines, which nothing shows
-#define VDP2_BITMAP_TAIL (VDP2_VRAM + 0x38000)
+// trace in the bitmap's lines past those shown (1 KB a line)
+#define VDP2_BITMAP_TAIL(lines) (VDP2_VRAM + (lines) * 1024)
 #define VDP2_BANK_B     (VDP2_VRAM + 0x40000)
 #define VDP2_BANK_B_END (VDP2_VRAM + 0x7FF00)
 #define VDP2_TVMD   REG16(0x25F80000)

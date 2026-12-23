@@ -1,0 +1,29 @@
+# The Cistern's face splits (tools/pack_level.py split_faces): room, quad (retail numbers), u|v, strips; or near.
+#
+# The last hall's balcony (issue 441): room 66's ceiling squares under it (y -8448, the balcony's underside, x 31744
+# to 33792), each cut in two along x, parallel to the walls that stand on the balcony (room 67, y -8704 and up: the
+# pillars at x 32768, the back wall at x 33792). Whole, a square's farthest corner lay on the line under a wall, as
+# the wall's did, and from below the square sorted behind the wall it hides: a row of wall bottoms showed through the
+# balcony as the camera swung. Each half sorts by its own far corner. The squares' texture (44, 64 x 64) cut in two
+# gives 32 x 64 halves, their near split's tiles 8 x 16. Repainted offline over 340 views round the user's spot
+# (tools/hwtest.sh cistern-end-balcony): 123,720 wrong pixels -> 896, no view with 40 or more (cut in four: 1,983).
+66 53 u 2
+66 57 u 2
+66 59 u 2
+66 61 u 2
+66 63 u 2
+66 65 u 2
+66 69 u 2
+66 73 u 2
+66 86 u 2
+
+# The hall's arches by the stairs (issue 441): the sloped underside of each (room 95 quad 26, room 94 quad 37, and the
+# same faces in their flip rooms 125 and 119) drops 768 over 1024 to the walls beside it (95 q32 and q23, 94 q33),
+# which stand on its low edge. Measured by its farthest corner, the slope lay past the wall's whenever the camera
+# turned a little sideways (1024 x the sine of the turn), and the wall painted over it. Measured by its nearest, on
+# its front edge, it lies 1024 in front of them from every view. Repainted offline over 570 views round the hall:
+# 13,215 wrong pixels on the slopes -> 157, no view worse; the user's two pictures 520 and 510 -> 0.
+95 26 near
+125 26 near
+94 37 near
+119 37 near

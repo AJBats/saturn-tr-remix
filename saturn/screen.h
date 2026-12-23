@@ -21,8 +21,17 @@ void screenPlaneLevel(bool on);
 int32_t screenFramesFade();
 
 // The plane's fog from the next pixel drawn: its red and its green and blue darker by that many
-// steps of 8 (of 255) than the picture's fade. From the line interrupt (plane.cpp).
+// steps of 8 (of 255) than the picture's fade. From the fog's interrupt (system.cpp atLines), when its DMA
+// couldn't.
 void screenPlaneFog(uint32_t red, uint32_t greenBlue);
+
+// The fog's DMA (system.cpp fogTaken) has written those steps.
+void screenFogShown(uint32_t red, uint32_t greenBlue);
+
+// What the fog's DMA writes at colour offset A's red on, four halfwords: A's red, green, blue and B's red,
+// for that change's steps, or (nullptr) the registers as they stand. Interrupts masked.
+struct LineFog;
+void screenFogWords(const LineFog* change, volatile uint16_t out[4]);
 
 // The next level's first frames fade up from black; the frame shown fades
 // to black (the level's end), returning when it's black: retail's 30 vblanks.
@@ -62,6 +71,9 @@ volatile uint16_t* screenBlank();
 // and brightens over 5.
 void screenCapture(void* scratch, uint32_t scratchSize);
 bool screenCaptured();  // till the picture is released or replaced
+// The frame's lines changed from `from`: the scene behind the inventory is taken again (render.cpp
+// renderBackground), another picture moved with the screen's centre.
+void screenLines(int32_t from);
 
 // VDP1's frames dim and the picture brightens again over 30 vblanks, as the
 // original's inventory closes (0603aaf0); nothing without a picture.

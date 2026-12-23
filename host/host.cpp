@@ -44,6 +44,15 @@ void hostTargetInfo(const ItemObj* enemy)
            watched, tinfo.waypoint.x, tinfo.waypoint.y, tinfo.waypoint.z, nav.pos.x, nav.pos.y, nav.pos.z,
            int16(nav.endBox), int16(nav.nextBox), int16(nav.headBox), int16(nav.tailBox), nav.weight,
            enemy->extraE->maxTurn, gRandSeedLogic);
+    static bool cells = getenv("TCELLS") != NULL;   // TCELLS=1: its path search's table too, each box's exit, weight and next
+    if (cells)
+    {
+        printf("     cells %d:", watched);
+        for (int32 i = 0; i < level.boxesCount; i++) {
+            printf(" %04x%04x%04x", nav.cells[i].end & 0xFFFF, nav.cells[i].weight & 0xFFFF, nav.cells[i].next & 0xFFFF);
+        }
+        printf("\n");
+    }
 }
 
 // RNG=1: each logic random number, its caller (addr2line -e build/host/logic)
@@ -103,8 +112,9 @@ static void crashed(int sig)
 
 int32 fps;
 CpuState gHostCpuState;
-extern "C" { int32 gFocalScale = 1 << 14; }
+extern "C" { int32 gFocalScale = 1 << 14, gFocalScaleY = 1 << 14; int32_t gFrameHeight = 224; }
 bool gListPending;
+int32 gLookSlopes = 2;      // openlara/camera.h: LOOK_SLOPES
 
 // what newlib gives the Saturn build (host_platform.h)
 char* itoa(int value, char* str, int base)
@@ -215,18 +225,36 @@ void osSetPalette(const uint16* palette) {}
 static bool gHostSaved;
 void osSetGamma(int32) {}
 bool osPs1Colours() { return false; }
+bool osAntiCrunch() { return false; }
 void osDimTitle(bool) {}
 void osFadeOut() {}
 bool osCheckSave() { return gHostSaved; }
-bool osSaveGame() { gHostSaved = true; return true; }
-bool osLoadGame() { return false; }
-bool osReadSave() { return false; }
+static bool hostSaveWrite();     // host/savetest.h
+static bool hostSaveRead();
+bool osSaveGame() { gHostSaved = true; return hostSaveWrite(); }
+bool osLoadGame() { return hostSaveRead(); }
+bool osReadSave() { return hostSaveRead(); }
 BackupState osBackupState(int32, uint32*) { return BACKUP_READY; }
 void osBackupUse(int32) {}
 bool osBackupOn() { return true; }
 
 // sound: none; SOUNDS=1 prints what the game plays and stops, by tick
 static int32 gHostTick;
+
+// A check of the game's own (ASSERT) that failed: told the first time each does and every thousandth after.
+void hostAssert(const char* file, int line, const char* what)
+{
+    static struct { const char* file; int32 line, count; } seen[128];
+    int32 i = 0;
+    while (seen[i].line && (seen[i].line != line || seen[i].file != file)) {
+        i++;
+    }
+    seen[i].file = file;
+    seen[i].line = line;
+    if (seen[i].count++ % 1000 == 0) {
+        printf("ASSERT tick %d %s:%d %s (%d so far)\n", gHostTick, file, line, what, seen[i].count);
+    }
+}
 
 void sndInitSamples() {}
 void sndFreeSamples() {}
@@ -337,10 +365,15 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size) {}
 void renderShadows() {}
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index) {}
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
+void renderObjectsRoom(int32 room) {}
+bool renderItemUnseen(int32 item) { return false; }
+void renderLevelLow() {}
 void renderGlyph(int32 vx, int32 vy, int32 index) {}
-void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index) {}
+void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph) {}
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z) {}
 void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int32 color2, int32 z) {}
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z) {}
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z) {}
 void renderBar(int32 x, int32 y, int32 width, int32 filled, BarType type) {}
 bool renderBackground(const void* background) { return false; }
 void* copyBackground() { return NULL; }
@@ -591,6 +624,10 @@ static void hostTick(int32 tick, uint32 k)
 }
 
 #include "bot.h"
+#include "savetest.h"
+#include "monkey.h"
+#include "deathtest.h"
+#include "looktest.h"
 
 static void printLara(int32 tick)
 {
@@ -876,6 +913,11 @@ int main(int argc, char** argv)
     for (int32 tick = 0; tick < ticks; tick++)
     {
         hostTick(tick, keysAt(tick));
+        saveTest(tick);
+        monkeyTest(tick);
+        deathTest(tick);
+        if (lookTest(tick))
+            break;
 
         // CARRY=1: each level as it loaded (a replay's carry line, its pairs from the tick after this one)
         if (carryOn && gReplayCarryTaken.on)

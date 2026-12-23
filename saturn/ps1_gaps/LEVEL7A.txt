@@ -1,0 +1,4 @@
+# LEVEL7A: the PlayStation's level where it differs and the user chose it (written by tools/ps1gaps.py, whose TAKE says what each line is for)
+item 37 61 40448 -5120 31232 0 4096 0x0
+item 37 61 39424 -5120 28160 0 4096 0x0
+item 93 61 41472 -5120 28160 0 4096 0x0

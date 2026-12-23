@@ -2,14 +2,19 @@
 ! sees them: openlara room.h's portal walk (getVisibleRooms, addVisibleRoom,
 ! checkPortal), then draw.h queueRoom's matrix for each room listed.
 !
-! The walk enters a room again only when its window grew, where the game's
-! enters it again by every way the portals lead to it. Windows only grow, so
-! a room entered with the window it was last walked with finds nothing new
-! behind its portals: the windows come out the game's, and the list and its
-! order too unless the walk comes back round to a room it is still in (of
-! 80000 random views over every level none did, but for a few that loop for
-! ever, which the game's walk can't survive). Diagonal views across the
-! Cistern's rooms took the game's walk ~300 portal checks for 33 rooms.
+! The game's walk goes deep first, and enters a room again by every way the
+! portals lead to it. This one takes the rooms in the order it comes to them:
+! by the time a room is walked its window has mostly grown to all it will be,
+! so a room is walked about once (the Cistern, 81 views: 1798 rooms walked for
+! the deep walk's 3620 when it entered again only those whose window had
+! grown). One whose window grows after it was walked is walked again, once the
+! rest are done. Windows only grow, so whatever the order they come out the
+! same, the game's, and so do the rooms listed. The list's order is its own:
+! a room before the one it was first seen from, the camera's room last, where
+! the game's has the same of the way its deep walk came.
+!
+! WALK_CHECK=1 (testing): the deep walk too, taken when _gWalkDeepNow is set
+! (rooms.cpp roomsSeen compares the two).
 !
 ! void roomsSeenAsm(RoomsContext* ctx)
 !
@@ -54,7 +59,12 @@
 ! hidden; +160 by room, seen nearer than where it is all at the fog's floor;
 ! +164 windows under so many pixels aren't entered (rooms.h roomsTiny); +168 the
 ! solid boxes on the frame (BoxSeen), +172 their count; +184 the divide table from
-! its entry 32 (z 512), +188 z >> 18 at the far plane less 32.
+! its entry 32 (z 512), +188 z >> 18 at the far plane less 32; +192 by room, how
+! the walk came to it (REACH_*); +196 by room, its fade (rooms.h ROOM_FADE_DARK).
+!
+! A tiny window is noted (REACH_TINY) and entered all the same while the room
+! beyond isn't faded black, so that it darkens before it goes; any other window
+! entered is noted REACH_CLEAR.
 !
 ! A portal whose window lies in a box's rectangle and whose corners are all past
 ! the box's sides that face the camera isn't entered: whatever is seen through it
@@ -64,6 +74,8 @@
 ! so a room seen by no portal with a corner nearer than RoomLevel.black shows
 ! nothing but the fog's floor: it is dropped. No job, no objects, its window
 ! filled; the walk goes on through it to what may be bright beyond.
+
+    .include "renderer/resfix.inc"
 
     .equ    R_LEVEL,        0
     .equ    R_PORTALS,      4
@@ -104,12 +116,18 @@
     .equ    R_SOLID_COUNT,  180
     .equ    R_DIV_FROM,     184
     .equ    R_Z_TOP,        188
+    .equ    R_REACH,        192
+    .equ    R_FADED,        196
+    .equ    REACH_CLEAR,    1       ! rooms.h's
+    .equ    REACH_TINY,     2
+    .equ    ROOM_FADE_DARK, 8
     .equ    BOX,            40      ! BoxSeen
     .equ    BOX_NEAR,       8
     .equ    BOX_LO,         12
     .equ    BOX_HI,         24
     .equ    BOX_AREA,       36
     .equ    TINY_UNFILLED,  16      ! a window under these pixels isn't even filled
+    .equ    ROOM_PAST_FLOOR, 6      ! types.h ROOM_UNDER | ROOM_DOORWAY: rooms past a floor on VDP2
     .equ    ROOM_ENTRIES,   128
     .equ    ROOM_FILLS,     64
 
@@ -120,6 +138,15 @@
     .equ    L_BLACK,        10
     .equ    L_FIRST,        12
     .equ    PORTAL,         32
+    .equ    ROOM_DUE,       1       ! R_VISIBLE's: listed, its window grown since it was walked
+    .equ    ROOM_WALKED,    2
+
+    ! the walk's stack: the room's origin from the camera (x y z), the next in the list, whether
+    ! a room walked already has grown
+    .equ    W_NEXT,         12
+    .equ    W_AGAIN,        16
+    .equ    WALK,           20
+
     .equ    P_FACING,       2       ! its normal: axis * 4, 0x80 if it's negative
     .equ    P_EDGES,        3       ! first edge's axis, second's << 2, P_RECT
     .equ    P_LENGTH1,      4       ! along them (corner 1, corner 3 from corner 0)
@@ -224,7 +251,9 @@
     bt/s    8f
     mov     r0, r1
     neg     r0, r1
-8:  mov     #112, r0
+8:
+    RES     RES_HALF8
+    mov     #112, r0
     cmp/pz  r2
     bt/s    10f
     mov     r0, r2
@@ -278,12 +307,13 @@
 9:
     .endm
 
-! r0 the frame's edge: its width (352) or height (224)
+! r0 the frame's edge: its width (352) or height (224, the resolution's)
     .macro  EDGEAT edge
     .if \edge == 352
     mov     #88, r0
     shll2   r0
     .else
+    RES     RES_HALF8
     mov     #112, r0
     shll    r0
     .endif
@@ -483,6 +513,7 @@
     shll    r0                      ! FRAME_WIDTH / 2
     add     r0, r4
     add     r0, r5
+    RES     RES_HALF8
     mov     #112, r0                ! FRAME_HEIGHT / 2
     add     r0, r6
     add     r0, r7
@@ -523,6 +554,7 @@
     add     r0, r7                  ! the room's clip
     mov     #88, r1
     shll    r1                      ! FRAME_WIDTH / 2
+    RES     RES_HALF8
     mov     #112, r2                ! FRAME_HEIGHT / 2
     mov.l   @(8,r7), r0
     sub     r1, r0
@@ -556,6 +588,7 @@
     add     r0, r7
     mov     #88, r1
     shll    r1                      ! FRAME_WIDTH / 2
+    RES     RES_HALF8
     mov     #112, r2                ! FRAME_HEIGHT / 2
     mov     r11, r0
     cmp/eq  #4, r0
@@ -677,8 +710,18 @@
     bf      24f
     bra     .Lboxes
     nop
-    ! too small to matter: nothing behind it, its window filled if it's worth it
-24: mov.l   @(R_TINY,gbr), r0
+    ! too small to matter: nothing behind it, its window filled if it's worth it; but a room past a floor
+    ! on VDP2 always matters, as the floor would show in its stead (types.h ROOM_UNDER, ROOM_DOORWAY)
+24: mov.w   @r9, r0
+    extu.w  r0, r5
+    shll2   r5
+    shll2   r5
+    mov.l   @(R_LEVEL,gbr), r0
+    add     r0, r5
+    mov.b   @(6,r5), r0             ! RoomLevel.flags
+    tst     #ROOM_PAST_FLOOR, r0
+    bf      21f
+    mov.l   @(R_TINY,gbr), r0
     tst     r0, r0
     bt      21f
     tst     r10, r10
@@ -691,6 +734,19 @@
     sts     macl, r5
     cmp/hs  r0, r5
     bt      21f
+    ! tiny: noted; entered all the same while the room beyond isn't faded black, else not
+    mov.w   @r9, r0
+    extu.w  r0, r7                  ! the next room
+    mov.l   @(R_REACH,gbr), r0
+    mov     r0, r6
+    mov.b   @(r0,r7), r0
+    or      #REACH_TINY, r0
+    add     r7, r6
+    mov.b   r0, @r6
+    mov.l   @(R_FADED,gbr), r0
+    mov.b   @(r0,r7), r0
+    cmp/eq  #ROOM_FADE_DARK, r0
+    bf      .LtinyIn
     mov     #TINY_UNFILLED, r0
     cmp/hs  r0, r5
     bf      20b
@@ -711,8 +767,14 @@
     add     #1, r0
     bra     20b
     mov.l   r0, @(R_VOIDS,gbr)
+    ! entered through a window past tiny: noted (over a tiny one's note, which matters only
+    ! without this)
 21: mov.w   @r9, r0
-    extu.w  r0, r7
+    extu.w  r0, r7                  ! the next room
+    mov.l   @(R_REACH,gbr), r0
+    mov     #REACH_CLEAR, r6
+    mov.b   r6, @(r0,r7)
+.LtinyIn:
     shll2   r7
     shll2   r7
     mov.l   @(R_CLIP,gbr), r0
@@ -904,6 +966,7 @@
     .endr
     .endm
 
+    .ifdef WALK_CHECK
 ! addVisibleRoom: r4 the room; the rooms behind its portals listed after
 ! those behind theirs. Keeps r8 .. r14.
 .Lvisit:
@@ -948,7 +1011,7 @@
     tst     r10, r10
     bt      .Lvisited
     .align  2
-.Lportal:
+.LdeepPortal:
     ! its first corner's offset from the camera on the normal's axis, the normal's sign
     ! xored in: below 0 it faces the camera
     mov.b   @(P_FACING,r9), r0
@@ -961,14 +1024,14 @@
     mov.w   @(r0,r3), r3
     add     r3, r1
     tst     r1, r1
-    bt      .Lnextportal
+    bt      .LdeepNext
     xor     r2, r1
     cmp/pz  r1
-    bt      .Lnextportal
+    bt      .LdeepNext
     bsr     .Lcheck
     nop
     tst     r0, r0
-    bt      .Lnextportal
+    bt      .LdeepNext
     mov.w   @r9, r0
     extu.w  r0, r4
     mov.l   r4, @-r15
@@ -979,16 +1042,16 @@
     mov.l   @(R_VISIBLE,gbr), r0
     mov.b   @(r0,r4), r1
     tst     r1, r1
-    bf      .Lnextportal
+    bf      .LdeepNext
     mov     #1, r1
     mov.b   r1, @(r0,r4)
     mov.l   @(R_LIST_END,gbr), r0
     mov.w   r4, @r0
     add     #2, r0
     mov.l   r0, @(R_LIST_END,gbr)
-.Lnextportal:
+.LdeepNext:
     dt      r10
-    bf/s    .Lportal
+    bf/s    .LdeepPortal
     add     #PORTAL, r9
 .Lvisited:
     add     #12, r15
@@ -1001,6 +1064,7 @@
     lds.l   @r15+, pr
     rts
     nop
+    .endif
 
     .global _roomsSeenAsm
 _roomsSeenAsm:
@@ -1040,6 +1104,11 @@ _roomsSeenAsm:
     mov.l   @(R_VIEWPORT+\k,gbr), r0
     mov.l   r0, @(\k,r7)
     .endr
+    .ifdef WALK_CHECK
+    mov.l   .LdeepNow, r0
+    mov.l   @r0, r0
+    tst     r0, r0
+    bt      .Lwide
     mov.l   @(R_LIST,gbr), r0
     mov.l   r0, @(R_LIST_END,gbr)
     bsr     .Lvisit
@@ -1047,6 +1116,139 @@ _roomsSeenAsm:
     mov.l   @(R_LIST_END,gbr), r0
     mov.w   r8, @r0
     add     #2, r0
+    bra     .Llisted
+    mov.l   r0, @(R_LIST_END,gbr)
+    .align  2
+.LdeepNow:  .long   _gWalkDeepNow
+.Lwide:
+    .endif
+    ! it's listed; each room listed walked in turn, those its portals show listed after it
+    mov     #ROOM_DUE, r1
+    mov.l   @(R_VISIBLE,gbr), r0
+    mov.b   r1, @(r0,r8)
+    mov.l   @(R_LIST,gbr), r0
+    mov.w   r8, @r0
+    add     #2, r0
+    mov.l   r0, @(R_LIST_END,gbr)
+    add     #-WALK, r15
+.Lsweep:
+    mov.l   @(R_LIST,gbr), r0
+    mov.l   r0, @(W_NEXT,r15)
+    mov     #0, r0
+    mov.l   r0, @(W_AGAIN,r15)
+.Lroom:
+    mov.l   @(W_NEXT,r15), r1
+    mov.l   @(R_LIST_END,gbr), r0
+    cmp/hs  r0, r1
+    bt      .Lswept
+    mov.w   @r1+, r0
+    mov.l   r1, @(W_NEXT,r15)
+    extu.w  r0, r8
+    mov.l   @(R_VISIBLE,gbr), r0
+    mov.b   @(r0,r8), r1
+    dt      r1                      ! ROOM_DUE?
+    bf      .Lroom
+    mov     #ROOM_WALKED, r1
+    mov.b   r1, @(r0,r8)
+    ! its origin from the camera, by axis, and its portals
+    mov     r8, r7
+    shll2   r7
+    shll2   r7
+    mov.l   @(R_LEVEL,gbr), r0
+    add     r0, r7
+    mov.b   @(L_PORTALS,r7), r0
+    extu.b  r0, r10
+    tst     r10, r10
+    bt      .Lroom
+    mov.w   @(L_X,r7), r0
+    shll8   r0
+    mov     r0, r1
+    mov.l   @(R_CAMERA,gbr), r0
+    sub     r0, r1
+    mov.l   r1, @r15
+    mov.l   @(R_CAMERA+4,gbr), r0
+    neg     r0, r2
+    mov.l   r2, @(4,r15)
+    mov.w   @(L_Z,r7), r0
+    shll8   r0
+    mov     r0, r3
+    mov.l   @(R_CAMERA+8,gbr), r0
+    sub     r0, r3
+    mov.l   r3, @(8,r15)
+    mov.l   @(L_FIRST,r7), r9
+    shll2   r9
+    shll2   r9
+    shll    r9
+    mov.l   @(R_PORTALS,gbr), r0
+    add     r0, r9
+    TRANSLATE
+    .align  2
+.Lportal:
+    ! its first corner's offset from the camera on the normal's axis, the normal's sign
+    ! xored in: below 0 it faces the camera
+    mov.b   @(P_FACING,r9), r0
+    mov     r0, r2
+    and     #12, r0
+    mov.l   @(r0,r15), r1
+    mov     r9, r3
+    add     #P_CORNERS, r3
+    shlr    r0
+    mov.w   @(r0,r3), r3
+    add     r3, r1
+    tst     r1, r1
+    bt      .Lnextportal
+    xor     r2, r1
+    cmp/pz  r1
+    bt      .Lnextportal
+    bsr     .Lcheck
+    nop
+    tst     r0, r0
+    bt      .Lnextportal
+    ! the next room's window grew: due, listed if it's new
+    mov.w   @r9, r0
+    extu.w  r0, r4
+    mov     #ROOM_DUE, r2
+    mov.l   @(R_VISIBLE,gbr), r0
+    mov.b   @(r0,r4), r1
+    cmp/eq  r2, r1
+    bt      .Lnextportal
+    mov.b   r2, @(r0,r4)
+    tst     r1, r1
+    bt      1f
+    bra     .Lnextportal
+    mov.l   r1, @(W_AGAIN,r15)      ! walked already: the list gone through once more
+1:  mov.l   @(R_LIST_END,gbr), r0
+    mov.w   r4, @r0
+    add     #2, r0
+    mov.l   r0, @(R_LIST_END,gbr)
+.Lnextportal:
+    dt      r10
+    bf/s    .Lportal
+    add     #PORTAL, r9
+    bra     .Lroom
+    nop
+.Lswept:
+    mov.l   @(W_AGAIN,r15), r0
+    tst     r0, r0
+    bf      .Lsweep
+    add     #WALK, r15
+    ! the list turned round: a room before the one it was seen from
+    mov.l   @(R_LIST,gbr), r0
+    mov     r0, r2
+    mov.l   @(R_LIST_END,gbr), r0
+    mov     r0, r1
+    bra     2f
+    add     #-2, r1
+1:  mov.w   @r2, r3
+    mov.w   @r1, r0
+    mov.w   r3, @r1
+    mov.w   r0, @r2
+    add     #-2, r1
+    add     #2, r2
+2:  cmp/hs  r1, r2
+    bf      1b
+.Llisted:
+    mov.l   @(R_LIST_END,gbr), r0
     mov     r0, r11                 ! the list's end
     mov.l   @(R_LIST,gbr), r0
     mov     r0, r9                  ! the next listed
@@ -1168,6 +1370,7 @@ _roomsSeenAsm:
     mov     r0, r4
     mov     #88, r1
     shll2   r1                      ! FRAME_WIDTH
+    RES     RES_HALF8
     mov     #112, r2
     shll    r2                      ! FRAME_HEIGHT
     mov     #0, r3
@@ -1209,6 +1412,7 @@ _roomsSeenAsm:
 
     .equ    SOLID,          28
     .equ    SOLID_SIDE,     24
+    .equ    SOLID_ABOVE,    26
     .equ    BOXES_SEEN,     6
     .equ    BOX_REACH,      1       ! << 16: further along an axis isn't looked at, the products fit
     .equ    BOX_NEAR_Z,     128     ! a corner nearer: its projection isn't the box's outline
@@ -1263,6 +1467,7 @@ _roomsSeenAsm:
     sts     macl, r1
     dmuls.l r1, r5
     sts     mach, r1
+    RES     RES_HALF8
     mov     #112, r0
     add     r0, r1
     mov     r6, r0
@@ -1323,7 +1528,9 @@ _roomsSeenAsm:
     cmp/pz  r5
     bt      3f
     mov     #0, r5
-3:  mov     #112, r0
+3:
+    RES     RES_HALF8
+    mov     #112, r0
     shll    r0                      ! FRAME_HEIGHT
     mov     r4, r7
     cmp/gt  r0, r7
@@ -1468,7 +1675,7 @@ _roomsBoxesAsm:
     cmp/eq  #3, r0
     bt      .LboxNext
     ! a flat one from its side
-    mov.l   @(SOLID_SIDE,r8), r0
+    mov.w   @(SOLID_SIDE,r8), r0
     tst     r0, r0
     bt      .LboxSolid
     mov     r0, r1
@@ -1483,6 +1690,13 @@ _roomsBoxesAsm:
     bf      3f
     neg     r2, r2
 3:  cmp/pl  r2
+    bf      .LboxNext
+    ! ... and one for a camera above its top
+    mov.w   @(SOLID_ABOVE,r8), r0
+    tst     r0, r0
+    bt      .LboxSolid
+    mov.l   @(B_D+8,r15), r2
+    cmp/pl  r2
     bf      .LboxNext
 .LboxSolid:
     ! the depth at its low corner, the most and least its axes can take that to: all in view
@@ -1657,7 +1871,7 @@ _roomsBoxesAsm:
     mov.l   @(B_NEAR,r10), r0
     mov.l   r0, @(BOX_NEAR,r3)
     ! past its sides that face the camera: a flat one's plane alone
-    mov.l   @(SOLID_SIDE,r8), r0
+    mov.w   @(SOLID_SIDE,r8), r0
     cmp/pz  r0
     bt      4f
     neg     r0, r0
@@ -1984,3 +2198,47 @@ _roomsJobsAsm:
     mov.l   @r15+, r9
     rts
     mov.l   @r15+, r8
+
+! void roomsFadeAsm(Vertex* vertices, int32 count, int32 fade)
+!
+! A room's vertices as projected, each shade (+6) fade / ROOM_FADE_DARK of the way to black: the
+! darkest the projection gives (roomproject.s's fog's limit).
+
+    .ifdef FINE_LIGHT
+    .ifdef FINE_EIGHTHS
+    .equ    SHADE_BLACK,    255
+    .else
+    .equ    SHADE_BLACK,    127
+    .endif
+    .else
+    .equ    SHADE_BLACK,    31
+    .endif
+
+    .global _roomsFadeAsm
+_roomsFadeAsm:
+    tst     r5, r5
+    bt      2f
+    add     #6, r4
+    .if SHADE_BLACK > 127
+    mov     #-1, r7
+    extu.b  r7, r7
+    .else
+    mov     #SHADE_BLACK, r7
+    .endif
+1:  mov.b   @r4, r0
+    .if SHADE_BLACK > 127
+    extu.b  r0, r0
+    .endif
+    mov     r7, r1
+    sub     r0, r1                  ! to black
+    mulu.w  r1, r6
+    sts     macl, r1
+    shlr2   r1
+    shlr    r1                      ! / ROOM_FADE_DARK
+    dt      r5                      ! (after SHLR, which sets T)
+    add     r1, r0
+    mov.b   r0, @r4
+    bf/s    1b
+    add     #8, r4
+2:  rts
+    nop

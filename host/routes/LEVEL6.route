@@ -109,7 +109,8 @@ wait 40
 pickup 87
 # the fire room: the leftmost switch down (its door); the gate under the
 # platform opened by the switch at the stairs' foot; the three rats in the
-# pool shot from its steps (the far end of the pool within reach)
+# pool shot from its steps (the far end of the pool within reach), each one
+# that hangs back in the water waited for there
 switch 81
 switch 86
 goto 21 24064 50688
@@ -117,6 +118,9 @@ draw
 goto 21 26112 52736
 goto 21 26112 54784
 fight 16384
+safe 33 21 26112 54784
+safe 34 21 26112 54784
+safe 39 21 26112 54784
 # the pad that puts the flames out for 11 seconds, then running jumps from
 # pillar to pillar, turning on each, the last caught by its edge: the first
 # lead bar (it wakes a gorilla by the switch room's gate)
@@ -164,8 +168,15 @@ switch 95
 # doorway (the gorilla wakes), a back flip out onto the pillar, the gorilla
 # shot from there; back in, the second lead bar. Out: a back flip from the
 # doorway's edge, a jump down past the spikes, back to the switches
-goto3 41 40448 -6400 35328
-hop 270.0 0 0 27 38400 35328
+# (the stairs' top holds a save crystal: the jump made by hand beside it)
+goto3 41 40448 -6400 35700
+creep 41 40016 35328
+face 270
+attempt 27 38400 35328
+keys UP+A+B 20
+keys B 60
+wait 30
+end
 hop 18.4 5 2 27 39424 38400
 hop 288.4 5 2 27 36352 39424
 hop 251.6 5 2 27 33280 38400
@@ -234,13 +245,23 @@ reach 45 34304 61952
 goto 45 42496 60928
 fight 8192
 # the crevice over the gap: a running jump to grab its west end, along it
-# hanging to the flat block at its east end (dropped onto): its two bats
+# to where its ceiling is high enough, up into it for the large medipack
+# (Stella's way), back down to hang, along it to the flat block at its east
+# end (dropped onto): its two bats
 goto 45 43520 60928
 creep 45 43520 61300
 face 180
 keys UP 12
 keys UP+A 6
 keys A+B 40
+keys B 20
+keys B+LEFT 45
+keys B 30
+keys UP+B 30
+wait 90
+pickup 135
+face 180
+keys DOWN+B 40
 keys B 20
 keys B+LEFT 800
 wait 40

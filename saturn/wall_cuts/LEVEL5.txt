@@ -1,0 +1,6 @@
+# The Colosseum: the water shaft under room 52, its four walls one quad 2816 high (as in the PlayStation's
+# data too); the shaft's walls below them and the room's other opening show the same two textures 1024 high
+53 32
+53 33
+53 35
+53 47

@@ -342,27 +342,105 @@ class LevelRows:
         return out
 
 
+# --- two ladders (the trial in the game: saturn/render.cpp HueBlock, renderer/faces.h HueRow) -------
+#
+# CRAM in its 1024-colour mode, 8 bits a channel: 32 rows of 32, row 0 black. FINE_ROWS of them step
+# by FINE_STEP, in tiers of brightness (each row reaches only so far down), and serve every face whose
+# lights lie within 16 such steps; COARSE_ROWS step by STEP and reach black for the rest. The room
+# colour tables come three times: on the coarse rows in place, then a copy on the fine rows, then one
+# as they were (RGB), for faces at or above the neutral light. The rows and codes go in a block of
+# their own after them.
+FINE_STEP, FINE_TIER, FINE_TIERS = 1.055, 1.9, 3
+FINE_ROWS, COARSE_ROWS = 21, 9
+FINE_LOW = 9                            # a fine entry under this is kept for darker lights where another row serves
+BLOCK_MAGIC = (0x48554532, 0x524F5753, 0x5A5A1234, 0xC3C3A5A5)
+
+
+def hue_means(v, w, k):
+    """k hues of colours v weighted w: k-means of their directions, seeded by the heaviest distinct."""
+    d = v / np.maximum(v.max(1, keepdims=True), 1e-9)
+    seeds = []
+    for apart in (.12, .08, .05, .03):
+        for i in np.argsort(-w, kind="stable"):
+            if len(seeds) < k and (not seeds or min(np.abs(d[i] - x).max() for x in seeds) >= apart):
+                seeds.append(d[i])
+    hues = np.array(seeds)
+    for _ in range(20):
+        nearest = (((d[:, None] - hues[None]) ** 2) * WEIGHTS).sum(2).argmin(1)
+        for j in range(len(hues)):
+            m = nearest == j
+            if m.any():
+                h = (d[m] * (w[m] * v[m].max(1))[:, None]).sum(0)
+                hues[j] = h / h.max()
+    return hues
+
+
+class Ladder:
+    """Rows from 'first' on, 'step' apart, in tiers of brightness; word(colour) its palette number."""
+
+    def __init__(self, v, w, first, count, step, tiers):
+        self.first, self.words = first, {}
+        tops = [31 / FINE_TIER ** i for i in range(tiers)] + [0]
+        bright = v.max(1)
+        inside = [(bright <= tops[i]) & (bright > tops[i + 1]) for i in range(tiers)]
+        loads = np.array([w[m].sum() * tops[i] for i, m in enumerate(inside)])
+        share = np.maximum(2, np.floor(count * loads / loads.sum())).astype(int)
+        while share.sum() > count:
+            share[share.argmax()] -= 1
+        rows = []
+        for i, m in enumerate(inside):
+            if not m.any():
+                continue
+            for hue in hue_means(v[m], w[m], share[i]):
+                e = np.minimum(hue[None] * (tops[i] * step ** (np.arange(ENTRIES) - 31.0))[:, None], 31)
+                if i == tiers - 1:
+                    e[0] = 0
+                rows.append(np.round(e * 8) / 8)
+        self.rows = np.array(rows)
+        self.low = FINE_LOW if tiers > 1 else 0
+
+    def word(self, colour):
+        c = colour & 0x7FFF
+        if c not in self.words:
+            d = (((self.rows - [(c >> s) & 31 for s in (0, 5, 10)]) ** 2) * WEIGHTS).sum(2)
+            d[:, :self.low] += 1
+            row, entry = divmod(int(d.argmin()), ENTRIES)
+            self.words[c] = PR_CALC | ((self.first + row) << 5 | entry if c else 0)
+        return self.words[c]
+
+
 def apply(lvl, table, tables=3, table_bytes=32):
-    """The level's room colour tables (each texture's 'tables', full res and its mip levels) rewritten
-    as palette numbers on hue rows fitted to its rooms and objects; the rows."""
-    curve = light_curve(lvl, table)
-    rows = LevelRows(level_hues(lvl, table, HUES), curve)
-    print(f"{lvl.name}: hue light curve ({os.environ.get('HUE_CURVE') or 'today'}) at lights 0 .. {PS1_BASE}: "
-          + " ".join(f"{f:.3f}" for f in curve))
+    """The level's room colour tables on the two ladders, their copies and block added; the coarse one."""
+    from texart import to_rgb
+    rooms, _ = level_colours(lvl, table)
+    keep = sorted(c for c in rooms if c)
+    v, w = np.array(to_rgb(keep), float), np.array([rooms[c] for c in keep])
+    fine = Ladder(v, w, 1, FINE_ROWS, FINE_STEP, FINE_TIERS)
+    coarse = Ladder(v, w, 1 + len(fine.rows), COARSE_ROWS, STEP, 1)
     done = sorted({table.sources[i][2] for i in range(len(lvl.room_textures))} - {None})
-    if done and os.environ.get("HUE_ADD") != "0":
-        lo, hi = done[0], done[-1] + tables * table_bytes
-        at = table.add_segment(bytes(table.blob[lo:hi]))
-        rows.rgb_delta = (at - lo) // 8
-        if (at - lo) % 8 or not 0 < rows.rgb_delta < 0x10000:
-            raise ValueError(f"hue rows: the RGB copies at {at - lo:#x} past the tables")
-        print(f"{lvl.name}: hue rows brighten by gouraud's add: the room colour tables' RGB copies, "
-              f"{(hi - lo) // 1024} KB")
-    for colr in done:
-        for level in range(tables):
-            at = colr + level * table_bytes
-            colours = struct.unpack_from(">16H", table.blob, at)
-            struct.pack_into(">16H", table.blob, at, *[rows.word(c) for c in colours])
-    print(f"{lvl.name}: room colour tables on {HUES} hue rows ({len(rows.words)} colours), CRAM {CRAM_FIRST} .. "
-          f"{CRAM_FIRST + (HUES + 1) * ENTRIES - 1}")
-    return rows
+    lo, hi = done[0], done[-1] + tables * table_bytes
+    was = bytes(table.blob[lo:hi])
+
+    def put(at, ladder):
+        for colr in done:
+            for level in range(tables):
+                off = colr - lo + level * table_bytes
+                struct.pack_into(">16H", table.blob, at + off,
+                                 *[ladder.word(c) for c in struct.unpack_from(">16H", was, off)])
+    fine_at = table.add_segment(was)
+    rgb_at = table.add_segment(was)
+    put(lo, coarse)
+    put(fine_at, fine)
+    cram = np.concatenate([np.zeros((1, ENTRIES, 3)), fine.rows, coarse.rows]) * 8
+    cram = np.minimum(np.round(cram), 255).astype(int).reshape(-1, 3)
+    if len(cram) > 1024:
+        raise ValueError(f"hue rows: {len(cram)} colours")
+    longs = [int(b) << 16 | int(g) << 8 | int(r) for r, g, b in cram] + [0] * (1024 - len(cram))
+    deltas = [(at - lo) // 8 for at in (rgb_at, fine_at)]
+    if (fine_at - lo) % 8 or (rgb_at - lo) % 8:
+        raise ValueError("hue rows: the copies aren't 8-byte apart from the tables")
+    table.add_segment(struct.pack(">4I2I", *BLOCK_MAGIC, *deltas) + bytes(step_codes(light_curve(lvl, table)))
+                      + struct.pack(">1024I", *longs))
+    print(f"{lvl.name}: two hue ladders, {len(fine.rows)} fine rows and {len(coarse.rows)} coarse, "
+          f"{len(keep)} colours; copies 2 x {(hi - lo) / 1024:.1f} KB and a block of 4.2 KB")
+    return coarse

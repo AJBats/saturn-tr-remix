@@ -8,7 +8,9 @@
 !   (the DSP's, meshxform.s's sums >> FIXED_SHIFT): x and y projected, and
 !   unless the mesh lies inside the frame, the clip flags; z >> 14 at the near
 !   plane itself can't say on which side the vertex lies, so mp->exact
-!   works that vertex out from the mesh
+!   works that vertex out from the mesh. A mesh inside the frame with
+!   mp->wobble wobbles as it goes (WOBBLE_REG); any other's wobble is
+!   meshWobbleAsm's, after.
 ! void meshShadesAsm(Vertex* v, int32 count, const uint8* shades, int32 ambient)
 !   each vertex's shade in quarter levels, (ambient + its own << 5) >> 6, within 0 .. 127
 !
@@ -22,8 +24,11 @@
 !   +20 const int16* divScaled  0x1000000 / z by z >> 4 from z 1024: a coordinate
 !                               * this has the pixel in its high word, the frame's
 !                               edge added there, and XTRCT packs the two
+!   +24 const int8* wobble      the wobble's table (verticesWobblePhase's), or none
 !
 ! Vertex (render.h): int16 x, y; int16 z; uint8 g, clip.
+
+    .include "renderer/resfix.inc"
 
     .equ    CLIP_FRAME,     1
     .equ    CLIP_LEFT,      2
@@ -32,6 +37,25 @@
     .equ    CLIP_BOTTOM,    16
     .equ    CLIP_PLANE,     32
     .equ    VIEW_MIN,       64      ! VIEW_MIN_F >> FIXED_SHIFT
+
+! A vertex \v (x << 16 | y) wobbled into \t2, as retail projects a mesh seen
+! across the water's surface (06041678): moved along x by the table at its y,
+! then along y by the table at its new x; r12 the table, its phase turned in
+! (an entry at a coordinate's low 5 bits). r0 \t1 \t2, \v's low half.
+    .macro  WOBBLE_REG v, t1, t2
+    mov     \v, r0
+    and     #31, r0
+    mov.b   @(r0,r12), r0       ! the table at y
+    mov     \v, \t1
+    shlr16  \t1
+    add     r0, \t1             ! x' in the low half
+    mov     \t1, r0
+    and     #31, r0
+    mov.b   @(r0,r12), r0       ! the table at x'
+    add     r0, \v              ! y' in the low half
+    swap.w  \v, \t2
+    xtrct   \t1, \t2           ! x' << 16 | y'
+    .endm
 
     .text
     .align 2
@@ -60,6 +84,9 @@ _meshProjectAsm:
     mov.l   .LedgeY, r11
     mov     #4, r2
     shll8   r2                  ! z 1024
+    mov.l   @(24, r6), r12      ! the wobble's table
+    tst     r12, r12
+    bf      .LinsideW
 
     ! inside the frame: x, y projected, the rest as the DSP left it
     .align  2
@@ -114,6 +141,64 @@ _meshProjectAsm:
     mov.l   r1, @r4
     dt      r5
     bf/s    .Linside
+    add     #8, r4
+    bra     .Ldone
+    nop
+
+    ! inside the frame and wobbled: .Linside's, each vertex through WOBBLE_REG
+    .align  2
+.LinsideW:
+    mov.l   @(4, r4), r0        ! z >> 14 << 16 | shade << 8
+    mov.l   @r4, r1
+    shlr16  r0
+    cmp/hs  r2, r0
+    bf      .LinsideNearW
+    shlr2   r0
+    shlr2   r0
+    add     r0, r0
+    mov.w   @(r0, r9), r0       ! d << 4
+    muls.w  r0, r1              ! y
+    swap.w  r1, r1
+    sts     macl, r3
+    muls.w  r0, r1              ! x
+    add     r11, r3
+    sts     macl, r1
+    add     r10, r1
+    swap.w  r1, r1
+    xtrct   r1, r3
+    WOBBLE_REG r3, r1, r13
+    mov.l   r13, @r4
+    dt      r5
+    bf/s    .LinsideW
+    add     #8, r4
+    bra     .Ldone
+    nop
+
+.LinsideNearW:
+    add     r0, r0
+    mov.w   @(r0, r8), r0       ! d
+    exts.w  r1, r3              ! y
+    shlr16  r1
+    exts.w  r1, r1              ! x
+    muls.w  r0, r1
+    sts     macl, r1
+    muls.w  r0, r3
+    shlr8   r1
+    sts     macl, r3
+    shlr2   r1
+    shlr2   r1
+    exts.w  r1, r1
+    shlr8   r3
+    shlr2   r3
+    shlr2   r3
+    exts.w  r3, r3
+    shll16  r1
+    add     r3, r1
+    add     r7, r1
+    WOBBLE_REG r1, r3, r13
+    mov.l   r13, @r4
+    dt      r5
+    bf/s    .LinsideW
     add     #8, r4
     bra     .Ldone
     nop
@@ -439,19 +524,98 @@ _meshShadesAsm:
     nop
 
     .align 2
+    RES     RES_CENTRE
 .Lcentre:       .long   0x00B00070  ! FRAME_WIDTH / 2 << 16 | FRAME_HEIGHT / 2
 .LedgeX:        .long   176 << 16
+    RES     RES_HALF_HIGH
 .LedgeY:        .long   112 << 16
 .LframeX:       .long   (353 << 16) - 1
+    RES     RES_EDGE
 .LframeY:       .long   (225 << 16) - 1
 .Llow:          .long   -1024 << 16
 .Lhigh:         .long   (1024 << 16) - 1
 .LzRange:       .long   20480 - 1024
 .LpMax:         .long   0x007FF000  ! projected 2047 << 12
 .LhalfWidth:    .short  176         ! FRAME_WIDTH / 2
+    RES     RES_HALF_WORD
 .LhalfHeight:   .short  112         ! FRAME_HEIGHT / 2
 .LframeWidth:   .short  352         ! FRAME_WIDTH
+    RES     RES_WORD
 .LframeHeight:  .short  224         ! FRAME_HEIGHT
 .LcoordMax:     .short  1023        ! VDP1_COORD_MAX
 .LviewDist:     .short  20480       ! VIEW_MAX_F >> FIXED_SHIFT
 .LnearLast:     .short  1023        ! the near table's last z here
+
+! The wobble of a mesh seen across the water's surface (vertices.cpp
+! verticesDraws), as retail projects one (06041678): a vertex x << 16 | y moved
+! along x by the table at its y, then along y by the table at its new x. The
+! table is the ripple's with the frame's phase turned in (verticesWobblePhase):
+! its entry at a coordinate's low 5 bits. r4 the vertex, r6 the table; r0 r1 r2
+! and \t.
+    .macro  WOBBLE t
+    mov.l   @r4, r1             ! x << 16 | y
+    mov     r1, r0
+    and     #31, r0
+    mov.b   @(r0,r6), r0        ! the table at y
+    mov     r1, r2
+    shlr16  r2
+    add     r0, r2              ! x' in the low half
+    mov     r2, r0
+    and     #31, r0
+    mov.b   @(r0,r6), r0        ! the table at x'
+    add     r0, r1              ! y' in the low half
+    swap.w  r1, \t
+    xtrct   r2, \t              ! x' << 16 | y'
+    mov.l   \t, @r4
+    .endm
+
+! void meshWobbleAsm(Vertex* v, int32 count, const int8* table, int32 inside)
+!   count vertices (more than none) wobbled: each, if the mesh lies inside the
+!   frame; else those on the frame (clip byte 0)
+    .align 2
+    .global _meshWobbleAsm
+_meshWobbleAsm:
+    tst     r7, r7
+    bt      2f
+1:  WOBBLE  r3
+    dt      r5
+    bf/s    1b
+    add     #8, r4
+    rts
+    nop
+2:  mov.l   @(4,r4), r0         ! z << 16 | shade << 8 | clip
+    tst     #255, r0
+    bf      3f                  ! off the frame, or at a plane
+    WOBBLE  r3
+3:  dt      r5
+    bf/s    2b
+    add     #8, r4
+    rts
+    nop
+
+! void meshWobbleSplitAsm(Vertex* v, int32 count, const int8* table, const uint32* bits)
+!   count vertices (more than none): vertex k wobbled if bit k of the bits
+!   (word k >> 5, from its lowest) is set and it lies on the frame
+    .align 2
+    .global _meshWobbleSplitAsm
+_meshWobbleSplitAsm:
+    mov.l   r8, @-r15
+    mov.l   r9, @-r15
+1:  mov.l   @r7+, r8            ! the next 32 vertices' bits
+    mov     #32, r9
+2:  shlr    r8
+    bf      3f
+    mov.l   @(4,r4), r0
+    tst     #255, r0
+    bf      3f
+    WOBBLE  r3
+3:  dt      r5
+    bt/s    4f
+    add     #8, r4
+    dt      r9
+    bf      2b
+    bra     1b
+    nop
+4:  mov.l   @r15+, r9
+    rts
+    mov.l   @r15+, r8

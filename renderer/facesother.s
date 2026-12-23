@@ -17,6 +17,8 @@
 ! r1 the command, r3 corner A, r6 the bucket (doubled from .Llink), r7 the
 ! list, r8 the first word.
 
+    .include "renderer/resfix.inc"
+
     .equ    FACE_TYPE_SPRITE, 6
     .equ    FACE_TYPE_FILL_S, 7
     .equ    FACE_TYPE_LINE_V, 9
@@ -25,7 +27,7 @@
     .equ    PMOD_SPRITE,    0x8C        ! PMOD_ECD_OFF | PMOD_LUT16 | PMOD_GOURAUD
     .equ    PMOD_RECT,      0xC0        ! PMOD_NO_ECD_SPD
     .equ    FRAME_WIDTH,    352
-    .equ    FRAME_HEIGHT,   224
+    .equ    FRAME_HEIGHT,   224     ! the resolution's: RES
 
 ! corner k's x into r0, y into r2: then the box (r8 r9 left top, r10 r3
 ! right bottom) takes it in
@@ -127,14 +129,12 @@ _facesOtherAsm:
     bra     .Llink
     nop
 
-    ! a polygon of one colour on the four corners given
+    ! a polygon on the four corners given, of one colour or of kGlow's
 .Lquad:
-    mov.l   @(4, r4), r0        ! its colour
-    mov     #PMOD_RECT - 256, r2
-    extu.b  r2, r2
-    shll16  r2
-    or      r2, r0
-    mov.l   r0, @(4, r1)        ! w1
+    mov.l   .LquadColour, r2
+    jmp     @r2
+    mov.l   @(4, r4), r0        ! its colour, or where its four are
+.LquadCorners:
     mov.l   @r3, r0
     mov.l   r0, @(12, r1)       ! w3 .. w6: A B C D
     mov.l   @(4, r3), r0
@@ -241,7 +241,9 @@ _facesOtherAsm:
     cmp/gt  r0, r10
     bf      3f
     mov     r0, r10
-3:  mov     #FRAME_HEIGHT - 1 - 256, r0
+3:
+    RES     RES_LAST8
+    mov     #FRAME_HEIGHT - 1 - 256, r0
     extu.b  r0, r0
     cmp/gt  r0, r3
     bf      4f
@@ -320,3 +322,69 @@ _facesOtherAsm:
 .LpolygonW0:    .long   0x10040000      ! (CMD_POLYGON | CMD_JUMP) << 16
 .LrebaseDeep:   .long   _rebaseDeep
 .LskipW0:       .long   0x40000000      ! CMD_SKIP << 16
+.LquadColour:   .long   _quadColour
+    nop                         ! (what follows stays where it was in the cache)
+
+    ! A quad's first words, away from the code whose place in the cache is
+    ! chosen (saturn.ld): r0 its colour (its top bit set), or its four
+    ! colours' place in kGlow, + 1 for half transparent
+    .section .text.quadColour, "ax"
+    .align 2
+_quadColour:
+    exts.w  r0, r2
+    mov     #PMOD_RECT - 256, r8
+    cmp/pz  r2
+    bf/s    3f
+    extu.b  r8, r8
+    tst     #1, r0
+    bt/s    1f
+    add     #4, r8              ! PMOD_GOURAUD
+    add     #3, r8              ! PMOD_HALF
+1:  and     #0xFE, r0
+    mov     r0, r9
+    mova    kGlow, r0
+    add     r0, r9
+    mov.l   @(8, r7), r10       ! its gouraud table
+    mov.w   @r9+, r0
+    mov.w   r0, @r10
+    mov.w   @r9+, r0
+    mov.w   r0, @(2, r10)
+    mov.l   @r3, r0
+    mov.l   @(12, r3), r2
+    cmp/eq  r0, r2
+    bf      2f
+    mov.w   @(2, r10), r0       ! a line (D is A, C is B)
+    mov.w   r0, @(4, r10)
+    mov.w   @r10, r0
+    bra     5f
+    mov.w   r0, @(6, r10)
+2:  mov.w   @r9+, r0
+    mov.w   r0, @(4, r10)
+    mov.w   @r9, r0
+    mov.w   r0, @(6, r10)
+5:  mov.w   .Lgrey, r0          ! gouraud's middle: the table's colours as they are
+3:  extu.w  r0, r0
+    shll16  r8
+    or      r8, r0
+    mov.l   .LquadBack, r9
+    jmp     @r9
+    mov.l   r0, @(4, r1)        ! w1
+.Lgrey:     .short  0xBDEF
+    .align 2
+.LquadBack: .long   .LquadCorners
+    ! Retail's tables. A box's quarters from the top left round, each its
+    ! corners from its own top left round; an outline's nine places from
+    ! the top left round to it again
+kGlow:
+    .short  0x8000, 0x8000, 0xA000, 0x8000,  0x8000, 0x8000, 0x8000, 0xA000     ! the panel (06061480)
+    .short  0xA000, 0x8000, 0x8000, 0x8000,  0x8000, 0xA000, 0x8000, 0x8000
+    .short  0x8000, 0x8000, 0x88F0, 0x8000,  0x8000, 0x8000, 0x8000, 0x88F0     ! the heading (060614b2)
+    .short  0x88F0, 0x8000, 0x8000, 0x8000,  0x8000, 0x88F0, 0x8000, 0x8000
+    .short  0x8000, 0x8000, 0xBC68, 0x8000,  0x8000, 0x8000, 0x8000, 0xBC68     ! the chosen row (06061516)
+    .short  0xBC68, 0x8000, 0x8000, 0x8000,  0x8000, 0xBC68, 0x8000, 0x8000
+    .short  0x8000, 0x8000, 0xA110, 0x8000,  0x8000, 0x8000, 0x8000, 0xA110     ! more above (06061440)
+    .short  0x8110, 0x8000, 0x8110, 0xFFFF,  0x8000, 0x8110, 0xFFFF, 0x8110
+    .short  0x8110, 0xFFFF, 0x8110, 0x8000,  0xFFFF, 0x8110, 0x8000, 0x8110     ! more below (06061460)
+    .short  0xA110, 0x8000, 0x8000, 0x8000,  0x8000, 0xA110, 0x8000, 0x8000
+    .short  0xB18C, 0xC210, 0x9084, 0x8000, 0x8000, 0x9084, 0xA108, 0xA108, 0xB18C  ! the panel's outline (060614a0)
+    .short  0x8000, 0xFFFF, 0x8000, 0xF8F0, 0x8000, 0xFFFF, 0x8000, 0xF8F0, 0x8000  ! the chosen row's (06061504)

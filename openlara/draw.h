@@ -197,10 +197,31 @@ void drawModel(const ItemObj* item)
     }
 }
 
-// What stands in a room seen: sprites, static meshes, items.
-void drawRoomObjects(Room* room)
+void renderObjectsRoom(int32 room);     // saturn/render.cpp: the room whose objects are drawn (-1 none), its sprites
+                                        // fading with it
+
+// The items standing in a room.
+static void drawRoomItems(Room* room)
+{
+    ItemObj* item = room->firstItem;
+    while (item)
+    {
+        if ((item->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
+        {
+            traceDetailBegin(TR_ITEM, item->type);
+            item->draw();
+            traceDetailEnd(TR_ITEM, item->type);
+        }
+        item = item->nextItem;
+    }
+}
+
+// What stands in a room seen: sprites, static meshes and, unless a cutscene draws them (drawCinematicRooms),
+// items.
+void drawRoomObjects(Room* room, bool items = true)
 {
     setViewport(room->clip);
+    renderObjectsRoom(room - rooms);
 
     const RoomInfo* info = room->info;
     const RoomData& data = room->data;
@@ -228,17 +249,10 @@ void drawRoomObjects(Room* room)
         renderStatic(data.meshes + i, rx, ry, rz, room - rooms, i);
     }
 
-    ItemObj* item = room->firstItem;
-    while (item)
-    {
-        if ((item->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE)
-        {
-            traceDetailBegin(TR_ITEM, item->type);
-            item->draw();
-            traceDetailEnd(TR_ITEM, item->type);
-        }
-        item = item->nextItem;
+    if (items) {
+        drawRoomItems(room);
     }
+    renderObjectsRoom(-1);
 }
 
 void drawRooms(Camera* camera)
@@ -299,6 +313,11 @@ void drawRooms(Camera* camera)
     setViewport(vp);
 }
 
+// A cutscene: the rooms the walk from the camera's sees, and the items of every room (not a flip map's other
+// side) on the whole screen, as retail draws them (DrawPhaseCinematic draws every room's objects); nor does the
+// renderer test them by the portals their rooms were seen by (saturn/render.cpp itemsAnywhere). An actor's
+// room stays the one it starts in as it walks: CUT4's Natla, of room 16, stands in room 15 before a camera
+// there that faces away from the door to 16 (frames 473-781).
 void drawCinematicRooms()
 {
     RectMinMax vp = viewport;
@@ -308,9 +327,25 @@ void drawCinematicRooms()
     while (*visRoom)
     {
         Room* room = *visRoom++;
-        drawRoomObjects(room);
+        drawRoomObjects(room, false);
         room->reset();
     }
+
+    setViewport(vp);
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        Room* room = rooms + i;
+        bool other = false;
+        for (int32 j = 0; j < level.roomsCount && room->firstItem && !other; j++) {
+            other = (rooms[j].alternateRoom == i);
+        }
+        if (!room->firstItem || other)
+            continue;
+        renderObjectsRoom(i);
+        setPaletteIndex(ROOM_FLAG_WATER(room->info->flags) ? 1 : 0);
+        drawRoomItems(room);
+    }
+    renderObjectsRoom(-1);
 
     setCameraWater(false);
     setPaletteIndex(0);
@@ -363,7 +398,7 @@ static void drawPickups()
         PickupShown &p = gPickups[i];
         p.timer -= int16(elapsed);
         if (p.timer > 0) {
-            renderScreenSprite(x, FRAME_HEIGHT - step, 0x3000, p.sprite);
+            renderScreenSprite(x, LAYOUT_HEIGHT - step, 0x3000, p.sprite);
         } else {
             p.timer = 0;
         }

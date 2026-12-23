@@ -50,6 +50,7 @@ class Room:
         self.sprites = []
         self.lights = []
         self.static_meshes = []
+        self.portals = []    # (room, normal(xyz), [4 x (xyz)]), the corners from the room's x and z, as tools/trsat.py's
 
 
 class Level:
@@ -74,9 +75,12 @@ def read_room(r, index):
         room.sprites.append(r.unpack("2H"))
     r.pos = start + size * 2
 
-    r.skip(r.u16(), 32)  # portals
-    zs, xs = r.u16(), r.u16()
-    r.skip(zs * xs, 8)  # sectors
+    for _ in range(r.u16()):
+        v = r.unpack("H15h")
+        room.portals.append((v[0], v[1:4], [v[4 + 3 * i:7 + 3 * i] for i in range(4)]))
+    room.z_sectors, room.x_sectors = r.u16(), r.u16()
+    # (floor_index, box_index, room_below, floor, room_above, ceiling), as tools/trsat.py's
+    room.sectors = [r.unpack("HHBbBb") for _ in range(room.z_sectors * room.x_sectors)]
     room.ambient = r.u16()
     for _ in range(r.u16()):
         x, y, z, intensity, _pad, radius = r.unpack("iiiHHi")
@@ -131,7 +135,7 @@ def load(data_dir, name):
     n = r.u32()
     lvl.commands = list(r.unpack(f"{n}h"))
     r.skip(r.u32(), 4)  # mesh tree
-    r.skip(r.u32(), 2)  # frames
+    lvl.frames = list(r.unpack(f"{r.u32()}H"))
     lvl.models = []
     for _ in range(r.u32()):
         t, count, start, node, frame, anim = r.unpack("IHHIIH")
@@ -155,11 +159,21 @@ def load(data_dir, name):
     r.skip(r.u32(), 8)  # sprite sequences
     lvl.cameras = [r.unpack("iiihH") for _ in range(r.u32())]
     lvl.sound_sources = [r.unpack("iiiHH") for _ in range(r.u32())]
-    boxes = r.u32()
-    r.skip(boxes, 20)
-    r.skip(r.u32(), 2)  # overlaps
-    r.skip(6 * boxes, 2)  # zones
-    r.skip(r.u32(), 2)  # animated textures
+    count = r.u32()
+    # pathfinding boxes (z from, z to, x from, x to, floor, overlap index and flags), their overlap lists and
+    # zones, as tools/trsat.py's
+    lvl.boxes = [r.unpack("iiiihH") for _ in range(count)]
+    lvl.overlaps = list(r.unpack(f"{r.u32()}H"))
+    lvl.zones = {}
+    for flipped in (False, True):
+        for tag in ("GND_ZONE", "GND_ZON2", "FLY_ZONE"):
+            lvl.zones[(tag, flipped)] = list(r.unpack(f"{count}H"))
+    # animated textures: ranges of object textures shown in turn
+    words = list(r.unpack(f"{r.u32()}H"))
+    lvl.anim_ranges, at = [], 1
+    for _ in range(words[0] if words else 0):
+        lvl.anim_ranges.append(words[at + 1:at + 2 + words[at]])
+        at += 2 + words[at]
     lvl.items = []
     for _ in range(r.u32()):
         t, room, x, y, z, rot, inten, flags = r.unpack("HHiiihhH")

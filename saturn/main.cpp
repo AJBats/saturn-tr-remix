@@ -216,6 +216,9 @@ static void replayReport()
 #ifdef SPLIT_TOGGLE
 extern "C" volatile int32 gSplitsOff;
 #endif
+#ifdef SLIVER_TOGGLE
+extern "C" volatile int32 gSliversOff;
+#endif
 static void updateInput()
 {
     uint16 pad = padButtons();
@@ -244,6 +247,15 @@ static void updateInput()
     *(volatile uint32*)uncached(&held) = c;
     keys &= ~IK_C;
 #endif
+#ifdef SLIVER_TOGGLE
+    static uint32 sliverHeld;
+    const uint32 cNow = keys & IK_C;
+    if (cNow && !*(volatile uint32*)uncached(&sliverHeld)) {
+        *(volatile int32*)uncached(&gSliversOff) = !*(volatile int32*)uncached(&gSliversOff);
+    }
+    *(volatile uint32*)uncached(&sliverHeld) = cNow;
+    keys &= ~IK_C;
+#endif
 
     // no pad: START held, so that the game opens the ring once and waits
     // there (retail's ControlPhase, 0600f66c)
@@ -264,7 +276,7 @@ static void updateInput()
 static bool gNextHanded;        // the master's: the slave updates the next frame in this one's render
 static bool gNextDone;          // the master's: this frame's update is the slave's
 static uint32 gNextRan;         // uncached: the slave ran it
-static uint32 gNextTick;        // the tick the last update ran to
+static uint32 gNextTick;        // the tick the updates have run to, at times one past the clock's
 #ifdef REPLAY_SAMPLES
 static bool gNextFast;          // the master's: ticks run alone, no frames drawn
 #endif
@@ -286,9 +298,15 @@ static void nextFrame()
 #ifdef HW_LOG
         keys = debugGameKeys(keys);
 #endif
-        uint32 tick = gVblankCount >> 1;
+        // The clock is read partway through a frame, so two frames can read the
+        // same tick, or skip one. Each still runs a tick at least; one run ahead
+        // of the clock is taken off the next frame's.
+        const uint32 tick = gVblankCount >> 1;
         delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
-        gNextTick = tick;
+        gNextTick += delta;
+        if (int32(tick - gNextTick) > 0) {
+            gNextTick = tick;       // more than a frame runs at most: the rest is dropped
+        }
     }
 #endif
     gameUpdateItems(delta);
@@ -322,6 +340,15 @@ struct PerfSoak
     uint32 tightSpare[16];
     uint32 tightTick[16];
 };
+// what each of the renderer's fixed tables had left at the least, the tick, and the frames it had none
+struct PerfTable
+{
+    int32 least;
+    uint32 tick, none;
+};
+extern PerfTable gPerfTables[PERF_TABLES] asm("_gPerfTables");
+PerfTable gPerfTables[PERF_TABLES];
+int32_t gPerfTablesLeft[PERF_TABLES];
 extern PerfSoak gPerfSoak asm("_gPerfSoak");
 PerfSoak gPerfSoak;
 
@@ -333,6 +360,21 @@ static void perfSoakFrame(uint32 spare, uint32 vdp1Wait, uint32 vblanks, uint32 
         memset(&p, 0, sizeof(p));
         memset(p.tightSpare, 0xFF, sizeof(p.tightSpare));
         p.level = gLevelID;
+        memset(gPerfTables, 0, sizeof(gPerfTables));
+        for (uint32 i = 0; i < PERF_TABLES; i++) {
+            gPerfTables[i].least = 0x7FFFFFFF;
+        }
+    }
+    for (uint32 i = 0; i < PERF_TABLES && p.frames > 1; i++)    // (the first are the frame before the level's)
+    {
+        PerfTable &t = gPerfTables[i];
+        const int32 left = gPerfTablesLeft[i];
+        t.none += left < (i < PERF_TABLES - 2 ? 1 : 0);
+        if (left < t.least)
+        {
+            t.least = left;
+            t.tick = tick;
+        }
     }
     p.frames++;
     p.spare[X_MIN(spare / 112, 71u)]++;
@@ -579,6 +621,40 @@ static void __attribute__((unused)) perfFrame(uint32 tick, uint32 span, uint32 s
 }
 #endif
 
+#if defined(SAVE_SPOT) || defined(LOAD_SPOT)
+// Testing on the Saturn: a spot to come back to without replaying the way there. SAVE_SPOT=1 with a takeover replay
+// saves the game as the takeover comes, to the system memory's own spot file (os.cpp), never the player's save;
+// LOAD_SPOT=1 (with START_LEVEL, whose level loads first) loads it at boot, as the passport's Load Game would.
+// A red crash screen when it can't.
+static void spotFailed(const char* title)
+{
+    static const char* const labels[] = { "SYSTEM MEMORY" };
+    const uint32_t values[] = { uint32_t(osBackupState(BACKUP_SYSTEM, nullptr)) };
+    crashReport(RGB(12, 0, 0), title, labels, values, 1);
+}
+#endif
+
+#ifdef SAVE_SPOT
+static void spotSave()
+{
+    osBackupUse(BACKUP_SYSTEM);
+    if (!gameSave()) {
+        spotFailed("SPOT NOT SAVED");
+    }
+}
+#endif
+
+#ifdef LOAD_SPOT
+static void spotLoad()
+{
+    osBackupUse(BACKUP_SYSTEM);
+    if (!osCheckSave()) {
+        spotFailed("NO SPOT SAVED");
+    }
+    gNextLevel = LVL_LOAD;
+}
+#endif
+
 // At the frame's top: the slave's update of this frame waited for, if it was
 // given one. Returns the wait, in ticks.
 static uint32 nextFrameWait()
@@ -690,6 +766,9 @@ int main()
     }
 
     gameInit();
+#ifdef LOAD_SPOT
+    spotLoad();
+#endif
 
 #ifdef START_YAW
     // testing: Lara's exact heading where LARA_START put her (items keep a
@@ -734,6 +813,7 @@ int main()
             while ((tick = (gVblankCount - tickDelay) >> 1) == lastTick) {
                 renderPoll();
             }
+            renderTickCame();
         }
 
 #ifdef TICK_REPLAY
@@ -777,6 +857,7 @@ int main()
         }
 #endif
         lastTick = tick;
+        const uint32 clock = gVblankCount >> 1;     // the slave's, which takes no slips off
 
         uint32 t0 = timerTicks();
         traceEndAt(TRACE_MASTER, t0, TR_TICK_WAIT);
@@ -791,6 +872,9 @@ int main()
         if (gReplayTick >= REPLAY_TAKEOVER && !gReplayLive)
         {
             gReplayLive = true;     // the pad from here on
+#ifdef SAVE_SPOT
+            spotSave();
+#endif
 #ifdef FLY_TEST
             gInvincible = true;
 #endif
@@ -802,6 +886,9 @@ int main()
 #else
         updateInput();
 #endif
+#if defined(HW_LOG) || defined(PERF_SOAK)
+        renderDrawFarStep();
+#endif
 #ifdef HW_LOG
         debugUpdate();
         if (debugHeld())
@@ -812,7 +899,7 @@ int main()
 #endif
         renderPoll();
         uint32 starts = gLevelStarts;
-        frameUpdate(delta, tick);
+        frameUpdate(delta, clock);
         if (gLevelStarts != starts) {
             lastTick = (gVblankCount - tickDelay) >> 1;    // see frameUpdate
         }
@@ -859,6 +946,7 @@ int main()
             tracePlace(uint32(lara->room - rooms), lara->pos.x, lara->pos.y, lara->pos.z, uint16(lara->angle.y));
         }
 #endif
+        renderLines(gResolutionTall ? SCREEN_LINES_TALL : SCREEN_LINES_LOW);   // the Graphics item's Resolution
         uint32 t1 = timerTicks();
         traceEndAt(TRACE_MASTER, t1, TR_UPDATE);
         traceBeginAt(TRACE_MASTER, t1, TR_RENDER);

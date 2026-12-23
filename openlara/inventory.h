@@ -147,6 +147,12 @@ static const struct GunSlots { InvSlot gun, ammo; ItemType item, ammoItem; int16
     { SLOT_SHOTGUN, SLOT_AMMO_SHOTGUN, ITEM_SHOTGUN, ITEM_AMMO_SHOTGUN, AMMO_SHOTGUN },
 };
 
+// Retail's shaded boxes and outlines (its tables' places in facesother.s's kGlow)
+enum Glow { GLOW_PANEL = 0, GLOW_HEADING = 32, GLOW_CHOSEN = 64, GLOW_UP = 96, GLOW_DOWN = 128,
+            GLOW_PANEL_EDGE = 160, GLOW_CHOSEN_EDGE = 178, GLOW_HALF = 1 /* or'ed: half transparent */ };
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z);
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z);
+
 struct Inventory
 {
     InvSlot useSlot;
@@ -201,7 +207,8 @@ struct Inventory
     int32   optionsCount;
     int32   optionsWidth;
     int32   optionsHeight;
-    int32   optionsShown;       // rows on show at once, the list scrolled to the chosen one; 0: all
+    int32   listFirst;          // the levels' list's first row on show
+    bool    listOpen;           // the passport's page has its list of levels up
 
     int32 gammaWait;            // ticks till held left or right steps the gamma again
     bool controlsShown;         // the Controls page, the title's picture dimmed under it
@@ -240,6 +247,8 @@ struct Inventory
         OPT_VALUE,
         OPT_TEXT
     };
+
+    #define LIST_ROWS   5       // the levels' list's rows on show at once, retail's
 
     #define OPTION(t,s,v)\
         options[optionsCount].type  = t;\
@@ -782,15 +791,15 @@ struct Inventory
         char* p;
 
         // bottom up, 30 apart, centred
-        drawText(0, FRAME_HEIGHT - 150, STR[gLevelInfo[stats.level].title], TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 150, STR[gLevelInfo[stats.level].title], TEXT_ALIGN_CENTER);
 
         p = append(buf, "KILLS ");
         appendInt(p, stats.kills);
-        drawText(0, FRAME_HEIGHT - 120, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 120, buf, TEXT_ALIGN_CENTER);
 
         p = append(buf, "PICKUPS ");
         appendInt(p, stats.pickups);
-        drawText(0, FRAME_HEIGHT - 90, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 90, buf, TEXT_ALIGN_CENTER);
 
         int32 secrets = 0;
         for (int32 i = 0; i < 8; i++) {
@@ -800,7 +809,7 @@ struct Inventory
         p = appendInt(p, secrets);
         p = append(p, " of ");
         appendInt(p, gLevelInfo[stats.level].secrets);
-        drawText(0, FRAME_HEIGHT - 60, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 60, buf, TEXT_ALIGN_CENTER);
 
         // m:ss, or h:mm:ss past an hour
         int32 s = stats.time / 30;
@@ -820,7 +829,7 @@ struct Inventory
         p = append(p, ":");
         p = appendInt(p, s / 10);
         appendInt(p, s % 10);
-        drawText(0, FRAME_HEIGHT - 30, buf, TEXT_ALIGN_CENTER);
+        drawText(0, LAYOUT_HEIGHT - 30, buf, TEXT_ALIGN_CENTER);
     }
 
     enum { SAVE_ASK, SAVE_RETRY, SAVE_DONE };
@@ -893,7 +902,7 @@ struct Inventory
 
     void drawSave()
     {
-        int32 y = FRAME_HEIGHT / 2;
+        int32 y = LAYOUT_HEIGHT / 2;
 
         if (savePrompt == SAVE_DONE)
         {
@@ -1374,20 +1383,21 @@ struct Inventory
     // The passport (retail's Option_Passport, 06026a90): Load Game (only
     // with a saved game), then Start Game at the title or Restart Level, then
     // Exit to Title (not at the title). There is no saving here: that's the
-    // crystals' and the levels' ends'.
+    // crystals' and the levels' ends'. A opens Load Game's list of levels,
+    // whose rows up and down choose from, and B shuts it.
     void onPassport()
     {
         int32 first = hasSave ? PASSPORT_PAGE_LOAD_GAME : PASSPORT_PAGE_RESTART;
         int32 last = (page == INV_PAGE_TITLE) ? PASSPORT_PAGE_RESTART : PASSPORT_PAGE_EXIT_TO_TITLE;
 
-        if (lara->isKeyHit(IN_RIGHT) && (passportPage < last))
+        if (!listOpen && lara->isKeyHit(IN_RIGHT) && (passportPage < last))
         {
             passportPage = PassportPage(passportPage + 1);
             frameTarget += 5;
             initOptions();
             soundPlay(SND_INV_PAGE, NULL);
         }
-        else if (lara->isKeyHit(IN_LEFT) && (passportPage > first))
+        else if (!listOpen && lara->isKeyHit(IN_LEFT) && (passportPage > first))
         {
             passportPage = PassportPage(passportPage - 1);
             frameTarget -= 5;
@@ -1400,6 +1410,11 @@ struct Inventory
 
         if (passportPage == PASSPORT_PAGE_LOAD_GAME)
         {
+            if (!listOpen) {
+                initLoadList();
+                return;
+            }
+
             const Option &opt = options[optionIndex];
             if (opt.type != OPT_BUTTON)
                 return;     // "No save games!"
@@ -1416,7 +1431,11 @@ struct Inventory
             if (page == INV_PAGE_TITLE)
             {
 #ifndef NO_LEVEL_STARTS
-                const LevelID id = optionsCount ? LevelID(options[optionIndex].value) : LVL_TR1_1;
+                if (!listOpen) {
+                    initStartList();
+                    return;
+                }
+                const LevelID id = LevelID(options[optionIndex].value);
                 if (id != LVL_TR1_1 && levelStartTake(id)) {
                     gameStartLevel(id);
                 } else
@@ -1436,6 +1455,7 @@ struct Inventory
             nextLevel(skipOn ? LevelID(gLevelID + 1) : LVL_TR1_TITLE);
         }
 
+        initOptions();              // the list shut
         frameTarget = animEnd();    // the book closed forward
         nextState = INV_STATE_CLOSE;
     }
@@ -1445,26 +1465,23 @@ struct Inventory
     // level "Current Position" if it holds one, chosen first.
 #ifndef NO_LEVEL_STARTS
     // Start Game at the title: a new game in the Caves, or any play level as the playtest bot reached it in its
-    // 100% run (game.h levelStartTake), nine rows on show at once.
+    // 100% run (game.h levelStartTake).
     void initStartList()
     {
-        optionsWidth = 272;
+        listOpen = true;
         for (int32 id = LVL_TR1_1; id <= LVL_TR1_10C; id++)
         {
             if (gLevelInfo[id].title != STR_EMPTY && id != LVL_TR1_CUT_1 && id != LVL_TR1_CUT_2 &&
                 id != LVL_TR1_CUT_3 && id != LVL_TR1_CUT_4) {
-                OPTION_BTN(gLevelInfo[id].title, id);
+                OPTION(OPT_BUTTON, gLevelInfo[id].title, id);
             }
         }
-        optionsShown = 9;
-        optionsHeight = 4 + 18 * X_MIN(optionsCount, optionsShown);
-        optionIndex = 0;
     }
 #endif
 
     void initLoadList()
     {
-        optionsWidth = 272;
+        listOpen = true;
 
         int32 chosen = -1;
         if (readSaveProgress(fileProgress, fileLevel))
@@ -1472,18 +1489,18 @@ struct Inventory
             for (int32 id = LVL_TR1_1; id <= LVL_TR1_10C; id++)
             {
                 if (fileProgress.starts[id].available && gLevelInfo[id].title != STR_EMPTY) {
-                    OPTION_BTN(gLevelInfo[id].title, id);
+                    OPTION(OPT_BUTTON, gLevelInfo[id].title, id);
                 }
                 if ((id == fileLevel) && fileProgress.position)
                 {
-                    OPTION_BTN(STR_CURRENT_POSITION, LVL_LOAD);
+                    OPTION(OPT_BUTTON, STR_CURRENT_POSITION, LVL_LOAD);
                     chosen = optionsCount - 1;
                 }
             }
         }
 
         if (optionsCount == 0) {
-            OPTION_TEXT(STR_NO_SAVE_GAMES);
+            OPTION(OPT_TEXT, STR_NO_SAVE_GAMES, 0);
         }
         optionIndex = (chosen >= 0) ? chosen : (optionsCount - 1);
     }
@@ -1492,8 +1509,12 @@ struct Inventory
     // A goes back. Gamma is retail's Option_Gamma (06027014): the screen's
     // colour offset stepped by 8 in -127..127, again every 10 vblanks held.
     // Lighting, where the disc has both sets of levels, is the Saturn's or
-    // the PlayStation's: the next level loaded has it. Shadows are retail's
-    // solid black or every other pixel of it, at once.
+    // the PlayStation's: the next level loaded has it. Anti-Crunch, where
+    // the disc has its levels, is the crunch lab's room textures or not, the
+    // same way: the Remix levels' alone, so Off and held there at Original. Shadows are retail's solid black or
+    // every other pixel of it, at once. Resolution is the original's 224
+    // lines or 240, the same view over them, from the next frame
+    // (saturn/main.cpp).
     void onDetail(int32 frames)
     {
         gammaWait -= frames;    // the row is onOption's
@@ -1513,7 +1534,14 @@ struct Inventory
         {
             if (opt.str == STR_OPT_DETAIL_LIGHTING) {
                 opt.value = gPs1ColoursWanted ^= 1;
-                gGraphicsChanged |= GRAPHICS_LIGHTING;
+                gAntiCrunchWanted &= gPs1ColoursWanted;
+                gGraphicsChanged |= GRAPHICS_LIGHTING | GRAPHICS_ANTI_CRUNCH;
+            } else if (opt.str == STR_OPT_DETAIL_ANTI_CRUNCH) {
+                gAntiCrunchWanted = gPs1ColoursWanted && !gAntiCrunchWanted;
+                gGraphicsChanged |= GRAPHICS_ANTI_CRUNCH;
+            } else if (opt.str == STR_OPT_RESOLUTION) {
+                opt.value = gResolutionTall ^= 1;
+                gGraphicsChanged |= GRAPHICS_RESOLUTION;
             } else {
                 opt.value = gShadowsOriginal ^= 1;
                 gGraphicsChanged |= GRAPHICS_SHADOWS;
@@ -1582,7 +1610,13 @@ struct Inventory
         // back to the ring with SFX 112, the animation run back; the
         // compass's and the passport's run on to their end (retail's
         // Option_Compass 060272ec, which takes no Action, and Option_Passport)
-        if ((lara->input & IN_JUMP) && (page != INV_PAGE_DEATH || slot != SLOT_PASSPORT))
+        if (listOpen)
+        {
+            if (lara->isKeyHit(IN_JUMP)) {
+                initOptions();
+            }
+        }
+        else if (lara->isKeyHit(IN_JUMP) && (page != INV_PAGE_DEATH || slot != SLOT_PASSPORT))
         {
             soundPlay(SND_INV_HIDE, NULL);
             frameTarget = (slot == SLOT_COMPASS || slot == SLOT_PASSPORT) ? animEnd() : 0;
@@ -1618,8 +1652,7 @@ struct Inventory
                 break;
             case SLOT_MEDIKIT_BIG:
             case SLOT_MEDIKIT_SMALL:
-                soundPlay(SND_HEALTH, NULL);    // chosen, at full health too (Option_DoInventory 06026880)
-                nextState = INV_STATE_CLOSE;
+                nextState = INV_STATE_CLOSE;    // its sound with the heal (Lara::useItem)
                 useSlot = slot;
                 break;
             case SLOT_COMPASS:
@@ -1869,36 +1902,68 @@ struct Inventory
         optionIndex = 0;
         optionsWidth = 216;
         optionsHeight = 4;
-        optionsShown = 0;
+        listFirst = 0;
+        listOpen = false;
 
         InvSlot slot = itemsList[itemIndex];
 
         switch (slot)
         {
-            case SLOT_PASSPORT:
-            {
-                if (passportPage == PASSPORT_PAGE_LOAD_GAME) {
-                    initLoadList();
-                }
-#ifndef NO_LEVEL_STARTS
-                if (passportPage == PASSPORT_PAGE_RESTART && page == INV_PAGE_TITLE) {
-                    initStartList();
-                }
-#endif
-                break;
-            }
             case SLOT_DETAIL:
             {
+                optionsWidth = 256;     // Resolution's values the widest
                 OPTION_BAR(STR_OPT_DETAIL_GAMMA, gGamma + 128);
                 if (osPs1Colours()) {
                     optionsHeight += 18;
                     OPTION(OPT_VALUE, STR_OPT_DETAIL_LIGHTING, gPs1ColoursWanted);
+                    if (osAntiCrunch()) {
+                        optionsHeight += 18;
+                        OPTION(OPT_VALUE, STR_OPT_DETAIL_ANTI_CRUNCH, gAntiCrunchWanted);
+                    }
                 }
                 optionsHeight += 18;
                 OPTION(OPT_VALUE, STR_OPT_DETAIL_SHADOWS, gShadowsOriginal);
+                optionsHeight += 18;
+                OPTION(OPT_VALUE, STR_OPT_RESOLUTION, gResolutionTall);
                 break;
             }
             default: ;
+        }
+    }
+
+    // The levels' list as retail's requester draws it (06028198, its record
+    // at 06062484), where it does: the panel half transparent three times
+    // over, so that the passport is just seen under it (the scene, VDP2's,
+    // isn't), the heading, a mark where there are more rows above or below,
+    // and the rows, the chosen one lit.
+    void drawList()
+    {
+        listFirst = X_CLAMP(listFirst, optionIndex - (LIST_ROWS - 1), optionIndex);
+
+        for (int32 i = 0; i < 3; i++) {
+            renderGlow(38, 47, 276, 130, GLOW_PANEL | GLOW_HALF, 2);
+        }
+        renderGlowEdge(38, 47, 276, 130, GLOW_PANEL_EDGE, 1);
+        renderGlow(40, 49, 272, 16, GLOW_HEADING, 1);
+        drawText(0, 64, STR[STR_SELECT_LEVEL], TEXT_ALIGN_CENTER);
+
+        if (listFirst > 0) {
+            renderGlow(166, 67, 20, 6, GLOW_UP, 1);
+        }
+        if (listFirst + LIST_ROWS < optionsCount) {
+            renderGlow(166, 169, 20, 6, GLOW_DOWN, 1);
+        }
+
+        int32 y = 92;
+        for (int32 i = listFirst; i < optionsCount && i < listFirst + LIST_ROWS; i++)
+        {
+            if (i == optionIndex)
+            {
+                renderGlow(44, y - 15, 264, 16, GLOW_CHOSEN, 1);
+                renderGlowEdge(44, y - 15, 264, 16, GLOW_CHOSEN_EDGE, 0);
+            }
+            drawText(0, y, STR[options[i].str], TEXT_ALIGN_CENTER);
+            y += 18;
         }
     }
 
@@ -1907,12 +1972,18 @@ struct Inventory
         if (state != INV_STATE_SHOW)
             return;
 
+        if (listOpen)
+        {
+            drawList();
+            return;
+        }
+
         if (optionsCount == 0)
             return;
 
         int32 w = optionsWidth;
         int32 h = optionsHeight;
-        int32 y = (FRAME_HEIGHT - h) / 2 - 12;
+        int32 y = (LAYOUT_HEIGHT - h) / 2 - 12;
 
         renderFill((FRAME_WIDTH - w) / 2 + 1, y + 1, w - 2, h - 2, 25, 2);
         renderBorder((FRAME_WIDTH - w) / 2, y, w, h, 14, 10, 2);
@@ -1921,13 +1992,7 @@ struct Inventory
         h = 18;
         y += 2;
 
-        int32 first = 0, last = optionsCount;
-        if (optionsShown && optionsCount > optionsShown)
-        {
-            first = X_CLAMP(optionIndex - optionsShown / 2, 0, optionsCount - optionsShown);
-            last = first + optionsShown;
-        }
-        for (int32 i = first; i < last; i++)
+        for (int32 i = 0; i < optionsCount; i++)
         {
             const Option &opt = options[i];
 
@@ -1963,11 +2028,13 @@ struct Inventory
                     break;
                 }
 
-                case OPT_VALUE:     // the Graphics item's Lighting and Shadows
+                case OPT_VALUE:     // the Graphics item's Lighting, Anti-Crunch, Shadows and Resolution
                 {
                     drawText(-FRAME_WIDTH / 2 - 8, y + 16, STR[opt.str], TEXT_ALIGN_RIGHT);
-                    drawText(44, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
-                                                                           : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
+                    drawText(60, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
+                                       : opt.str == STR_OPT_RESOLUTION ? (opt.value ? "240p" : "Original 224p")
+                                       : opt.str == STR_OPT_DETAIL_ANTI_CRUNCH ? STR[gAntiCrunchWanted ? STR_ON : STR_OFF]
+                                       : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
                     break;
                 }
 
@@ -1996,12 +2063,6 @@ struct Inventory
         // the current item brighter, unless the ring is turning (the
         // original's g_LsAdder, 0x400 darker than the PC's)
         gLightAmbient = (current && state != INV_STATE_SPIN) ? 0x1400 : 0x1800;
-        if (type == ITEM_INV_DETAIL) {
-            // near black and dark red, in a model retail never shows: lit
-            // well over neutral, or the ring's light leaves it black (less
-            // of it under the Remix's light table, three levels up already)
-            gLightAmbient -= gPs1Colours ? 0x0300 : 0x0A00;
-        }
 
         ItemObj item;
         memset(&item, 0, sizeof(item));
@@ -2060,7 +2121,7 @@ struct Inventory
                     }
             }
             if (buf[0]) {
-                drawText(64, FRAME_HEIGHT - 56, buf, TEXT_ALIGN_CENTER);
+                drawText(64, LAYOUT_HEIGHT - 56, buf, TEXT_ALIGN_CENTER);
             }
 
             // a medipack: the health bar where the HUD has it, and kept up
@@ -2130,7 +2191,7 @@ struct Inventory
         static const char kGlyphs[] = ";<>\\^_`{=~()*";
         static const int16 kGlyphX[13] = { 210, 210, 210, 210, 210, 210, -190, 190, -210, -210, -210, -210, -204 };
         static const int8 kRows[13] = { 40, 55, 70, -20, -5, 10, -40, -40, -20, -5, 10, 25, 70 };
-        const int32 cy = FRAME_HEIGHT / 2;
+        const int32 cy = LAYOUT_HEIGHT / 2;
 
         char title[] = "Control Method 1";
         title[15] = char('1' + gControlMethod);
@@ -2183,7 +2244,7 @@ struct Inventory
 
         if (page == INV_PAGE_PRESS_START)
         {
-            drawText(0, FRAME_HEIGHT - 22, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
+            drawText(0, LAYOUT_HEIGHT - 22, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
             return;
         }
 
@@ -2199,7 +2260,7 @@ struct Inventory
             state == INV_STATE_SPIN     ||
             state == INV_STATE_SELECT   ||
             state == INV_STATE_DESELECT ||
-            state == INV_STATE_SHOW)
+            (state == INV_STATE_SHOW && !listOpen))
         {
             // GAME OVER stays up over the passport
             if (page == INV_PAGE_DEATH || (state != INV_STATE_SHOW   &&
@@ -2216,8 +2277,8 @@ struct Inventory
 
                 if (page == INV_PAGE_MAIN || page == INV_PAGE_KEYS)
                 {
-                    drawText(4, FRAME_HEIGHT - 5, "]", TEXT_ALIGN_LEFT);
-                    drawText(-6, FRAME_HEIGHT - 5, "]", TEXT_ALIGN_RIGHT);
+                    drawText(4, LAYOUT_HEIGHT - 5, "]", TEXT_ALIGN_LEFT);
+                    drawText(-6, LAYOUT_HEIGHT - 5, "]", TEXT_ALIGN_RIGHT);
                 }
             }
 
@@ -2225,7 +2286,7 @@ struct Inventory
             {
                 const char* str = STR[getItemStr()];
 
-                drawText(0, FRAME_HEIGHT - 8, str, TEXT_ALIGN_CENTER);
+                drawText(0, LAYOUT_HEIGHT - 8, str, TEXT_ALIGN_CENTER);
             }
 
         }

@@ -15,7 +15,15 @@
 #   mN qN behind room R qN...   the same for one face of it, of its mesh N
 #                               (from its first), as the renderer draws it:
 #                               for a mesh the diet simplifies (tools/diet.py),
-#                               the diet's
+#                               the diet's; qN-M for the run of faces N to M
+#   under                       (an item, anywhere) it lies wholly under the
+#                               floor on VDP2 (saturn/planes.txt), which can't
+#                               hide it as a floor of polygons did. Seen from a
+#                               camera over the floor, it isn't drawn where it
+#                               falls outside every way into the rooms under the
+#                               floor joined to its room (the pit's openings),
+#                               and is kept to the openings where it falls partly
+#                               in (render.cpp underThing)
 #
 # The old renderer's polygon hunt (debug menu, before step 8) read these off:
 # Lara's room and block, the face drawn "over" and the one "under" it.
@@ -50,3 +58,30 @@ LVL_TR1_10B   *              item 4         behind room 1 q43 q47
 # 35's other state.
 LVL_TR1_7B    *              item 25        behind room 35 q1 q2
 LVL_TR1_7B    *              item 25        behind room 10 q1 q2
+
+# The Colosseum: the four spikes on the bottom of the pit in room 27, seen through the floor on VDP2 past the
+# pit's rim from room 66 looking down (issue 283, tools/hwtest.sh colosseum-spikes).
+LVL_TR1_5     *              item 28        under
+LVL_TR1_5     *              item 29        under
+LVL_TR1_5     *              item 30        under
+LVL_TR1_5     *              item 31        under
+
+# Palace Midas: the two small trees (static 24) either side of the garden's doorway, room 69's 19 and 20, stand
+# beyond the passage's side walls at its last step (room 68's retail q30 and q38, as drawn q38 and q34), their
+# leaves reaching about 90 units past those walls' planes. Seen from the passage looking down, the sort drew the
+# leaves over the walls (the user's, 2026-12-15, spot midas-look-down); the walls hide them.
+LVL_TR1_6     *              static 69:19   behind room 68 q38
+LVL_TR1_6     *              static 69:20   behind room 68 q34
+
+# Palace Midas: the hall's six tall pillars (static 17, room 11) hold up the walkway round the hall's opening (room 12,
+# floor at y -4608): each stands under one square of the walkway, its capital (retail faces 5 to 9: the top, 5 under
+# the walkway's underside, and its four sides) 261 to 386 under its floor. The sort drew the capital over that floor
+# and over the walkway's edge, which hide it (the user's, 2026-12-16, flying the walkway). Each capital is drawn
+# behind the floor square above it; the rest of the pillar stays as sorted (moved behind the floor too, the hall's
+# floor and walls drew over it).
+LVL_TR1_6     *              static 11:0    m0 q5-9  behind room 12 q60
+LVL_TR1_6     *              static 11:1    m0 q5-9  behind room 12 q61
+LVL_TR1_6     *              static 11:4    m0 q5-9  behind room 12 q57
+LVL_TR1_6     *              static 11:5    m0 q5-9  behind room 12 q47
+LVL_TR1_6     *              static 11:6    m0 q5-9  behind room 12 q49
+LVL_TR1_6     *              static 11:7    m0 q5-9  behind room 12 q53

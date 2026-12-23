@@ -32,6 +32,7 @@
 static volatile bool gPicture;  // NBG0 holds a picture, and shows
 static volatile bool gOverlay;  // NBG0 is the overlay, and shows
 static bool gCaptured;          // the picture is the frame screenCapture took, till released
+static bool gRecapture;         // ... taken again at the frame's new height, the screen black till then
 static bool gPlaneLevel;        // the level has a plane
 static volatile bool gPlaneShown;
 static uint32_t gPictures;
@@ -52,7 +53,10 @@ static volatile int32_t gFadeTarget[2];
 static volatile uint32_t gFadeLeft[2];
 
 static int32_t gScreenGamma;    // the options' Gamma: every offset from it, black still black
-static volatile uint8_t gPlaneRed, gPlaneGreenBlue;     // the plane's fog on the lines being drawn (screenPlaneFog)
+// The plane's fog: colour offset A for each number of steps, as screenPlaneFog writes it (irq.s lineEntry's), and
+// the steps on the lines being drawn, red's and green and blue's.
+#define PLANE_STEPS     32
+extern "C" { volatile uint16_t gPlaneOffsets[PLANE_STEPS]; volatile uint8_t gPlaneSteps[2]; }
 
 static uint16_t offset(int32_t value)
 {
@@ -62,28 +66,57 @@ static uint16_t offset(int32_t value)
     return uint16_t(value) & 0x1FF;
 }
 
-// Held from the line interrupt's fog (screenPlaneFog), which writes A too.
+// Colour offset A's red, green, blue and B's red as last written, by us or the fog's DMA.
+static uint16_t gOffsets[4];
+
+// Held from the fog's DMA and interrupt (system.cpp fogTaken, screenPlaneFog), which write A too.
 static void fadeWrite()
 {
+    for (int32_t s = 0; s < PLANE_STEPS; s++) {
+        gPlaneOffsets[s] = offset((gFadeValue[FADE_PICTURE] >> 16) - s * 8);
+    }
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
     asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
     int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
-    int32_t red = gPlaneLevel ? gPlaneRed * -8 : 0, greenBlue = gPlaneLevel ? gPlaneGreenBlue * -8 : 0;
+    int32_t red = gPlaneLevel ? gPlaneSteps[0] * -8 : 0, greenBlue = gPlaneLevel ? gPlaneSteps[1] * -8 : 0;
     uint16_t b = offset(gPlaneLevel ? picture : gFadeValue[FADE_FRAMES] >> 16);
-    VDP2_COAR = offset(picture + red);
-    VDP2_COAG = VDP2_COAB = offset(picture + greenBlue);
-    VDP2_COBR = VDP2_COBG = VDP2_COBB = b;
+    VDP2_COAR = gOffsets[0] = offset(picture + red);
+    VDP2_COAG = VDP2_COAB = gOffsets[1] = gOffsets[2] = offset(picture + greenBlue);
+    VDP2_COBR = VDP2_COBG = VDP2_COBB = gOffsets[3] = b;
+    fogOffsetsChanged();
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
 void screenPlaneFog(uint32_t red, uint32_t greenBlue)
 {
-    gPlaneRed = uint8_t(red);
-    gPlaneGreenBlue = uint8_t(greenBlue);
-    const int32_t picture = gFadeValue[FADE_PICTURE] >> 16;
-    VDP2_COAR = offset(picture - int32_t(red) * 8);
-    VDP2_COAG = VDP2_COAB = offset(picture - int32_t(greenBlue) * 8);
+    VDP2_COAR = gPlaneOffsets[red];
+    VDP2_COAG = VDP2_COAB = gPlaneOffsets[greenBlue];
+    screenFogShown(red, greenBlue);
+}
+
+void screenFogShown(uint32_t red, uint32_t greenBlue)
+{
+    gOffsets[0] = gPlaneOffsets[red];
+    gOffsets[1] = gOffsets[2] = gPlaneOffsets[greenBlue];
+    gPlaneSteps[0] = uint8_t(red);
+    gPlaneSteps[1] = uint8_t(greenBlue);
+}
+
+void screenFogWords(const LineFog* change, volatile uint16_t out[4])
+{
+    if (change)
+    {
+        out[0] = gPlaneOffsets[change->red];
+        out[1] = out[2] = gPlaneOffsets[change->greenBlue];
+    }
+    else
+    {
+        out[0] = gOffsets[0];
+        out[1] = gOffsets[1];
+        out[2] = gOffsets[2];
+    }
+    out[3] = gOffsets[3];
 }
 
 static void fadeVblank()
@@ -156,6 +189,7 @@ static void showLayers()
     }
 }
 
+static uint16_t gColourRam;     // RAMCTL's colour RAM mode (screenSpriteCalc)
 static uint16_t gSpritePriorityA = SPRITE_PRIORITY;  // registers 0 and 1 (screenSpriteCalc)
 static void (*gCaptureConvert)(uint16_t* pixels, uint32_t count);
 
@@ -167,6 +201,10 @@ static void showFrames()
 
 void screenSpriteCalc(bool on)
 {
+    gColourRam = on ? 0x2000 : 0;       // colour RAM as 1024 colours of 8 bits a channel
+    if (on) {
+        VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD | gColourRam;
+    }
     gSpritePriorityA = on ? (SPRITE_PRIORITY & 0x00FF) | 0x0500 : SPRITE_PRIORITY;
 }
 
@@ -229,7 +267,7 @@ void screenFramesHidden(bool hidden)
 void screenPlaneLevel(bool on)
 {
     gPlaneLevel = on;
-    gPlaneRed = gPlaneGreenBlue = 0;
+    gPlaneSteps[0] = gPlaneSteps[1] = uint8_t(on ? planeLineSteps() : 0);
     showLayers();
     fadeWrite();
 }
@@ -252,14 +290,16 @@ int32_t screenFramesFade()
     return gFadeValue[FADE_FRAMES] >> 16;
 }
 
-// The bitmap is about to take a picture.
-static void takeBitmap()
+// The bitmap is about to take a picture: the layers at full, or as they are with keepFades.
+static void takeBitmap(bool keepFades = false)
 {
     gShownName = nullptr;
     gPicture = gOverlay = gCaptured = false;
     gPictures++;
     showLayers();
-    fadesClear();
+    if (!keepFades) {
+        fadesClear();
+    }
 }
 
 // ... that fills the screen, and may stage in bank B: no plane.
@@ -278,7 +318,7 @@ void screenVdp2()
     // A 15-bit bitmap needs four reads per bank it spans; the CPU has the rest.
     uint16_t bitmap = (CYCP_N0CG << 12) | (CYCP_N0CG << 8) | (CYCP_N0CG << 4) | CYCP_N0CG;
     uint16_t cpu = (CYCP_CPU << 12) | (CYCP_CPU << 8) | (CYCP_CPU << 4) | CYCP_CPU;
-    VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD;
+    VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD | gColourRam;
     VDP2_CYCA0L = VDP2_CYCA1L = bitmap;
     VDP2_CYCA0U = VDP2_CYCA1U = cpu;
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = cpu;
@@ -435,7 +475,7 @@ void screenShow(const char* name, int32_t width)
 }
 
 // The frames back over the picture, fading in.
-// From the vblank-out interrupt: the frames stand at PICTURE_DIM since screenCapture.
+// From an interrupt, in the vertical blank: the frames stand at PICTURE_DIM since screenCapture.
 static void showCapturedFrames()
 {
     showFrames();
@@ -445,15 +485,17 @@ static void showCapturedFrames()
 void screenCapture(void* scratch, uint32_t scratchSize)
 {
     vdp1WaitDrawn();
-    takeBitmap();
+    takeBitmap(gRecapture);     // taken again: black till it fades up
+    gRecapture = false;
 
     // whole lines at a time (the frame buffer and the bitmap are both 512
     // pixels a line), through the scratch by the SCU's DMA
     uint32_t lineBytes = BITMAP_WIDTH * 2;
     uint32_t lines = scratchSize / lineBytes;
-    for (uint32_t y = 0; y < SCREEN_HEIGHT; y += lines)
+    const uint32_t height = SCREEN_HEIGHT;
+    for (uint32_t y = 0; y < height; y += lines)
     {
-        uint32_t size = (y + lines < SCREEN_HEIGHT ? lines : SCREEN_HEIGHT - y) * lineBytes;
+        uint32_t size = (y + lines < height ? lines : height - y) * lineBytes;
         dmaCopy((const void*)(VDP1_FB + y * lineBytes), uint32_t(scratch), size);
         if (gCaptureConvert)
         {
@@ -482,11 +524,58 @@ bool screenCaptured()
     return gCaptured;
 }
 
+// The scene behind the inventory: the screen black at once, the mode
+// changing under it, till the new picture comes up from black
+// (screenCapture): the picture faded out, the frames hidden (over a picture
+// on a plane level no offset dims them). Another picture (the title's, a
+// loading one): its rows moved with the screen's centre under a moment of
+// black, the lines it leaves black (0 shows the back colour).
+void screenLines(int32_t from)
+{
+    if (gCaptured)
+    {
+        gCaptured = false;
+        gRecapture = true;
+        hideFrames();
+        fade(FADE_PICTURE, -255, 0);
+        fade(FADE_FRAMES, -255, 0);
+        return;
+    }
+    if (!gPicture)
+    {
+        gPictures++;    // the debug overlay's rows drawn afresh at the new lines (overlay.cpp)
+        return;
+    }
+    const int32_t back = gFadeTarget[FADE_PICTURE];
+    fade(FADE_PICTURE, -255, 0);
+    const int32_t words = BITMAP_WIDTH / 2, shift = (SCREEN_HEIGHT - from) / 2 * words;
+    volatile uint32_t* bitmap = (volatile uint32_t*)VDP2_VRAM;
+    if (shift > 0)
+    {
+        for (int32_t i = from * words - 1; i >= 0; i--) {
+            bitmap[i + shift] = bitmap[i];
+        }
+        for (int32_t i = 0; i < shift; i++) {
+            bitmap[i] = bitmap[from * words + shift + i] = 0;  // the lines above it and below
+        }
+    }
+    else
+    {
+        for (int32_t i = 0; i < SCREEN_HEIGHT * words; i++) {
+            bitmap[i] = bitmap[i - shift];
+        }
+    }
+    fade(FADE_PICTURE, back, 15);
+}
+
 void screenClosing()
 {
     if (!gPicture)
         return;
-    fade(FADE_FRAMES, PICTURE_DIM, 30);
+    // (the title's pages stay up over its picture, so nothing would bring their items back up)
+    if (gCaptured) {
+        fade(FADE_FRAMES, PICTURE_DIM, 30);
+    }
     fade(FADE_PICTURE, 0, 30);
 }
 
