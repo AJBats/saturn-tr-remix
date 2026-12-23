@@ -241,7 +241,7 @@ inline void stepMark(int32_t list, const CommandList &l, uint32_t who)
 // tails of OT_SIZE.
 void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t first, int32_t end,
                    uint16_t* heads, uint16_t* tails, const Material* materials, const uint16_t* shadeGouraud,
-                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites);
+                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites, int32_t lead);
 
 // A list on to slots first .. end for a frame, its buckets as the last
 // join left them: empty.
@@ -392,6 +392,22 @@ struct RoomSplit
 };
 
 struct RoomRun;
+
+// A face's bucket: the middle of its corners A and C by its distance from the camera, about: its depth and a
+// quarter of how far it lies to the side, 19.5 units a bucket.
+#define OT_FAN      1680
+#define OT_CENTRE   352     // twice the frame's middle: FRAME_WIDTH
+inline int32_t facesFan(const Vertex* a, const Vertex* c)
+{
+    const int32_t x = a->x + c->x - OT_CENTRE;
+    return uint32_t(a->z + c->z) * uint32_t(OT_FAN + (x < 0 ? -x : x)) >> 16;
+}
+// ... a point's, x on the frame, its depth in 16ths
+inline int32_t facesFanPoint(int32_t x, int32_t depth)
+{
+    x = 2 * x - OT_CENTRE;
+    return depth * (OT_FAN + (x < 0 ? -x : x)) >> 11;
+}
 
 // A solid box over a room's window (facesRoom, from a BoxSeen): its rectangle, and where a
 // face's corners must lie to be behind it, in the coordinates of the room's points:
@@ -564,12 +580,14 @@ struct RoomRun
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
     const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
     int32_t edgeLines;          // +364 RoomTextures'
+    int16_t centre;             // +368 -OT_CENTRE: facesFan's
+    int16_t fan;                // +370 OT_FAN
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +368 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +372 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +372 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +376 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +368 the list's (+376 with FINE_COMPACT)
+    uintptr_t study;            // +372 the list's (+380 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;
@@ -598,7 +616,7 @@ extern "C" void facesOtherAsm(const Face* face, const Vertex* half, int32_t dept
 // within it (the low bits of their last words: faces.cpp depthKey), the farthest first; of one
 // place, the rooms' before the meshes', each list's as made, the last made on top. linkBase: where the link
 // field of the command VDP1 would link to as 0 lies.
-#define JOIN_PAIRS  ((OT_SIZE + 1) / 2)
+#define JOIN_PAIRS  ((OT_BUCKETS + 1) / 2)
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
 

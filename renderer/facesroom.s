@@ -66,12 +66,14 @@
     .equ    RUN_FULL_OUT,   356
     .equ    RUN_SHADE_OF,   360
     .equ    RUN_EDGE_LINES, 364     ! a face over this many lines seen edge on is left out (faces.h EDGE_LINES, DECIDE)
+    .equ    RUN_CENTRE,     368
+    .equ    RUN_FAN,        370
     .ifdef FINE_COMPACT
-    .equ    RUN_COMPACT,    368
-    .equ    RUN_CONV,       372
-    .equ    RUN_STUDY,      376
+    .equ    RUN_COMPACT,    372
+    .equ    RUN_CONV,       376
+    .equ    RUN_STUDY,      380
     .else
-    .equ    RUN_STUDY,      368
+    .equ    RUN_STUDY,      372
     .endif
     .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
@@ -348,8 +350,7 @@
     add     r0, r14
     .endm
 
-! r6 the bucket of the corners' largest z, doubled (a triangle's C twice,
-! wherever turning and mirroring put it); r0
+! r6 the bucket of the middle of A and C, doubled, by its distance about (faces.h facesFan); r0, r14
     .macro  BUCKET
     .ifdef DEPTH_STUDY
     mov.l   @(RUN_STUDY, gbr), r0
@@ -365,22 +366,23 @@
     mov.l   @(4, r7), r0
     mov.l   r0, @(12, r14)
     .endif
+    mov.w   @r1, r6
+    mov.w   @r3, r14
+    add     r14, r6
+    mov.w   @(RUN_CENTRE, gbr), r0
+    add     r0, r6              ! twice the middle's x from the frame's
+    cmp/pz  r6
+    bt      1f
+    neg     r6, r6
+1:  mov.w   @(RUN_FAN, gbr), r0
+    add     r0, r6
     mov.w   @(4, r1), r0
-    mov     r0, r6
-    mov.w   @(4, r2), r0
-    cmp/gt  r6, r0
-    bf      1f
-    mov     r0, r6
-1:  mov.w   @(4, r3), r0
-    cmp/gt  r6, r0
-    bf      2f
-    mov     r0, r6
-2:  mov.w   @(4, r7), r0
-    cmp/gt  r6, r0
-    bf      3f
-    mov     r0, r6
-3:  shlr2   r6
-    shlr2   r6
+    mov     r0, r14
+    mov.w   @(4, r3), r0
+    add     r14, r0
+    mulu.w  r0, r6
+    sts     macl, r6
+    shlr16  r6
     add     r6, r6
     .endm
 
@@ -401,22 +403,23 @@
     mov.l   @(4, r7), r0
     mov.l   r0, @(12, r14)
     .endif
+    mov.w   @r1, r6
+    mov.w   @r3, r14
+    add     r14, r6
+    mov.w   @(RUN_CENTRE, gbr), r0
+    add     r0, r6              ! twice the middle's x from the frame's
+    cmp/pz  r6
+    bt      1f
+    neg     r6, r6
+1:  mov.w   @(RUN_FAN, gbr), r0
+    add     r0, r6
     mov.w   @(4, r1), r0
-    mov     r0, r6
-    mov.w   @(4, r2), r0
-    cmp/gt  r0, r6
-    bf      1f
-    mov     r0, r6
-1:  mov.w   @(4, r3), r0
-    cmp/gt  r0, r6
-    bf      2f
-    mov     r0, r6
-2:  mov.w   @(4, r7), r0
-    cmp/gt  r0, r6
-    bf      3f
-    mov     r0, r6
-3:  shlr2   r6
-    shlr2   r6
+    mov     r0, r14
+    mov.w   @(4, r3), r0
+    add     r14, r0
+    mulu.w  r0, r6
+    sts     macl, r6
+    shlr16  r6
     add     r6, r6
     .endm
 

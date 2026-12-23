@@ -73,6 +73,12 @@ struct Face
 #ifndef OT_SIZE
 #define OT_SIZE         1281
 #endif
+// A face's bucket is its middle's distance (faces.h facesFan), and the meshes' lie OT_LEAD - OT_MESH_LEAD
+// nearer than the rooms': the lists' heads start that many into theirs. OT_BUCKETS in all, some for a middle
+// off the frame's side at the far plane.
+#define OT_LEAD         14
+#define OT_MESH_LEAD    7
+#define OT_BUCKETS      (OT_SIZE + OT_LEAD + 16)
 
 struct RoomQuad
 {

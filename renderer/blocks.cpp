@@ -206,7 +206,7 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
         {
             const int32_t z = past + (pieces ? max(max(v[0].z, v[1].z), max(v[2].z, v[3].z)) : far);
             for (uint32_t c = 0; c < 4 && !isCut; c++) {
-                v[c].z = int16_t(max(int32_t(v[c].z), z));
+                (void)z;    // sorted by its own middle's distance
             }
         };
         list->materials = isCut ? cuts : materials;
@@ -222,7 +222,7 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
             uint32_t* const at = (uint32_t*)(list->study + (uintptr_t(before.cmd) >> 1));
             memcpy(own, at, sizeof(own));
             const Vertex* v = corners + 4 * i;
-            if (drawn && !facesUnlink(*list, before.link, uint32_t(v[0].z + v[1].z + v[2].z + v[3].z) >> (2 + OT_SHIFT)))
+            if (drawn && !facesUnlink(*list, before.link, facesFan(v, v + 2)))
                 continue;       // a plane's fill: left as it is
             *list = before;
             push(corners + 4 * i);

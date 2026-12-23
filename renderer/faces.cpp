@@ -39,18 +39,18 @@ enum { FACE_TYPE_SPRITE = 6, FACE_TYPE_FILL_S, FACE_TYPE_LINE_H, FACE_TYPE_LINE_
 
 void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t first, int32_t end,
                    uint16_t* heads, uint16_t* tails, const Material* materials, const uint16_t* shadeGouraud,
-                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites)
+                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites, int32_t lead)
 {
     facesListStart(list, cmds, grd, first, end);
-    list.heads = heads;
-    list.tails = tails;
+    list.heads = heads + lead;
+    list.tails = tails + lead;
     list.materials = materials;
     list.shadeGouraud = shadeGouraud;
     list.shadeLevel = shadeLevel;
     list.shade = shade;
     list.sprites = sprites;
-    memset(heads, 0, (OT_SIZE + 1) * sizeof(heads[0]));
-    memset(tails, 0, (OT_SIZE + 1) * sizeof(tails[0]));
+    memset(heads, 0, (OT_BUCKETS + 1) * sizeof(heads[0]));
+    memset(tails, 0, (OT_BUCKETS + 1) * sizeof(tails[0]));
 }
 
 #ifdef DEPTH_STUDY
@@ -618,6 +618,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         int32_t depth;
         uint32_t polygon;
         bool taken;     // held, or a fill (which stays behind everything)
+        int32_t mirrored;   // its bucket when drawn mirrored
     };
     static Made made[MAX_MADE_FACES];
     const uint32_t step = sizeof(Command) >> 3;
@@ -644,8 +645,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         bool fill = fate == MESH_FACE_VOID;
         if (fill && !fills)
             continue;
-        int32_t mean = int32_t(uint32_t(a->z + b->z + c->z + d->z) >> 2);
-        made[n] = { first + n * step, fill ? FAR_BUCKET : mean >> OT_SHIFT, uint32_t(i), fill };
+        made[n] = { first + n * step, fill ? FAR_BUCKET : facesFan(a, c), uint32_t(i), fill, fill ? FAR_BUCKET : facesFan(b, d) };
         n++;
     }
     const FaceTriangle* t = faceTriangles(set);
@@ -660,8 +660,8 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         bool fill = fate == MESH_FACE_VOID;
         if (fill && !fills)
             continue;
-        int32_t depth = fill ? FAR_BUCKET : int32_t(uint32_t(a->z + b->z + c->z + c->z) >> (2 + OT_SHIFT));
-        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill };
+        int32_t depth = fill ? FAR_BUCKET : facesFan(a, c);
+        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill, fill ? FAR_BUCKET : facesFan(b, c) };
         n++;
     }
 
@@ -672,7 +672,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
             if (made[k].taken)
                 continue;
             uint32_t* cmd = commandAt(list, made[k].link);
-            if (!unlinkCommand(list, made[k].link, made[k].depth))
+            if (!unlinkCommand(list, made[k].link, made[k].depth) && !unlinkCommand(list, made[k].link, made[k].mirrored))
                 continue;
             if (hints.hidden && !(made[k].polygon & HINT_TRIANGLE))
             {
@@ -697,7 +697,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
                 continue;
             f.taken = true;
             uint32_t* cmd = commandAt(list, f.link);
-            if (!unlinkCommand(list, f.link, f.depth))
+            if (!unlinkCommand(list, f.link, f.depth) && !unlinkCommand(list, f.link, f.mirrored))
                 continue;
             held[count++] = { cmd, cmd[0] & 0xFFFF0000, f.link, f.depth, hints.hints[e] };
         }
@@ -904,7 +904,7 @@ static inline int32_t zMin(const Vertex* a, const Vertex* b, const Vertex* c, co
 // A room face's bucket: its farthest corner's, or with FACE_NEAREST its nearest's.
 static inline int32_t roomBucket(uint32_t flags, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
-    return (flags & FACE_NEAREST ? zMin(a, b, c, d) : zMax(a, b, c, d)) >> OT_SHIFT;
+    return facesFan(a, c);
 }
 
 static inline int32_t span(const Vertex* a, const Vertex* b)
@@ -1669,7 +1669,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     }
     uint32_t* w = list.cmd;
     roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d,
-                (flags & FACE_NEAREST ? zMin(a, b, c, d) : farthest) >> OT_SHIFT);
+                facesFan(a, c));
     if (farthest <= NO_FAST_NEAR && w != list.cmd) {
         w[1] &= ~(uint32_t(PMOD_HSS) << 16);    // as facesroom.s .Ltailed
     }
@@ -2045,7 +2045,7 @@ NEAR_CODE void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, 
             n = 4;
             if (x0 >= bx0 - MASK_SLACK && x1 <= bx1 + MASK_SLACK && y0 >= by0 - MASK_SLACK && y1 <= by1 + MASK_SLACK)
             {
-                maskCommands(list, p, n, depth >> OT_SHIFT);
+                maskCommands(list, p, n, facesFan(a, c));
                 continue;
             }
         }
@@ -2075,7 +2075,7 @@ NEAR_CODE void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, 
             from = to;
             to = t;
         }
-        maskCommands(list, from, n, depth >> OT_SHIFT);
+        maskCommands(list, from, n, uint32_t(depth) * 2 * OT_FAN >> 16);
     }
 }
 
@@ -2788,7 +2788,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
-              offsetof(RoomRun, edgeLines) == 364 &&
+              offsetof(RoomRun, edgeLines) == 364 && offsetof(RoomRun, centre) == 368 && offsetof(RoomRun, fan) == 370 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2871,6 +2871,8 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.frame = t.frame;
     run.lod = t.lod;
     run.edgeLines = t.edgeLines;
+    run.centre = -OT_CENTRE;
+    run.fan = OT_FAN;
 #ifdef SLIVER_TOGGLE
     if (t.edgeLines == EDGE_SLIVERS && *(volatile int32_t*)uncached(&gSliversOff)) {
         run.edgeLines = EDGE_ON;

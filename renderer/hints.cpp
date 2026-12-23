@@ -2,6 +2,7 @@
 // matching, depthHintsPlace and rooms.cpp roomsFaceDepth.
 
 #include "hints.h"
+#include "faces.h"
 #include "platform.h"
 
 namespace render {
@@ -143,7 +144,6 @@ static bool roomFaceDepth(uint32_t room, uint32_t index, bool triangle, HintRoom
     if (index >= (triangle ? r.trianglesCount : r.quadsCount))
         return false;
     const uint16_t* corners = triangle ? r.triangles[index].indices : r.quads[index].indices;
-    int32_t n = triangle ? 3 : 4;
 
     // facing the camera: the camera on the side the corners wind clockwise
     // from, with y down (room space: vertex units of 256 but y from the top)
@@ -166,14 +166,9 @@ static bool roomFaceDepth(uint32_t room, uint32_t index, bool triangle, HintRoom
     if (side >= 0)
         return false;
 
-    // the corners as projected this frame, past this CPU's cache (verticesRoomWait)
-    int32_t z = 0;
-    for (int32_t i = 0; i < n; i++)
-    {
-        int32_t cz = uncached((const Vertex*)((const uint8_t*)r.vertices + corners[i]))->z;
-        z = cz > z ? cz : z;
-    }
-    depth = z >> OT_SHIFT;
+    // the corners as projected this frame, past this CPU's cache (verticesRoomWait), in the meshes' buckets
+    depth = facesFan(uncached((const Vertex*)((const uint8_t*)r.vertices + corners[0])),
+                     uncached((const Vertex*)((const uint8_t*)r.vertices + corners[2]))) + OT_LEAD - OT_MESH_LEAD;
     return true;
 }
 

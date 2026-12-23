@@ -87,7 +87,7 @@
     .equ    F_FIRST,        28      ! its slot whose frame this is, of the first 8
     .equ    FRAME_BYTES,    32
 
-    .equ    BUCKET_ON,      45      ! from a shimmer to its bucket, z / 16: about the sector's reach
+    .equ    BUCKET_ON,      37      ! from a shimmer to its bucket, z / 16: about the sector's reach
     .equ    MOST_OWED,      64
     .equ    LEVEL_LAST,     11
     .equ    LINE_W1,        48      ! in the w1 table, a line's after art's
@@ -585,6 +585,24 @@ _facesShimmersDrawAsm:
     mov.l   .Lw0Art, r4
 .Llink:
     ! faces.cpp linked: r4 its first word, r8 z / 16. S_LIMIT keeps z / 16 and BUCKET_ON within the buckets.
+    ! ... by its distance about, as faces.h facesFan
+    mov.w   @(12,r12), r0
+    add     r0, r0
+    mov     #-88, r1
+    shll2   r1
+    add     r1, r0
+    cmp/pz  r0
+    bt      1f
+    neg     r0, r0
+1:  mov     #105, r1
+    shll2   r1
+    shll2   r1
+    add     r1, r0
+    mulu.w  r0, r8
+    sts     macl, r8
+    shlr8   r8
+    shlr2   r8
+    shlr    r8
     add     #BUCKET_ON, r8
     add     r8, r8
     mov     r8, r0

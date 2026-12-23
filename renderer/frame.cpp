@@ -33,8 +33,8 @@ TextureQueue gFrameTextures;
 RoomSplit gSplit;
 RoomRun gRoomRun;
 
-static uint16_t gHeads[2][OT_SIZE + 1] __attribute__((aligned(4)));
-static uint16_t gTails[2][OT_SIZE + 1] __attribute__((aligned(4)));
+static uint16_t gHeads[2][OT_BUCKETS + 1] __attribute__((aligned(4)));
+static uint16_t gTails[2][OT_BUCKETS + 1] __attribute__((aligned(4)));
 static FrameLevel gLevel;
 static Command gClear;          // the list's first command, jumping to the first bucket's
 
@@ -110,14 +110,20 @@ void frameTexturesShifted(const uint16_t* ranges)
     }
 }
 
+// A sprite's or rectangle's bucket, given in 16ths of its depth.
+static int32_t otherFan(const Face* face, const Vertex* half, int32_t depth)
+{
+    return depth >= OT_SIZE - 1 ? depth : facesFanPoint(((const Vertex*)((const uint8_t*)half + face->indices[0]))->x, depth);
+}
+
 void frameLists()
 {
     facesListInit(gRoomList, gFrameCmds, gFrameGrd, 1, gMeshFirst, gHeads[0], gTails[0], gLevel.materials,
-                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[1], gLevel.sprites);
+                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[1], gLevel.sprites, OT_LEAD);
     facesListInit(gMeshList, gFrameCmds, gFrameGrd, gMeshFirst, MAX_CMDS - 1, gHeads[1], gTails[1], gLevel.materials,
-                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[0], gLevel.sprites);
+                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[0], gLevel.sprites, OT_MESH_LEAD);
     gRoomList.byDepth = 0;
-    gMeshList.byDepth = gLevel.meshesByDepth;
+    gMeshList.byDepth = 0;
 #ifdef RENDER_LAB
     gSplit.top = MAX_VERTICES;
     gSplit.bottom = roomsBottom();
@@ -1067,10 +1073,10 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             // a sprite's face or a run of rectangles: the draw list's made, or given
             if (posed) {
                 for (int32_t f = d.first, end = d.first + d.count; f < end; f++) {
-                    facesOtherAsm(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
+                    facesOtherAsm(list.faces + f, list.vertices + 2 * f, otherFan(list.faces + f, list.vertices + 2 * f, d.bucket), &gMeshList);
                 }
             } else {
-                facesOtherAsm(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
+                facesOtherAsm(given->copies + d.first, given->copyVertices, otherFan(given->copies + d.first, given->copyVertices, d.bucket), &gMeshList);
             }
             continue;
         }

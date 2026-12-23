@@ -189,9 +189,8 @@
 1:
     .endm
 
-! r6 = the bucket of A, B, C and D (r7): their z summed >> (2 + OT_SHIFT),
-! doubled, and the command's last word: its gouraud table, and their mean z's
-! place within the bucket, doubled (the join's order inside one); r0
+! r6 = the bucket of the middle of A and C, doubled, by its distance about
+! (faces.h facesFan), and the command's last word: its gouraud table; r0, r14
     .macro  DEPTH
     .ifdef DEPTH_STUDY
     mov     #72, r0
@@ -208,22 +207,27 @@
     mov.l   @(4, r7), r0
     mov.l   r0, @(12, r14)
     .endif
+    mov.w   @r1, r6
+    mov.w   @r3, r14
+    mov     #-88, r0
+    shll2   r0                  ! -FRAME_WIDTH
+    add     r14, r6
+    add     r0, r6
+    cmp/pz  r6
+    bt      1f
+    neg     r6, r6
+1:  mov     #105, r0
+    shll2   r0
+    shll2   r0                  ! OT_FAN
+    add     r0, r6
     mov.w   @(4, r1), r0
-    mov     r0, r6
-    mov.w   @(4, r2), r0
-    add     r0, r6
+    mov     r0, r14
     mov.w   @(4, r3), r0
-    add     r0, r6
-    mov.w   @(4, r7), r0
-    add     r0, r6
-    shlr    r6
-    mov     r6, r0
-    and     #30, r0
-    or      r12, r0
-    mov.l   r0, @(28, r9)       ! w7
-    shlr    r6
-    shlr2   r6
-    shlr2   r6
+    add     r14, r0
+    mulu.w  r0, r6
+    mov.l   r12, @(28, r9)      ! w7
+    sts     macl, r6
+    shlr16  r6
     add     r6, r6
     .endm
 
