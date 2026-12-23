@@ -237,6 +237,7 @@ void Camera::lookAt(int32 offset)
 #define CHASE_SPEED         12
 #define COMBAT_SPEED        8
 #define LOOK_SPEED          4
+#define LOOK_ROOM           762     // Lara's height
 #define COMBAT_DISTANCE     2560
 #define GROUND_SHIFT        256
 #define MIN_SQUARE          (256 * 256)
@@ -671,6 +672,15 @@ void Camera::combatRetail(ItemObj* item)
     moveRetail(ideal, speed);
 }
 
+// How the look camera takes steep slopes: 0 retail's, flat; 1 as they are while Look is held; 2 flat, but as they are
+// where flat leaves Lara no room (lookRetail). The host can switch it (host/looktest.h).
+#ifdef TRS_HOST
+extern int32 gLookSlopes;
+#define LOOK_SLOPES gLookSlopes
+#elif !defined(LOOK_SLOPES)
+#define LOOK_SLOPES 2
+#endif
+
 // LookCamera (0600ce74)
 void Camera::lookRetail(ItemObj* item)
 {
@@ -699,6 +709,16 @@ void Camera::lookRetail(ItemObj* item)
     {
         target.pos.x = item->pos.x;
         target.pos.z = item->pos.z;
+    }
+
+    // retail reads a steep ceiling flat, down at the floor in a nook such as the Sanctuary's ramp foot (room 12),
+    // and aims at her feet: where that leaves less than her height, the slopes as they are
+    if (LOOK_SLOPES == 2 && gChunky)
+    {
+        const Sector* sector = target.room->getRoom(target.pos.x, target.pos.y, target.pos.z)->getSector(target.pos.x, target.pos.z);
+        if (sector->getFloor(target.pos.x, target.pos.y, target.pos.z) - sector->getCeiling(target.pos.x, target.pos.y, target.pos.z) < LOOK_ROOM) {
+            gChunky = false;
+        }
     }
 
     target.pos.y += shiftClamp(target, 256 + 50);
@@ -749,7 +769,7 @@ void Camera::updateRetail()
 {
     // the camera looks for its place with steep slopes flat (but in a
     // slide), till it moves (retail's ChunkyFlag)
-    if (flags != CAM_NO_CHUNKY) {
+    if (flags != CAM_NO_CHUNKY && (LOOK_SLOPES != 1 || mode != CAMERA_MODE_LOOK)) {
         gChunky = true;
     }
 

@@ -120,7 +120,7 @@ DATA static uint16_t (*volatile gKeepPad)() = __real__Z10padButtonsv;     // kep
 // 4 for a start out of the water beside it (90@23040:3840:81408, START_TRIGGER=73 there waking the centaur): moved
 // over it as 3 does, her fall and dive, up to the surface and treading, her health kept;
 // 5 her guns drawn where she stands, the health bar shown with them; 6 look held from the start's place, down for
-// MEASURE_LOOK vertical blanks first
+// MEASURE_LOOK vertical blanks first; 7 the same, up
 CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
 #if MEASURE_PAD == 4
     { 0, 260 }, { PAD_DOWN, 100 }, { PAD_A, 0 }     // held until she is up
@@ -128,6 +128,8 @@ CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
     { PAD_C, 8 }, { 0, 0 }
 #elif MEASURE_PAD == 6
     { PAD_Y, 6 }, { PAD_Y | PAD_UP, MEASURE_LOOK }, { PAD_Y, 0 }
+#elif MEASURE_PAD == 7
+    { PAD_Y, 6 }, { PAD_Y | PAD_DOWN, MEASURE_LOOK }, { PAD_Y, 0 }
 #else
     { PAD_DOWN, 24 }, { PAD_A, 50 }, { 0, 80 },
 #if MEASURE_PAD == 1
