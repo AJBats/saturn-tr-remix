@@ -703,6 +703,16 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** a rectangle straight after another in the same bucket is one more face of its draw, so a bar takes 1 place. The most at the two fights: 246 and 233. The bar whole in every picture taken of both. 88 bytes of code (draws.s 48, frame.cpp 40).
 - Speed, slowed Mednafen, 120 frames, release builds without and with it (not measured on the Saturn; differences under 0.2 ms are not to be trusted). Main CPU: Caves ledge with the bar on screen 24.28 and 24.08 ms, without the bar 24.48 and 24.41, Cistern with the bar 30.01 and 29.90. Second CPU: 17.74 and 17.68, 18.26 and 18.20, 26.78 and 26.74. VDP1 the same within 0.03.
 
+### 463. The game runs faster than the clock for a moment
+*Severity: play and look, now and then · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on step-clock (2026-12-23), not run on the Saturn*
+
+- Reported in play in the Sanctuary of the Scion: Lara climbs a corner of the big hall faster than elsewhere. In the recording the same climb is played three times at a steady 30 pictures a second; the first gains 3 ticks on the others, 10 ticks in 7 pictures as she pulls herself up.
+- Cause, since 33102ae (2026-11-01): the slave reads the clock partway through the frame before the one it updates, and runs one tick at least. Two frames that read the same tick ran one each, and the next still caught up its own: a tick more than the time that passed. It takes a reading near a tick's edge, which moves with the load of the view and with `renderTickSlip`'s slips of a vertical blank. Items, creatures, effects and the level's time all run fast; the CD's music doesn't.
+- Retail can't: its ControlPhase (`0600f66c`) adds up the vertical blanks and keeps the rest.
+- **Fix:** a tick run ahead of the clock is taken off the next frame's. The cap of 5 ticks a frame is as it was.
+- Mednafen, Sanctuary room 6 at 55190, 54784, 240 lines, up and action, one slip asked for: 144 ticks in 140 frames of 2 vertical blanks before, 140 after. With no slip, or the reading 1.3 ms later: 140 in both.
+- The bot's routes and the soaks run one tick a frame (`TICK_REPLAY`), so they never showed this, and that build's main.cpp compiles to the same code with the fix. 12 bytes more in the object file. No speed measured: a few instructions a frame.
+
 ### 458. The top lines dark for one field as the game comes back from the inventory
 *Severity: visible · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-22), not run on the Saturn*
 
