@@ -359,11 +359,12 @@ struct RoomSeen
 
 // A shape nothing can be seen through (saturn/occluders.txt), lo <= hi, world units: a solid
 // box, or a flat rectangle (lo = hi on one axis) with side k + 1 above its plane on axis k, or
-// -(k + 1) below, the side it can be seen from.
+// -(k + 1) below, the side it can be seen from. above: only looked at with the camera above its top
+// (over the body of a Sphinx with a tunnel in it, which is no solid thing to a camera inside).
 struct SolidBox
 {
     int32_t lo[3], hi[3];
-    int32_t side;
+    int16_t side, above;
 };
 
 // One on the frame (rooms.s roomsBoxesAsm): a rectangle wholly inside its outline, its nearest
