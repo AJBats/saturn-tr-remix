@@ -8,6 +8,7 @@
 
 void Camera::initCinematic()
 {
+    gCinematicCamera.timer = 0;     // the camera is Lara's of the level before, her last camera trigger's time still in it
     switch (gLevelID)
     {
         case LVL_TR1_CUT_1:

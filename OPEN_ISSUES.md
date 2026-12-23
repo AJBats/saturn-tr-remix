@@ -593,6 +593,7 @@ files (and PC TR1, which TRX plays) still have.
 - Retail's StartSyncedAudio (`0603c794`) waits for the drive to report PLAY however long that takes, then starts the pictures; the cutscene ends with its 1600th camera frame (53.3 s), and track 23's speech runs to about 53.0 s, so the margin is tight.
 - Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
+- 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
 ### 400. A switch pull plays its sound twice
 *PS1 gap (2026-12-05): the Saturn data plays the switch's own sounds at frame 0 of its animations, the PS1 at 20 and 17; Lara's play at 22 and 14. Both use a mode that ignores a repeat only from the same spot, so the Saturn's land about 22 frames (0.7 s) apart and the PS1's about 2. `psx-sounds` keeps the Saturn's frames.*
@@ -1586,6 +1587,11 @@ over 14.6, at most 188 · Fix: medium, parked*
 - **Open, the list asks for more than is seen:** a room is listed by its window's rectangle; the model
   (`tools/roomstream.py`) lists 27 rooms in a closed Khamoon corridor. Which listed rooms put pixels on
   screen is not measured.
+- **What a waiting room leaves on screen, 2026-12-22:** City of Khamoon, the level with most rooms waiting,
+  the bot's route from tick 675,900 to 712,581 of 740,200, each of the 270 moments with a room waiting played
+  twice in Mednafen, as built and with everything copied at once. In 261 of them at most 114 of 84,480 pixels
+  differ. In the other nine 4,425 to 52,164 do; the pictures of all nine show no room missing (the four
+  largest are the same view a frame apart). The other levels not looked at.
 - **Parked (the user, 2026-12-04: only if seen in play testing):** a quad keeps its turn and mip level in
   its flags' top byte; a room thrown out and copied again has lost them, so single faces near their
   tipping point differ from main's (27 of 155 sampled ticks, 17 to 1,251 pixels; a build that throws
@@ -2278,8 +2284,25 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Checked: 348 saves loaded over the six levels on the host, none of the 14 back; Mednafen, the release's program in the Obelisk: a relic taken, saved, Lara killed, "Current Position" loaded, 2 relics before the fix and 1 with it, also from a save the old program wrote. The level's own row starts afresh, none held.
 - The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
 
+### 459. A cutscene's camera starts where the last level left its count
+*Severity: visible, and the scene ends early · Confidence: confirmed (the host, all four cutscenes; Mednafen, CUT1) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
+
+- A cutscene uses Lara's own camera, and `Camera::initCinematic` didn't reset its `timer`, the camera frame shown. It went on from her last camera trigger's time: on the bot's route 60 frames in after Qualopec, -1 after Tihocan (the 16 bytes before the list read as a camera), 2 after the Mines, 90 after Atlantis. Another route can leave another count.
+- **Effect:** the camera's cuts run that far ahead of the actors and the sound, and the scene, which ends with its camera's last frame, ends that much early. After Qualopec: at 51.3 s, where the track's last words are at 52.5 to 53 s (issue 382).
+- Mednafen, the release's program, the count put at 60 as the bot's Qualopec leaves it: at the same camera frame the actors stand as in retail's pictures (`build/cutcmp/retailB_*`, seven frames from 260 to 1400) with the fix, 2 s behind without; the camera's last frame comes at 53.3 s and 51.3 s.
+- **Fix:** the count set to 0 as a cutscene starts.
+- Found by the host's logic built with GCC's address and undefined-behaviour checks (`host/sanitize.sh`): an overflow in the view's scale from a camera frame that was none.
+
+### 460. The bang of a bursting body part is lost
+*Severity: audible · Confidence: confirmed (the host) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
+
+- A sound that isn't a loop keeps the address of its place while it plays, and its level and pan follow it every tick (`soundSlotsUpdate`). `BodyPart::burst` gave it a local variable's address, gone as the function returns: level and pan came from whatever lay there after. On the host it read as out of hearing and the bang was stopped in the tick it started. In 7B, 8B, 8C, 10B and 10C on the bot's route. What the Saturn's stack holds there isn't looked at.
+- **Fix:** the sound plays from the explosion the piece becomes. All 15 levels play the same tick for tick.
+- Found by the same check, clean on all 15 levels with both fixes.
+- 2026-12-23: the same mummy (Obelisk, item 70) killed on the PlayStation in Mednafen bangs for a bit under 3 s, as ours does with the fix (levels of the recordings compared). Retail Saturn (`0603202c`) and the PS1 (`0x8004cb74`) both play sound 104 there. The bang likely went silent with 76575ee (2026-11-19), when sounds began to follow their place's address: read from the history, not tried.
+
 ### 457. "Current Position" counts the level played as finished: its statistics come up
-*Severity: a screen that shouldn't be there � Confidence: confirmed (the host, every level; Mednafen) � Fix: done, on main (2026-12-22)*
+*Severity: a screen that shouldn't be there · Confidence: confirmed (the host, every level; Mednafen) · Fix: done, on main (2026-12-22)*
 
 - `nextLevel` takes any level past this one for the level's end, and `LVL_LOAD`, the passport's "Current Position", is past them all: the statistics are due after every load picked in play (since 7cf974a, 2026-11-17, issue 163).
 - In Natla's Mines, whose statistics come before its cutscene, they come up in front of the load itself, which follows once they are put away. In every level they are still due after it, and "Exit to Title" shows them first. Loaded from the title, it doesn't happen.
