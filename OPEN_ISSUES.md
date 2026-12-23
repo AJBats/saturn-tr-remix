@@ -809,6 +809,16 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 468. Looking down by the Sphinx's keyhole, black covers the view
+*Kind: picture Â· Size: up to the whole view, one spot measured Â· Fix: done, branch `keyhole-lid`; not run on the Saturn*
+
+- Reported 2026-12-23, the user on the Saturn. LEVEL8C room 3, Lara at 42496, -12032, 48640 facing the block with the keyhole, Look held with Up.
+- **Cause:** the black lid that closes the hole over the hall (`sky_lid`, `plug-holes`). A quad with a corner behind the camera is cut into tiles, but the black texture is too small to cut, so it was drawn whole with its corners held at the near plane, over what stands in front.
+- **Fix:** such a face goes behind everything (`nearSplit`, `faceVoid`). Retail and the PlayStation show the floor and the block there, and so do we now.
+- The jump at the block is the same as in retail: Lara rises 154 units in both, and room 3's ceiling is at -13056 in retail and PlayStation data, the height of our lid.
+- Checked, Mednafen, 240p, six looks from each of six places round the Sphinx: five looks uncovered, no new black. VDP1 at the keyhole 42.0 -> 39.2 ms. 56 bytes.
+- **Not checked:** the lids and plugs of other levels, which take the same path; the slave's and master's cost, which swung between runs of the same picture.
+
 ### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
 *Kind: picture · Size: a face at a time, a few frames, up to 14,368 px seen · Fix: done, on main (2026-12-23); not run on the Saturn*
 

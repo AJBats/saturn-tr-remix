@@ -1234,6 +1234,8 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 #define CLIP_BEHIND     0x40    // behind it
 #define CLIP_HELD       0x80    // over OFF_FRAME_MAX off the frame
 
+#define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
+
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
 // A piece's corner: where it lies from the camera, << 8, and as drawn.
@@ -1412,8 +1414,8 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
                       const Texture &tex, const uint32_t* w, uint32_t flags, int32_t quarter, const NearPoint &a,
                       const NearPoint &b, const NearPoint &c, const NearPoint &d)
 {
-    if (tex.size & 0x0101)
-        return false;   // VDP1 takes widths by 8; a tile's texels must start on a byte
+    if (tex.size & TEX_NO_TILES)
+        return false;
     int32_t slot = cachedSlot(t, tex, DETAIL_TILES);
     if (slot < 0)
         return false;
@@ -1525,7 +1527,13 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         NearTest test = tests[i];
         if (test == NEAR_OFF)
             continue;
-        if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
+        if (test != NEAR_CLEAN && nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3]))
+            continue;
+        // the black that closes a hole (pack_level.py black_texture), the one texture too small for tiles, behind the
+        // camera at a corner: behind everything, as held at the plane it would cover what's in front
+        if (test == NEAR_FLIPPED && (tex.size & TEX_NO_TILES)) {
+            faceVoid(list, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v);
+        } else {
             nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
