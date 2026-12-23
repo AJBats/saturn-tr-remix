@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 470. A thing reaching out of its room goes with the room: doors and trap doors at the picture's edge
-*Severity: visible · Confidence: confirmed (Mednafen, and retail Saturn does the same) · Fix: on branch door-blink, a change from retail the user asked for (2026-12-23); not on main*
+*Severity: visible · Confidence: confirmed (Mednafen, and retail Saturn does the same) · Fix: on main (2026-12-23), a change from retail the user asked for*
 
 - Found by the bot's run, 2026-12-23: LEVEL8A, her at 31358 0 37321 in room 12, turning. The golden door beside her (item 70) isn't drawn for one picture (3 blanks) and the wall behind it shows.
 - **Cause:** an item is drawn with its own room only. The open door stands out into room 12 but is room 47's; the camera at z 37887, in the doorway's plane, sees that doorway edge-on, its window has no width, and room 47 isn't listed. The same when the doorway is off the frame and the leaf isn't. As with the Sphinx's beard, by a static's room; not issue 461, not a full table.
@@ -708,6 +708,8 @@ files (and PC TR1, which TRX plays) still have.
 - Seen, Mednafen, one state run with the list off and on: the golden door's picture is whole and no other changes; the two trap doors come back in 211 of 400 pictures of a stretch.
 - Cost: 272 bytes of program after all other code, no variable, nothing that runs each frame moved. Saturn, release layout, Caves ledge, twice each: master 24.53 -> 24.56 ms, slave 18.43 -> 18.44, 29.97 fps both. Uncommitted builds read 24.60: their longer build name ("-dirty") moves the data by 16 bytes.
 - At the trap doors, slowed Mednafen, 292 frames with a door brought back: master +0.6 ms, VDP1's list +1.7, 30 fps held.
+- Long cases seen in Mednafen with the fix, in LEVEL2, 4, 7A, 7B, 8A, 10A and 10B: the doors stand in place. LEVEL2's door 27 and LEVEL4's door 86 with the list off and on from one state: off, 27 goes twice in the stretch and 86 once; on, neither does.
+- Left as it was: LEVEL2's door 27 (her swimming toward it, ticks 10,000 to 10,050 of the level) turns black for a few pictures and back to its own teal, the list off or on. Not looked into.
 - **What it costs in sight:** an open door between the camera and her hides her, as it always has while its room is listed. `GONE=1`'s "hide" lines, four or more of six sight lines crossed, the bot's 15 levels: 83 times, 101 s, as it was; 31 more by the fix, 9 s, the longest 1.3 s (LEVEL10B's start). LEVEL7A item 70: 0.4 s.
 
 ### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
