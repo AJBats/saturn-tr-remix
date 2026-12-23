@@ -356,6 +356,7 @@ void renderRoomsFlipped() {}
 void renderTexturesShifted() {}
 static Room* gNoRooms[1];
 Room** renderWalk(Room* cameraRoom) { return gNoRooms; }
+Room** renderWalkDoors(Room* cameraRoom) { return gNoRooms; }
 void renderModel(const ItemObj* item) {}
 void renderModelUnder(const ItemObj* item) {}
 void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop) {}
@@ -628,6 +629,7 @@ static void hostTick(int32 tick, uint32 k)
 #include "monkey.h"
 #include "deathtest.h"
 #include "looktest.h"
+#include "gonetest.h"
 
 static void printLara(int32 tick)
 {
@@ -976,6 +978,11 @@ int main(int argc, char** argv)
             const Camera &c = players[0]->extraL->camera;
             printf("view %d %d %d %d %d %d %d %d %d %d\n", tick, int32(gLevelID), int32(c.view.room - rooms), c.view.pos.x,
                    c.view.pos.y, c.view.pos.z, c.target.pos.x, c.target.pos.y, c.target.pos.z, int32(gSaveGame.flipped));
+        }
+
+        static bool goneOn = getenv("GONE") != NULL;      // GONE=1: host/gonetest.h
+        if (goneOn && players[0]) {
+            goneTell(tick);
         }
 
         if (getenv("BOUNCE") && players[0] && players[0]->extraL->camera.bounce) {

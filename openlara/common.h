@@ -3204,6 +3204,7 @@ void clear();
 // each with its window in clip; an item's model, its shadow on the floor
 // given (drawn if the model is), a room's static mesh.
 Room** renderWalk(Room* cameraRoom);
+Room** renderWalkDoors(Room* cameraRoom);   // and draws the doors standing in a room seen from one that isn't
 void renderModel(const ItemObj* item);
 bool renderItemUnseen(int32 item);      // the level's list (saturn/view_faces/) has it hidden from the camera's place
 void renderModelUnder(const ItemObj* item);    // the inventory's: under the matrix on top, lit by gLight*

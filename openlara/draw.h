@@ -265,7 +265,7 @@ void drawRooms(Camera* camera)
     // would draw this frame
     setSceneClear(checkWall(camera->view.room, camera->view.pos.x, camera->view.pos.y + camera->shift, camera->view.pos.z));
 
-    Room** visRoom = renderWalk(camera->view.room);
+    Room** visRoom = renderWalkDoors(camera->view.room);
     traceEnd(TRACE_MASTER, TR_VIEW);
 
     // Lara before the rooms' objects and whether or not her room is seen, as

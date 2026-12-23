@@ -734,6 +734,34 @@ Room** renderWalk(Room* cameraRoom)
     return visible;
 }
 
+// The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
+// their room (MeshStore.reach): models of one node, which roomsItemSeen isn't asked about. A room's window is empty
+// but between the walk and the draw of its things (Room::reset). No variable of its own: one would move the others.
+__attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* cameraRoom)
+{
+    Room** visible = renderWalk(cameraRoom);
+    const uint8* store = (const uint8*)osMeshStore();
+    const uint32 reach = ((const render::MeshStore*)store)->reach;
+    if (!reach)
+        return visible;
+    const uint16* d = (const uint16*)(store + reach);
+    const uint32 count = d[1];
+    int32 drawn = -1;
+    d += 2 + 2 * d[0];
+    for (const uint16* end = d + 2 * count; d < end; d += 2)
+    {
+        const Room &beyond = rooms[d[1]];
+        ItemObj &item = items[d[0]];
+        if (!beyond.clip.x1 || item.room->clip.x1 || d[0] == drawn || (item.flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
+            continue;
+        drawn = d[0];
+        setViewport(beyond.clip);
+        setPaletteIndex(ROOM_FLAG_WATER(item.room->info->flags) ? 1 : 0);
+        item.draw();
+    }
+    return visible;
+}
+
 // --- the shaded copies of colour tables ----------------------------------------
 
 // TR shade 0 (lit) .. 31 (dark) as a gouraud level (16 = colour unchanged:

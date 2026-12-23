@@ -256,6 +256,48 @@ def static_reaches_out(room, m, vbox):
     return rooms
 
 
+# How far a door reaches past a portal's plane to be listed for the room beyond: a shut one fills its frame, as deep
+# as it is thick.
+DOOR_PAST = 128
+
+
+def doors_reach_out(lvl):
+    """The doors and trap doors that swing out of their room, as (item, the room beyond) in order: an item is drawn
+    with its own room, so one of these goes from the picture with it while its leaf still stands in the next room's
+    (saturn/render.cpp renderWalkDoors draws it with that one). By the boxes of its model's keyframes, open, shut and
+    on the way, against its room's portals."""
+    kinds = {ITEM[f"DOOR_{i}"] for i in range(1, 9)} | {ITEM["TRAP_DOOR_1"], ITEM["TRAP_DOOR_2"]}
+    models = {m["type"]: m["anim"] for m in lvl.models if m["type"] in kinds and m["anim"] != 0xFFFF}
+    counts = {m["type"]: m["count"] for m in lvl.models}
+    starts = sorted({m["anim"] for m in lvl.models if m["anim"] != 0xFFFF}) + [len(lvl.anims)]
+    out = []
+    for index, item in enumerate(lvl.items):
+        first = models.get(item["type"])
+        if first is None:
+            continue
+        room, turn, found = lvl.rooms[item["room"]], quadrant(item["rotation"]) & 3, set()
+        for a in lvl.anims[first:next(s for s in starts if s > first)]:
+            at = a["frame_offset"] // 2
+            size = 10 + 2 * lvl.frames[at + 9]
+            for k in range((a["frame_end"] - a["frame_begin"]) // max(1, a["frame_rate"]) + 1):
+                x0, x1, y0, y1, z0, z1 = [s16(v) for v in lvl.frames[at + k * size:at + k * size + 6]]
+                bx, bz = {2: ((x0, x1), (z0, z1)), 3: ((z0, z1), (-x1, -x0)), 1: ((-z1, -z0), (x0, x1)),
+                          0: ((-x1, -x0), (-z1, -z0))}[turn]
+                lo = item["x"] - room.x + bx[0], item["y"] + y0, item["z"] - room.z + bz[0]
+                hi = item["x"] - room.x + bx[1], item["y"] + y1, item["z"] - room.z + bz[1]
+                for beyond, normal, verts in room.portals:
+                    axis = [abs(c) for c in normal].index(1)
+                    plane = verts[0][axis]
+                    past = plane - lo[axis] if normal[axis] > 0 else hi[axis] - plane
+                    if past > DOOR_PAST and all(min(v[b] for v in verts) < hi[b] and max(v[b] for v in verts) > lo[b]
+                                                for b in range(3) if b != axis):
+                        found.add(beyond)
+        if found and counts[item["type"]] != 1:
+            sys.exit(f"{lvl.name}: door item {index} has {counts[item['type']]} nodes: roomsItemSeen would hide it")
+        out += [(index, beyond) for beyond in sorted(found)]
+    return out
+
+
 def room_quad_facing(packed, quad):
     """Which axis-square plane a room quad lies in, as rooms.cpp roomFaces
     groups them: (2 * axis + 1 when its normal points down the axis, the
@@ -3455,7 +3497,8 @@ def ring_meshes(lvl):
     return mine - others
 
 
-def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), view=b"", ring=()):
+def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), view=b"", ring=(),
+               doors=()):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -3468,7 +3511,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     their table (renderer/types.h MeshMip: a count and a pad, then each
     one's); plants: the trees (Packer.plants), their records after the level's, and their table (renderer/types.h
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
-    (Packer.reach: room << 8 | index and the room beyond, a count first); view: viewfaces.section's; ring: ring_meshes',
+    (Packer.reach: room << 8 | index and the room beyond, a count first) and the doors that do (doors_reach_out, their
+    count second, their pairs after); view: viewfaces.section's; ring: ring_meshes',
     whose records go last unless something else draws them too."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
@@ -3492,7 +3536,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
                                  *[c for n in planes for c in n], *[c for r in runs for c in r])
                      for mesh, far, px, planes, runs in plants)
     small = struct.pack(">2H", len(plants), 0) + small if plants else b""
-    out = struct.pack(">2H", len(reach), 0) + b"".join(struct.pack(">2H", *r) for r in sorted(reach)) if reach else b""
+    out = struct.pack(">2H", len(reach), len(doors)) if reach or doors else b""
+    out += b"".join(struct.pack(">2H", *r) for r in [*sorted(reach), *doors])
     drawn = {r for i, r in enumerate(index) if i not in ring} | {r for _, r, _ in table} | set(by_record)
     drawn |= {place[f] for _, f, *_ in plants} | {place[r] for _, _, levels in mips for r, _ in levels if r is not None}
     alone = {index[i] for i in ring} - drawn
@@ -3704,7 +3749,7 @@ def main():
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
-                       packer.reach, packer.view_faces, ring_meshes(lvl))
+                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl))
     with trsat.write_new(os.path.splitext(out_path)[0] + ".MSH") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "
