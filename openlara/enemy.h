@@ -604,7 +604,8 @@ struct Enemy : ItemObj
     // into a box higher than the one its path goes through next.
     bool badFloor(Room* from, int32 x, int32 y, int32 z, int32 boxHeight, int32 nextHeight)
     {
-        const Sector* sector = from->getRoom(x, y, z)->getSector(x, z);
+        from->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         if (sector->boxIndex == NO_BOX)
             return true;
 
@@ -670,7 +671,7 @@ struct Enemy : ItemObj
         const uint16* zones = getZones();
 
         // its top, from its bounds between keyframes (retail's GetBoundsAccurate)
-        int32 top = getBoundingBox(true).minY;
+        int32 top = getBoundsTop();
         int32 y = pos.y + top;
         int32 boxHeight = (tinfo.boxIndex == NO_BOX) ? roomFloor : level.boxes[tinfo.boxIndex].floor;
 
@@ -678,7 +679,7 @@ struct Enemy : ItemObj
         // room_num, GetFloor's own: not the room it was in, which at a portal
         // reads the wall beside it)
         Room* at = room->getRoom(pos.x, y, pos.z);
-        const Sector* sector = at->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         int32 height, nextHeight;
         boxHeights(sector, boxHeight, height, nextHeight);
 
@@ -707,7 +708,7 @@ struct Enemy : ItemObj
             }
 
             at = at->getRoom(pos.x, y, pos.z);
-            sector = at->getSector(pos.x, pos.z);
+            sector = gRoomSector;
             boxHeights(sector, boxHeight, height, nextHeight);
         }
 
@@ -823,7 +824,8 @@ struct Enemy : ItemObj
             int32 vs = extraE->nav.vSpeed;
             int32 dy = X_CLAMP(tinfo.waypoint.y - pos.y, -vs, vs);
 
-            const Sector* s = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
+            room->getRoom(pos.x, y, pos.z);
+            const Sector* s = gRoomSector;
             int32 floor = s->getFloor(pos.x, y, pos.z);
 
             if (pos.y + dy > floor)
@@ -840,7 +842,7 @@ struct Enemy : ItemObj
             }
             else
             {
-                int32 ceiling = s->getCeiling(pos.x, y, pos.z);
+                int32 ceiling = s->getCeilingToo(pos.x, y, pos.z);
                 // retail zeroes the water crocodile's top through the pointer
                 // GetBoundsAccurate gave it: on a keyframe that is the level's
                 // own frame, which stays so (Lara aims at it, collides with it)
@@ -876,12 +878,13 @@ struct Enemy : ItemObj
             // and moves it to that room once, at the end): its place in the
             // room's list, which creatures check each other in, as retail's
             Room* next = room->getRoom(pos.x, y, pos.z);
+            const Sector* under = gRoomSector;
             if (next != room)
             {
                 room->remove(this);
                 next->add(this);
             }
-            roomFloor = next->getSector(pos.x, pos.z)->getFloor(pos.x, y, pos.z);
+            roomFloor = under->getFloor(pos.x, y, pos.z);
         }
         else
         {
@@ -1135,7 +1138,8 @@ struct Doppelganger : Enemy
             if (pos.y >= roomFloor)
             {
                 pos.y = roomFloor;
-                room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                room->getRoom(pos.x, pos.y, pos.z);
+                gRoomSector->getFloor(pos.x, pos.y, pos.z);
                 checkTrigger(gLastFloorData, NULL);
                 flags &= ~ITEM_FLAG_GRAVITY;
                 vSpeed = 0;
@@ -1779,7 +1783,8 @@ struct Crocodile : Enemy
             {
                 setForm(ITEM_CROCODILE_LAND);
                 animSet(level.models[type].animIndex + ANIM_DEATH_LAND, true);
-                pos.y = room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                room->getRoom(pos.x, pos.y, pos.z);
+                pos.y = gRoomSector->getFloor(pos.x, pos.y, pos.z);
                 angle.x = 0;
             }
             else if (pos.y > wh + 32)

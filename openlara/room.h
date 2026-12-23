@@ -60,10 +60,23 @@ int32 Sector::getFloor(int32 x, int32 y, int32 z) const
         lowerSector->getTriggerFloorCeiling(x, y, z, &floor, NULL);
     }
 
+    gFloorSector = lowerSector;
     return floor;
 }
 
 int32 Sector::getCeiling(int32 x, int32 y, int32 z) const
+{
+    return getCeilingOver(getSectorBelow(x, z), x, y, z);
+}
+
+// getCeiling right after this same sector's getFloor at the same x, z, with no other getFloor between: the lowest
+// sector it found taken from it
+int32 Sector::getCeilingToo(int32 x, int32 y, int32 z) const
+{
+    return getCeilingOver(gFloorSector, x, y, z);
+}
+
+int32 Sector::getCeilingOver(const Sector* lowerSector, int32 x, int32 y, int32 z) const
 {
     const Sector* upperSector = getSectorAbove(x, z);
 
@@ -95,8 +108,6 @@ int32 Sector::getCeiling(int32 x, int32 y, int32 z) const
             }
         }
     }
-
-    const Sector* lowerSector = getSectorBelow(x, z);
 
     if (lowerSector->floorIndex)
     {
@@ -204,8 +215,8 @@ void Sector::getTriggerFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int
 #if !defined(USE_ASM) || defined(__3DO__) // TODO for 3DO
 const Sector* Room::getSector(int32 x, int32 z) const
 {
-    int32 sx = (x - (info->x << 8)) >> 10;
-    int32 sz = (z - (info->z << 8)) >> 10;
+    int32 sx = X_ASR<10>(x - (info->x << 8));
+    int32 sz = X_ASR<10>(z - (info->z << 8));
 
     // as retail's GetFloor (0600fcc8): on the first and last rows of z the
     // corner sectors are never read
@@ -286,6 +297,7 @@ Room* Room::getRoom(int32 x, int32 y, int32 z)
         sector = room->getSector(x, z);
     }
 
+    gRoomSector = sector;
     return room;
 }
 
@@ -491,11 +503,11 @@ void Room::remove(ItemObj* item)
 
 // a step of the trace blocked by the floor or ceiling there: the target where
 // it stopped, and ret (retail's xLOS and zLOS give -1 at the sector it is in,
-// 0 at the next)
-#define TRACE_CHECK(r, x, y, z, ret) \
+// 0 at the next); the sector is the one getRoom just ended on
+#define TRACE_CHECK(x, y, z, ret) \
 { \
-    const Sector* sector = r->getSector(x, z); \
-    if (y > sector->getFloor(x, y, z) || y < sector->getCeiling(x, y, z)) \
+    const Sector* sector = gRoomSector; \
+    if (y > sector->getFloor(x, y, z) || y < sector->getCeilingToo(x, y, z)) \
     { \
         to.pos = p; \
         to.room = room; \
@@ -527,10 +539,10 @@ int32 traceX(const Location &from, Location &to)
         while (p.x > to.pos.x)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z, -1);
+            TRACE_CHECK(p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x - 1, p.y, p.z);
-            TRACE_CHECK(nextRoom, p.x - 1, p.y, p.z, 0);
+            TRACE_CHECK(p.x - 1, p.y, p.z, 0);
 
             room = nextRoom;
             p -= d;
@@ -546,10 +558,10 @@ int32 traceX(const Location &from, Location &to)
         while (p.x < to.pos.x)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z, -1);
+            TRACE_CHECK(p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x + 1, p.y, p.z);
-            TRACE_CHECK(nextRoom, p.x + 1, p.y, p.z, 0);
+            TRACE_CHECK(p.x + 1, p.y, p.z, 0);
 
             room = nextRoom;
             p += d;
@@ -585,10 +597,10 @@ int32 traceZ(const Location &from, Location &to)
         while (p.z > to.pos.z)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z, -1);
+            TRACE_CHECK(p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x, p.y, p.z - 1);
-            TRACE_CHECK(nextRoom, p.x, p.y, p.z - 1, 0);
+            TRACE_CHECK(p.x, p.y, p.z - 1, 0);
 
             room = nextRoom;
             p -= d;
@@ -604,10 +616,10 @@ int32 traceZ(const Location &from, Location &to)
         while (p.z < to.pos.z)
         {
             room = room->getRoom(p.x, p.y, p.z);
-            TRACE_CHECK(room, p.x, p.y, p.z, -1);
+            TRACE_CHECK(p.x, p.y, p.z, -1);
 
             Room* nextRoom = room->getRoom(p.x, p.y, p.z + 1);
-            TRACE_CHECK(nextRoom, p.x, p.y, p.z + 1, 0);
+            TRACE_CHECK(p.x, p.y, p.z + 1, 0);
 
             room = nextRoom;
             p += d;
@@ -642,17 +654,16 @@ bool trace(const Location &from, Location &to)
         return false;
 
     to.room = to.room->getRoom(to.pos.x, to.pos.y, to.pos.z);
+    const Sector* sector = gRoomSector;
 
     int32 dy = to.pos.y - from.pos.y;
 
     if (dy)
     {
-        const Sector* sector = to.room->getSector(to.pos.x, to.pos.z);
-
         int32 h = sector->getFloor(to.pos.x, to.pos.y, to.pos.z);
         if (to.pos.y <= h || from.pos.y >= h)
         {
-            h = sector->getCeiling(to.pos.x, to.pos.y, to.pos.z);
+            h = sector->getCeilingToo(to.pos.x, to.pos.y, to.pos.z);
             if (to.pos.y >= h || from.pos.y <= h)
             {
                 h = WALL;
