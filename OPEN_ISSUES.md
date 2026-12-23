@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -694,6 +694,17 @@ files (and PC TR1, which TRX plays) still have.
 - Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 462. Grey squares and pale streaks on the ceiling of the Sanctuary's sphinx hall
+*Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: on branch hall-ceiling, not merged; not looked at on the Saturn*
+
+- Reported in play on the Saturn at 240p, 2026-12-22, with a photo: from the top of the sphinx (LEVEL8C room 3, 43520, -11876, 47500, heading 7000), square tiles at the edge of the open black over the hall. Remix lighting.
+- Not the black faces that plug the holes up there (issue 447): those are the black round the tiles.
+- **The streaks:** room texture 66 is 32x16 on the Saturn and 16x16 on the PlayStation, so `tools/ps1art.py`'s match took another texture's picture for it, 3.16 of 31 off and under its limit of 3.5.
+- **The grey:** textures 26, 33 and 66 are rock running out into black, lit 14 to 17 there. Remix lights past 13 add a step to every texel where the PlayStation multiplies, so black turned grey (446's and 448's cause).
+- **Fix, in the level data:** texture 66 keeps the Saturn's picture (`OWN_PICTURES`), and 80 corners of those three are held at 13 (`SKY_EDGES`, both in tools/pack_level.py). LEVEL8C's files keep their sizes, and no other level's change (LEVEL10A, 10B and GYM packed both ways; neither table names another level).
+- Cost: none. The same program size; Mednafen at 240p, release discs without and with it, 240 fields a spot, medians: main CPU 23.27 and 22.94 ms at the reported view (it swings by frame), 14.03 and 13.99, 8.22 and 8.23 at two more; second CPU 25.27 and 25.49, 22.96 and 22.99, 12.13 and 12.15; VDP1 32.99 and 32.97, 30.11 and 29.97, 24.10 and 24.12. Before and after pictures from four spots.
+- **Left:** two more wrong pictures by the same cause, not looked at in the game: Natla's Mines texture 80 (about 50 faces) and Atlantis texture 94 (2 faces). Other levels light near-black textures past 13 too (LEVEL7A 37 to 40, LEVEL2 35 to 38, LEVEL6 42 to 45, LEVEL10A 77), not looked at either.
 
 ### 454. The health bar loses its frame and background when the scene is full
 *Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*

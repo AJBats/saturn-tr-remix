@@ -1743,7 +1743,8 @@ class TextureTable:
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and "own" not in t else None
+            own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
+            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
@@ -3465,6 +3466,34 @@ def mark_empty(lvl):
         room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
 
 
+# Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
+# ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
+OWN_PICTURES = {"LEVEL8C": (66,)}
+
+
+# Room textures that are rock running out into the black of the sky. Remix brightens past the base light by adding to
+# every texel, where the PlayStation multiplies, so their black came out as grey squares: their corners go no
+# lighter than the base, and the same corners of the faces beside them too, so no seam shows.
+SKY_EDGES = {"LEVEL8C": (26, 33, 66)}
+
+
+def dim_sky_edges(lvl):
+    """SKY_EDGES' corners held at the base light, in the corners' fine lights (cornerfit). Call after cornerfit."""
+    textures = SKY_EDGES.get(lvl.name, ())
+    at = lambda room, v: (room.x + v[0], v[1], room.z + v[2])
+    edge = {at(room, room.vertices[i]) for room in lvl.rooms
+            for face in room.quads + room.triangles for n in (3 if len(face) == 4 else 4,) if face[n] in textures
+            for i in face[:n]}
+    dimmed = 0
+    for room in lvl.rooms:
+        for v, light in room.fine.items():
+            if at(room, v) in edge and light > planepack.PS1_BASE:
+                room.fine[v] = float(planepack.PS1_BASE)
+                dimmed += 1
+    if edge:
+        print(f"{lvl.name}: {dimmed} corners of the sky's rock edge held at the base light")
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
@@ -3486,6 +3515,7 @@ def main():
             keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
+            dim_sky_edges(lvl)
     fix_triggers(lvl)
     ps1_gaps(lvl, data_dir)
     ps1_lara(lvl)
