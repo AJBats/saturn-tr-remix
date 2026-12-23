@@ -125,7 +125,7 @@ int32 gRandSeedDraw = int32(0xD371F947);
 // host stays the Saturn's
 int32 gRandSeedView = int32(0xD371F947);
 
-#define X_RAND(seed) (((seed = 0x3039 + seed * 0x41C64E6D) >> 10) & 0x7FFF);
+#define X_RAND(seed) ((uint32(seed = 0x3039 + seed * 0x41C64E6D) >> 10) & 0x7FFF);  // logical: the mask takes the sign
 
 int32 rand_logic()
 {
