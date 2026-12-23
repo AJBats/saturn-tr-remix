@@ -114,6 +114,7 @@ int32 fps;
 CpuState gHostCpuState;
 extern "C" { int32 gFocalScale = 1 << 14, gFocalScaleY = 1 << 14; int32_t gFrameHeight = 224; }
 bool gListPending;
+int32 gLookSlopes = 2;      // openlara/camera.h: LOOK_SLOPES
 
 // what newlib gives the Saturn build (host_platform.h)
 char* itoa(int value, char* str, int base)
