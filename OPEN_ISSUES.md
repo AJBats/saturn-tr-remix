@@ -853,12 +853,12 @@ issue says otherwise.
 - **Fix**: small / medium / large.
 
 ### 471. Looking down by the Sphinx's keyhole is slow
-*Kind: speed · Size: 20 fps in that look, 30 standing, in Mednafen · Fix: built, branch `sphinx-top`, unmerged; not run on the Saturn*
+*Kind: speed · Size: 20 fps in that look, 30 standing, in Mednafen · Fix: done, on main; not run on the Saturn*
 
 - Reported 2026-12-23, the user, on the 39 ms of issue 468. 460 of the look's 483 pieces of the room leave no pixel: they lie under the Sphinx's head, which its solid shapes didn't cover from above.
 - **Fix:** one more solid shape in `saturn/occluders.txt`, the top of the head from above. 40 bytes.
 - VDP1, Mednafen, release build, 240p: at the keyhole 35.9 -> 27.5 ms (20 -> 30 fps), on top of the head 39.4 -> 24.5 and 36.0 -> 23.9 (20 -> 30 fps), looking down and right at the keyhole 30.9 -> 25.0. Retail does 20 fps at the keyhole. The other looks of the 36 cost the same.
-- Checked: no hole in 35,916 sight lines from the hall; 48 more places in the hall and the 36 looks round the Sphinx show the same picture with and without it, apart from the turning crystal, Lara's breathing and finer or coarser textures.
+- Checked: with issue 472's beard too, 48 views; no hole in 35,916 sight lines from the hall; 48 more places in the hall and the 36 looks round the Sphinx show the same picture with and without it, apart from the turning crystal, Lara's breathing and finer or coarser textures.
 - **Not checked:** the Saturn.
 
 ### 468. Looking down by the Sphinx's keyhole, black covers the view
