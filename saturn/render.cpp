@@ -228,6 +228,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
         case ITEM_BLOCK_3:
         case ITEM_BLOCK_4:
             return FACE_GRID | blockFaces(item);
+        case ITEM_LARA:
         case ITEM_TRAP_FLOOR:
         case ITEM_TRAP_FLOOR_LOD:
             return FACE_GRID | MESH_SORTED_NEAR;

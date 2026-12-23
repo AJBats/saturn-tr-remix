@@ -273,8 +273,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // out over it.
 #define MESH_OVER           (MESH_HIDDEN_BITS + 12)
 #define MESH_BLOCK_BITS     (MESH_OVER + 4)
-// ... or none of a block's: a thing of a kind sorted MESH_SORTED_BUCKETS nearer than the others (a floor that falls,
-// as it lies in the floor) or farther (a slamming door, as the walls hide its sides).
+// ... or none of a block's: a thing of a kind sorted MESH_SORTED_BUCKETS nearer than the others (Lara, or the
+// floor cuts off her boots; a floor that falls, as it lies in the floor) or farther (a slamming door, as the walls hide its sides).
 #define MESH_SORTED_NEAR    (1u << 25)
 #define MESH_SORTED_FAR     (1u << 26)
 #define MESH_SORTED_BUCKETS 5
