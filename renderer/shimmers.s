@@ -591,10 +591,10 @@ _facesShimmersDrawAsm:
     mov     #-88, r1
     shll2   r1
     add     r1, r0
-    cmp/pz  r0
-    bt      1f
-    neg     r0, r0
-1:  mov     #105, r1
+    muls.w  r0, r0
+    sts     macl, r0
+    shlr8   r0
+    mov     #105, r1
     shll2   r1
     shll2   r1
     add     r1, r0

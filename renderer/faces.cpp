@@ -3043,6 +3043,14 @@ const FaceSet* facesShadow()
 static_assert(offsetof(CommandList, sprites) == 44 && offsetof(Face, indices) == 8 && sizeof(Sprite) == 16 &&
               offsetof(Sprite, attr) == 6, "facesother.s's layouts");
 
+void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandList* list)
+{
+    if (depth < OT_SIZE - 1) {
+        depth = facesFanPoint(((const Vertex*)((const uint8_t*)half + face->indices[0]))->x, depth);
+    }
+    facesOtherAsm(face, half, depth, list);
+}
+
 }
 
 #ifdef RENDER_LAB

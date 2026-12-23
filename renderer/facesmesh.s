@@ -213,10 +213,10 @@
     shll2   r0                  ! -FRAME_WIDTH
     add     r14, r6
     add     r0, r6
-    cmp/pz  r6
-    bt      1f
-    neg     r6, r6
-1:  mov     #105, r0
+    muls.w  r6, r6
+    sts     macl, r6
+    shlr8   r6
+    mov     #105, r0
     shll2   r0
     shll2   r0                  ! OT_FAN
     add     r0, r6

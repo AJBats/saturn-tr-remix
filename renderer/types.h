@@ -78,7 +78,7 @@ struct Face
 // off the frame's side at the far plane.
 #define OT_LEAD         14
 #define OT_MESH_LEAD    7
-#define OT_BUCKETS      (OT_SIZE + OT_LEAD + 16)
+#define OT_BUCKETS      (OT_SIZE + OT_LEAD + 80)
 
 struct RoomQuad
 {

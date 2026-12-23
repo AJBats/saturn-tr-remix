@@ -110,12 +110,6 @@ void frameTexturesShifted(const uint16_t* ranges)
     }
 }
 
-// A sprite's or rectangle's bucket, given in 16ths of its depth.
-static int32_t otherFan(const Face* face, const Vertex* half, int32_t depth)
-{
-    return depth >= OT_SIZE - 1 ? depth : facesFanPoint(((const Vertex*)((const uint8_t*)half + face->indices[0]))->x, depth);
-}
-
 void frameLists()
 {
     facesListInit(gRoomList, gFrameCmds, gFrameGrd, 1, gMeshFirst, gHeads[0], gTails[0], gLevel.materials,
@@ -1073,10 +1067,10 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             // a sprite's face or a run of rectangles: the draw list's made, or given
             if (posed) {
                 for (int32_t f = d.first, end = d.first + d.count; f < end; f++) {
-                    facesOtherAsm(list.faces + f, list.vertices + 2 * f, otherFan(list.faces + f, list.vertices + 2 * f, d.bucket), &gMeshList);
+                    facesOtherFan(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
                 }
             } else {
-                facesOtherAsm(given->copies + d.first, given->copyVertices, otherFan(given->copies + d.first, given->copyVertices, d.bucket), &gMeshList);
+                facesOtherFan(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
             }
             continue;
         }

@@ -371,16 +371,16 @@
     add     r14, r6
     mov.w   @(RUN_CENTRE, gbr), r0
     add     r0, r6              ! twice the middle's x from the frame's
-    cmp/pz  r6
-    bt      1f
-    neg     r6, r6
-1:  mov.w   @(RUN_FAN, gbr), r0
-    add     r0, r6
+    muls.w  r6, r6
     mov.w   @(4, r1), r0
     mov     r0, r14
     mov.w   @(4, r3), r0
-    add     r14, r0
-    mulu.w  r0, r6
+    add     r0, r14
+    sts     macl, r6
+    shlr8   r6
+    mov.w   @(RUN_FAN, gbr), r0
+    add     r0, r6
+    mulu.w  r14, r6
     sts     macl, r6
     shlr16  r6
     add     r6, r6
@@ -408,16 +408,16 @@
     add     r14, r6
     mov.w   @(RUN_CENTRE, gbr), r0
     add     r0, r6              ! twice the middle's x from the frame's
-    cmp/pz  r6
-    bt      1f
-    neg     r6, r6
-1:  mov.w   @(RUN_FAN, gbr), r0
-    add     r0, r6
+    muls.w  r6, r6
     mov.w   @(4, r1), r0
     mov     r0, r14
     mov.w   @(4, r3), r0
-    add     r14, r0
-    mulu.w  r0, r6
+    add     r0, r14
+    sts     macl, r6
+    shlr8   r6
+    mov.w   @(RUN_FAN, gbr), r0
+    add     r0, r6
+    mulu.w  r14, r6
     sts     macl, r6
     shlr16  r6
     add     r6, r6

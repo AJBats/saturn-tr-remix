@@ -393,20 +393,20 @@ struct RoomSplit
 
 struct RoomRun;
 
-// A face's bucket: the middle of its corners A and C by its distance from the camera, about: its depth and a
-// quarter of how far it lies to the side, 19.5 units a bucket.
+// A face's bucket: the middle of its corners A and C by its distance from the camera, about: its depth and
+// what the square of how far it lies to the side adds, 19.5 units a bucket.
 #define OT_FAN      1680
 #define OT_CENTRE   352     // twice the frame's middle: FRAME_WIDTH
 inline int32_t facesFan(const Vertex* a, const Vertex* c)
 {
     const int32_t x = a->x + c->x - OT_CENTRE;
-    return uint32_t(a->z + c->z) * uint32_t(OT_FAN + (x < 0 ? -x : x)) >> 16;
+    return uint32_t(a->z + c->z) * (OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
 }
 // ... a point's, x on the frame, its depth in 16ths
 inline int32_t facesFanPoint(int32_t x, int32_t depth)
 {
     x = 2 * x - OT_CENTRE;
-    return depth * (OT_FAN + (x < 0 ? -x : x)) >> 11;
+    return depth * (OT_FAN + (x * x >> 8)) >> 11;
 }
 
 // A solid box over a room's window (facesRoom, from a BoxSeen): its rectangle, and where a
@@ -609,6 +609,9 @@ extern "C" void facesRoomNear();    // facesroom.s's, as it calls it
 // a fill's, a void's: render.cpp faceCommand), its corners in half, into
 // bucket depth (facesother.s).
 extern "C" void facesOtherAsm(const Face* face, const Vertex* half, int32_t depth, CommandList* list);
+// ... its depth in 16ths, turned into its bucket by where it lies on the frame. Out of the draws' loop, whose code
+// has to stay as small as it is to fit the cache.
+void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandList* list);
 
 // The rooms' list's buckets and the meshes' joined far to near (facesjoin.s), a range of
 // their buckets' pairs (nearest << 16 | farthest) from the link field field
