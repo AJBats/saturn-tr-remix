@@ -696,7 +696,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 462. Grey squares and pale streaks on the ceiling of the Sanctuary's sphinx hall
-*Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: on branch hall-ceiling, not merged; not looked at on the Saturn*
+*Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: done, on main (2026-12-23); not looked at on the Saturn*
 
 - Reported in play on the Saturn at 240p, 2026-12-22, with a photo: from the top of the sphinx (LEVEL8C room 3, 43520, -11876, 47500, heading 7000), square tiles at the edge of the open black over the hall. Remix lighting.
 - Not the black faces that plug the holes up there (issue 447): those are the black round the tiles.
