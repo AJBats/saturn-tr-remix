@@ -2,14 +2,19 @@
 ! sees them: openlara room.h's portal walk (getVisibleRooms, addVisibleRoom,
 ! checkPortal), then draw.h queueRoom's matrix for each room listed.
 !
-! The walk enters a room again only when its window grew, where the game's
-! enters it again by every way the portals lead to it. Windows only grow, so
-! a room entered with the window it was last walked with finds nothing new
-! behind its portals: the windows come out the game's, and the list and its
-! order too unless the walk comes back round to a room it is still in (of
-! 80000 random views over every level none did, but for a few that loop for
-! ever, which the game's walk can't survive). Diagonal views across the
-! Cistern's rooms took the game's walk ~300 portal checks for 33 rooms.
+! The game's walk goes deep first, and enters a room again by every way the
+! portals lead to it. This one takes the rooms in the order it comes to them:
+! by the time a room is walked its window has mostly grown to all it will be,
+! so a room is walked about once (the Cistern, 81 views: 1798 rooms walked for
+! the deep walk's 3620 when it entered again only those whose window had
+! grown). One whose window grows after it was walked is walked again, once the
+! rest are done. Windows only grow, so whatever the order they come out the
+! same, the game's, and so do the rooms listed. The list's order is its own:
+! a room before the one it was first seen from, the camera's room last, where
+! the game's has the same of the way its deep walk came.
+!
+! WALK_CHECK=1 (testing): the deep walk too, taken when _gWalkDeepNow is set
+! (rooms.cpp roomsSeen compares the two).
 !
 ! void roomsSeenAsm(RoomsContext* ctx)
 !
@@ -133,6 +138,15 @@
     .equ    L_BLACK,        10
     .equ    L_FIRST,        12
     .equ    PORTAL,         32
+    .equ    ROOM_DUE,       1       ! R_VISIBLE's: listed, its window grown since it was walked
+    .equ    ROOM_WALKED,    2
+
+    ! the walk's stack: the room's origin from the camera (x y z), the next in the list, whether
+    ! a room walked already has grown
+    .equ    W_NEXT,         12
+    .equ    W_AGAIN,        16
+    .equ    WALK,           20
+
     .equ    P_FACING,       2       ! its normal: axis * 4, 0x80 if it's negative
     .equ    P_EDGES,        3       ! first edge's axis, second's << 2, P_RECT
     .equ    P_LENGTH1,      4       ! along them (corner 1, corner 3 from corner 0)
@@ -952,6 +966,7 @@
     .endr
     .endm
 
+    .ifdef WALK_CHECK
 ! addVisibleRoom: r4 the room; the rooms behind its portals listed after
 ! those behind theirs. Keeps r8 .. r14.
 .Lvisit:
@@ -996,7 +1011,7 @@
     tst     r10, r10
     bt      .Lvisited
     .align  2
-.Lportal:
+.LdeepPortal:
     ! its first corner's offset from the camera on the normal's axis, the normal's sign
     ! xored in: below 0 it faces the camera
     mov.b   @(P_FACING,r9), r0
@@ -1009,14 +1024,14 @@
     mov.w   @(r0,r3), r3
     add     r3, r1
     tst     r1, r1
-    bt      .Lnextportal
+    bt      .LdeepNext
     xor     r2, r1
     cmp/pz  r1
-    bt      .Lnextportal
+    bt      .LdeepNext
     bsr     .Lcheck
     nop
     tst     r0, r0
-    bt      .Lnextportal
+    bt      .LdeepNext
     mov.w   @r9, r0
     extu.w  r0, r4
     mov.l   r4, @-r15
@@ -1027,16 +1042,16 @@
     mov.l   @(R_VISIBLE,gbr), r0
     mov.b   @(r0,r4), r1
     tst     r1, r1
-    bf      .Lnextportal
+    bf      .LdeepNext
     mov     #1, r1
     mov.b   r1, @(r0,r4)
     mov.l   @(R_LIST_END,gbr), r0
     mov.w   r4, @r0
     add     #2, r0
     mov.l   r0, @(R_LIST_END,gbr)
-.Lnextportal:
+.LdeepNext:
     dt      r10
-    bf/s    .Lportal
+    bf/s    .LdeepPortal
     add     #PORTAL, r9
 .Lvisited:
     add     #12, r15
@@ -1049,6 +1064,7 @@
     lds.l   @r15+, pr
     rts
     nop
+    .endif
 
     .global _roomsSeenAsm
 _roomsSeenAsm:
@@ -1088,6 +1104,11 @@ _roomsSeenAsm:
     mov.l   @(R_VIEWPORT+\k,gbr), r0
     mov.l   r0, @(\k,r7)
     .endr
+    .ifdef WALK_CHECK
+    mov.l   .LdeepNow, r0
+    mov.l   @r0, r0
+    tst     r0, r0
+    bt      .Lwide
     mov.l   @(R_LIST,gbr), r0
     mov.l   r0, @(R_LIST_END,gbr)
     bsr     .Lvisit
@@ -1095,6 +1116,139 @@ _roomsSeenAsm:
     mov.l   @(R_LIST_END,gbr), r0
     mov.w   r8, @r0
     add     #2, r0
+    bra     .Llisted
+    mov.l   r0, @(R_LIST_END,gbr)
+    .align  2
+.LdeepNow:  .long   _gWalkDeepNow
+.Lwide:
+    .endif
+    ! it's listed; each room listed walked in turn, those its portals show listed after it
+    mov     #ROOM_DUE, r1
+    mov.l   @(R_VISIBLE,gbr), r0
+    mov.b   r1, @(r0,r8)
+    mov.l   @(R_LIST,gbr), r0
+    mov.w   r8, @r0
+    add     #2, r0
+    mov.l   r0, @(R_LIST_END,gbr)
+    add     #-WALK, r15
+.Lsweep:
+    mov.l   @(R_LIST,gbr), r0
+    mov.l   r0, @(W_NEXT,r15)
+    mov     #0, r0
+    mov.l   r0, @(W_AGAIN,r15)
+.Lroom:
+    mov.l   @(W_NEXT,r15), r1
+    mov.l   @(R_LIST_END,gbr), r0
+    cmp/hs  r0, r1
+    bt      .Lswept
+    mov.w   @r1+, r0
+    mov.l   r1, @(W_NEXT,r15)
+    extu.w  r0, r8
+    mov.l   @(R_VISIBLE,gbr), r0
+    mov.b   @(r0,r8), r1
+    dt      r1                      ! ROOM_DUE?
+    bf      .Lroom
+    mov     #ROOM_WALKED, r1
+    mov.b   r1, @(r0,r8)
+    ! its origin from the camera, by axis, and its portals
+    mov     r8, r7
+    shll2   r7
+    shll2   r7
+    mov.l   @(R_LEVEL,gbr), r0
+    add     r0, r7
+    mov.b   @(L_PORTALS,r7), r0
+    extu.b  r0, r10
+    tst     r10, r10
+    bt      .Lroom
+    mov.w   @(L_X,r7), r0
+    shll8   r0
+    mov     r0, r1
+    mov.l   @(R_CAMERA,gbr), r0
+    sub     r0, r1
+    mov.l   r1, @r15
+    mov.l   @(R_CAMERA+4,gbr), r0
+    neg     r0, r2
+    mov.l   r2, @(4,r15)
+    mov.w   @(L_Z,r7), r0
+    shll8   r0
+    mov     r0, r3
+    mov.l   @(R_CAMERA+8,gbr), r0
+    sub     r0, r3
+    mov.l   r3, @(8,r15)
+    mov.l   @(L_FIRST,r7), r9
+    shll2   r9
+    shll2   r9
+    shll    r9
+    mov.l   @(R_PORTALS,gbr), r0
+    add     r0, r9
+    TRANSLATE
+    .align  2
+.Lportal:
+    ! its first corner's offset from the camera on the normal's axis, the normal's sign
+    ! xored in: below 0 it faces the camera
+    mov.b   @(P_FACING,r9), r0
+    mov     r0, r2
+    and     #12, r0
+    mov.l   @(r0,r15), r1
+    mov     r9, r3
+    add     #P_CORNERS, r3
+    shlr    r0
+    mov.w   @(r0,r3), r3
+    add     r3, r1
+    tst     r1, r1
+    bt      .Lnextportal
+    xor     r2, r1
+    cmp/pz  r1
+    bt      .Lnextportal
+    bsr     .Lcheck
+    nop
+    tst     r0, r0
+    bt      .Lnextportal
+    ! the next room's window grew: due, listed if it's new
+    mov.w   @r9, r0
+    extu.w  r0, r4
+    mov     #ROOM_DUE, r2
+    mov.l   @(R_VISIBLE,gbr), r0
+    mov.b   @(r0,r4), r1
+    cmp/eq  r2, r1
+    bt      .Lnextportal
+    mov.b   r2, @(r0,r4)
+    tst     r1, r1
+    bt      1f
+    bra     .Lnextportal
+    mov.l   r1, @(W_AGAIN,r15)      ! walked already: the list gone through once more
+1:  mov.l   @(R_LIST_END,gbr), r0
+    mov.w   r4, @r0
+    add     #2, r0
+    mov.l   r0, @(R_LIST_END,gbr)
+.Lnextportal:
+    dt      r10
+    bf/s    .Lportal
+    add     #PORTAL, r9
+    bra     .Lroom
+    nop
+.Lswept:
+    mov.l   @(W_AGAIN,r15), r0
+    tst     r0, r0
+    bf      .Lsweep
+    add     #WALK, r15
+    ! the list turned round: a room before the one it was seen from
+    mov.l   @(R_LIST,gbr), r0
+    mov     r0, r2
+    mov.l   @(R_LIST_END,gbr), r0
+    mov     r0, r1
+    bra     2f
+    add     #-2, r1
+1:  mov.w   @r2, r3
+    mov.w   @r1, r0
+    mov.w   r3, @r1
+    mov.w   r0, @r2
+    add     #-2, r1
+    add     #2, r2
+2:  cmp/hs  r1, r2
+    bf      1b
+.Llisted:
+    mov.l   @(R_LIST_END,gbr), r0
     mov     r0, r11                 ! the list's end
     mov.l   @(R_LIST,gbr), r0
     mov     r0, r9                  ! the next listed

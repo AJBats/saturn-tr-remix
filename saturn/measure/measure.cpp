@@ -118,10 +118,13 @@ DATA static uint16_t (*volatile gKeepPad)() = __real__Z10padButtonsv;     // kep
 // to MEASURE_X, MEASURE_Z (anywhere on the water, her heading MEASURE_YAW) a step at a time, her room following,
 // and with MEASURE_Z2 back and forth from there to it at a swim's pace, so that the camera is always on the move;
 // 4 for a start out of the water beside it (90@23040:3840:81408, START_TRIGGER=73 there waking the centaur): moved
-// over it as 3 does, her fall and dive, up to the surface and treading, her health kept
+// over it as 3 does, her fall and dive, up to the surface and treading, her health kept;
+// 5 her guns drawn where she stands, the health bar shown with them
 CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
 #if MEASURE_PAD == 4
     { 0, 260 }, { PAD_DOWN, 100 }, { PAD_A, 0 }     // held until she is up
+#elif MEASURE_PAD == 5
+    { PAD_C, 8 }, { 0, 0 }
 #else
     { PAD_DOWN, 24 }, { PAD_A, 50 }, { 0, 80 },
 #if MEASURE_PAD == 1
@@ -154,7 +157,7 @@ CODE uint16_t __wrap__Z10padButtonsv()
 }
 #endif
 
-#if MEASURE_PAD >= 3
+#if MEASURE_PAD == 3 || MEASURE_PAD == 4
 #define MOVE_FROM   170     // vertical blanks after the first button
 #define MOVE_EVERY  8       // vertical blanks a step
 #define MOVE_STEP   900
@@ -215,7 +218,7 @@ CODE static void measureFrame()
 CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
 {
     __real_vblankInHandler(irqStack);
-#if MEASURE_PAD >= 3
+#if MEASURE_PAD == 3 || MEASURE_PAD == 4
     measureMove();
 #endif
     const uint32_t frames = gStats.frames;
