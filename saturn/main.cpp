@@ -276,7 +276,7 @@ static void updateInput()
 static bool gNextHanded;        // the master's: the slave updates the next frame in this one's render
 static bool gNextDone;          // the master's: this frame's update is the slave's
 static uint32 gNextRan;         // uncached: the slave ran it
-static uint32 gNextTick;        // the tick the last update ran to
+static uint32 gNextTick;        // the tick the updates have run to, at times one past the clock's
 #ifdef REPLAY_SAMPLES
 static bool gNextFast;          // the master's: ticks run alone, no frames drawn
 #endif
@@ -298,9 +298,15 @@ static void nextFrame()
 #ifdef HW_LOG
         keys = debugGameKeys(keys);
 #endif
-        uint32 tick = gVblankCount >> 1;
+        // The clock is read partway through a frame, so two frames can read the
+        // same tick, or skip one. Each still runs a tick at least; one run ahead
+        // of the clock is taken off the next frame's.
+        const uint32 tick = gVblankCount >> 1;
         delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
-        gNextTick = tick;
+        gNextTick += delta;
+        if (int32(tick - gNextTick) > 0) {
+            gNextTick = tick;       // more than a frame runs at most: the rest is dropped
+        }
     }
 #endif
     gameUpdateItems(delta);
