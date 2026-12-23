@@ -23,13 +23,31 @@ drop_unread, pack = Table.drop_unread, Table.pack
 WORLD = ("BLOCK_", "DOOR_", "TRAP_DOOR", "SWITCH", "BRIDGE", "KEY_HOLE", "PUZZLE_HOLE", "PUZZLE_DONE", "DROP_BLOCK", "COLUMN")
 
 
+def underwater(lvl):
+    """The colour tables of the static meshes and items placed in water rooms: the water's tint is a colour
+    added, which palette numbers can't take, so they stay RGB."""
+    water = [bool(room.flags & 1) for room in lvl.rooms]
+    ids = {m["mesh_id"] for room, w in zip(lvl.rooms, water) if w for m in room.static_meshes}
+    types = {i["type"] for i in lvl.items if water[i["room"]]}
+    meshes, luts = trsat.meshes(lvl), set()
+    drawn = [m["mesh"] for m in lvl.static_meshes if m["id"] in ids]
+    for m in lvl.models:
+        if m["type"] in types:
+            drawn += range(m["start"], m["start"] + m["count"])
+    for mesh in drawn:
+        for t in itemtables.mesh_textures(meshes[mesh]):
+            luts.update(itemtables.texture_tables(lvl.object_textures[t]))
+    return luts
+
+
 def world_tables(lvl):
     """The colour tables in the level's object textures of the static meshes and WORLD alone."""
     if os.environ.get("HUE_OBJECTS") == "0":
         return set()
     names = {v: k for k, v in trsat.item_types().items()}
+    wet = underwater(lvl)
     return {lut for lut, who in USERS(lvl).items()
-            if all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
+            if lut not in wet and all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
 
 
 USERS, TABLES = itemtables.users, itemtables.tables
