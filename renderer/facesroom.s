@@ -1892,58 +1892,54 @@ _facesRoomAsm:
     ! copy of the colour table the row tells (word 1 moved on), if the greatest, the darkest corner, is
     ! at or under its limit and the face has its texture. r0, r1 .. r3, r6 .. r8, r13, r14
 .LhueRow:
-    mov.b   @(6, r1), r0
-    extu.b  r0, r6              ! least
-    mov     r6, r14             ! greatest
-    .irp    v, r2, r3, r7
+    .irp    v, r1, r2, r3, r7
     mov.b   @(6, \v), r0
-    extu.b  r0, r0
-    cmp/hi  r0, r6
+    extu.b  r0, \v
+    .endr
+    mov     r1, r14             ! least
+    mov     r1, r13             ! greatest
+    .irp    v, r2, r3, r7
+    cmp/hi  \v, r14
     bf      1f
-    mov     r0, r6
-1:  cmp/hi  r14, r0
+    mov     \v, r14
+1:  cmp/hi  r13, \v
     bf      2f
-    mov     r0, r14
+    mov     \v, r13
 2:
     .endr
-    shll2   r6
-    mov     r6, r0
+    mov     r14, r0
+    shll2   r0
     mov.l   @(r0, r8), r6       ! the HueRow
     mov.b   @(5, r9), r0
     tst     #8, r0              ! PMOD_LUT16: else its mean colour alone, on the coarse rows
     bt/s    4f
-    mov     #-1, r13
+    mov     #-1, r8
     mov.l   @(4, r6), r0
-    cmp/gt  r0, r14
+    cmp/gt  r0, r13
     bt/s    4f                  ! too dark for the fine words
-    mov     #1, r13             ! the coarse words' tolerance
+    mov     #1, r8              ! the coarse words' tolerance
     mov.l   @r6, r8
     mov.l   @(4, r9), r0
     add     r8, r0
     mov.l   r0, @(4, r9)        ! word 1: the copy
-    mov.l   @(12, r6), r13      ! the fine words' tolerance
+    mov.l   @(12, r6), r8       ! the fine words' tolerance
     mov.l   @(8, r6), r0
     bra     5f
     add     r0, r6
 4:  add     #16, r6
-5:
-    SHADE_TABLE r1
-    SHADE_TABLE r2
-    SHADE_TABLE r3
-    SHADE_TABLE r7
-    mov     r1, r6              ! least
-    mov     r1, r8              ! greatest
-    .irp    v, r2, r3, r7
-    cmp/gt  \v, r6
-    bf      1f
-    mov     \v, r6
-1:  cmp/gt  r8, \v
-    bf      2f
-    mov     \v, r8
-2:
+5:  .irp    v, r1, r2, r3, r7
+    mov     \v, r0
+    add     r0, r0
+    mov.w   @(r0, r6), \v
     .endr
-    sub     r6, r8
-    cmp/gt  r13, r8
+    mov     r14, r0             ! the words fall as the shades rise: the brightest corner's is the greatest
+    add     r0, r0
+    mov.w   @(r0, r6), r14
+    mov     r13, r0
+    add     r0, r0
+    mov.w   @(r0, r6), r0
+    sub     r0, r14
+    cmp/gt  r8, r14
     bt      .LhueTable
     mov.l   @(RUN_SHADE, gbr), r0
     tst     r0, r0

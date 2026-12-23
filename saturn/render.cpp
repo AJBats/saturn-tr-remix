@@ -1218,6 +1218,7 @@ void renderHolesShown(bool shown)
 // A face no brighter than this of 31 at its brightest can't be seen: a plain black polygon
 // will do (faces.h RoomMaterial.skip), still hiding what it hides.
 #define DARK_LIMIT  3
+#define HUE_DARK_LIMIT 2       // on hue rows, where a wall keeps its picture further into the dark
 
 // From the colour tables as VDP1's memory has them, every mip level's: the shade from
 // which each room texture's faces are that dark. A half-transparent one darkens what's
@@ -1681,18 +1682,29 @@ static int32 shadeDarkness(uint32 i, int32 shade)
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
 
+// A colour's level at a shade on hue rows, whose light multiplies: 1.1^(1/4) darker a step code (renderer/faces.h).
+static int32 hueShaded(int32 level, int32 shade)
+{
+    int32 v = level << 10;
+    for (int32 c = render::gHue.code[shade << SHADE_FINE]; c > 40; c--) {
+        v = (v * 1000) >> 10;
+    }
+    return (v + 512) >> 10;
+}
+
 static void roomsDarkInit(uint32 count)
 {
     for (uint32 i = 0; i < count; i++)
     {
         render::RoomMaterial &m = render::gRoomMaterials[i];
         int32 from = 63;
-        if (((m.w1 >> 16) & 3) != 3 && !render::gHue.byShade)  // hue rows: no face goes black for it
+        const uint32 rgb = render::gHue.byShade ? gHueLoaded.rgb : 0;      // hue rows: the colours are in their RGB copy
+        if (((m.w1 >> 16) & 3) != 3)
         {
             int32 brightest = 0;
             for (int32 level = 0; level <= m.mips; level++)
             {
-                const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + ((m.w1 & 0xFFFF) + 4 * level) * 8);
+                const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + ((m.w1 & 0xFFFF) + rgb + 4 * level) * 8);
                 for (int32 c = 0; c < 16; c++)
                 {
                     uint32 colour = table[c];
@@ -1706,7 +1718,7 @@ static void roomsDarkInit(uint32 count)
             }
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
-            for (int32 shade = 31; shade >= 0 && brightest - shadeDarkness(i, shade) <= DARK_LIMIT; shade--) {
+            for (int32 shade = 31; shade >= 0 && (rgb ? hueShaded(brightest, shade) <= HUE_DARK_LIMIT : brightest - shadeDarkness(i, shade) <= DARK_LIMIT); shade--) {
                 from = shade;
             }
         }
