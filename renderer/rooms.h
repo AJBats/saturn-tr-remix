@@ -200,6 +200,9 @@ void roomsSolidBoxes(const SolidBox* boxes, uint32_t count);
 // in the rooms' copies, and they aren't drawn.
 void roomsViewFaces(const ViewFaces* faces);
 
+// Whether an item on the spot the level has it at is one of theirs that can't show from the camera's sector.
+bool viewItemUnseen(uint32_t item, const int32_t camera[3]);
+
 // The boxes of a walk, by its jobs (roomsJobs, roomsJobsAhead).
 const BoxSeen* roomsBoxes(const FaceRoom* jobs, int32_t &count);
 

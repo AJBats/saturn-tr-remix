@@ -1,0 +1,8 @@
+{
+ "about": "The statues along the stairs: the bottom of their feet, on solid floor in all 17 placements, left out",
+ "static": 12,
+ "expect": [56, 33],
+ "vertices": [],
+ "remove": [30],
+ "faces": []
+}
