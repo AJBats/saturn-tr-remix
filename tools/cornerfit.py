@@ -50,7 +50,7 @@ def fit(lvl, psx, name, keep=()):
         for t in [t for t in room.triangles if t[3] < len(lvl.room_textures)]:
             faces.append((t[3], [ids[i] for i in (t[0], t[1], t[2], t[2])]))
     light = np.array(light)
-    bright, colour, curve = {}, {}, {}
+    bright, colour, curve, base = {}, {}, {}, {}
     for t in {f[0] for f in faces}:
         pix, cols = table.sources[t][:2]
         rt = lvl.room_textures[t]
@@ -60,13 +60,15 @@ def fit(lvl, psx, name, keep=()):
         colour[t] = (use, c)
         bright[t] = (np.clip(c[None] - STEPS[:, None, None], 0, 31).mean(2)[:, None, :] @ use)[:, 0]   # a dot product a step
         adds = planepack.rebase_adds(cols, texels.tolist(), planepack.level_curve(name))
+        if table.entries[t][3] & pack_level.TEX_ATTR_DARK_ROCK:
+            adds, base[t] = planepack.rock_adds(cols, texels.tolist()), planepack.ROCK_BASE
         curve[t] = np.array([-a for a in adds], float)
     corners = np.array([f[1] for f in faces])
 
     def wanted(n):
         use, c = colour[faces[n][0]]
         lit = light[corners[n]] @ WEIGHTS
-        return np.clip(c[None] * lit[:, None, None] / BASE, 0, 31).mean(2) @ use
+        return np.clip(c[None] * lit[:, None, None] / base.get(faces[n][0], BASE), 0, 31).mean(2) @ use
 
     aims = {}
 
