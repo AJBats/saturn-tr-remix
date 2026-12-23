@@ -190,11 +190,11 @@ void Camera::init(ItemObj* lara)
 
 bool checkWall(Room* room, int32 x, int32 y, int32 z)
 {
-    Room* nextRoom = room->getRoom(x, y, z);
+    room->getRoom(x, y, z);
 
-    const Sector* sector = nextRoom->getSector(x, z);
+    const Sector* sector = gRoomSector;
     int32 floor = sector->getFloor(x, y, z);
-    int32 ceiling = sector->getCeiling(x, y, z);
+    int32 ceiling = sector->getCeilingToo(x, y, z);
     return (floor == WALL || ceiling == WALL || ceiling >= floor || y > floor || y < ceiling);
 }
 
@@ -285,8 +285,9 @@ void cameraViewFov(const vec3i &pos, int32 angleX, int32 angleY, int32 fov)
 
 static bool badPosition(Room* room, int32 x, int32 y, int32 z)
 {
-    const Sector* sector = room->getRoom(x, y, z)->getSector(x, z);
-    return y >= sector->getFloor(x, y, z) || y <= sector->getCeiling(x, y, z);
+    room->getRoom(x, y, z);
+    const Sector* sector = gRoomSector;
+    return y >= sector->getFloor(x, y, z) || y <= sector->getCeilingToo(x, y, z);
 }
 
 static void clipCamera(int32* x, int32* y, int32 targetSquare, int32 tx, int32 ty, int32 left, int32 top, int32 right, int32 bottom)
@@ -525,18 +526,18 @@ void Camera::moveRetail(Location &ideal, int32 speed)
     view.pos.y += (ideal.pos.y - view.pos.y) / speed;
     view.room = ideal.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
 
-    const Sector* sector = view.room->getSector(view.pos.x, view.pos.z);
+    const Sector* sector = gRoomSector;
     int32 height = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - GROUND_SHIFT;
 
     if (view.pos.y >= height && ideal.pos.y >= height)
     {
         trace(target, view);
         view.room = view.room->getRoom(view.pos.x, view.pos.y, view.pos.z);
-        sector = view.room->getSector(view.pos.x, view.pos.z);
+        sector = gRoomSector;
         height = sector->getFloor(view.pos.x, view.pos.y, view.pos.z) - GROUND_SHIFT;
     }
 
-    int32 ceiling = sector->getCeiling(view.pos.x, view.pos.y, view.pos.z) + GROUND_SHIFT;
+    int32 ceiling = sector->getCeilingToo(view.pos.x, view.pos.y, view.pos.z) + GROUND_SHIFT;
 
     bounceView(view.pos, target.pos, bounce);
 
@@ -565,7 +566,7 @@ static int32 shiftClamp(Location &loc, int32 clamp)
     int32 x = loc.pos.x, y = loc.pos.y, z = loc.pos.z;
 
     loc.room = loc.room->getRoom(x, y, z);
-    const Sector* sector = loc.room->getSector(x, z);
+    const Sector* sector = gRoomSector;
 
     if (sector->boxIndex != NO_BOX)
     {
@@ -584,7 +585,7 @@ static int32 shiftClamp(Location &loc, int32 clamp)
     }
 
     int32 height = sector->getFloor(x, y, z) - clamp;
-    int32 ceiling = sector->getCeiling(x, y, z) + clamp;
+    int32 ceiling = sector->getCeilingToo(x, y, z) + clamp;
 
     if (height < ceiling) {
         ceiling = (height + ceiling) >> 1;
@@ -839,7 +840,7 @@ void Camera::updateRetail()
         target.room = target.room->getRoom(target.pos.x, target.pos.y, target.pos.z);
 
         // a target under the flattened floor: slopes as they are
-        if (target.pos.y > target.room->getSector(target.pos.x, target.pos.z)->getFloor(target.pos.x, target.pos.y, target.pos.z)) {
+        if (target.pos.y > gRoomSector->getFloor(target.pos.x, target.pos.y, target.pos.z)) {
             gChunky = false;
         }
 

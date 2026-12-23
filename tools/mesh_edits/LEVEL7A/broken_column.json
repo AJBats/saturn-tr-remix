@@ -1,0 +1,8 @@
+{
+ "about": "The broken columns on the pool's piers: the two halves of their bottom, on solid floor in all 4 placements, left out",
+ "static": 30,
+ "expect": [68, 32],
+ "vertices": [],
+ "remove": [30, 31],
+ "faces": []
+}

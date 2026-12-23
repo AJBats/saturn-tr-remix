@@ -484,8 +484,8 @@ struct Lara : ItemObj
         int32 y = pos.y - LARA_HEIGHT;
         int32 z = pos.z + (c >> (FIXED_SHIFT - 8));
 
-        Room* roomFront = room->getRoom(x, y, z);
-        const Sector* sector = roomFront->getSector(x, z);
+        room->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         int32 floor = sector->getFloor(x, y, z);
 
         if (floor != WALL) {
@@ -1556,8 +1556,8 @@ struct Lara : ItemObj
         // and that floor's triggers: one closing over her head as she drops
         // isn't under her (a shut trapdoor over lava: the lava's)
         int32 y = pos.y;
-        const Sector* sector = room->getRoom(pos.x, y, pos.z)->getSector(pos.x, pos.z);
-        pos.y = sector->getFloor(pos.x, y - 762, pos.z);
+        room->getRoom(pos.x, y, pos.z);
+        pos.y = gRoomSector->getFloor(pos.x, y - 762, pos.z);
         roomFloor = pos.y;
 
         checkTrigger(gLastFloorData, this);
@@ -1593,13 +1593,13 @@ struct Lara : ItemObj
             case  ANGLE_180 : z -= 256; break;
         }
 
-        Room* roomBelow = room->getRoom(x, y, z);
-        const Sector* sector = roomBelow->getSector(x, z);
+        room->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         int32 floor = sector->getFloor(x, y, z);
 
         if (floor != WALL)
         {
-            int32 ceiling = sector->getCeiling(x, y, z);
+            int32 ceiling = sector->getCeilingToo(x, y, z);
 
             floor   -= y;
             ceiling -= y;

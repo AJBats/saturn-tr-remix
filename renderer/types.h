@@ -359,11 +359,12 @@ struct RoomSeen
 
 // A shape nothing can be seen through (saturn/occluders.txt), lo <= hi, world units: a solid
 // box, or a flat rectangle (lo = hi on one axis) with side k + 1 above its plane on axis k, or
-// -(k + 1) below, the side it can be seen from.
+// -(k + 1) below, the side it can be seen from. above: only looked at with the camera above its top
+// (over the body of a Sphinx with a tunnel in it, which is no solid thing to a camera inside).
 struct SolidBox
 {
     int32_t lo[3], hi[3];
-    int32_t side;
+    int16_t side, above;
 };
 
 // One on the frame (rooms.s roomsBoxesAsm): a rectangle wholly inside its outline, its nearest
@@ -396,7 +397,8 @@ struct RoomGeometry
 // marked over in a job with JOB_VIEWED.
 struct ViewRoom
 {
-    uint16_t data;          // the room whose geometry this is, by its place in the file
+    uint16_t data;          // the room whose geometry this is, by its place in the file; VIEW_ITEM | an item on its
+                            // spot, after the rooms: first and count are its rectangles alone
     uint16_t room;          // the room that has that geometry now (a flip map swaps it), or NO_VIEW_ROOM
     uint16_t first, count;  // its faces: where the first's words are, and how many
     uint16_t marked;        // the two sectors its copy is marked for, one << 8 | the other
@@ -414,6 +416,7 @@ struct ViewFaces
                             // bounds' corner, x1 and z1 in it; no rectangles: it can't show from any of the sectors
 };
 #define VIEW_TRIANGLE   0x8000
+#define VIEW_ITEM       0x8000  // in ViewRoom.data
 #define VIEW_RECTS      12
 #define VIEW_PLACE      0xFFF
 #define JOB_VIEWED      (1u << 31)      // in FaceRoom.phase, which is read by its low 5 bits
