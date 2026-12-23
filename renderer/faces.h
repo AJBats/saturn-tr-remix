@@ -103,16 +103,16 @@ extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 // A face takes the strength its brightest corner's light needs (the weakest no darker than it), and
 // each corner's red moves its texels along their rows by the rest of its light: a gouraud word
 // (16 + strength) << 10 | 16 << 5 | red; strength 0, the whole colour, adds 8 to the blue field instead
-// (priority bit 14 for 13: priority register 2, which VDP2 doesn't mix). No shaded copies, no deep tables.
+// (priority bit 14 for 13: priority register 2, which VDP2 doesn't mix). No deep tables.
 //
 // Two ladders: the coarse one, 10% an entry, reaches black; the fine one, 5.5%, on a copy of the colour
 // tables, takes every face whose darkest corner lies within gouraud's 16 fine steps of its strength:
-// light changes across it in steps half as big. A face whose darkest corner lies at or above the neutral
-// light takes gouraud's add instead, to white, on its colour table's RGB copy. byShade nullptr: the
-// level isn't on hue rows.
+// light changes across it in steps half as big. A face with a corner above the neutral light and none
+// more than HUE_ADD_BELOW under it takes gouraud's add instead, to white, on its colour table's RGB copy:
+// row 0's fine words. byShade nullptr: the level isn't on hue rows. No shaded copies but for a face of
+// about one light, which needs no gouraud then.
 //
-// byShade and byCode each point past a header of three words: the limit, the darkest corner's shade or
-// step code that still adds (-1: none does); the RGB copies' distance from the colour tables, in 8 bytes
+// byShade and byCode each point past a header of three words: 0; the RGB copies' distance from the colour tables, in 8 bytes
 // (command word 1's colour table moved on by it); the additive words by shade or code. Each pointer is a
 // HueRow with its gouraud words by shade or code after it, the coarse ones, then the fine ones.
 #define HUE_STRENGTHS   8
@@ -124,6 +124,8 @@ struct HueRow
     uint32_t delta;                 // +0 the fine tables' distance from the coarse, in 8 bytes
     int32_t limit;                  // +4 the darkest corner's shade or code still fine (-1: none)
     uint32_t fine;                  // +8 the fine words, from this
+    int32_t flat;                   // +12 fine corners at most this many entries apart draw their mean through a
+                                    //     copy of the colour table (coarse: 1); 0: greys, as elsewhere (2 levels)
 };
 #define HUE_ROW_BYTES(n)    (sizeof(render::HueRow) + (n) * 2 * 2)
 #define HUE_BYTES       (HUE_ROWS_EACH * (HUE_ROW_BYTES(HUE_CODES) + HUE_ROW_BYTES(ROOM_SHADES)) + \

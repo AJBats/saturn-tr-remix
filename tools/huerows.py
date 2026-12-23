@@ -282,13 +282,18 @@ def light_curve(lvl, table):
     return [float(np.interp(light, xs, ys)) for light in range(PS1_BASE + 1)]
 
 
+# Above the neutral light a colour on the rows brightens by this much of the PlayStation's: as much as the light
+# added to its neighbours whose corners all lie above it, or the faces between would stand out
+BRIGHTER = 0.6
+
+
 def step_codes(curve):
     """Each room shade's step code (renderer/faces.cpp): HUE_CODE0 less 4 x the entries its factor
     moves a colour, 255 for black; shade s at light (124 - s) / 4."""
     out = []
     for s in range(ROOM_SHADES):
         light = (124 - s) / 4
-        f = light / PS1_BASE if light >= PS1_BASE else float(np.interp(light, range(PS1_BASE + 1), curve))
+        f = 1 + (light / PS1_BASE - 1) * BRIGHTER if light >= PS1_BASE else float(np.interp(light, range(PS1_BASE + 1), curve))
         out.append(255 if f <= 0 else max(0, min(254, math.floor(HUE_CODE0 - 4 * steps(f) + 0.5))))
     return out
 

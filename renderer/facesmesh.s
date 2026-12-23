@@ -836,7 +836,7 @@ _facesMeshAsm:
     mov.l   @r0, r0             ! byShade
     shll2   r6
     mov.l   @(r0, r6), r6
-    add     #12, r6             ! past the HueRow's head
+    add     #16, r6             ! past the HueRow's head
     .irp    v, r1, r2, r3, r7
     mov.b   @(6, \v), r0
     extu.b  r0, r0
