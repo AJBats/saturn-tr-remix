@@ -2154,7 +2154,7 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
 
 ### 455. Items taken are back after "Current Position"
-*Severity: a second relic, cog or key in the inventory, nothing lost · Confidence: confirmed (the user on the Saturn, the host's saves, retail's code) · Fix: done (branch `taken-items`)*
+*Severity: a second relic, cog or key in the inventory, nothing lost · Confidence: confirmed (the user on the Saturn, the host's saves, retail's code) · Fix: done, on main (2026-12-22)*
 
 - An item taken turns invisible and leaves its room's list (`Pickup::collide`). Where its sector has a pickup trigger, the trigger then makes it inactive (`Pickup::use`), so that it runs once, and only the list keeps the item away. `ItemObj::load` puts every item back on its room's list: such an item was there to take again after each load, with the inventory still holding the first.
 - 14 items in six levels: Obelisk of Khamoon's four relics, Lost Valley's three cogs, Qualopec's scion, a key in Folly, three in the Cistern, and the Sanctuary's uzi clips and scarab. In the game since the vendored core. A level started from the list was never touched by it.
