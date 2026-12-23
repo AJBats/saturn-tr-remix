@@ -704,6 +704,7 @@ files (and PC TR1, which TRX plays) still have.
 - Against retail's way, `LOOKCOMPARE=1` (host/looktest.h), 2,078,064 looks at 57,724 places in all 15 levels: 99.2% settle in the same place; at her feet 14,400 -> 0; no change away from steep slopes. Worse where retail was fine: 447 looks. The worst of the Caves: room 3 @ 71168, 0, 44144, heading 0, look and down, the camera right behind her head.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
+
 ### 466. Stretched walls in the Sanctuary's sphinx hall and secret water room
 *Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these two rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
 
