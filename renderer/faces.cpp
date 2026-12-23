@@ -1236,6 +1236,7 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 
 #define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
 #define BLACK_MARGIN    8       // the black pieces are cut this far off the frame (nearBlack)
+#define BLACK_NEAR      8       // and this near the camera
 
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
@@ -1443,7 +1444,8 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
 }
 
 // A quadrant of the black that closes a hole (pack_level.py black_texture), whose texture is too small for tiles, cut
-// at the near plane and the frame's sides: its corners held there would put it over what it doesn't cover.
+// at the frame's sides: its corners held near them would put it over what it doesn't cover. Drawn nearer than the
+// near plane too, as nothing else covers the hole there.
 NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, CommandList &list, int32_t edge,
                                 const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size, const NearPoint* const* corners)
 {
@@ -1464,7 +1466,7 @@ NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, Co
         for (int32_t i = 0; i < n; i++)
         {
             const int32_t across = from[i][plane >> 1 & 1] * 256;
-            in[i] = plane == 4 ? (from[i][2] - NEAR_PLANE * 4) * 256
+            in[i] = plane == 4 ? (from[i][2] - BLACK_NEAR * 4) * 256
                 : from[i][2] * ((plane & 2 ? FRAME_HEIGHT : FRAME_WIDTH) / 2 + BLACK_MARGIN) + (plane & 1 ? across : -across);
         }
         int32_t count = 0;
@@ -1495,9 +1497,11 @@ NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, Co
     NearPoint p[4 + 5];
     for (int32_t i = 0; i < n; i++)
     {
-        p[i].x = points[1][i][0] * 64;
-        p[i].y = points[1][i][1] * 64;
-        p[i].z = points[1][i][2] * 64;
+        // one nearer than the plane goes out to it along its line of sight, to the same place on the frame
+        const int32_t z = max(points[1][i][2], 1), out = max(z, NEAR_PLANE * 4);
+        p[i].x = points[1][i][0] * out / z * 64;
+        p[i].y = points[1][i][1] * out / z * 64;
+        p[i].z = out * 64;
         p[i].v.g = corners[0]->v.g;
         nearProject(room, split, p[i]);
     }
@@ -1593,7 +1597,6 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_OFF)
             continue;
         if (test != NEAR_CLEAN && (tex.size & TEX_NO_TILES)) {
-            faceVoid(list, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v);     // no old pixels nearer than the plane
             nearBlack(room, split, list, t.edgeLines, w, flags, srca, tex.size, p);
         } else if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
             nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
