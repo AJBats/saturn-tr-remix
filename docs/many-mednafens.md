@@ -28,7 +28,7 @@ free the same one. That is read from the code; the crash itself was not caught i
 
 ## The emulator for soaks
 
-`mednafen_fast/mednafen_pgo.exe`, beside the checkouts, built by `build_fast_wsl.sh`, then `build_pgo_wsl.sh`.
+The main checkout's `tools/mednafen/mednafen_pgo.exe`, built there by `build_fast_wsl.sh`, then `build_pgo_wsl.sh`.
 
 - `draw last N` draws only the last N frames of each `frame_advance` or `run_to_frame`; `draw all` goes back. A third of
   a Mednafen's work was drawing frames nobody looked at. A screenshot of a frame that wasn't drawn answers an error.

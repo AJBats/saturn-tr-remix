@@ -750,6 +750,9 @@ extern "C" { volatile int32_t gFacesVoidWay; }
 #ifdef SPLIT_TOGGLE
 extern "C" { volatile int32_t gSplitsOff; }
 #endif
+#ifdef SLIVER_TOGGLE
+extern "C" { volatile int32_t gSliversOff; }
+#endif
 void facesFar(int32_t far)
 {
     gViewFar = far;
@@ -2795,6 +2798,11 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.frame = t.frame;
     run.lod = t.lod;
     run.edgeLines = t.edgeLines;
+#ifdef SLIVER_TOGGLE
+    if (t.edgeLines == EDGE_SLIVERS && *(volatile int32_t*)uncached(&gSliversOff)) {
+        run.edgeLines = EDGE_ON;
+    }
+#endif
     run.fullOut = ~t.frame;
     run.end = list.end;
     run.heads = list.heads;

@@ -35,7 +35,8 @@ in all, 8 play 384, and the bot's chain is 1.2 million.
 Each worker saves its level and its counts every CHECKPOINT vertical blanks (two files in turn, in
 build/perfsoak/NAME/saves). One whose Mednafen crashes goes on from there, and --resume takes up a whole run that was
 stopped: levels done stay done, the others go on from their last save, the same game with times a hair off
-(docs/many-mednafens.md). The runner's workers end with it.
+(docs/many-mednafens.md). The runner's workers end with it. A run to --save-at goes on from its last save when it is
+started again, without --resume.
 
 The PC stays usable: the run keeps off --free-cores of the fastest cores altogether, its Mednafens come after other work on the rest,
 and starts a level only while --free-memory GB would still be left.
@@ -258,7 +259,7 @@ def save_checkpoint(m, a, i, counts):
         os.replace(base + '.pickle', base + '.old')
     m.send(f'save_state {base}.mcs', 'ok save_state', 120)
     with open(base + '.tmp', 'wb') as f:
-        pickle.dump(dict(counts, run=a.run, size=os.path.getsize(base + '.mcs'), state=base + '.mcs', slot=i), f)
+        pickle.dump(dict(counts, run=a.mark, size=os.path.getsize(base + '.mcs'), state=base + '.mcs', slot=i), f)
     os.replace(base + '.tmp', base + '.pickle')
 
 
@@ -269,7 +270,7 @@ def newest_checkpoint(a):
         try:
             with open(save_base(a, i) + '.pickle', 'rb') as f:
                 c = pickle.load(f)
-            if c['run'] == a.run and os.path.getsize(c['state']) == c['size']:
+            if c['run'] == a.mark and os.path.getsize(c['state']) == c['size']:
                 found.append(c)
         except (OSError, EOFError, pickle.UnpicklingError):
             continue
@@ -303,6 +304,8 @@ def worker(a):
     medguard.full_speed()       # else Windows crowds it onto the slow cores with every other hidden program
     if a.run:
         end_with_runner()
+    # whose saves it goes on from: its run's, or, on the way to --save-at, any earlier start's of the same thing
+    a.mark = '-'.join((crc(f'{a.disc}/0MAIN.BIN'), crc(a.replay), str(a.save_at), str(a.untimed))) if a.save_at else a.run
     cap, syms, cursor, replay_ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
     soak = symbol(a.disc, '_gPerfSoak')
     ring, ring_at = symbol(a.disc, '_gPerfRing'), symbol(a.disc, '_gPerfRingAt')
@@ -325,7 +328,7 @@ def worker(a):
     if a.run:
         hurry_when_stopping(a, m.proc)
     os.makedirs(os.path.join(out, 'saves'), exist_ok=True)
-    saved = newest_checkpoint(a) if a.run and not a.fresh else None
+    saved = newest_checkpoint(a) if a.mark and not a.fresh else None
     try:
         m.send('deterministic', 'deterministic', 10)
         # stopped where the game is about to start, its memory set up (from boot, the level and cursor are
@@ -443,7 +446,7 @@ def worker(a):
                 idle += STEP
             print(f'{frame}: {ids[mine] if mine < len(ids) else mine} {frames} frames', flush=True)
             stopping = a.run and os.path.exists(stop_file(a.name))
-            if a.run and (stopping or a.checkpoint and frame >= save_due):
+            if a.mark and (stopping or a.checkpoint and frame >= save_due):
                 save_checkpoint(m, a, slot, dict(
                     written=window.written, mine=mine, frame=frame, frames=frames, idle=idle, last=last, prev=prev,
                     timeline=timeline, next_picture=next_picture, kept=kept, taken=taken, lost=lost, vkept=vkept,

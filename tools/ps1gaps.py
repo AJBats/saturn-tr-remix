@@ -12,6 +12,7 @@ What each file holds, one change a line, the Saturn level's own numbers:
     flags ITEM HEX                  an item's flags
     drop ROOM X:Y:Z ...             the room's face with these corners (world units) taken out
     face ROOM TEXTURE [see] X:Y:Z ...   a face added; a corner the room lacks is made, with its nearest's light
+    portal ROOM TO X:Y:Z ...    the room's one opening to room TO with these corners in place of its own
     box N ZFROM ZTO XFROM XTO FLOOR     pathfinding box N's place (N one past the last: a box added)
     overlaps N FLAGS [BOX...]       box N's overlap list (the boxes it opens onto) and its flags, put at the
                                     list's end
@@ -362,6 +363,17 @@ def level_lines(sat, psx, take):
                 if mine is None:
                     raise ValueError(f"{sat.name} room {room}: PlayStation texture {t} has no Saturn match")
                 lines.append(f"face {room} {mine}{' see' if see.get(mine) else ''} " + " ".join(at(c) for c in cs))
+
+        for to, _normal, cs in rs.portals:
+            theirs_to = [q[2] for q in rp.portals if q[0] == to]
+            here = [(rs.x + x, y, rs.z + z) for x, y, z in cs]
+            there = [[(rp.x + x, y, rp.z + z) for x, y, z in q] for q in theirs_to]
+            # corners a unit off are the same opening's
+            if any(max(abs(a - b) for c, d in zip(sorted(here), sorted(q)) for a, b in zip(c, d)) <= 1 for q in there):
+                continue
+            if len(there) != 1 or sum(q[0] == to for q in rs.portals) != 1:
+                raise ValueError(f"{sat.name} room {room}: its openings to room {to} differ, and there are several")
+            lines.append(f"portal {room} {to} " + " ".join(at(c) for c in there[0]))
 
     if take.get("boxes"):
         lines += box_lines(sat, psx)

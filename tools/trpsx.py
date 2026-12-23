@@ -50,6 +50,7 @@ class Room:
         self.sprites = []
         self.lights = []
         self.static_meshes = []
+        self.portals = []    # (room, normal(xyz), [4 x (xyz)]), the corners from the room's x and z, as tools/trsat.py's
 
 
 class Level:
@@ -74,7 +75,9 @@ def read_room(r, index):
         room.sprites.append(r.unpack("2H"))
     r.pos = start + size * 2
 
-    r.skip(r.u16(), 32)  # portals
+    for _ in range(r.u16()):
+        v = r.unpack("H15h")
+        room.portals.append((v[0], v[1:4], [v[4 + 3 * i:7 + 3 * i] for i in range(4)]))
     room.z_sectors, room.x_sectors = r.u16(), r.u16()
     # (floor_index, box_index, room_below, floor, room_above, ceiling), as tools/trsat.py's
     room.sectors = [r.unpack("HHBbBb") for _ in range(room.z_sectors * room.x_sectors)]

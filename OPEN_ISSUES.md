@@ -695,6 +695,14 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 454. The health bar loses its frame and background when the scene is full
+*Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
+
+- The draw list holds 256 draws, and a bar asked for 14, one a rectangle, last of all: with the list full its rectangles were left out.
+- Found by PERF_SOAK's count of the tables (`tools/perfsoak.py tables`) on the bot's route: only the Colosseum (from tick 319270) and Palace Midas (443816). On 2026-12-21's main the list was full for 457 and 28 vertical blanks. On fdcb26d's the Colosseum asks for 259 draws at most, over 256 for 8 vertical blanks, and Midas for 246.
+- **Fix:** a rectangle straight after another in the same bucket is one more face of its draw, so a bar takes 1 place. The most at the two fights: 246 and 233. The bar whole in every picture taken of both. 88 bytes of code (draws.s 48, frame.cpp 40).
+- Speed, slowed Mednafen, 120 frames, release builds without and with it (not measured on the Saturn; differences under 0.2 ms are not to be trusted). Main CPU: Caves ledge with the bar on screen 24.28 and 24.08 ms, without the bar 24.48 and 24.41, Cistern with the bar 30.01 and 29.90. Second CPU: 17.74 and 17.68, 18.26 and 18.20, 26.78 and 26.74. VDP1 the same within 0.03.
+
 ### 453. Wrong quads for one frame as the game comes back from the inventory
 *Severity: visible · Confidence: confirmed in Mednafen and on the Saturn · Fix: done, on main (2026-12-22)*
 
@@ -1695,6 +1703,11 @@ branch `psx-sounds`.
   wall 1,381 high; the PC keeps the Saturn's.
 - The Obelisk's new lintel face takes the texture of the face it replaces (the
   same 64 x 48 picture).
+- **The Obelisk doorway's opening, 2026-12-22 (Alan saw a black square over it on the Saturn; branch `obelisk-doorway`):** the PS1's faces and floor data
+  were taken, but not its portal, so the walk still saw through the lower 1,024 only: a hole above it from 2026-12-13, closed in black by 447. Now
+  `portal` lines take the PS1's opening (tools/ps1gaps.py), and 447's two faces there are gone. Every opening in all 16 levels compared with the PS1's:
+  no other differs, and none of 447's other faces covers one. Mednafen, from Alan's spot: the square is gone, 30 fps before and after; not timed on
+  the Saturn. The small black patch at the hole in room 76's floor is the tiny-window rule (under 256 px), not a hole.
 
 ### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
 *Closed 2026-12-14: the PS1's taken (the user's call, with 40): its last frame, commands and keyframes 21-96 (the PC's are the same) written over the Saturn's in every level (saturn/ps1_gaps/LARA.txt from tools/ps1gaps.py, pack_level.py ps1_lara). On the host, the Obelisk's first hang: the handstand ends where the plain pull-up does; the Saturn's animation ran 15 frames longer and left her 111 to the side.*
@@ -2130,7 +2143,7 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Mednafen, the finished build: saved at Atlantis' last crystal and loaded; a 5,120-byte Vilcabamba file loaded.
 
 ### 444. After a load: rolling blocks' floors, used puzzle holes, one-time cameras, dying creatures, blocks taken away, creatures' floors
-*Severity: a creature in a wall, reading memory past the level's path data, at worst · Confidence: confirmed (the host's saves, retail's code) · Fix: done (branch `bot-blindspots`)*
+*Severity: a creature in a wall, reading memory past the level's path data, at worst · Confidence: confirmed (the host's saves, retail's code) · Fix: done, on main (2026-12-22)*
 
 - Rolling blocks (Qualopec room 27, Folly room 25) left their raised floor where the level has them: `MovingBlock::load` moves it, as retail's 0602c5ac (AlterFloorHeight 0x800 either side of the position).
 - Used puzzle holes came back empty: `PuzzleHole::load`, as retail's +4 to the type.
@@ -2141,7 +2154,7 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
 
 ### 451. Lost Valley: Lara freezes in mid-slide on a slope beside another
-*Severity: she hangs on the slope, the slide starting again every tick · Confidence: confirmed (retail played beside the host) · Fix: done (branch `bot-blindspots`)*
+*Severity: she hangs on the slope, the slide starting again every tick · Confidence: confirmed (retail played beside the host) · Fix: done, on main (2026-12-22)*
 
 - Room 35, sliding at 29797, 1279, 9676: where one steep slope meets the next, the slide took the next for a wall (`cinfo.stopOnSlant`), was put back, stopped and started again, tick after tick. Retail slides on, turning to the new slope's way.
 - Retail's LaraSlideSlope (0601d658) sets none of the collision's slope flags (+0x68), as walk, run, roll and the rest do; `c_slide` set it since OpenLara. The other handlers' flags read beside retail's: none other differs in what it does.
@@ -2149,7 +2162,7 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Found by `tools/retailmonkey.py`: random play off the bot's route, on the host and on retail, tick for tick.
 
 ### 452. Walk pressed in the middle of a turn: Lara turns further than in retail
-*Severity: some degrees of turn · Confidence: confirmed (retail played beside the host) · Fix: done (branch `bot-blindspots`)*
+*Severity: some degrees of turn · Confidence: confirmed (retail played beside the host) · Fix: done, on main (2026-12-22)*
 
 - Turning on the spot past the slow turn's speed, with walk then pressed: retail's LaraAsTurnR and LaraAsTurnL (0601b5e8, 0601b66c) hold the turn to 4 degrees a tick at once. Ours held it only while no other state was asked for, and the fast turn had been the tick before, so the turn went on at its speed: 945 where retail turned 364, and three ticks to end where retail took one.
 - **Fix:** the speed is held whenever the fast turn isn't asked for on this tick, as retail. The 2,400 random ticks that found it (Colosseum) run as retail to the last. Every level's own route plays as before.

@@ -101,15 +101,14 @@ def symbol(syms, name, array=False):
 
 
 def soak_exe():
-    """The Mednafen that can leave frames undrawn (its fork's branch fast-soak: 'draw last N'), MEDNAFEN_SOAK or the one
-    built beside the checkouts."""
+    """The Mednafen that can leave frames undrawn ('draw last N'), MEDNAFEN_SOAK or the main checkout's."""
     exe = os.environ.get('MEDNAFEN_SOAK')
     for name in ('mednafen_pgo.exe', 'mednafen_fast.exe'):
-        path = os.path.join(os.path.dirname(maintree.MAIN), 'mednafen_fast', name)
+        path = os.path.join(maintree.MAIN, 'tools/mednafen', name)
         if not exe and os.path.exists(path):
             exe = path
     if not exe or not os.path.exists(exe):
-        sys.exit('no soak Mednafen: build it (mednafen_fast/build_fast_wsl.sh, then build_pgo_wsl.sh)')
+        sys.exit('no soak Mednafen: build it (tools/mednafen: build_fast_wsl.sh, then build_pgo_wsl.sh)')
     return exe
 
 
@@ -128,7 +127,7 @@ class Mednafen:
         # one a screenshot can show) and reads the disc from the drive, not
         # held in memory (500 MB each), after the PC's other work. The game runs the same, cycle for cycle
         self.name = name
-        exe = soak_exe() if soak else None
+        exe = soak_exe() if soak else os.environ.get('MEDNAFEN_EXE')     # (a build of the fork other than tools/mednafen's)
         # (a worktree has no Mednafen of its own: the main checkout's)
         for root in (ROOT, maintree.MAIN):
             for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):

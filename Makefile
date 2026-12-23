@@ -114,6 +114,9 @@ endif
 ifdef FOG_LINE
 CFLAGS  += -DFOG_LINE=$(FOG_LINE)   # testing: every level's draw distance (saturn/render.cpp drawFar); 20480 retail's
 endif
+ifdef WALK_CHECK
+CFLAGS  += -DWALK_CHECK -Wa,--defsym,WALK_CHECK=1   # testing: the rooms walked deep first too, the two compared (rooms.cpp gWalkCheck)
+endif
 ifdef HOLD_ITEMS
 CFLAGS  += -DHOLD_ITEMS # testing: no item but Lara and the effects moves, so that two discs at a spot (LOAD_SPOT) draw one scene
 endif
@@ -163,6 +166,12 @@ CFLAGS  += -DFINE_LIGHT -Wa,--defsym,FINE_LIGHT=1
 endif
 ifeq ($(SPLIT_TOGGLE),1)
 CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
+endif
+ifeq ($(SLIVER_TOGGLE),1)
+CFLAGS  += -DSLIVER_TOGGLE  # testing: the pad's C turns the slivers drawn as two triangles off and on, in place of the guns
+endif
+ifdef SLIVERS
+CFLAGS  += -DSLIVERS=$(SLIVERS)  # testing: the levels whose slivers are, a bit a LVL_TR1 number (0: none)
 endif
 ifeq ($(DEEP_STATS),1)
 CFLAGS  += -DDEEP_STATS

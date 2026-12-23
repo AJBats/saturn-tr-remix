@@ -75,6 +75,7 @@ SECTIONS
         *(.itemsight)                    /* openlara/item.h floorHides: no code that runs each frame moved */
         *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
                                             code every frame runs, which they don't move */
+        *(.slivers)                      /* room faces seen at a low angle, as two triangles (renderer/facesroom.s) */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;
     } > HWRAM
