@@ -3,10 +3,13 @@ PS1_ART=1 to tools/pack_level.py).
 
 Both discs hold the same room textures at the same size, each 4-bit in 16
 colours of its own; the Saturn's are about a tenth darker and reduced to
-their 16 colours separately. A Saturn texture's PlayStation one is found by
-picture: of the PlayStation's textures of its size, in the 8 ways one can
-lie, the nearest.
+their 16 colours separately. A Saturn texture's PlayStation one is the one
+most of its faces have in the PlayStation's level, on the same corners
+(faces_there). One with no face there, or see-through, is found by picture:
+of the PlayStation's textures of its size, in the 8 ways one can lie, the
+nearest (match).
 """
+import collections
 import os
 import struct
 
@@ -36,21 +39,45 @@ def rect(t):
     return min(xs), min(ys), max(xs) + 1, max(ys) + 1
 
 
+def faces_there(lvl, psx):
+    """Per room texture of the Saturn's, how many of its faces have each of the PlayStation's object textures on
+    the same corners: {texture: Counter}, those drawn see-through left out. Both levels as read, before any face
+    is moved, cut or taken away."""
+    clear = {q[4] for room in lvl.rooms for q in room.quads if q[5]}
+    clear |= {t for first, last in lvl.anim_ranges for t in range(first, last + 1) if clear & set(range(first, last + 1))}
+    there = collections.defaultdict(collections.Counter)
+    for ours, theirs in zip(lvl.rooms, psx.rooms):
+        for faces, others, n in ((ours.quads, theirs.quads, 4), (ours.triangles, theirs.triangles, 3)):
+            at = {frozenset(theirs.vertices[i][:3] for i in f[:n]): f[n] for f in reversed(others)}
+            for f in faces:
+                which = at.get(frozenset(ours.vertices[i][:3] for i in f[:n]))
+                if which is not None and f[n] not in clear:
+                    there[f[n]][which] += 1
+    return there
+
+
 def picture(psx, which, texels, colors):
-    """The PlayStation's object texture `which` as match() would give it for the Saturn's one, whatever others
-    lie nearer: laid the way nearest the Saturn's. For one with no see-through colour."""
+    """The PlayStation's object texture `which` for a Saturn one of any size, as match() gives one: laid the way
+    nearest the Saturn's, and brought to its size (the PlayStation has some textures half or three quarters as
+    wide). None if it has a see-through colour."""
     t = psx.object_textures[which]
     x0, y0, x1, y1 = rect(t)
     rows = np.frombuffer(psx.tiles[t["tile"]], dtype=np.uint8).reshape(256, 128)[y0:y1]
     theirs = np.stack([rows & 15, rows >> 4], axis=2).reshape(y1 - y0, 256)[:, x0:x1]
     table = psx.cluts[t["clut"]]
-    ours = texart.to_rgb(colors)[texels].astype(int)
-    lain = [o for o in orientations(theirs) if o.shape == texels.shape]
-    away = [float(np.abs(texart.to_rgb(table)[o].astype(int) - ours).mean()) for o in lain]
-    k = int(np.argmin(away))
-    if away[k] > MATCH_MAX or 0 in [table[i] for i in np.unique(theirs)]:
-        raise ValueError(f"PlayStation texture {which} isn't the picture asked for: {away[k]:.2f} of 31 away")
-    return lain[k].copy(), [(c & 0x7FFF) | 0x8000 for c in table], away[k]
+    if 0 in [table[i] for i in np.unique(theirs)]:
+        return None
+    ours, rgb = texart.to_rgb(colors)[texels].astype(int), texart.to_rgb(table).astype(int)
+    h, w = texels.shape
+    best = None
+    for o in orientations(theirs):
+        if (w > h) != (o.shape[1] > o.shape[0]) and w != h and o.shape[0] != o.shape[1]:
+            continue        # lying across
+        o = o[np.arange(h) * o.shape[0] // h][:, np.arange(w) * o.shape[1] // w]
+        d = float(np.abs(rgb[o] - ours).mean())
+        if best is None or d < best[2]:
+            best = (o.copy(), [(c & 0x7FFF) | 0x8000 for c in table], d)
+    return best
 
 
 MADE = {}   # textures_of()'s, by what they are made of
