@@ -33,3 +33,16 @@
 37 66
 37 62
 37 58
+# The gold block's five sides, 2816 high, and the painted wall beside the ramp, 2560 high
+64 68 2
+64 210
+64 212
+64 214
+64 215
+64 216
+37 73 2
+37 215
+37 217
+37 219
+37 220
+37 221
