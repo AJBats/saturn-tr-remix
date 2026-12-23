@@ -920,6 +920,63 @@ def trim_statics(lvl, meshes):
           f"{len(tops)} textures of top rows")
 
 
+# Statics that hang from their room into another: saturn/static_parts/<level>.txt, a line
+# "room static to-room face[,face...]". The faces named (their numbers in the disc mesh) leave that placement's mesh
+# for a static of their own, placed in to-room at the same spot. A static is drawn while its room is in view, so a part
+# in another room vanishes, still on screen, once the opening between the two leaves the frame (retail does this too).
+# No face is added; the corners along the seam are held twice, at the same coordinates, so the two parts meet exactly.
+def static_parts(name):
+    out = []
+    for words in level_lines("static_parts", name):
+        if len(words) != 4:
+            raise ValueError(f"{name}: static part {words}: 'room static to-room face[,face...]'")
+        out.append((*(int(w) for w in words[:3]), [int(f) for f in words[3].split(",")]))
+    return out
+
+
+def part_statics(lvl, meshes):
+    """The level's static parts made (static_parts): two new meshes a line, the faces that stay and those that go, each
+    with the corners and the visible box its own faces need."""
+    for index, number, to, faces in static_parts(lvl.name):
+        where = f"{lvl.name}: static part, room {index} static {number}"
+        room, beyond = (next(r for r in lvl.rooms if r.index == i) for i in (index, to))
+        placed = room.static_meshes[number]
+        base = next(s for s in lvl.static_meshes if s["id"] == placed["mesh_id"])
+        mesh = meshes[base["mesh"]]
+        if len(set(faces)) != len(faces) or not 0 < len(faces) < len(mesh.faces) or max(faces) >= len(mesh.faces):
+            raise ValueError(f"{where}: faces {faces} of {len(mesh.faces)}")
+        if tuple(base["cbox"]) != (1, 1, 1, 1, 1, 1):
+            raise ValueError(f"{where}: it can be walked into, and its box would stand in both rooms")
+        if sum(m["mesh_id"] == base["id"] for r in lvl.rooms for m in r.static_meshes) != 1:
+            raise ValueError(f"{where}: its static stands in more places than this")
+        used = {s["id"] for s in lvl.static_meshes}
+        moved = next((i for i in range(diet.STATIC_IDS) if i not in used), None)
+        if moved is None:
+            raise ValueError(f"{where}: no static id left")
+
+        def part(numbers):
+            corners = sorted({i for f in numbers for i in mesh.faces[f][1]})
+            at = {old: new for new, old in enumerate(corners)}
+            cut = copy.copy(mesh)
+            cut.vertices = [mesh.vertices[i] for i in corners]
+            cut.intensities = mesh.intensities and [mesh.intensities[i] for i in corners]
+            cut.normals = mesh.normals and [mesh.normals[i] for i in corners]
+            cut.faces = [(kind, tuple(at[i] for i in idx), flags)
+                         for kind, idx, flags in (mesh.faces[f] for f in numbers)]
+            return cut, tuple(end(v[axis] for v in cut.vertices) for axis in range(3) for end in (min, max))
+
+        stay, stay_box = part([f for f in range(len(mesh.faces)) if f not in faces])
+        go, go_box = part(faces)
+        meshes[base["mesh"]] = stay
+        base["vbox"] = stay_box
+        meshes.append(go)
+        lvl.mesh_offsets.append(max(max(lvl.mesh_offsets), len(lvl.mesh_data)) + 4)
+        lvl.static_meshes.append(dict(base, id=moved, mesh=len(meshes) - 1, vbox=go_box))
+        beyond.static_meshes.append(dict(placed, mesh_id=moved))
+        print(f"{where}: {len(faces)} of its {len(mesh.faces)} faces now a static of room {to}, "
+              f"{len(stay.vertices) + len(go.vertices) - len(mesh.vertices)} corners held twice")
+
+
 # Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
 # corners in the quad's own order, each x:y:z in world units and one the room already has (a file of its own, so a
 # change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
@@ -1743,32 +1800,40 @@ class TextureTable:
 
     def ps1_art(self, psx):
         """The room textures' texels and colours from the PlayStation's
-        (tools/ps1art.py), where it has the same picture (PS1_PALETTE; psx
-        None: the Saturn's own), and their colours at the base light
+        (tools/ps1art.py): the picture it has on the same faces, or for one
+        with no face there the same picture by its looks
+        (PS1_PALETTE; psx None: the Saturn's own), and their colours at the base light
         (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
         see-through) and before room_art."""
         ps1 = ps1art.textures_of(psx) if psx else None
+        if ps1 and not hasattr(self.lvl, "ps1_there"):      # main() reads it before the faces change
+            self.lvl.ps1_there = ps1art.faces_there(self.lvl, psx)
+            self.lvl.ps1_clear = ps1art.see_through(self.lvl)
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             if "derived" not in t:
                 groups.setdefault(t["sub"][0] * 8, []).append(i)
-        kept, diffs = [], []
+        kept, diffs, by_looks = [], [], []
         for offset, members in groups.items():
             t = self.lvl.room_textures[members[0]]
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
-            named = PS1_PICTURES.get(self.lvl.name, {}).get(members[0])
+            there = sum((self.lvl.ps1_there[i] for i in members if i in self.lvl.ps1_there), collections.Counter()) if ps1 else None
             rock = BASE_LIGHT is not None and members[0] in DARK_ROCK.get(self.lvl.name, ())
             held = DARK_ROCK_LIGHT if rock else BASE_LIGHT
             if rock:
                 for i in members:
                     self.entries[i][3] |= TEX_ATTR_DARK_ROCK
-            if ps1 and named is not None:
-                found = ps1art.picture(psx, named, texels, self.sources[members[0]][1])
-            else:
-                found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
+            found = None
+            if ps1 and "own" not in t:
+                if there:
+                    found = ps1art.picture(psx, there.most_common(1)[0][0], texels, self.sources[members[0]][1],
+                                           transparent or any(i in self.lvl.ps1_clear for i in members))
+                if found is None:
+                    found = ps1.match(texels, self.sources[members[0]][1], transparent)
+                    if found:
+                        by_looks += members
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, held) for c in self.sources[members[0]][1]]
@@ -1791,7 +1856,8 @@ class TextureTable:
         self.derived_follow()
         if ps1:
             print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
-                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
+                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31, at most {max(diffs, default=0):.2f}); "
+                  f"by looks: {by_looks}; the Saturn's kept: {kept}")
 
     def room_art(self):
         """The room textures as tools/texart.py draws them:
@@ -2130,6 +2196,7 @@ class Packer:
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
         trim_statics(lvl, self.meshes)
+        part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
             diet.vine_merge_plan(lvl, self.meshes)
@@ -3225,7 +3292,9 @@ def ps1_objects(lvl, psx):
         groups.append([(tile * 8, t["w"], t["h"], ((t["clut"] + tile) & 0xFFFF) * 8, k > 0 or t["tile"] == 1)
                        for k, tile in enumerate(tiles)])
     if ps1:
-        lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
+        there, clear, trimmed = ps1art.object_faces_there(lvl, psx)
+        there = [there[i].most_common(1)[0][0] if i in there else None for i in range(len(groups))]
+        lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups, (psx, there, clear, trimmed))
     object_groups = groups
     groups = [[(t["tile"] * 8, t["w"], t["h"], ((t["clut"] + t["tile"]) & 0xFFFF) * 8, False)] for t in lvl.item_textures]
     if ps1:
@@ -3491,17 +3560,6 @@ def mark_empty(lvl):
         room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
 
 
-# Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
-# ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
-OWN_PICTURES = {"LEVEL8C": (66,)}
-
-
-# Room textures whose PlayStation one is named (Saturn's -> PlayStation's object texture), read from the faces on the
-# same corners in both levels: the PlayStation has the wall twice, once darker, and the Saturn's colours, a tenth
-# darker than their own, lie nearer the wrong one.
-PS1_PICTURES = {"LEVEL8A": {14: 259}, "LEVEL8B": {13: 314}, "LEVEL10A": {54: 356}, "LEVEL10B": {25: 328}, "LEVEL10C": {25: 306}}
-
-
 # Dark rock, a fifth of it black or more, and brightly lit somewhere: a level added to every channel past the base light turned its cracks grey where the
 # PlayStation, multiplying, leaves them black. Its colours are held at light DARK_ROCK_LIGHT of 128 instead of
 # BASE_LIGHT, and the game fits its shades to them at every light (TEX_ATTR_DARK_ROCK, planepack.rock_adds).
@@ -3538,6 +3596,9 @@ def main():
     lvl = trsat.load(data_dir, name)
     if name not in ("TITLE", "LEVEL3A") and not planepack.plan_for(name):
         mark_empty(lvl)
+    if os.environ.get("PS1_PALETTE") == "1" and len(sys.argv) > 4 and os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+        lvl.ps1_there = ps1art.faces_there(lvl, trpsx.load(sys.argv[4], name))
+        lvl.ps1_clear = ps1art.see_through(lvl)
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")

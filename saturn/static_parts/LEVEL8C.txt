@@ -1,0 +1,8 @@
+# The Sanctuary of the Scion's static parts (tools/pack_level.py part_statics): room, static, the room its part goes to,
+# faces (all retail numbers).
+#
+# The great sphinx's head (static 38) stands in room 3, over the hall, but its jaw and striped beard hang 4600 below
+# that room's floor, through room 1 and into room 0, where Lara walks. Looking down in front of it, room 3 left the
+# frame first and the beard went with it, some 40 lines of it still showing; the retail game does the same. Every
+# face that hangs well below room 3 (y -8448) is room 1's: the jaw, then the beard (36 to 41, 48 to 55).
+3 0 1 1,2,3,5,8,10,11,12,15,18,21,23,30,46,47,36,37,38,39,40,41,48,49,50,51,52,53,54,55
