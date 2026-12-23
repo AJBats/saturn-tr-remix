@@ -1729,32 +1729,38 @@ class TextureTable:
 
     def ps1_art(self, psx):
         """The room textures' texels and colours from the PlayStation's
-        (tools/ps1art.py), where it has the same picture (PS1_PALETTE; psx
-        None: the Saturn's own), and their colours at the base light
+        (tools/ps1art.py): the picture it has on the same faces, or for one
+        see-through or with no face there the same picture by its looks
+        (PS1_PALETTE; psx None: the Saturn's own), and their colours at the base light
         (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
         see-through) and before room_art."""
         ps1 = ps1art.textures_of(psx) if psx else None
+        if ps1 and not hasattr(self.lvl, "ps1_there"):      # main() reads it before the faces change
+            self.lvl.ps1_there = ps1art.faces_there(self.lvl, psx)
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             if "derived" not in t:
                 groups.setdefault(t["sub"][0] * 8, []).append(i)
-        kept, diffs = [], []
+        kept, diffs, by_looks = [], [], []
         for offset, members in groups.items():
             t = self.lvl.room_textures[members[0]]
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
-            named = PS1_PICTURES.get(self.lvl.name, {}).get(members[0])
+            there = sum((self.lvl.ps1_there[i] for i in members if i in self.lvl.ps1_there), collections.Counter()) if ps1 else None
             rock = BASE_LIGHT is not None and members[0] in DARK_ROCK.get(self.lvl.name, ())
             held = DARK_ROCK_LIGHT if rock else BASE_LIGHT
             if rock:
                 for i in members:
                     self.entries[i][3] |= TEX_ATTR_DARK_ROCK
-            if ps1 and named is not None:
-                found = ps1art.picture(psx, named, texels, self.sources[members[0]][1])
-            else:
-                found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
+            found = None
+            if ps1 and "own" not in t:
+                if there and not transparent:
+                    found = ps1art.picture(psx, there.most_common(1)[0][0], texels, self.sources[members[0]][1])
+                if found is None:
+                    found = ps1.match(texels, self.sources[members[0]][1], transparent)
+                    if found:
+                        by_looks += members
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, held) for c in self.sources[members[0]][1]]
@@ -1777,7 +1783,8 @@ class TextureTable:
         self.derived_follow()
         if ps1:
             print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
-                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
+                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31, at most {max(diffs, default=0):.2f}); "
+                  f"by looks: {by_looks}; the Saturn's kept: {kept}")
 
     def room_art(self):
         """The room textures as tools/texart.py draws them:
@@ -3477,17 +3484,6 @@ def mark_empty(lvl):
         room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
 
 
-# Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
-# ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
-OWN_PICTURES = {"LEVEL8C": (66,)}
-
-
-# Room textures whose PlayStation one is named (Saturn's -> PlayStation's object texture), read from the faces on the
-# same corners in both levels: the PlayStation has the wall twice, once darker, and the Saturn's colours, a tenth
-# darker than their own, lie nearer the wrong one.
-PS1_PICTURES = {"LEVEL8A": {14: 259}, "LEVEL8B": {13: 314}, "LEVEL10A": {54: 356}, "LEVEL10B": {25: 328}, "LEVEL10C": {25: 306}}
-
-
 # Dark rock, a fifth of it black or more, and brightly lit somewhere: a level added to every channel past the base light turned its cracks grey where the
 # PlayStation, multiplying, leaves them black. Its colours are held at light DARK_ROCK_LIGHT of 128 instead of
 # BASE_LIGHT, and the game fits its shades to them at every light (TEX_ATTR_DARK_ROCK, planepack.rock_adds).
@@ -3524,6 +3520,8 @@ def main():
     lvl = trsat.load(data_dir, name)
     if name not in ("TITLE", "LEVEL3A") and not planepack.plan_for(name):
         mark_empty(lvl)
+    if os.environ.get("PS1_PALETTE") == "1" and len(sys.argv) > 4 and os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+        lvl.ps1_there = ps1art.faces_there(lvl, trpsx.load(sys.argv[4], name))
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
