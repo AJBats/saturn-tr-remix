@@ -1748,6 +1748,9 @@ class TextureTable:
             named = PS1_PICTURES.get(self.lvl.name, {}).get(members[0])
             rock = BASE_LIGHT is not None and members[0] in DARK_ROCK.get(self.lvl.name, ())
             held = DARK_ROCK_LIGHT if rock else BASE_LIGHT
+            if rock:
+                for i in members:
+                    self.entries[i][3] |= TEX_ATTR_DARK_ROCK
             if ps1 and named is not None:
                 found = ps1art.picture(psx, named, texels, self.sources[members[0]][1])
             else:
@@ -1764,9 +1767,6 @@ class TextureTable:
             texels, colors, d = found
             diffs.append(d)
             colors = [ps1art.lit(c, held) for c in colors]
-            if rock:
-                for i in members:
-                    self.entries[i][3] |= TEX_ATTR_DARK_ROCK
             pixels = texart.pack_texels(texels)
             self.sub[offset:offset + len(pixels)] = pixels
             for i in members:
@@ -3488,10 +3488,11 @@ OWN_PICTURES = {"LEVEL8C": (66,)}
 PS1_PICTURES = {"LEVEL8A": {14: 259}, "LEVEL8B": {13: 314}, "LEVEL10A": {54: 356}, "LEVEL10B": {25: 328}, "LEVEL10C": {25: 306}}
 
 
-# Dark rock, a third of it black: a level added to every channel past the base light turned its cracks grey where the
+# Dark rock, a fifth of it black or more, and brightly lit somewhere: a level added to every channel past the base light turned its cracks grey where the
 # PlayStation, multiplying, leaves them black. Its colours are held at light DARK_ROCK_LIGHT of 128 instead of
 # BASE_LIGHT, and the game fits its shades to them at every light (TEX_ATTR_DARK_ROCK, planepack.rock_adds).
-DARK_ROCK = {"LEVEL10A": (10, 11), "LEVEL10B": (54, 55), "LEVEL10C": (52, 53)}
+DARK_ROCK = {"LEVEL10A": (2, 7, 10, 11, 12, 73, 77, 78, 80, 83, 84, 88), "LEVEL10B": (46, 47, 51, 54, 55, 56, 87, 93, 114),
+             "LEVEL10C": (43, 44, 49, 52, 53, 54, 76, 77, 78, 79, 81, 104)}
 DARK_ROCK_LIGHT = 128
 
 
