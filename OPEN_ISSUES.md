@@ -725,7 +725,7 @@ files (and PC TR1, which TRX plays) still have.
 - Speed, slowed Mednafen, 120 frames, release builds without and with it (not measured on the Saturn; differences under 0.2 ms are not to be trusted). Main CPU: Caves ledge with the bar on screen 24.28 and 24.08 ms, without the bar 24.48 and 24.41, Cistern with the bar 30.01 and 29.90. Second CPU: 17.74 and 17.68, 18.26 and 18.20, 26.78 and 26.74. VDP1 the same within 0.03.
 
 ### 463. The game runs faster than the clock for a moment
-*Severity: play and look, now and then · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on step-clock (2026-12-23), counted on the Saturn*
+*Severity: play and look, now and then · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-23), counted on the Saturn*
 
 - Reported in play in the Sanctuary of the Scion: Lara climbs a corner of the big hall faster than elsewhere. In the recording the same climb is played three times at a steady 30 pictures a second; the first gains 3 ticks on the others, 10 ticks in 7 pictures as she pulls herself up.
 - Cause, since 33102ae (2026-11-01): the slave reads the clock partway through the frame before the one it updates, and runs one tick at least. Two frames that read the same tick ran one each, and the next still caught up its own: a tick more than the time that passed. It takes a reading near a tick's edge, which moves with the load of the view and with `renderTickSlip`'s slips of a vertical blank. Items, creatures, effects and the level's time all run fast; the CD's music doesn't.
