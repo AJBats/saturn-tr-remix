@@ -1,12 +1,17 @@
 """What a saved game doesn't bring back, over the bot's whole game: the lines of host/savetest.h's saves and loads, sorted.
 
     python -I tools/savesweep.py run REPLAY[:EVERY] ... [--jobs 8] [--out build/savesweep]
+    python -I tools/savesweep.py death REPLAY[:EVERY] ... [--jobs 8] [--out build/deathsweep]
     python -I tools/savesweep.py report [--out build/savesweep] [--all] [--level LEVEL4] [--type 48]
 
 run plays each replay (build/bot/NAME.rpl) on the host, and at every EVERY ticks saves and loads the game in a fork of
 it, shared out over the jobs; report groups what differed by the kind of thing (an item's type, a sector, a box) and
 field, with how many of the loads had it, in which levels, and the first example. A field nothing after a load reads
 (IGNORE, each with why) is left out unless --all.
+
+death (host/deathtest.h) saves there, plays on at random, dies, and picks each kind of row the passport offers: nothing
+done since the save may show in what loads, nor a menu stand in its way. PICKUPS=1 on the host lists the pickups with a
+trigger under them.
 """
 import argparse, collections, concurrent.futures, os, re, subprocess, sys
 
@@ -23,6 +28,13 @@ IGNORE = {
     ('lara', 'headX'): 'her look, eased back', ('lara', 'headY'): 'her look, eased back',
     ('lara', 'torsoX'): 'her look, eased back', ('lara', 'torsoY'): 'her look, eased back',
     ('lara', 'targetR'): 'found again', ('game', 'dynSectors'): 'how many are copied, not what they say',
+}
+
+
+# what each check's lines start with, and how the host is asked for it
+CHECKS = {
+    'run': ('SAVETEST={step} SAVESHARD={shard}', 'build/savesweep'),
+    'death': ('DEATHTEST={step} DEATH_SHARD={shard}', 'build/deathsweep'),
 }
 
 
@@ -51,8 +63,9 @@ def run(args):
         shards = args.shards
         for k in range(shards):
             step = every * shards
-            cmd = (f'SAVETEST={step} SAVESHARD={every * k + every // 3} REPLAY=build/bot/{name}.rpl EVERY=100000000 '
-                   f'qemu-ppc {HOST} {DATA} - 0 2>&1 | grep "^sv\\|ticks a second\\|signal"')
+            ask = CHECKS[args.what][0].format(step=step, shard=every * k + every // 3)
+            cmd = (f'{ask} REPLAY=build/bot/{name}.rpl EVERY=100000000 '
+                   f'qemu-ppc {HOST} {DATA} - 0 2>&1 | grep "^sv\\|^dt\\|ticks a second\\|signal"')
             todo.append((cmd, os.path.join(out, f'{name}_{k}.txt')))
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
         list(ex.map(lambda t: wsl(*t), todo))
@@ -74,19 +87,22 @@ def report(args):
             continue
         for line in open(os.path.join(out, f)):
             p = line.split()
+            row = p[0].partition(':')[2] if p else ''        # the death check's: which row was picked
             if line.startswith('svdone'):
                 loads[p[2]] += 1
+            elif line.startswith('dtdone'):
+                loads[row] += 1
             elif line.startswith('svsize'):
                 sizes[p[1]] = max(sizes[p[1]], int(p[2]))
-            elif line.startswith('svdied') or 'signal' in line:
+            elif line.startswith(('svdied', 'dtdied')) or 'signal' in line:
                 died.append((f, line.strip()))
-            elif line.startswith('sv ') and len(p) == 9:
+            elif line.startswith(('sv ', 'dt:')) and len(p) == 9:
                 _, tick, level, kind, index, typ, field, a, b = p
                 if (args.level and level != args.level) or (args.type and typ != args.type):
                     continue
                 if not args.all and (kind, field) in IGNORE:
                     continue
-                key = (kind, typ if kind == 'item' else '', field)
+                key = (f'{row}: {kind}' if row else kind, typ if kind == 'item' else '', field)
                 s = seen[key]
                 s[0] += 1
                 s[1][level] += 1
@@ -105,16 +121,17 @@ def report(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['run', 'report'])
+    ap.add_argument('what', choices=['run', 'death', 'report'])
     ap.add_argument('replays', nargs='*')
     ap.add_argument('--jobs', type=int, default=8)
     ap.add_argument('--shards', type=int, default=1)
-    ap.add_argument('--out', default='build/savesweep')
+    ap.add_argument('--out', help='build/savesweep, or build/deathsweep for death')
     ap.add_argument('--all', action='store_true')
     ap.add_argument('--level')
     ap.add_argument('--type')
     args = ap.parse_args()
-    return run(args) if args.what == 'run' else report(args)
+    args.out = args.out or CHECKS.get(args.what, CHECKS['run'])[1]
+    return report(args) if args.what == 'report' else run(args)
 
 
 if __name__ == '__main__':
