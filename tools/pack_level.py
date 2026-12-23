@@ -330,9 +330,10 @@ def water_kind(w, h, cells):
     return 2 if h <= 3 and w < 7 else 4
 
 
-def water_art(lvl, sparse, sub):
+def water_art(lvl, sparse, sub, psx=None):
     """The shimmers' art: the patches of connected pixels in the water texture's frames, each as it is in
-    the texture, the commonest of each kind, with how often it comes and the texture's colour. colour H,
+    the texture, the commonest of each kind, with how often it comes and the texture's colour, psx's (the
+    PlayStation's level) where given. colour H,
     pieces B, 0 B, then each piece w B, h B, kind B, count B, a big-endian H a row, top bit leftmost."""
     pieces = {}
     colours = {}
@@ -343,11 +344,14 @@ def water_art(lvl, sparse, sub):
         data = bytes(sub[pix:pix + w * h // 2])
         grid = [[(data[y * w // 2 + x // 2] >> (0 if x & 1 else 4)) & 15 for x in range(w)] for y in range(h)]
         lut = (t["clut"] + t["tile"]) & 0xFFFF
+        texels, table = grid, [int.from_bytes(lvl.room_tex_qtr[lut * 8 + 2 * k:lut * 8 + 2 * k + 2], "big") for k in range(16)]
+        if psx and i in lvl.ps1_there:
+            texels, table, _ = ps1art.picture(psx, lvl.ps1_there[i].most_common(1)[0][0], np.array(grid), table, True)
         seen = set()
         for y in range(h):
             for x in range(w):
-                if grid[y][x]:
-                    c = int.from_bytes(lvl.room_tex_qtr[lut * 8 + 2 * grid[y][x]:lut * 8 + 2 * grid[y][x] + 2], "big")
+                if grid[y][x] and texels[y][x]:
+                    c = table[texels[y][x]]
                     colours[c] = colours.get(c, 0) + 1
                 if not grid[y][x] or (y, x) in seen:
                     continue
@@ -1305,7 +1309,7 @@ def fix_triggers(lvl):
         lvl.floors[place] = lvl.floors[place] & ~0x3FF | new
 
 
-def take_water(lvl):
+def take_water(lvl, psx=None):
     """Water's sparkle quads out of the rooms, with the vertices only they used: flat, a sector each, of
     an animated texture mostly empty. Left in each room as room.water, for the shimmers, and the texture's
     own pieces as lvl.water_art."""
@@ -1319,7 +1323,7 @@ def take_water(lvl):
         pix = t["sub"][0] * 8
         if empty_share(bytes(sub[pix:pix + t["w"] * t["h"] * 2])) >= SPARSE_EMPTY:
             sparse.add(i)
-    lvl.water_art = water_art(lvl, sparse, sub)
+    lvl.water_art = water_art(lvl, sparse, sub, psx)
     quads_out = vertices_out = runs_out = 0
     for room in lvl.rooms:
         cells = {}      # (y, up) -> {(z, x): shade}
@@ -3536,8 +3540,10 @@ def main():
     lvl = trsat.load(data_dir, name)
     if name not in ("TITLE", "LEVEL3A") and not planepack.plan_for(name):
         mark_empty(lvl)
+    palette = None      # the PlayStation's level, where the colours are to be its own
     if os.environ.get("PS1_PALETTE") == "1" and len(sys.argv) > 4 and os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
-        lvl.ps1_there = ps1art.faces_there(lvl, trpsx.load(sys.argv[4], name))
+        palette = trpsx.load(sys.argv[4], name)
+        lvl.ps1_there = ps1art.faces_there(lvl, palette)
         lvl.ps1_clear = ps1art.see_through(lvl)
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
@@ -3602,7 +3608,7 @@ def main():
     plan = planepack.plan_for(name)
     plane_tiles = planepack.take_faces(lvl, plan) if plan else None
     if os.environ.get("SHIMMERS") != "0":
-        take_water(lvl)
+        take_water(lvl, palette)
     if plan and os.environ.get("PLANES") != "0":
         take_floor_rooms(lvl, plan.heights)
         take_masks(lvl, plan.heights, plan.rims)
