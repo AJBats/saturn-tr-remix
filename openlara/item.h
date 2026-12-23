@@ -1769,10 +1769,10 @@ void ItemObj::collideRoom(int32 height, int32 yOffset) const
 
     #define CHECK_HEIGHT(v) {\
         nextRoom = nextRoom->getRoom(v.x, cy, v.z);\
-        const Sector* sector = nextRoom->getSector(v.x, v.z);\
+        const Sector* sector = gRoomSector;\
         floor = sector->getFloor(v.x, cy, v.z);\
         if (floor != WALL) floor -= p.y;\
-        ceiling = sector->getCeiling(v.x, cy, v.z);\
+        ceiling = sector->getCeilingToo(v.x, cy, v.z);\
         if (ceiling != WALL) ceiling -= y;\
     }
 

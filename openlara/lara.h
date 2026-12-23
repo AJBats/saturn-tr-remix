@@ -484,8 +484,8 @@ struct Lara : ItemObj
         int32 y = pos.y - LARA_HEIGHT;
         int32 z = pos.z + (c >> (FIXED_SHIFT - 8));
 
-        Room* roomFront = room->getRoom(x, y, z);
-        const Sector* sector = roomFront->getSector(x, z);
+        room->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         int32 floor = sector->getFloor(x, y, z);
 
         if (floor != WALL) {
@@ -1593,13 +1593,13 @@ struct Lara : ItemObj
             case  ANGLE_180 : z -= 256; break;
         }
 
-        Room* roomBelow = room->getRoom(x, y, z);
-        const Sector* sector = roomBelow->getSector(x, z);
+        room->getRoom(x, y, z);
+        const Sector* sector = gRoomSector;
         int32 floor = sector->getFloor(x, y, z);
 
         if (floor != WALL)
         {
-            int32 ceiling = sector->getCeiling(x, y, z);
+            int32 ceiling = sector->getCeilingToo(x, y, z);
 
             floor   -= y;
             ceiling -= y;

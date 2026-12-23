@@ -842,7 +842,7 @@ struct Enemy : ItemObj
             }
             else
             {
-                int32 ceiling = s->getCeiling(pos.x, y, pos.z);
+                int32 ceiling = s->getCeilingToo(pos.x, y, pos.z);
                 // retail zeroes the water crocodile's top through the pointer
                 // GetBoundsAccurate gave it: on a keyframe that is the level's
                 // own frame, which stays so (Lara aims at it, collides with it)

@@ -244,10 +244,10 @@ struct Missile : ItemObj
         pos.x += (speed * s) >> FIXED_SHIFT;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         Lara* lara = getLara(pos);
 
-        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y <= sector->getCeiling(pos.x, pos.y, pos.z))
+        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y <= sector->getCeilingToo(pos.x, pos.y, pos.z))
         {
             if (type == ITEM_MUTANT_BULLET)
             {
@@ -334,7 +334,7 @@ struct BodyPart : ItemObj
         pos.y += vSpeed;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         int32 ceiling = sector->getCeiling(pos.x, pos.y, pos.z);
         if (pos.y < ceiling)
         {
@@ -695,8 +695,8 @@ struct LavaParticle : ItemObj
         pos.y += vSpeed;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
-        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y < sector->getCeiling(pos.x, pos.y, pos.z))
+        const Sector* sector = gRoomSector;
+        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y < sector->getCeilingToo(pos.x, pos.y, pos.z))
         {
             remove();
             return;
@@ -1736,7 +1736,7 @@ struct Block : Object
     bool checkObstacles(int32 x, int32 z, int32 height)
     {
         Room* nextRoom = room->getRoom(x, pos.y, z);
-        const Sector* sector = nextRoom->getSector(x, z);
+        const Sector* sector = gRoomSector;
 
         int32 floor = pos.y;
         int32 ceiling = pos.y - height;
@@ -1745,7 +1745,7 @@ struct Block : Object
             return false;
 
         nextRoom = nextRoom->getRoom(x, ceiling, z);
-        sector = nextRoom->getSector(x, z);
+        sector = gRoomSector;
 
         if ((sector->ceiling << 8) > ceiling)
             return false;

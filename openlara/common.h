@@ -950,6 +950,8 @@ struct Sector
     const Sector* getSectorAbove(int32 posX, int32 posZ) const;
     int32 getFloor(int32 x, int32 y, int32 z) const;
     int32 getCeiling(int32 x, int32 y, int32 z) const;
+    int32 getCeilingToo(int32 x, int32 y, int32 z) const;
+    int32 getCeilingOver(const Sector* lowerSector, int32 x, int32 y, int32 z) const;
     Room* getNextRoom() const;
     void getTriggerFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int32* ceiling) const;
 };
@@ -2899,6 +2901,7 @@ struct CpuState
     AABBs tmpBox;           // ItemObj::getBoundingBox's
     bool chunky;            // retail's ChunkyFlag: steep slopes read flat (the camera's look for a place)
     const Sector* roomSector;   // Room::getRoom's, for the caller: the sector at x, z of the room it found
+    const Sector* floorSector;  // Sector::getFloor's, for getCeilingToo: the lowest sector under it
 };
 
 #ifdef TRS_HOST
@@ -2932,6 +2935,7 @@ inline CpuState* cpuState()
 #define tmpBox          (cpuState()->tmpBox)
 #define gChunky         (cpuState()->chunky)
 #define gRoomSector     (cpuState()->roomSector)
+#define gFloorSector    (cpuState()->floorSector)
 extern int16 gViewRotation[9];
 extern int32 gRandTable[MAX_RAND_TABLE];
 extern int32 gCaustics[MAX_CAUSTICS];
