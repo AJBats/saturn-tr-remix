@@ -100,6 +100,18 @@ def symbol(syms, name, array=False):
     return found[0]
 
 
+def soak_exe():
+    """The Mednafen that can leave frames undrawn ('draw last N'), MEDNAFEN_SOAK or the main checkout's."""
+    exe = os.environ.get('MEDNAFEN_SOAK')
+    for name in ('mednafen_pgo.exe', 'mednafen_fast.exe'):
+        path = os.path.join(maintree.MAIN, 'tools/mednafen', name)
+        if not exe and os.path.exists(path):
+            exe = path
+    if not exe or not os.path.exists(exe):
+        sys.exit('no soak Mednafen: build it (tools/mednafen: build_fast_wsl.sh, then build_pgo_wsl.sh)')
+    return exe
+
+
 class Mednafen:
     """A Mednafen of our own, driven through its automation files in
     build/NAME_ipc, its settings in build/NAME_home. It ends with the script
@@ -107,12 +119,15 @@ class Mednafen:
     run known to take more than medguard.LIFE, and life=None for a window
     left open for a person after the script ends (window())."""
 
-    def __init__(self, cue, name='capture', sound=None, fast=False, life=medguard.LIFE):
+    def __init__(self, cue, name='capture', sound=None, fast=False, life=medguard.LIFE, soak=False):
         # sound: a WAV file the game's sound is recorded to, from boot on, at
         # full level (the speakers get none); fast: no wait for real time
-        # (without sound only)
+        # (without sound only); soak: for many at once, a Mednafen that draws
+        # only the last frame of each frame_advance or run_to_frame (the only
+        # one a screenshot can show) and reads the disc from the drive, not
+        # held in memory (500 MB each), after the PC's other work. The game runs the same, cycle for cycle
         self.name = name
-        exe = os.environ.get('MEDNAFEN_EXE')     # a build of the fork other than tools/mednafen's
+        exe = soak_exe() if soak else os.environ.get('MEDNAFEN_EXE')     # (a build of the fork other than tools/mednafen's)
         # (a worktree has no Mednafen of its own: the main checkout's)
         for root in (ROOT, maintree.MAIN):
             for rel in ('mednafen_debug.exe', 'src/mednafen.exe', 'mednafen_gcc494.exe'):
@@ -150,9 +165,10 @@ class Mednafen:
             audio = ['--sound', '1', '--sound.volume', '0', '--soundrecord', sound] if sound else ['--sound', '0']
             if fast and not sound:
                 audio += ['-nothrottle', '1']
-            self.proc = subprocess.Popen([exe] + audio + ['-cd.image_memcache', '1', '--automation', self.ipc, cue],
+            self.proc = subprocess.Popen([exe] + audio + ['-cd.image_memcache', '0' if soak else '1', '--automation', self.ipc, cue],
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                         stderr=stderr, env=env)
+                                         stderr=stderr, env=env,
+                                         creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS if soak else 0)
         medguard.guard(self.proc, name, life)
         deadline = time.time() + 60
         while 'ready' not in self.ack():
@@ -165,6 +181,8 @@ class Mednafen:
                 with open(stderr_path, encoding='utf-8', errors='replace') as f:
                     sys.exit(f'Mednafen {why}: {f.read().strip()}')
             time.sleep(0.2)
+        if soak:
+            self.send('draw last 1', 'ok draw', 10)
 
     def ack(self):
         try:

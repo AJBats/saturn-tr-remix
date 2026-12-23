@@ -3,6 +3,8 @@
     guard(proc, name, life=LIFE)        (capture.Mednafen and trace.py call it)
     python -I tools/medguard.py         every Mednafen running: before a soak, or when the PC is slow
 
+guard also turns off the throttling Windows gives a program whose window is hidden (full_speed).
+
 Start Mednafen through capture.Mednafen, never a Popen of its own.
 
 proc (a Popen of Mednafen) is tied to this Python process: when it ends, however
@@ -74,7 +76,24 @@ def ended(proc):
     return proc.poll() is not None or getattr(proc, 'expired', False)
 
 
+def full_speed(proc=None):
+    """Windows' power throttling off for proc (None: this process itself). A program with no window showing otherwise
+    runs at a low clock on the slow cores, and its waits of 1 ms take up to 16 (a hidden Mednafen: two to two and a half
+    times as slow)."""
+    class State(ctypes.Structure):
+        _fields_ = [('Version', ctypes.c_ulong), ('ControlMask', ctypes.c_ulong), ('StateMask', ctypes.c_ulong)]
+
+    POWER_THROTTLING, EXECUTION_SPEED, IGNORE_TIMER_RESOLUTION = 4, 1, 4
+    state = State(1, EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, 0)
+    handle = int(proc._handle) if proc else -1      # -1: this process, as GetCurrentProcess gives it
+    if not ctypes.windll.kernel32.SetProcessInformation(ctypes.c_void_p(handle), POWER_THROTTLING,
+                                                        ctypes.byref(state), ctypes.sizeof(state)):
+        print('Mednafen stays throttled by Windows: it will run slowly', file=sys.stderr, flush=True)
+
+
 def guard(proc, name, life=LIFE):
+    if os.name == 'nt':
+        full_speed(proc)
     if life is None:
         return
     if os.name == 'nt':
