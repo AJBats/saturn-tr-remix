@@ -410,7 +410,7 @@ class Ladder:
         return self.words[c]
 
 
-def apply(lvl, table, tables=3, table_bytes=32, others=()):
+def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None):
     """The level's room colour tables on the two ladders, their copies and block added; the coarse one."""
     from texart import to_rgb
     rooms, _ = level_colours(lvl, table)
@@ -444,6 +444,8 @@ def apply(lvl, table, tables=3, table_bytes=32, others=()):
     deltas = [(at - lo) // 8 for at in (rgb_at, fine_at)]
     if (fine_at - lo) % 8 or (rgb_at - lo) % 8:
         raise ValueError("hue rows: the copies aren't 8-byte apart from the tables")
+    if before_block:         # the block is to be the last
+        before_block(coarse)
     table.add_segment(struct.pack(">4I2I", *BLOCK_MAGIC, *deltas) + bytes(step_codes(light_curve(lvl, table)))
                       + struct.pack(">1024I", *longs))
     print(f"{lvl.name}: two hue ladders, {len(fine.rows)} fine rows and {len(coarse.rows)} coarse, "

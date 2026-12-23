@@ -29,7 +29,7 @@ WATER_SIGHT = int(os.environ.get("WATER_SIGHT", "1"))
 def underwater(lvl):
     """The colour tables of the static meshes and items in water rooms and those up to WATER_SIGHT doorways away,
     which a camera under water sees tinted (saturn/render.cpp gCameraWater): the tint is a colour added, which
-    palette numbers can't take, so they stay RGB."""
+    palette numbers can't take, so these tables get their own colours too, right after the row numbers."""
     water = [bool(room.flags & 1) for room in lvl.rooms]
     for _ in range(WATER_SIGHT):
         water = [w or any(water[p[0]] for p in room.portals) for room, w in zip(lvl.rooms, water)]
@@ -51,9 +51,8 @@ def world_tables(lvl):
     if os.environ.get("HUE_OBJECTS") == "0":
         return set()
     names = {v: k for k, v in trsat.item_types().items()}
-    wet = underwater(lvl)
     return {lut for lut, who in USERS(lvl).items()
-            if lut not in wet and all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
+            if all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
 
 
 USERS, TABLES = itemtables.users, itemtables.tables
@@ -64,26 +63,49 @@ material = facepack.Materials.add
 
 def material_on_rows(self, key, w0, w1, w2, flags):
     if key[0] == "texture" and w1 & 0xFFFF in HUE_COLR:
-        flags = facepack_MAT_HUE
+        flags = facepack_MAT_HUE | (facepack_MAT_HUE_WET if w1 & 0xFFFF in WET_COLR else 0)
     return material(self, key, w0, w1, w2, flags)
 
 
 facepack.Materials.add = material_on_rows
-facepack_MAT_HUE = 2        # renderer/faces.h
-HUE_COLR = set()
+facepack_MAT_HUE, facepack_MAT_HUE_WET = 2, 4        # renderer/faces.h
+HUE_COLR, WET_COLR = set(), set()
 
 
 def drop_unread_on_rows(self):
+    luts = world_tables(self.lvl)
+    at = lambda e: (e[1] << 3) - pack_level.VRAM_TEX_BASE - self.obj_off
+    on = [i for i, e in enumerate(self.entries) if at(e) in luts]
+    wet = sorted({at(self.entries[i]) for i in on} & underwater(self.lvl))
+    lights, steps, moved = TABLES(self.lvl), itemtables.object_steps(), {}
+
+    def pairs(rows):
+        blob = b""
+        for n, lut in enumerate(wet):
+            words = struct.unpack_from(">16H", self.blob, self.obj_off + lut)
+            blob += struct.pack(">16H", *[rows.word(c) for c in words])
+            blob += struct.pack(">16H", *[itemtables.stored(c, lights[lut], steps) if lut in lights else c for c in words])
+            moved[lut] = n * 2 * pack_level.TABLE_BYTES
+        base = self.add_segment(blob)
+        for lut in wet:
+            moved[lut] += base
+
     self.hue = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
-                             sorted(self.obj_off + lut for lut in world_tables(self.lvl)))
-    luts = {self.obj_off + lut for lut in world_tables(self.lvl)}
-    on = [i for i, e in enumerate(self.entries) if (e[1] << 3) - pack_level.VRAM_TEX_BASE in luts]
-    for lut in {(self.entries[i][1] << 3) - pack_level.VRAM_TEX_BASE for i in on}:
-        words = struct.unpack_from(">16H", self.blob, lut)
-        struct.pack_into(">16H", self.blob, lut, *[self.hue.word(c) for c in words])
+                             sorted(self.obj_off + lut for lut in luts), pairs)
+    for lut in {at(self.entries[i]) for i in on} - set(wet):
+        words = struct.unpack_from(">16H", self.blob, self.obj_off + lut)
+        struct.pack_into(">16H", self.blob, self.obj_off + lut, *[self.hue.word(c) for c in words])
+    both = [i for i in on if at(self.entries[i]) in moved]
+    for i in both:
+        to = moved[at(self.entries[i])]
+        self.entries[i][1] = (pack_level.VRAM_TEX_BASE + to) >> 3
+        pixels, colors, _, ends = self.sources[i]
+        self.sources[i] = (pixels, colors, to, ends)
     drop_unread(self)
     HUE_COLR.update(self.entries[i][1] for i in on)
-    print(f"{self.lvl.name}: {len(HUE_COLR)} colour tables of objects among the walls on the coarse rows")
+    WET_COLR.update(self.entries[i][1] for i in both)
+    print(f"{self.lvl.name}: {len(HUE_COLR)} colour tables of objects among the walls on the coarse rows, "
+          f"{len(WET_COLR)} of them with their own colours too")
 
 
 def pack_on_rows(self):

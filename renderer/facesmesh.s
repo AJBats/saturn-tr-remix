@@ -51,6 +51,7 @@
     .equ    VOIDS_NONE,     2       ! faces.h FaceVoidWay
     .equ    MAT_SHADEABLE,  1
     .equ    MAT_HUE,        2
+    .equ    MAT_HUE_WET,    4
     .equ    MESH_INSIDE,    1
     .equ    MESH_WATER,     2
     .equ    TRI_PARALLELOGRAM, 1
@@ -374,12 +375,16 @@ prof_shade_e\@:
     mov.l   @(12, r14), r0
     tst     #MAT_HUE, r0
     bt      6f
+    tst     #MAT_HUE_WET, r0
+    bf      5f
     bsr     .LhueObject
     nop
     bra     3f
     nop
-6:
-    mov.l   @(40, r13), r6      ! shadeLevel
+5:  mov.l   @(4, r9), r0        ! w1: the table after it, the colours themselves
+    add     #4, r0
+    mov.l   r0, @(4, r9)
+6:  mov.l   @(40, r13), r6      ! shadeLevel
     mov     #4, r14
     shll8   r14                 ! 1024
     WATER   r1
