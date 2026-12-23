@@ -762,6 +762,42 @@ __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* ca
     return visible;
 }
 
+// The frame's items to pose. A door that swings into a room (MeshStore.reach) stands there while its own room, seen
+// through a sliver of doorway, fades to black (rooms.h roomsFades): in view, the room beyond fades it if that is
+// lighter. Only frames with a room fading look.
+__attribute__((noinline, section(".itemsight"))) void render::poseUseDoors(const DrawList &list)
+{
+    poseUse(list);
+    const uint8_t* fades = roomsFades();
+    const uint8* store = (const uint8*)osMeshStore();
+    const uint32 reach = ((const MeshStore*)store)->reach;
+    if (!fades || !reach)
+        return;
+    const uint16* first = (const uint16*)(store + reach);
+    const uint16* doors = first + 2 + 2 * first[0];
+    const uint16* end = doors + 2 * first[1];
+    uint32_t listed;
+    const FaceRoom* jobs = roomsJobs(listed);
+    for (uint32 i = 0; i < list.itemCount; i++)
+    {
+        PoseLight &light = list.lights[i];
+        const uint32 own = fades[light.room];
+        for (const uint16* d = doors; own && d < end; d += 2)
+        {
+            if (d[0] != list.items[i].item || fades[d[1]] >= fades[light.room])
+                continue;
+            for (uint32 k = 0; k < listed; k++)
+            {
+                if (jobs[k].room == d[1])
+                {
+                    light.room = uint8(d[1]);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 // --- the shaded copies of colour tables ----------------------------------------
 
 // TR shade 0 (lit) .. 31 (dark) as a gouraud level (16 = colour unchanged:
