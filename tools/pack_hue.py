@@ -23,10 +23,16 @@ drop_unread, pack = Table.drop_unread, Table.pack
 WORLD = ("BLOCK_", "DOOR_", "TRAP_DOOR", "SWITCH", "BRIDGE", "KEY_HOLE", "PUZZLE_HOLE", "PUZZLE_DONE", "DROP_BLOCK", "COLUMN")
 
 
+WATER_SIGHT = int(os.environ.get("WATER_SIGHT", "1"))
+
+
 def underwater(lvl):
-    """The colour tables of the static meshes and items placed in water rooms: the water's tint is a colour
-    added, which palette numbers can't take, so they stay RGB."""
+    """The colour tables of the static meshes and items in water rooms and those up to WATER_SIGHT doorways away,
+    which a camera under water sees tinted (saturn/render.cpp gCameraWater): the tint is a colour added, which
+    palette numbers can't take, so they stay RGB."""
     water = [bool(room.flags & 1) for room in lvl.rooms]
+    for _ in range(WATER_SIGHT):
+        water = [w or any(water[p[0]] for p in room.portals) for room, w in zip(lvl.rooms, water)]
     ids = {m["mesh_id"] for room, w in zip(lvl.rooms, water) if w for m in room.static_meshes}
     types = {i["type"] for i in lvl.items if water[i["room"]]}
     meshes, luts = trsat.meshes(lvl), set()
