@@ -3234,7 +3234,9 @@ def ps1_objects(lvl, psx):
         groups.append([(tile * 8, t["w"], t["h"], ((t["clut"] + tile) & 0xFFFF) * 8, k > 0 or t["tile"] == 1)
                        for k, tile in enumerate(tiles)])
     if ps1:
-        lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups)
+        there, clear, trimmed = ps1art.object_faces_there(lvl, psx)
+        there = [there[i].most_common(1)[0][0] if i in there else None for i in range(len(groups))]
+        lvl.object_tex_data, objects = ps1art.recolour(ps1, lvl.object_tex_data, groups, (psx, there, clear, trimmed))
     object_groups = groups
     groups = [[(t["tile"] * 8, t["w"], t["h"], ((t["clut"] + t["tile"]) & 0xFFFF) * 8, False)] for t in lvl.item_textures]
     if ps1:
