@@ -17,6 +17,7 @@ import numpy as np
 
 import texart
 import trpsx
+import trsat
 
 MATCH_MAX = 3.5     # mean channel difference (of 31) past which two textures aren't the same picture
 
@@ -345,19 +346,76 @@ def scaled(c):
     return 0x8000 | sum(min(31, round(((c >> s) & 31) / 0.9)) << s for s in (0, 5, 10))
 
 
-def recolour(ps1, data, textures):
+SAME_DRAWING = 0.9      # laid()'s share from which the PlayStation's picture is the Saturn's drawing
+
+
+def object_faces_there(lvl, psx):
+    """Per object texture of the Saturn's, how many faces of its models and statics have each of the PlayStation's
+    object textures on the same corners of the same mesh: {texture: Counter}."""
+    ours, theirs = trsat.meshes(lvl, edited=False), trpsx.meshes(psx)
+    models = {m["type"]: m for m in psx.models}
+    statics = {s["id"]: s for s in psx.static_meshes}
+    pairs = {(m["start"] + k, models[m["type"]]["start"] + k) for m in lvl.models if m["type"] in models
+             for k in range(min(m["count"], models[m["type"]]["count"]))}
+    pairs |= {(s["mesh"], statics[s["id"]]["mesh"]) for s in lvl.static_meshes if s["id"] in statics}
+    there = collections.defaultdict(collections.Counter)
+    for i, j in sorted(pairs):
+        a, b = ours[i], theirs[j]
+        at = {frozenset(b.vertices[k] for k in v): t for v, t in b.triangles + b.quads}
+        for kind, idx, flags in a.faces:
+            if kind in (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR):
+                continue
+            which = at.get(frozenset(a.vertices[k] for k in idx))
+            if which is not None and which >= 256:      # the first 256 are plain colours
+                t = flags & 0x1FFF if kind == trsat.MESH_T_TEX_WHOLE else flags & 0xFFF if kind in trsat.MESH_TRIANGLES else flags >> 4
+                there[t][which] += 1
+    return there
+
+
+def laid(psx, which, texels, colors, variant):
+    """The PlayStation's object texture `which` on a Saturn object tile, laid the way nearest it in colour and
+    brought to its size: (its 15-bit colours, the texels drawn on both, how far it is the same drawing), or None
+    with too few of them."""
+    t = psx.object_textures[which]
+    x0, y0, x1, y1 = rect(t)
+    rows = np.frombuffer(psx.tiles[t["tile"]], dtype=np.uint8).reshape(256, 128)[y0:y1]
+    theirs = np.array(psx.cluts[t["clut"]])[np.stack([rows & 15, rows >> 4], axis=2).reshape(y1 - y0, 256)[:, x0:x1]]
+    solid = (np.array(colors) & 0x8000) != 0
+    if variant:
+        solid[15] = False
+    h, w = texels.shape
+    ours = texart.to_rgb(colors)[texels].astype(int)
+    best = None
+    for o in orientations(theirs):
+        o = o[np.arange(h) * o.shape[0] // h][:, np.arange(w) * o.shape[1] // w]
+        mask = solid[texels] & (o != 0)
+        if mask.sum() < 8:
+            continue
+        rgb = np.stack([(o >> s) & 31 for s in (0, 5, 10)], axis=2)
+        d = float(np.abs(rgb - ours)[mask].mean())
+        if best is None or d < best[0]:
+            best = (d, o, mask)
+    if best is None:
+        return None
+    _, o, mask = best
+    return o & 0x7FFF, mask, same_layout(texels[mask], o[mask])
+
+
+def recolour(ps1, data, textures, there=None):
     """A blob of the Saturn's 4-bit textures (objects', sprites' or inventory items') with every
     colour table the PlayStation's colours: textures is a list of groups (one texture's tiles, a
     triangle's variants among them), each tile (texel offset, w, h, table offset, variant). A table
     entry takes the PlayStation colour its texels lie on most; one whose tile found no picture, or
     that no texel uses, the colour its own group or the level gave the same Saturn colour, or
-    scaled(). Returns the new blob and (tiles matched, tiles)."""
+    scaled(). there: (the PlayStation's level, per group its object texture on the same faces or None): that
+    picture is taken first where it is the same drawing, and where the tile found none by looks. Returns the new blob and (tiles matched, tiles)."""
     out = bytearray(data)
     level = {}      # Saturn colour -> {PlayStation colour: texels}
     found = []
     tiles = matched = 0
-    for group in textures:
+    for number, group in enumerate(textures):
         own = {}
+        which = there[1][number] if there else None
         entries = []
         for pix, w, h, lut, variant in group:
             if not w or not h or pix + w * h // 2 > len(data) or lut + 32 > len(data):
@@ -366,7 +424,10 @@ def recolour(ps1, data, textures):
             colors = struct.unpack_from(">16H", data, lut)
             texels = texart.texels_of(bytes(data[pix:pix + w * h // 2]), w, h)
             fit = {}
-            hit = ps1.near(texels, colors, variant)
+            placed = laid(there[0], which, texels, colors, variant) if which is not None else None
+            hit = placed[:2] if placed and placed[2] >= SAME_DRAWING else ps1.near(texels, colors, variant)
+            if not hit and placed:
+                hit = placed[:2]
             if hit:
                 matched += 1
                 theirs, mask = hit
