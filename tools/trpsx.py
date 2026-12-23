@@ -168,7 +168,12 @@ def load(data_dir, name):
     for flipped in (False, True):
         for tag in ("GND_ZONE", "GND_ZON2", "FLY_ZONE"):
             lvl.zones[(tag, flipped)] = list(r.unpack(f"{count}H"))
-    r.skip(r.u32(), 2)  # animated textures
+    # animated textures: ranges of object textures shown in turn
+    words = list(r.unpack(f"{r.u32()}H"))
+    lvl.anim_ranges, at = [], 1
+    for _ in range(words[0] if words else 0):
+        lvl.anim_ranges.append(words[at + 1:at + 2 + words[at]])
+        at += 2 + words[at]
     lvl.items = []
     for _ in range(r.u32()):
         t, room, x, y, z, rot, inten, flags = r.unpack("HHiiihhH")
