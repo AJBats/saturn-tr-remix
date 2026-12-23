@@ -113,8 +113,8 @@ void vdp1Plot();
 // transparent clear and void fills): black.
 void vdp2SetBackColor(uint16_t color);
 
-// Calls fn from the vblank-out interrupt once the next frame VDP1 draws is on
-// screen (nullptr cancels). Call with VDP1 idle, so that frame is a new one.
+// Calls fn from an interrupt in the vertical blank the next frame VDP1 draws is to
+// come on screen in (nullptr cancels). Call with VDP1 idle, so that frame is a new one.
 void vdp1OnNextFrame(void (*fn)());
 
 // The frame of the next vdp1Plot (not of a plot queued before it) stays in
