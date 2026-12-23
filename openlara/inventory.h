@@ -201,7 +201,7 @@ struct Inventory
     int32   optionsCount;
     int32   optionsWidth;
     int32   optionsHeight;
-    int32   optionsShown;       // rows on show at once, the list scrolled to the chosen one; 0: all
+    bool    optionsList;        // the levels' lists: LIST_ROWS on show at once, scrolled to the chosen one, on black
 
     int32 gammaWait;            // ticks till held left or right steps the gamma again
     bool controlsShown;         // the Controls page, the title's picture dimmed under it
@@ -240,6 +240,9 @@ struct Inventory
         OPT_VALUE,
         OPT_TEXT
     };
+
+    #define LIST_ROWS   5       // retail's requester's
+    #define LIST_ARROW  16      // the strips over and under them for the arrows
 
     #define OPTION(t,s,v)\
         options[optionsCount].type  = t;\
@@ -1445,7 +1448,7 @@ struct Inventory
     // level "Current Position" if it holds one, chosen first.
 #ifndef NO_LEVEL_STARTS
     // Start Game at the title: a new game in the Caves, or any play level as the playtest bot reached it in its
-    // 100% run (game.h levelStartTake), nine rows on show at once.
+    // 100% run (game.h levelStartTake).
     void initStartList()
     {
         optionsWidth = 272;
@@ -1456,9 +1459,7 @@ struct Inventory
                 OPTION_BTN(gLevelInfo[id].title, id);
             }
         }
-        optionsShown = 9;
-        optionsHeight = 4 + 18 * X_MIN(optionsCount, optionsShown);
-        optionIndex = 0;
+        optionsList = true;
     }
 #endif
 
@@ -1486,6 +1487,7 @@ struct Inventory
             OPTION_TEXT(STR_NO_SAVE_GAMES);
         }
         optionIndex = (chosen >= 0) ? chosen : (optionsCount - 1);
+        optionsList = true;
     }
 
     // The Graphics item: up and down pick a row, left and right change it,
@@ -1879,7 +1881,7 @@ struct Inventory
         optionIndex = 0;
         optionsWidth = 216;
         optionsHeight = 4;
-        optionsShown = 0;
+        optionsList = false;
 
         InvSlot slot = itemsList[itemIndex];
 
@@ -1929,21 +1931,36 @@ struct Inventory
 
         int32 w = optionsWidth;
         int32 h = optionsHeight;
+        int32 first = 0, last = optionsCount;
+        const bool scrolled = optionsList && optionsCount > LIST_ROWS;
+        if (scrolled)
+        {
+            first = X_CLAMP(optionIndex - LIST_ROWS / 2, 0, optionsCount - LIST_ROWS);
+            last = first + LIST_ROWS;
+            h = 4 + 18 * LIST_ROWS + 2 * LIST_ARROW;
+        }
         int32 y = (LAYOUT_HEIGHT - h) / 2 - 12;
 
-        renderFill((FRAME_WIDTH - w) / 2 + 1, y + 1, w - 2, h - 2, 25, 2);
+        // a list's rows are read over black, as retail's
+        renderFill((FRAME_WIDTH - w) / 2 + 1, y + 1, w - 2, h - 2, optionsList ? 0 : 25, 2);
         renderBorder((FRAME_WIDTH - w) / 2, y, w, h, 14, 10, 2);
+
+        if (scrolled)
+        {
+            // more above, more below
+            if (first) {
+                drawText(0, y + 18, "[", TEXT_ALIGN_CENTER);
+            }
+            if (last < optionsCount) {
+                drawText(0, y + h - 3, "]", TEXT_ALIGN_CENTER);
+            }
+            y += LIST_ARROW;
+        }
 
         w -= 4;
         h = 18;
         y += 2;
 
-        int32 first = 0, last = optionsCount;
-        if (optionsShown && optionsCount > optionsShown)
-        {
-            first = X_CLAMP(optionIndex - optionsShown / 2, 0, optionsCount - optionsShown);
-            last = first + optionsShown;
-        }
         for (int32 i = first; i < last; i++)
         {
             const Option &opt = options[i];

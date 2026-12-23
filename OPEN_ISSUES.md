@@ -695,6 +695,15 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 456. The Load Game list fills the screen late in the game, over "GAME OVER" and "Load Game"
+*Severity: visible · Confidence: confirmed in Mednafen · Fix: on branch `load-list` (2026-12-22)*
+
+- Reported 2026-12-22, the user, on the Saturn at 240 lines: dead in the Obelisk of Khamoon, the list's 12 rows ran from the top of the screen over GAME OVER at one end and the page's name at the other, with the passport behind the text. All 15 levels and Current Position would be 16 rows, 292 lines tall.
+- Retail's requester (`06028198`, its record at `06062484`) shows five rows of 18, scrolled to the chosen one, on black, with a mark at the top or bottom where there is more.
+- **Fix:** the same five rows, on black, the ring's arrows for the marks. Current Position still comes chosen, and up from the first row still goes to the last. The title's Start Game list of levels (nine rows before) is drawn the same way. No heading: the page's name under it says Load Game.
+- 56 bytes of code, 16 bytes less for a level.
+- Mednafen, a game saved at the Obelisk's crystal: after dying and in play, at 224 and 240 lines, with 3, 11 and 15 levels reached; at the title, 224 lines, where a level picked from the scrolled list (City of Khamoon) is the one that loaded.
+
 ### 454. The health bar loses its frame and background when the scene is full
 *Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
 

@@ -502,10 +502,10 @@ void renderBolt(int32 x1, int32 y1, int32 z1, int32 x2, int32 y2, int32 z2, int3
     #undef CORNER
 }
 
-// Darkens the frame under the rectangle (VDP1 halves it; shade is ignored).
+// Darkens the frame under the rectangle (VDP1 halves it), or paints it black for a shade of 0.
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z)
 {
-    renderRect(x, y, width, height, FACE_TYPE_FILL_S, 0, z);
+    renderRect(x, y, width, height, shade ? FACE_TYPE_FILL_S : FACE_TYPE_LINE_V, RGB(0, 0, 0), z);
 }
 
 // Border colours are grey levels 0..31.
