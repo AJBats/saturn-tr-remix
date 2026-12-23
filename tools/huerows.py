@@ -382,7 +382,7 @@ def hue_spread(v, w, k):
     """k hues of colours v weighted w for the least colour error: seeded one by one where the error left is
     most, then k-means; and that error."""
     d = v / np.maximum(v.max(1, keepdims=True), 1e-9)
-    weight = w * v.max(1) ** 2
+    weight = w * v.max(1)       # dark colours count for their share: a cast shows as much on them
     apart = lambda hues: (((d[:, None] - np.array(hues)[None]) ** 2) * WEIGHTS).sum(2)
     hues = [d[weight.argmax()]]
     while len(hues) < k:

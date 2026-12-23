@@ -1587,7 +1587,7 @@ static void rebaseInit(uint32 count)
 // and darkens those pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with
 // the line colour screen, black, inserted under the sprites. Other pixels, RGB ones among them, stay at
 // priority 6 and aren't mixed. The rows, step codes and copies' distances come in a block at the
-// end of the level's textures, which goes once read (os.cpp osLoadLevel). A trial: not on a level with a VDP2 floor.
+// end of the level's textures, which goes once read (os.cpp osLoadLevel). A trial.
 struct HueBlock                             // tools/huerows.py block
 {
     uint32 magic[4];
@@ -1599,6 +1599,8 @@ struct HueBlock                             // tools/huerows.py block
 #define SPCTL_CALC_PRI5     0x1500      // colour calculation where the priority number is 5
 #define CCCTL_SPCCEN        0x0040      // colour calculation on sprites, by ratio, the top image's
 #define LNCLEN_SPLCEN       0x0020      // the line colour screen inserted under the sprites
+#define LNCLEN_R0LCEN       0x0010      // ... and under the plane
+#define CCCTL_R0CCEN        0x0010
 #define LINE_COLOUR_ADDR    0x7FFFC     // its table, a word: CRAM 0, black; before the back screen's colour
 #define VDP2_CCRS(n)        REG16(0x25F80100 + 2 * (n))
 
@@ -1644,7 +1646,7 @@ static void hueCapture(uint16_t* pixels, uint32_t count)
 
 static void hueInit()
 {
-    const bool on = gHueLoaded.on && !planeLevel();
+    const bool on = gHueLoaded.on && (!planeLevel() || planeHue());
     render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, gHueLoaded.codes, gHueLoaded.rgb, gHueLoaded.fine);
     screenSpriteCalc(on);
     if (on)
@@ -1657,8 +1659,8 @@ static void hueInit()
             // (strength 0 is never mixed: priority register 2)
             VDP2_CCRS(n) = uint16((31 - render::gHueStrengths[2 * n + 1]) << 8 | (31 - X_MIN(render::gHueStrengths[2 * n], 31)));
         }
-        VDP2_LNCLEN = LNCLEN_SPLCEN;
-        VDP2_CCCTL = CCCTL_SPCCEN;
+        VDP2_LNCLEN = LNCLEN_SPLCEN | (planeLevel() ? LNCLEN_R0LCEN : 0);
+        VDP2_CCCTL = CCCTL_SPCCEN | (planeLevel() ? CCCTL_R0CCEN : 0);     // the plane's fog, its ratio by line (plane.cpp)
     }
     else if (!planeLevel()) {
         VDP2_LNCLEN = VDP2_CCCTL = 0;

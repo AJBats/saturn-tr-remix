@@ -67,6 +67,7 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define CHCTLB_R0       0x0100      // RBG0: 16 colours, 2 x 2 cells
 #define PNCR_TWO_WORD   0x0000
 #define KTCTL_FIXED     0x1111      // coefficients, both sets: a line's, two words, kx = ky, the depth on top
+#define KTCTL_HUE       0x0101      // ... no line colour of the table's: on hue rows it's black everywhere
 #define RBG0_PRIORITY   1           // under the picture (2) and the frames (6)
 #define RPMD_A          0
 #define RPMD_B          1
@@ -89,6 +90,7 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define LINE_COLOURS    128         // ... the table's 7 bits of depth
 #define LCTAU_BY_LINE   0x8000      // a word for each line
 #define LNCLEN_R0       0x0010      // RBG0's colour calculation takes the line colour screen
+#define RAMCTL_RBG0_HUE 0x23B0      // ... CRAM as 1024 colours of 8 bits a channel
 #define CCCTL_ADD_R0    0x0110      // ... added, RBG0 alone
 
 #define CENTER_X        176
@@ -150,6 +152,7 @@ struct Fog
 // union clip (planes.txt clips union).
 #define PLANE_FLOODS        1
 #define PLANE_UNION_CLIP    2
+#define PLANE_HUE           4       // tools/planepack.py HUE: its colours after the hue rows', 8 bits a channel; its fog multiplies
 
 // tools/planepack.py's, at the end of the .PLC.
 struct Info
@@ -274,6 +277,11 @@ void* planeNamesAt()
 bool planeLevel()
 {
     return gLevel;
+}
+
+bool planeHue()
+{
+    return gLevel && (gInfo.flags & PLANE_HUE);
 }
 
 bool planeUnionClip()
@@ -460,12 +468,24 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
         info[i] = from[i];
     }
 
-    // CRAM's the 2048 colours' way before it's written
-    VDP2_RAMCTL = RAMCTL_TEXT | 0x1000;
-    volatile uint16_t* colours = (volatile uint16_t*)(VDP2_VRAM + CELLS_AT + cellsOnly);
-    volatile uint16_t* cram = (volatile uint16_t*)VDP2_CRAM;
-    for (uint32_t i = 0; i < colourBytes / 2; i++) {
-        cram[i] = colours[i];
+    if (gInfo.flags & PLANE_HUE)
+    {
+        // CRAM's the 1024 colours' way already, the hue rows' (render.cpp renderHueLoaded): the plane's after them
+        volatile uint32_t* colours = vram32(CELLS_AT + cellsOnly);
+        volatile uint32_t* cram = (volatile uint32_t*)VDP2_CRAM + colours[0];
+        for (uint32_t i = 0; i < colours[1]; i++) {
+            cram[i] = colours[2 + i];
+        }
+    }
+    else
+    {
+        // CRAM's the 2048 colours' way before it's written
+        VDP2_RAMCTL = RAMCTL_TEXT | 0x1000;
+        volatile uint16_t* colours = (volatile uint16_t*)(VDP2_VRAM + CELLS_AT + cellsOnly);
+        volatile uint16_t* cram = (volatile uint16_t*)VDP2_CRAM;
+        for (uint32_t i = 0; i < colourBytes / 2; i++) {
+            cram[i] = colours[i];
+        }
     }
 
     gCellsEnd = CELLS_AT + cellsOnly;
@@ -496,7 +516,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
         }
     }
     VDP2_RPRCTL = 0;
-    VDP2_KTCTL = KTCTL_FIXED;
+    VDP2_KTCTL = gInfo.flags & PLANE_HUE ? KTCTL_HUE : KTCTL_FIXED;
     VDP2_KTAOF = (CELLS_AT >> 18) * 0x0101;
     VDP2_WPSX1 = 0;                     // lines 0 to the horizon, whole, in listChanging
     VDP2_WPSY1 = 0;
@@ -525,7 +545,7 @@ void planeReady()
     if (!gLevel)
         return;
     waitVblank();
-    VDP2_RAMCTL = RAMCTL_RBG0;
+    VDP2_RAMCTL = planeHue() ? RAMCTL_RBG0_HUE : RAMCTL_RBG0;
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = NO_ACCESS;
     gBankOurs = true;
     vdp1OnChange(listChanging);
@@ -579,17 +599,20 @@ static inline int32_t tableHeight(int32_t height, int32_t downMost, int32_t down
 // frame's fog lines, unless it changes nothing.
 static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, int32_t s, uint32_t level, uint32_t water)
 {
-    const uint32_t greenBlue = gInfo.fog[s][level];
+    // on hue rows its fog is a ratio with black, as the walls' light, the water's red still an offset
+    const bool hue = gInfo.flags & PLANE_HUE;
+    const uint32_t ratio = hue ? gInfo.fog[s][level] : 0;
+    const uint32_t greenBlue = hue ? 0 : gInfo.fog[s][level];
     const uint32_t red = greenBlue + water > FOG_STEPS ? FOG_STEPS : greenBlue + water;
     int32_t n = f.fogCount;
-    if (n && f.fog[n - 1].red == red && f.fog[n - 1].greenBlue == greenBlue)
+    if (n && f.fog[n - 1].red == red && f.fog[n - 1].greenBlue == greenBlue && f.fog[n - 1].ratio == ratio)
         return;
     if (n && f.fog[n - 1].line == y) {
         n--;
     } else if (n == FOG_LINES) {
         return;
     }
-    f.fog[n] = { uint8_t(y), uint8_t(red), uint8_t(greenBlue) };
+    f.fog[n] = { uint8_t(y), uint8_t(red), uint8_t(greenBlue), uint8_t(ratio) };
     f.fogCount = uint8_t(n + 1);
 }
 
@@ -648,9 +671,10 @@ static void fogThin(Frame &f)
         while (at + 1 < count && f.fog[at + 1].line <= y + FOG_THIN / 2) {    // the fog at y's middle line
             at++;
         }
-        if (y >= SCREEN_HEIGHT || (n && thin[n - 1].red == f.fog[at].red && thin[n - 1].greenBlue == f.fog[at].greenBlue))
+        if (y >= SCREEN_HEIGHT || (n && thin[n - 1].red == f.fog[at].red && thin[n - 1].greenBlue == f.fog[at].greenBlue &&
+                                      thin[n - 1].ratio == f.fog[at].ratio))
             continue;
-        thin[n] = { uint8_t(y), f.fog[at].red, f.fog[at].greenBlue };
+        thin[n] = { uint8_t(y), f.fog[at].red, f.fog[at].greenBlue, f.fog[at].ratio };
         n++;
         last = y;
     }

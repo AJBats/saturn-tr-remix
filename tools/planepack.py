@@ -793,6 +793,39 @@ def line_fog(chosen, fog, cells, names, cram, maps, name):
     return steps
 
 
+# On hue rows (tools/pack_hue.py): the plane's colours are 8 bits a channel, HUE['palettes'] palettes of 16 from CRAM
+# colour 16 * HUE['first'] on, the hue rows before them; its light multiplies, as the PlayStation's, and its fog
+# is a ratio with black at each line (saturn/plane.cpp PLANE_HUE).
+HUE = None
+PLANE_HUE = 4
+HUE_BASE = 13               # the light that leaves a colour as it is
+
+
+def hue_steps(lit, tex_of):
+    """Each texture's lights for its palettes, all HUE['palettes'] but one between them: the next always to the
+    texture whose tiles it brings the nearest to their own light, by how much brighter or darker they'd be."""
+    of = {}
+    for key, v in lit.items():
+        of.setdefault(tex_of[key], []).append(math.log(max(v, 0.5)))
+
+    def split(values, k):
+        v = np.sort(np.array(values))
+        at = np.quantile(v, (np.arange(k) + 0.5) / k)
+        for _ in range(30):
+            near = np.abs(v[:, None] - at[None]).argmin(1)
+            at = np.array([v[near == i].mean() if (near == i).any() else at[i] for i in range(k)])
+        return at, float(((v[:, None] - at[None]) ** 2).min(1).sum())
+    now = {t: split(v, 1) for t, v in of.items()}
+    more = {t: split(v, 2) for t, v in of.items()}
+    for _ in range(HUE['palettes'] - 1 - len(of)):
+        t = max(of, key=lambda t: now[t][1] - more[t][1])
+        now[t], more[t] = more[t], split(of[t], len(more[t][0]) + 1)
+    left = sum(n[1] for n in now.values()) / max(len(lit), 1)
+    print(f"plane on hue rows: {sum(len(n[0]) for n in now.values())} palettes for {len(of)} textures, a tile's light "
+          f"{100 * (math.exp(math.sqrt(left)) - 1):.1f}% off on average")
+    return {t: sorted(n[0]) for t, n in now.items()}
+
+
 def write_art(base, lvl, textures, tiled):
     """base.PLC and base.PLN from the textures as the packer leaves them, the same art
     VDP1 draws. Both empty for a level with no plane."""
@@ -864,6 +897,13 @@ def write_art(base, lvl, textures, tiled):
             return tex_of[key], int(v + 1 - (BAYER[mz % 4][mx % 4] + 0.5) / 16)
         return tex_of[key], int(v + 0.5)
 
+    if HUE:
+        lights = hue_steps(lit, tex_of)
+
+        def level_of(key, step):
+            v = math.log(max(lit[key], 0.5))
+            return tex_of[key], min(range(len(lights[tex_of[key]])), key=lambda i: abs(lights[tex_of[key]][i] - v))
+
     # the light's steps: as fine as the palettes allow with every sector plain
     for step in range(1, LEVELS):
         used = {level_of(key, step) for key in lit}
@@ -884,7 +924,7 @@ def write_art(base, lvl, textures, tiled):
     steep = {}
     for s, kind in enumerate(SETS):
         for spot, tile in tiled[kind].items():
-            if 'paint' in mode and max(tile.levels) - min(tile.levels) >= STEEP:
+            if 'paint' in mode and not HUE and max(tile.levels) - min(tile.levels) >= STEEP:
                 steep.setdefault(key_of(tile), []).append((s, spot))
     order = sorted(steep, key=lambda k: (-(max(k[4]) - min(k[4])), -len(steep[k]), k))
 
@@ -944,6 +984,24 @@ def write_art(base, lvl, textures, tiled):
     for (tex, low), p in rung_of.items():
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
 
+    if HUE:
+        first = HUE['first']
+        longs = [0] * (HUE['palettes'] * 16)
+        for (tex, k), p in palette_of.items():
+            for i, c in enumerate(textures.sources[tex][1]):
+                r, g, bl = [min(255, round((c >> s & 31) * 8 * math.exp(lights[tex][k]) / HUE_BASE)) for s in (0, 5, 10)]
+                longs[p * 16 + i] = bl << 16 | g << 8 | r
+        longs = [first * 16, len(longs)] + longs
+        cram = [h for v in longs for h in (v >> 16, v & 0xFFFF)]
+        cram += [0] * (PALETTES * 16 - len(cram))
+        fog = []
+        for s in range(len(SETS)):
+            v = np.array([lit[k] for k in lit if k[0] == s] or [HUE_BASE], float)
+            fog.append([31 - min(31, max(0, round(32 * float((np.maximum(v - f, 0) / np.maximum(v, 0.5)).mean())) - 0)) for f in range(FOG_LEVELS)])
+        print(f"{lvl.name}: the plane's fog on hue rows, ratios by level: {fog}")
+        palette_of = {key: first + p for key, p in palette_of.items()}
+        black = first + HUE['palettes'] - 1
+
     # the cells: a blank tile first
     cells = bytearray(TILE_BYTES)
     image_at = {}
@@ -959,7 +1017,7 @@ def write_art(base, lvl, textures, tiled):
 
     # the pages: page 0 all blank
     first = CELLS_AT // 0x20
-    blank_name = struct.pack('>HH', BLACK_PALETTE, first)
+    blank_name = struct.pack('>HH', black if HUE else BLACK_PALETTE, first)
     names = bytearray(blank_name * (PAGE_TILES * PAGE_TILES))
     maps = bytearray()
     pages = 1
@@ -1004,8 +1062,8 @@ def write_art(base, lvl, textures, tiled):
     if len(cells) > room:
         raise ValueError(f'{len(cells)} bytes of cells, room for {room}')
 
-    line_steps = line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
-    flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0)
+    line_steps = 0 if HUE else line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
+    flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0) | (PLANE_HUE if HUE else 0)
     info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), flags, line_steps)
     origins = [v for kind in SETS for v in tiled['origin'].get(kind, (NO_ORIGIN, NO_ORIGIN))]
     with trsat.write_new(base + '.PLC') as f:

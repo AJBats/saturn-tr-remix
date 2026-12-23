@@ -3,6 +3,7 @@ trial, apart from pack_level.py so that the levels packed without it are the gam
 
     HUE_CURVE=ps1 python -I tools/pack_hue.py DATA LEVEL OUT.PKD PSXDATA      (as pack_level.py)
 """
+import functools
 import os
 import struct
 import sys
@@ -12,6 +13,7 @@ import facepack  # noqa: E402
 import huerows  # noqa: E402
 import itemtables  # noqa: E402
 import pack_level  # noqa: E402
+import planepack  # noqa: E402
 import trsat  # noqa: E402
 
 Table = pack_level.TextureTable
@@ -27,6 +29,7 @@ WORLD = ("BLOCK_", "MOVING_BLOCK", "DOOR_", "DRAWBRIDGE", "TRAP_", "HAMMER_", "S
 WATER_SIGHT = int(os.environ.get("WATER_SIGHT", "1"))
 
 
+@functools.lru_cache(None)
 def underwater(lvl):
     """The colour tables of the static meshes and items in water rooms and those up to WATER_SIGHT doorways away,
     which a camera under water sees tinted (saturn/render.cpp gCameraWater): the tint is a colour added, which
@@ -47,6 +50,7 @@ def underwater(lvl):
     return luts
 
 
+@functools.lru_cache(None)
 def world_tables(lvl):
     """The colour tables in the level's object textures of the static meshes and WORLD alone."""
     if os.environ.get("HUE_OBJECTS") == "0":
@@ -56,9 +60,18 @@ def world_tables(lvl):
             if all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
 
 
-USERS, TABLES = itemtables.users, itemtables.tables
-# their colours the PlayStation's own, not stored for the additive light
-itemtables.tables = lambda lvl, *a: {lut: at for lut, at in TABLES(lvl, *a).items() if lut not in world_tables(lvl)}
+USERS, TABLES = itemtables.users, functools.lru_cache(None)(itemtables.tables)
+
+
+def tables_off_rows(lvl, *a):
+    """Those on the rows keep the PlayStation's own colours, not stored for the additive light. Both sets are found
+    here, as the level is read: later its meshes are cut (static_trims) and no longer read back."""
+    on = world_tables(lvl)
+    underwater(lvl)
+    return {lut: at for lut, at in TABLES(lvl, *a).items() if lut not in on}
+
+
+itemtables.tables = tables_off_rows
 material = facepack.Materials.add
 
 
@@ -73,7 +86,14 @@ facepack_MAT_HUE, facepack_MAT_HUE_WET = 2, 4        # renderer/faces.h
 HUE_COLR, WET_COLR = set(), set()
 
 
+PLANE_FINE, PLANE_COARSE = 14, 6     # a level with a VDP2 plane: fewer rows, 22 palettes after them for the plane
+
+
 def drop_unread_on_rows(self):
+    if planepack.plan_for(self.lvl.name) and os.environ.get("PLANES") != "0":
+        huerows.FINE_ROWS, huerows.COARSE_ROWS = PLANE_FINE, PLANE_COARSE
+        rows = 1 + PLANE_FINE + PLANE_COARSE
+        planepack.HUE = {"first": rows * 2, "palettes": 64 - rows * 2}
     luts = world_tables(self.lvl)
     at = lambda e: (e[1] << 3) - pack_level.VRAM_TEX_BASE - self.obj_off
     on = [i for i, e in enumerate(self.entries) if at(e) in luts]
