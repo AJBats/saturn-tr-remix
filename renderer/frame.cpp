@@ -59,6 +59,11 @@ void frameClearLines(int32_t lines)
     gClear.w[5] = (gClear.w[5] & ~0xFFFFu) | uint32_t(lines - 1);  // corner C's y
 }
 
+#if defined(SLIVERS) && SLIVERS == 0
+#define EDGE_ONE EDGE_ON
+#else
+#define EDGE_ONE EDGE_SLIVERS
+#endif
 void frameInit(const FrameLevel &level)
 {
     gLevel = level;
@@ -72,7 +77,7 @@ void frameInit(const FrameLevel &level)
     t.slots = texturesSlots();
     t.frame = level.frame;
     t.lod = level.lod;
-    t.edgeLines = level.edges == 2 ? EDGE_LINES : level.edges ? EDGE_ON : EDGE_NONE;
+    t.edgeLines = level.edges == 2 ? EDGE_LINES : level.edges ? EDGE_ONE : EDGE_NONE;
     t.pmod = level.pmod;
     for (int32_t l = 0; l < 3; l++) {
         t.pools[l] = level.pools[l];
