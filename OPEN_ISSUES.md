@@ -707,6 +707,8 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** the packer lists each door and trap door whose leaf, open, shut or between, stands more than 128 past a portal of its room (`tools/pack_level.py` doors_reach_out): 139 in the game, 4 bytes each, after the statics' in MeshStore.reach. After the walk, one whose room isn't listed is drawn with the room it reaches into (`saturn/render.cpp` renderWalkDoors). All of them are models of one node, which roomsItemSeen isn't asked about; the packer refuses another. The list covers every door the test found.
 - Seen, Mednafen, one state run with the list off and on: the golden door's picture is whole and no other changes; the two trap doors come back in 211 of 400 pictures of a stretch.
 - Cost: 272 bytes of program after all other code, no variable, nothing that runs each frame moved. Saturn, release layout, Caves ledge, twice each: master 24.53 -> 24.56 ms, slave 18.43 -> 18.44, 29.97 fps both. Uncommitted builds read 24.60: their longer build name ("-dirty") moves the data by 16 bytes.
+- At the trap doors, slowed Mednafen, 292 frames with a door brought back: master +0.6 ms, VDP1's list +1.7, 30 fps held.
+- **What it costs in sight:** an open door between the camera and her hides her, as it always has while its room is listed. `GONE=1`'s "hide" lines, four or more of six sight lines crossed, the bot's 15 levels: 83 times, 101 s, as it was; 31 more by the fix, 9 s, the longest 1.3 s (LEVEL10B's start). LEVEL7A item 70: 0.4 s.
 
 ### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
 *Severity: visible · Confidence: confirmed (in play, and in retail to the unit) · Fix: on main (2026-12-23), a change from retail; the user is still trying it in play; not run on the Saturn*

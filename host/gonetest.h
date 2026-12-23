@@ -89,6 +89,58 @@ static void goneWalk(const Room* from, const vec3i &eye, const double m[3][3])
     }
 }
 
+// The doors between the camera and Lara: "hide TICK LEVEL ITEM listed 0|1 rays N", its room listed or only beside one
+// that is, and of six lines from the eye to her (feet, hips and head, 100 to each side) those its box crosses.
+static void goneHides(int32 tick, const vec3i &eye, const vec3i &right, const bool* beside, const bool* out)
+{
+    for (int32 i = 0; i < level.itemsCount; i++)
+    {
+        const ItemObj &item = items[i];
+        const bool door = (item.type >= ITEM_DOOR_1 && item.type <= ITEM_DOOR_8) || item.type == ITEM_TRAP_DOOR_1 || item.type == ITEM_TRAP_DOOR_2;
+        if (!door || !item.room || out[item.room - rooms] || (item.flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
+            continue;
+        const bool listed = gGoneIn[item.room - rooms];
+        if (!listed && !beside[item.room - rooms])
+            continue;
+        const AABBs &box = item.getBoundingBox(false);
+        const double lo[3] = { double(box.minX), double(box.minY), double(box.minZ) }, hi[3] = { double(box.maxX), double(box.maxY), double(box.maxZ) };
+        const int32 turn = uint16(item.angle.y) >> 14, sn = turn == 1 ? 1 : turn == 3 ? -1 : 0, cs = turn == 0 ? 1 : turn == 2 ? -1 : 0;
+        int32 rays = 0;
+        for (int32 k = 0; k < 6; k++)
+        {
+            const int32 up[3] = { 50, 380, 700 }, side = k & 1 ? 1 : -1;
+            const vec3i to = _vec3i(players[0]->pos.x + side * right.x, players[0]->pos.y - up[k / 2], players[0]->pos.z + side * right.z);
+            double e[2][3];
+            for (int32 j = 0; j < 2; j++)
+            {
+                const vec3i d = (j ? to : eye) - item.pos;
+                e[j][0] = d.x * cs - d.z * sn; e[j][1] = d.y; e[j][2] = d.x * sn + d.z * cs;
+            }
+            double t0 = 0, t1 = 1;
+            for (int32 j = 0; j < 3; j++)
+            {
+                const double step = e[1][j] - e[0][j];
+                if (fabs(step) < 1e-6) {
+                    if (e[0][j] < lo[j] || e[0][j] > hi[j]) {
+                        t1 = -1;
+                    }
+                    continue;
+                }
+                double u = (lo[j] - e[0][j]) / step, v = (hi[j] - e[0][j]) / step;
+                if (u > v) {
+                    const double w = u; u = v; v = w;
+                }
+                t0 = u > t0 ? u : t0;
+                t1 = v < t1 ? v : t1;
+            }
+            rays += t0 <= t1;
+        }
+        if (rays) {
+            printf("hide %d %d %d listed %d rays %d\n", tick, int32(gLevelID), i, int32(listed), rays);
+        }
+    }
+}
+
 static void goneTell(int32 tick)
 {
     const Camera &c = players[0]->extraL->camera;
@@ -120,6 +172,7 @@ static void goneTell(int32 tick)
             beside[rooms[i].data.portals[k].roomIndex] = true;
         }
     }
+    goneHides(tick, eye, _vec3i(int32(r[0] * 100), 0, int32(r[2] * 100)), beside, out);
     for (int32 i = 0; i < level.itemsCount; i++)
     {
         const ItemObj &item = items[i];
