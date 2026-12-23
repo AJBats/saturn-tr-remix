@@ -482,7 +482,8 @@ BLACK_SIDE = 8          # their texture's quadrants, texels each way
 # other, each with the whole texture: saturn/wall_cuts/<level>.txt, a line "room quad" each by the level's own
 # numbers (a file of its own, so a change repacks that level alone). Only for a texture that is a material (sand,
 # rock) and reads the same repeated. Each piece sorts by its own far corner, so a wall that runs away from the
-# camera no longer goes behind what its near end hides, and warps less.
+# camera no longer goes behind what its near end hides, and warps less. A line "room quad at Y ..." names the heights
+# to cut at, top to bottom, for a wall whose top or foot slopes or that needs its short pieces only where Lara gets near.
 WALL_CUT_STEP = 1024
 
 
@@ -495,7 +496,9 @@ def level_lines(folder, name):
 
 
 def wall_cuts(name):
-    return [(int(words[0]), int(words[1])) for words in level_lines("wall_cuts", name) if len(words) == 2]
+    """(room, quad, None or the heights a line "room quad at Y ..." names)"""
+    return [(int(words[0]), int(words[1]), [int(y) for y in words[3:]] or None)
+            for words in level_lines("wall_cuts", name) if len(words) == 2 or words[2] == "at"]
 
 
 # A line "room quad[,quad...] N [texture ...]" of the same file cuts a wall evenly: the quads, stacked one above the
@@ -505,7 +508,7 @@ def wall_cuts(name):
 def even_cuts(name):
     out = []
     for words in level_lines("wall_cuts", name):
-        if len(words) == 2:
+        if len(words) == 2 or words[2] == "at":
             continue
         quads, parts, textures = [int(q) for q in words[1].split(",")], int(words[2]), [int(t) for t in words[3:]]
         if parts < len(quads) or textures and len(textures) != parts:
@@ -637,34 +640,45 @@ def mip_specs(name):
 
 def cut_walls(lvl):
     """The level's wall cuts made: the quad keeps its number as the top piece, the others are added after the
-    room's last, their new corners on the wall's two upright edges with the light between the ends'."""
+    room's last, their new corners on the wall's two upright edges with the light between the ends'. The end
+    pieces take the slope of a top or a foot that isn't level."""
     cuts = made = 0
-    for index, number in wall_cuts(lvl.name):
+    for index, number, heights in wall_cuts(lvl.name):
         room = next(r for r in lvl.rooms if r.index == index)
         fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
-        top = min(c[1] for c in v)
-        ends = {(c[0], c[2]): max(o[1] for o in v if (o[0], o[2]) == (c[0], c[2])) for c in v}
-        bottom = min(ends.values())     # of a wall standing on a ramp, its shorter edge's: the last piece takes the slope
-        if len(ends) != 2 or bottom <= top or any((x, top, z) not in [c[:3] for c in v] for x, z in ends):
-            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall with a level top")
-        # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
-        last = min(bottom, max(ends.values()) - WALL_CUT_STEP // 4)
-        levels = [top] + list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP)) + [bottom]
+        where = f"{lvl.name} room {index} quad {number}"
+        edges = {}
+        for x, y, z, _ in v:
+            edges.setdefault((x, z), []).append(y)
+        if len(edges) != 2 or any(len(set(ys)) != 2 for ys in edges.values()):
+            raise ValueError(f"{where}: not an upright wall")
+        top, bottom = max(min(ys) for ys in edges.values()), min(max(ys) for ys in edges.values())
+        if heights is None:
+            # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
+            if bottom <= top or any(min(ys) != top for ys in edges.values()):
+                raise ValueError(f"{where}: not an upright wall with a level top")
+            last = min(bottom, max(max(ys) for ys in edges.values()) - WALL_CUT_STEP // 4)
+            inner = list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP))
+        else:
+            inner = heights
+            if inner != sorted(set(inner)) or not top < inner[0] or not inner[-1] < bottom or any(y % 256 for y in inner):
+                raise ValueError(f"{where}: cut heights {inner} not on the 256 grid between {top} and {bottom}, downwards")
         new = {}
 
         def corner(i, y):
             """The room's vertex on corner i's upright edge at height y."""
             x, _, z, light = v[i]
-            if y == v[i][1]:
-                return quad[i]
-            other = next(c for c in v if c[0] == x and c[2] == z and c[1] != v[i][1])
-            if y == other[1]:
-                return quad[v.index(other)]
             if (x, y, z) not in new:
+                other = next(c for c in v if c[0] == x and c[2] == z and c[1] != v[i][1])
                 t = (y - v[i][1]) / (other[1] - v[i][1])
                 k = round((light & 31) + ((other[3] & 31) - (light & 31)) * t)
+                if heights is not None:     # one the level has there, or another wall's cut made
+                    for n, c in enumerate(room.vertices):
+                        if c[:3] == (x, y, z) and abs((c[3] & 31) - k) <= 1:
+                            new[x, y, z] = n
+                            return n
                 room.vertices.append((x, y, z, (light & 0x8000) | k << 10 | k << 5 | k))
                 new[x, y, z] = len(room.vertices) - 1
                 if fine is not None:
@@ -673,9 +687,9 @@ def cut_walls(lvl):
             return new[x, y, z]
 
         pieces = []
-        for a, b in zip(levels, levels[1:]):
-            pieces.append((*[corner(i, a if v[i][1] == top else v[i][1] if b == bottom else b) for i in range(4)],
-                           *quad[4:]))
+        for a, b in zip([None] + inner, inner + [None]):
+            ends = [a if c[1] == min(edges[c[0], c[2]]) else b for c in v]
+            pieces.append((*[quad[i] if y is None else corner(i, y) for i, y in enumerate(ends)], *quad[4:]))
         room.quads[number] = pieces[0]
         room.quads.extend(pieces[1:])
         cuts += 1

@@ -244,10 +244,10 @@ struct Missile : ItemObj
         pos.x += (speed * s) >> FIXED_SHIFT;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         Lara* lara = getLara(pos);
 
-        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y <= sector->getCeiling(pos.x, pos.y, pos.z))
+        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y <= sector->getCeilingToo(pos.x, pos.y, pos.z))
         {
             if (type == ITEM_MUTANT_BULLET)
             {
@@ -312,13 +312,13 @@ struct BodyPart : ItemObj
     void burst(Room* at)
     {
         vec3i p = pos;
-        soundPlay(SND_EXPLOSION, &p);
         remove();
         ItemObj* fx = ItemObj::add(ITEM_EXPLOSION, at, p, 0);
         if (fx)
         {
             fx->timer = 2;
             fx->flags |= ITEM_FLAG_ANIMATED;
+            soundPlay(SND_EXPLOSION, &fx->pos);     // a sound keeps the address of its place while it plays
         }
     }
 
@@ -334,7 +334,7 @@ struct BodyPart : ItemObj
         pos.y += vSpeed;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
+        const Sector* sector = gRoomSector;
         int32 ceiling = sector->getCeiling(pos.x, pos.y, pos.z);
         if (pos.y < ceiling)
         {
@@ -593,7 +593,8 @@ struct Scion3 : Object
         {
             flags = (flags & ~ITEM_FLAG_STATUS) | ITEM_FLAG_STATUS_INVISIBLE;
             health = NOT_ENEMY;
-            room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+            room->getRoom(pos.x, pos.y, pos.z);
+            gRoomSector->getFloor(pos.x, pos.y, pos.z);
             checkTrigger(gLastFloorData, NULL);
             room->remove(this);
         }
@@ -694,8 +695,8 @@ struct LavaParticle : ItemObj
         pos.y += vSpeed;
 
         Room* nextRoom = room->getRoom(pos.x, pos.y, pos.z);
-        const Sector* sector = nextRoom->getSector(pos.x, pos.z);
-        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y < sector->getCeiling(pos.x, pos.y, pos.z))
+        const Sector* sector = gRoomSector;
+        if (pos.y >= sector->getFloor(pos.x, pos.y, pos.z) || pos.y < sector->getCeilingToo(pos.x, pos.y, pos.z))
         {
             remove();
             return;
@@ -1705,7 +1706,8 @@ void alterFloor(ItemObj* item, int32 offset)
         return;
 
     Sector* sector = (Sector*)room->getSector(item->pos.x, item->pos.z);
-    const Sector* top = room->getRoom(item->pos.x, item->pos.y + offset - 1024, item->pos.z)->getSector(item->pos.x, item->pos.z);
+    room->getRoom(item->pos.x, item->pos.y + offset - 1024, item->pos.z);
+    const Sector* top = gRoomSector;
 
     if (sector->floor == NO_FLOOR) {
         sector->floor = top->ceiling + (offset >> 8);
@@ -1746,7 +1748,7 @@ struct Block : Object
     bool checkObstacles(int32 x, int32 z, int32 height)
     {
         Room* nextRoom = room->getRoom(x, pos.y, z);
-        const Sector* sector = nextRoom->getSector(x, z);
+        const Sector* sector = gRoomSector;
 
         int32 floor = pos.y;
         int32 ceiling = pos.y - height;
@@ -1755,7 +1757,7 @@ struct Block : Object
             return false;
 
         nextRoom = nextRoom->getRoom(x, ceiling, z);
-        sector = nextRoom->getSector(x, z);
+        sector = gRoomSector;
 
         if ((sector->ceiling << 8) > ceiling)
             return false;
@@ -2547,7 +2549,8 @@ struct HammerHandle : Object
                 // under the handle, then the head's square raised two blocks
                 // while Lara lives (retail's kill leaves her -1 hit points,
                 // our killLara 0)
-                room->getRoom(pos.x, pos.y, pos.z)->getSector(pos.x, pos.z)->getFloor(pos.x, pos.y, pos.z);
+                room->getRoom(pos.x, pos.y, pos.z);
+                gRoomSector->getFloor(pos.x, pos.y, pos.z);
                 checkTrigger(gLastFloorData, NULL);
 
                 if (getLara(pos)->health > 0)

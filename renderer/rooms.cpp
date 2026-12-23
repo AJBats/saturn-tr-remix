@@ -689,6 +689,38 @@ struct ViewSector
     }
 };
 
+// The sector the camera is in as gViewLast has it, NO_VIEW if it isn't one of theirs.
+static inline uint32_t viewSector(const ViewFaces* v, const int32_t camera[3])
+{
+    const uint32_t x = (camera[0] >> 10) - v->x0, z = (camera[2] >> 10) - v->z0;
+    const int32_t y = camera[1] >> 8;
+    const bool in = x < v->nx && z < v->nz && y >= v->y0 && y < v->y1 &&
+        ((const uint16_t*)((const uint8_t*)v + v->sectorsAt))[x] & 1 << z;
+    return in ? x << 4 | z : NO_VIEW;
+}
+
+VIEW_CODE bool viewItemUnseen(uint32_t item, const int32_t camera[3])
+{
+    const ViewFaces* v = *uncached(&gViewFaces);
+    const uint32_t now = v ? viewSector(v, camera) : NO_VIEW;
+    if (now == NO_VIEW)
+        return false;
+    const ViewRoom* r = (const ViewRoom*)((const uint8_t*)v + v->roomsAt) + v->rooms;
+    while (--r, r->data & VIEW_ITEM)        // a list has a room before them
+    {
+        if (r->data != (VIEW_ITEM | item))
+            continue;
+        const uint16_t* rect = (const uint16_t*)((const uint8_t*)v + v->facesAt) + r->first;
+        const ViewSector at(now);
+        for (uint32_t i = r->count; i; i--)
+        {
+            if (at.in(*rect++))
+                return true;
+        }
+    }
+    return false;
+}
+
 // A room's copy marked with what shows from neither sector.
 static VIEW_CODE void viewMark(const ViewFaces* v, ViewRoom* r, const FaceRoom &job, uint32_t one, uint32_t other)
 {
@@ -732,12 +764,7 @@ static VIEW_CODE void jobsMake(RoomsContext* ctx)
     if (!v)
         return;
     v = uncached(v);
-    const uint32_t x = (ctx->camera[0] >> 10) - v->x0, z = (ctx->camera[2] >> 10) - v->z0;
-    const int32_t y = ctx->camera[1] >> 8;
-    uint32_t now = NO_VIEW;
-    if (x < v->nx && z < v->nz && y >= v->y0 && y < v->y1 && ((const uint16_t*)((const uint8_t*)v + v->sectorsAt))[x] & 1 << z) {
-        now = x << 4 | z;
-    }
+    const uint32_t now = viewSector(v, ctx->camera);
     const uint32_t last = *uncached(&gViewLast);
     *uncached(&gViewLast) = uint8_t(now);
     if (now == NO_VIEW || last == NO_VIEW)

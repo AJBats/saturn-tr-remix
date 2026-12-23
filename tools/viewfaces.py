@@ -3,25 +3,31 @@ something that hides most of it, or over water with caverns under the hall's flo
 what no camera there can see isn't drawn (renderer/types.h ViewFaces, rooms.cpp jobsMake).
 
     python -I tools/viewfaces.py make LEVEL     writes the faces of saturn/view_faces/LEVEL.txt from its boxes and
-                                                rooms (gcc in WSL makes tools/viewfaces.c, into build/viewfaces)
+                                                rooms (MinGW's gcc in WSL makes tools/viewfaces.c, into build/viewfaces)
     pack_level.py                               packs them with the level
 
 The file, in world units, a box's sides multiples of 1024 and its heights of 256, all boxes' heights the same:
     box x0 x1 y0 y1 z0 z1           a box
     cells STEP x0 x1 y0 y1 z0 z1    that box cut into boxes of STEP on x and z, those with no air left out
-    rooms N ...                     the rooms that can show from them
+    rooms N ...                     the rooms that can show from them, of a flip map's two the one in its first state
+    stands x0 x1 y z0 z1            where Lara stands on a floor at y and looks about, look held: the camera anywhere it
+                                    goes then, at any heading and pitch, is added to the grid's, and prices the views
+    still ITEM ...                  items that wait on their spot (a wrapped mutant), by their place in the file: till one
+                                    leaves it, not drawn from the sectors where nothing within STILL of it can show
     most N                          at most so many rectangles of sectors (below): those that bring the views too heavy
                                     for 30 fps nearest to it. Without it, all that take anything off a view
 and what make wrote: "at" and the six sides, a line a box; and a line a room, its faces' checksum (the packer
 stops if they have changed since: make it again), and its faces, q its quads and t its triangles in the room's
-order. A face alone can't show from any of the boxes; one with rectangles of sectors from the boxes that lie in
+order; and a line a still item, its place's checksum and its rectangles. A face alone can't show from any of the boxes; one with rectangles of sectors from the boxes that lie in
 them, each in hexadecimal as the game has it (renderer/types.h ViewFaces). Neighbouring boxes hide much the same
 faces, so a face takes 2 bytes and about 2.5 rectangles of 2, where a bit a box took it twelve and more.
 
 A face can't show from a box if it shows in no camera of a grid over the box and five times as many anywhere in it,
 looking all round, over both states of a flip map. Only the listed rooms' own faces hide others: a door, a trapdoor
-or a see-through face never does. A box where no view is heavy is left out.
+or a see-through face never does, nor what is within 256 units of the camera: the game can't draw a wall that near
+whole, and the rooms behind it show (viewfaces.c CUT). A box where no view is heavy is left out.
 """
+import math
 import multiprocessing
 import os
 import pickle
@@ -33,6 +39,8 @@ import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STEP = 256          # the grid's
+ITEM = 0x8000       # with a still item's number in place of a room's (renderer/types.h VIEW_ITEM)
+STILL = 1300, 1100  # how far from its spot it may reach, fallen any way too, and how high
 ANY = 5             # places anywhere in the box, for each of the grid's
 
 
@@ -49,15 +57,51 @@ def checksum(room):
     return zlib.crc32(repr(faces).encode())
 
 
+def spot(lvl, item):
+    """A still item's kind and place, as a checksum."""
+    i = lvl.items[item]
+    return zlib.crc32(repr([i[k] for k in ("type", "x", "y", "z", "rotation")]).encode())
+
+
+def bounds(lvl, item):
+    """The five sides of the box a still item keeps to, as faces that hide nothing: (four corners, normal)."""
+    import numpy as np
+    i = lvl.items[item]
+    lo, hi = (np.array([i["x"] + s * STILL[0], i["y"] + min(s, 0) * STILL[1], i["z"] + s * STILL[0]], float) for s in (-1, 1))
+    for axis, high in ((0, 0), (0, 1), (2, 0), (2, 1), (1, 0)):
+        u, w = [a for a in range(3) if a != axis]
+        p = np.tile(lo, (4, 1))
+        p[:, axis] = (lo, hi)[high][axis]
+        p[1:3, u], p[2:, w] = hi[u], hi[w]
+        normal = np.zeros(3)
+        normal[axis] = 1 - 2 * high         # inward: a face is seen from the side its normal points away from
+        yield p, normal
+
+
+def cover(cells, free, nx, nz):
+    """Rectangles that hold every sector of cells, and besides them only free ones."""
+    out, todo = [], set(cells)
+    while todo:
+        _, a, b, c, d = max((sum((x, z) in todo for x in range(a, b + 1) for z in range(c, d + 1)), a, b, c, d)
+                            for a in range(nx) for b in range(a, nx) for c in range(nz) for d in range(c, nz)
+                            if all((x, z) in cells or (x, z) in free for x in range(a, b + 1) for z in range(c, d + 1)))
+        todo -= {(x, z) for x in range(a, b + 1) for z in range(c, d + 1)}
+        out.append(a << 12 | 15 - b << 8 | c << 4 | 15 - d)
+    return out
+
+
 def read(name):
     """(the file's own lines, boxes, rooms, most, boxes made, {room: (checksum, {(kind, index): rectangles})}) or None."""
     if not os.path.exists(path(name)):
         return None
-    own, boxes, rooms, most, made, left = [], [], None, None, [], {}
+    own, boxes, rooms, most, made, left = [], [], None, None, [], {}     # (stands: read by make alone)
     for line in open(path(name), encoding="utf-8"):
         words = line.split("#")[0].split()
         if words and words[0] == "at":
             made.append([int(w) for w in words[1:]])
+            continue
+        if words and words[0] == "unseen":
+            left[ITEM | int(words[1])] = int(words[2], 16), {("i", 0): [int(v, 16) for v in words[3:]]}
             continue
         if words and words[0] == "room":
             left[int(words[1])] = int(words[2], 16), {
@@ -75,6 +119,8 @@ def read(name):
             rooms = [int(w) for w in words[1:]]
         elif words[0] == "most":
             most = int(words[1])
+        elif words[0] in ("stands", "still"):
+            pass
         else:
             raise ValueError(f"{path(name)}: {line.strip()}")
     if not boxes or not rooms or any(len(b) != 6 or any(v % 1024 for v in b[:2] + b[4:]) or any(v % 256 for v in b[2:4]) or
@@ -94,6 +140,13 @@ def section(lvl):
     x0, z0, nx, nz, sectors = grid(boxes)
     words, entries, faces_in = [], [], 0
     for index, (check, faces) in sorted(left.items()):
+        if index & ITEM:
+            if spot(lvl, index & ~ITEM) != check:
+                raise ValueError(f"{lvl.name} item {index & ~ITEM}: it has moved since saturn/view_faces/{lvl.name}.txt "
+                                 f"was made: python -I tools/viewfaces.py make {lvl.name}")
+            entries.append(struct.pack(">6H", index, 0xFFFF, len(words), len(faces[("i", 0)]), 0xFFFF, 0))
+            words += faces[("i", 0)]
+            continue
         room = lvl.rooms[index]
         if checksum(room) != check:
             raise ValueError(f"{lvl.name} room {index}: its faces have changed since saturn/view_faces/{lvl.name}.txt "
@@ -256,6 +309,51 @@ def loads(job):
     return out
 
 
+LOOKED, LOOK_PRICED = 60000, 800          # cameras of Lara looking about, and those priced
+LOOK_FAR, EYES, CEILING = 1536, 700, 256     # the camera from her eyes with look held, her eyes over the floor, and the
+                                            # camera under a ceiling
+
+
+def looking(lvl, stands, rng, count):
+    """count cameras of Lara looking about, look held: [(camera, heading, pitch, its room)], most of them looking well
+    down; pulled in to a part of the way or held under the ceiling there, as walls and ceilings hold it."""
+    out = []
+    while len(out) < count:
+        x0, x1, y, z0, z1 = rng.choice(stands)
+        eyes = rng.uniform(x0, x1), y - EYES, rng.uniform(z0, z1)
+        a = rng.uniform(0, 2 * math.pi)
+        b = math.radians(rng.choice((rng.uniform(5, 88), rng.uniform(50, 88))))
+        far = LOOK_FAR * rng.choice((1, 1, rng.uniform(0.2, 1)))
+        o = [eyes[0] - math.sin(a) * math.cos(b) * far, eyes[1] - math.sin(b) * far, eyes[2] - math.cos(a) * math.cos(b) * far]
+        at = air(lvl, *o)
+        if at is None:
+            here = air(lvl, o[0], eyes[1], o[2])
+            if here is None:
+                continue
+            r = lvl.rooms[here]
+            o[1] = r.sectors[int((o[0] - r.x) // 1024) * r.z_sectors + int((o[2] - r.z) // 1024)][5] * 256 + CEILING
+            at = air(lvl, *o)
+            if at is None:
+                continue
+        # she looks along a and b, or from a held camera at her eyes
+        to = [e - c for e, c in zip(eyes, o)]
+        level = math.hypot(to[0], to[2])
+        out.append((tuple(o), math.atan2(to[0], to[2]) if level > 1 else a, min(math.radians(88), math.atan2(to[1], level)), at))
+    return out
+
+
+def looks(job):
+    """loads' for cameras with look held: [(box, camera)] priced as they stand."""
+    import numpy as np
+    lvl, some = job
+    faces, out = solid(lvl), []
+    for k, (o, a, b, at) in some:
+        ahead = np.array([np.sin(a) * np.cos(b), np.sin(b), np.cos(a) * np.cos(b)])
+        right = np.array([np.cos(a), 0, -np.sin(a)])
+        out.append((k, drawn(lvl, faces, at, np.array(o), np.array([right, np.cross(ahead, right), ahead]))))
+    return out
+
+
 def choose(views, hidden, boxes, most):
     """{face: rectangles}, those that bring the views nearest to FULL, the best first: hidden(face, box) tells what a
     rectangle may hold, and sectors in no box are free, the camera never taken for one of them."""
@@ -371,7 +469,9 @@ def make(name):
     os.chdir(out)
     with open(os.path.join(ROOT, "tools", "viewfaces.c")) as f, open("viewfaces.c", "w", newline="\n") as g:
         g.write(f.read())
-    subprocess.run(["wsl", "--", "gcc", "-O3", "-march=native", "-w", "-o", "viewfaces", "viewfaces.c", "-lm"], check=True)
+    # a Windows program, for its low priority to hold (WSL's run at the usual one)
+    subprocess.run(["wsl", "--", "x86_64-w64-mingw32-gcc", "-O3", "-march=native", "-fno-trapping-math",
+                    "-Wa,-muse-unaligned-vector-move", "-static", "-w", "-o", "viewfaces.exe", "viewfaces.c", "-lm"], check=True)
 
     rng = random.Random(1)
     boxes, cameras, of = [], [], []
@@ -387,16 +487,28 @@ def make(name):
                     of += [len(boxes)] * len(some)
                     boxes.append(b)
                     cameras += some
+    still = [int(w) for line in own if line.startswith("still") for w in line.split("#")[0].split()[1:]]
+    stands = [[int(w) for w in line.split("#")[0].split()[1:]] for line in own if line.startswith("stands")]
+    held = []
+    for look in looking(lvl, stands, rng, LOOKED) if stands else ():
+        o = look[0]
+        k = next((k for k, b in enumerate(boxes) if all(p <= v < q for p, v, q in zip(b[0::2], o, b[1::2]))), None)
+        if k is not None:
+            held.append((k, look))
+            of.append(k)
+            cameras.append(o)
     of = np.array(of)
     print(f"{len(boxes)} boxes, {len(cameras)} cameras", flush=True)
     # made again only for other faces, cameras or a changed viewfaces.c; not for another "most"
     key = zlib.crc32(repr((cameras, rooms, [checksum(lvl.rooms[r]) for r in rooms],
                            open(os.path.join(ROOT, "tools", "viewfaces.c")).read())).encode())
+    if still:
+        key = zlib.crc32(repr([spot(lvl, i) for i in still]).encode(), key)
     cache = f"{name}_{key:08x}.pkl"
     pair = lambda r: lvl.rooms[r].alternate if 0 <= lvl.rooms[r].alternate < 255 else None     # noqa: E731
     swapped = [pair(r) if pair(r) is not None else r for r in rooms]
     shown, views = {}, []       # by face, pixels shown a box; loads'
-    parts = 8
+    parts = int(os.environ.get("PARTS", 8))
     if os.path.exists(cache):
         with open(cache, "rb") as f:
             shown, views = pickle.load(f)
@@ -414,6 +526,10 @@ def make(name):
                     faces.append(struct.pack("<ii", n, solid) + np.vstack([p] + [p[:1]] * (4 - n)).astype("<f4").tobytes() +
                                  normal.astype("<f4").tobytes())
                     ids.append((r, kind, i))
+        for i in still:
+            for p, normal in bounds(lvl, i):
+                faces.append(struct.pack("<ii", 4, 0) + p.astype("<f4").tobytes() + normal.astype("<f4").tobytes())
+                ids.append((ITEM | i, "i", 0))
         with open(f"faces{state}.bin", "wb") as f:
             f.write(struct.pack("<i", len(faces)) + b"".join(faces))
         runs = []
@@ -421,7 +537,8 @@ def make(name):
             c, g = np.array(cameras[k::parts], "<f4"), of[k::parts].astype("<i4")
             with open(f"cameras{k}.bin", "wb") as f:
                 f.write(struct.pack("<ii", len(c), len(boxes)) + c.tobytes() + g.tobytes())
-            runs.append(subprocess.Popen(["wsl", "--", "./viewfaces", f"faces{state}.bin", f"cameras{k}.bin", f"out{state}_{k}.bin"]))
+            runs.append(subprocess.Popen([os.path.join(out, "viewfaces.exe"), f"faces{state}.bin", f"cameras{k}.bin", f"out{state}_{k}.bin"],
+                                         creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS))
         if any([p.wait() for p in runs]):
             sys.exit("viewfaces.c failed")
         got = np.sum([np.fromfile(f"out{state}_{k}.bin", "<i8").reshape(len(boxes), len(faces)) for k in range(parts)], axis=0)
@@ -430,7 +547,11 @@ def make(name):
     if not views:
         some = [(k, [cameras[i] for i in np.flatnonzero(of == k)]) for k in range(len(boxes))]
         with multiprocessing.Pool(parts) as pool:
-            views = sum(pool.map(loads, [(lvl, boxes, some[k::parts]) for k in range(parts)]), [])
+            if held:
+                price = held[:LOOK_PRICED]
+                views = sum(pool.map(looks, [(lvl, price[k::parts]) for k in range(parts)]), [])
+            else:
+                views = sum(pool.map(loads, [(lvl, boxes, some[k::parts]) for k in range(parts)]), [])
     with open(cache, "wb") as f:
         pickle.dump((shown, views), f)
     os.chdir(here)
@@ -451,6 +572,13 @@ def make(name):
                      for room, kind, i in sorted(kept) if room == r]
             print(f"room {r}: {len(faces)} faces")
             f.write(f"room {r} {checksum(lvl.rooms[r]):08x} {' '.join(faces)}\n")
+        x0, z0, nx, nz, sectors = grid(boxes)
+        for i in still:
+            cells = {s for s, k in sectors.items() if shown[(ITEM | i, "i", 0)][left[k]] == 0}
+            rects = cover(cells, {(x, z) for x in range(nx) for z in range(nz)} - set(sectors), nx, nz)
+            print(f"item {i}: hidden from {len(cells)} of {len(sectors)} sectors")
+            if rects:
+                f.write(f"unseen {i} {spot(lvl, i):08x} {' '.join(f'{v:04x}' for v in rects)}\n")
     print(path(name))
 
 

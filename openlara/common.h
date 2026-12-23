@@ -562,6 +562,15 @@ X_INLINE void X_SWAP(T &a, T &b)
 #define X_SQR(x)         ((x) * (x))
 #define X_COUNT(x)       int32(sizeof(x) / sizeof(x[0]))
 
+// x >> n for n from 6 to 15, exact for any x, as the SH-2 does it fastest: it
+// shifts by 1, 2, 8 and 16 bits only, and GCC makes an arithmetic shift by 6
+// to 15 a call to a library routine (__ashiftrt_r4_n), a dozen instructions
+template <int n>
+X_INLINE int32 X_ASR(int32 x)
+{
+    return int32((uint32(x >> 16) << (16 - n)) | ((uint32(x) >> n) & ((1u << (16 - n)) - 1)));
+}
+
 // The product of two values that fit 16 bits. The SH-2 multiplies those with
 // muls.w, where GCC takes mul.l, several cycles slower.
 #if defined(__SATURN__) && !defined(TRS_HOST)
@@ -941,6 +950,8 @@ struct Sector
     const Sector* getSectorAbove(int32 posX, int32 posZ) const;
     int32 getFloor(int32 x, int32 y, int32 z) const;
     int32 getCeiling(int32 x, int32 y, int32 z) const;
+    int32 getCeilingToo(int32 x, int32 y, int32 z) const;
+    int32 getCeilingOver(const Sector* lowerSector, int32 x, int32 y, int32 z) const;
     Room* getNextRoom() const;
     void getTriggerFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int32* ceiling) const;
 };
@@ -1858,6 +1869,7 @@ struct ItemObj
     int32 getFrames(const AnimFrame* &frameA, const AnimFrame* &frameB, int32 &animFrameRate) const;
     const AnimFrame* getFrame() const;
     const AABBs& getBoundingBox(bool lerp) const;
+    int32 getBoundsTop() const;
     void move();
     const Anim* animSet(int32 newAnimIndex, bool resetState, int32 frameOffset = 0);
     const Anim* animChange(const Anim* anim);
@@ -2888,6 +2900,8 @@ struct CpuState
     FloorData lastFloorSlant;
     AABBs tmpBox;           // ItemObj::getBoundingBox's
     bool chunky;            // retail's ChunkyFlag: steep slopes read flat (the camera's look for a place)
+    const Sector* roomSector;   // Room::getRoom's, for the caller: the sector at x, z of the room it found
+    const Sector* floorSector;  // Sector::getFloor's, for getCeilingToo: the lowest sector under it
 };
 
 #ifdef TRS_HOST
@@ -2920,6 +2934,8 @@ inline CpuState* cpuState()
 #define gLastFloorSlant (cpuState()->lastFloorSlant)
 #define tmpBox          (cpuState()->tmpBox)
 #define gChunky         (cpuState()->chunky)
+#define gRoomSector     (cpuState()->roomSector)
+#define gFloorSector    (cpuState()->floorSector)
 extern int16 gViewRotation[9];
 extern int32 gRandTable[MAX_RAND_TABLE];
 extern int32 gCaustics[MAX_CAUSTICS];
@@ -3189,6 +3205,7 @@ void clear();
 // given (drawn if the model is), a room's static mesh.
 Room** renderWalk(Room* cameraRoom);
 void renderModel(const ItemObj* item);
+bool renderItemUnseen(int32 item);      // the level's list (saturn/view_faces/) has it hidden from the camera's place
 void renderModelUnder(const ItemObj* item);    // the inventory's: under the matrix on top, lit by gLight*
 void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop = false);   // a level mesh under the matrix on top, lit along gLightView; onTop: sorted over what it lies on
 void renderMeshSwap(int32 a, int32 b);          // two level meshes trade places for drawing
