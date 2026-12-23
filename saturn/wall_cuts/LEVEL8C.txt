@@ -384,3 +384,7 @@
 52 208 at 3840
 52 211 at 4096
 52 212 at 4096
+# The carved wall beside the statue niche, left of the way in once the hall is drained (issue 466)
+22 18 at 9728 10752
+54 18 at 9472 10496 11520
+54 56 at 9472 10496 11520
