@@ -169,15 +169,26 @@ static void changeRequest(bool sweep)
     }
 }
 
-// In the vertical blank: the change asked goes with this one's end.
-static inline void changeTell()
+// In the vertical blank: the change asked goes with this one's end. True if one does.
+static inline bool changeTell()
 {
-    if (gChangeUntold)
+    if (!gChangeUntold)
+        return false;
+    gChangeUntold = false;
+    if (gOnChange) {
+        gOnChange(gPlotsStarted);
+    }
+    return true;
+}
+
+// ... and what VDP2 shows with it, once the blank's other work is done: after the
+// change itself this would be the screen's first lines late.
+static inline void nextFrameTell()
+{
+    if (gOnNextFrame)
     {
-        gChangeUntold = false;
-        if (gOnChange) {
-            gOnChange(gPlotsStarted);
-        }
+        gOnNextFrame();
+        gOnNextFrame = nullptr;
     }
 }
 
@@ -213,9 +224,12 @@ extern "C" void vblankInHandler(const uint32_t* irqStack)
             gStats.vdp1Late++;
         }
     }
-    changeTell();
+    const bool changes = changeTell();
     if (gOnVblank) {
         gOnVblank();
+    }
+    if (changes) {
+        nextFrameTell();
     }
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_IN);
 }
@@ -285,17 +299,8 @@ extern "C" void vblankOutHandler()
         plotStart(TRACE_IRQ, gHoldQueued);
     }
 
-    if (changed)
-    {
-        if (gOnShown) {
-            gOnShown(shown);
-        }
-
-        if (gOnNextFrame)
-        {
-            gOnNextFrame();
-            gOnNextFrame = nullptr;
-        }
+    if (changed && gOnShown) {
+        gOnShown(shown);
     }
     traceEnd(TRACE_IRQ, TR_IRQ_VBLANK_OUT);
 }
@@ -381,7 +386,9 @@ extern "C" void spriteEndHandler()
     {
         if (VDP2_TVSTAT & TVSTAT_VBLANK) {
             changeRequest(false);
-            changeTell();
+            if (changeTell()) {
+                nextFrameTell();
+            }
         } else if (gEraseFrames && gFieldsShown + 1 >= MIN_FIELDS_SHOWN && vdp2Line() < uint32_t(SCREEN_HEIGHT)) {
             changeAsk(true);
         }
