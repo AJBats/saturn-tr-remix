@@ -753,6 +753,18 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
+*Kind: picture · Size: a face at a time, a few frames, up to 14,368 px seen · Fix: done, on main (2026-12-23); not run on the Saturn*
+
+- Reported 2026-12-22, the user's recording. LEVEL8C room 12, the medipack at 34304, -8704, 49664; the face is the steep ceiling over it, (34816,-12288,50176) to (33792,-8704,49152). Lara at 34550, 49500 facing 0xC000: gone while the camera closes from x 35007 to 34906, about 20 vertical blanks.
+- **Cause:** the projection holds screen coordinates to -1024..1023. Two corners of the ceiling lie far past that; held, the quad winds the other way on the frame and `facesroom.s` drops it as seen from behind. The test in room space that saves such faces ran only with a corner at the near plane.
+- **Fix:** a face wound the wrong way with one of its first three corners at a limit is tested in room space too (`.Lheld`, `roomQuadNear`). No level data.
+- Why `tools/voidsweep.py` missed it: it casts rays at the level's own faces, and this one is there and faces the camera.
+- Checked, Mednafen, Holes view: the closing camera 13,288 px undrawn -> 0 at all 30 steps. 61 random places and headings round the medipack: three holes (13,288 to 14,368 px) -> none; two slivers of 21 and 64 px at the frame's edge are there before and after, not looked into.
+- Cost, Mednafen slowed to the Saturn's speed, HW_LOG build, 240p: 0.02 to 0.24 ms of the slave in six views from the spot, the master and VDP1 the same. Where the hole was, the ceiling is drawn now: 5 or 6 commands, VDP1 14.4 -> 16.8 ms, the slave 2.9 -> 3.9, 30 fps. The program file is 16 bytes longer.
+- **Elsewhere:** by calculation over the bot's run (every 100th view, the camera's room and its neighbours, what stands in front ignored, so upper bounds) every level loses a face this way at times. Over 1000 px: LEVEL1 room 15, LEVEL4 47 62 19, LEVEL5 29 8, LEVEL6 56 24 45, LEVEL7B 111, LEVEL8A 5 52 41, LEVEL8C 1, LEVEL10C 59. None looked at in the game.
+- **Not checked:** the same winding test in `facesmesh.s` (objects); the PlayStation at this spot.
+
 ### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
 *Kind: picture Â· Size: one shaft, four trapdoors Â· Fix: done, the trapdoors (d2cbc88) and the other holes (branch `plug-holes`), on main*
 
