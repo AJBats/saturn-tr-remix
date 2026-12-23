@@ -260,7 +260,7 @@ ifeq ($(MEASURE),1)
 , := ,
 GAME_SRC += saturn/measure/measure.cpp
 LDFLAGS += -Wl,--wrap=vblankInHandler -Wl,--wrap=_Z10fmvPicturePKcii -Wl,--wrap=_Z7fmvPlayPKcb
-# MEASURE_PAD=1|2|3|4|5|6: the pad held for her (measure.cpp kPad), the window from MEASURE_FROM; MEASURE_TALL=0|1: the lines
+# MEASURE_PAD=1|2|3|4|5|6|7: the pad held for her (measure.cpp kPad), the window from MEASURE_FROM; MEASURE_TALL=0|1: the lines
 LDFLAGS += $(if $(MEASURE_PAD),-Wl$(,)--wrap=_Z10padButtonsv)
 endif
 
