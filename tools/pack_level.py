@@ -643,11 +643,14 @@ def cut_walls(lvl):
         fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
-        top, bottom = min(c[1] for c in v), max(c[1] for c in v)
-        if sorted(c[1] for c in v) != [top, top, bottom, bottom]:
-            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall")
+        top = min(c[1] for c in v)
+        ends = {(c[0], c[2]): max(o[1] for o in v if (o[0], o[2]) == (c[0], c[2])) for c in v}
+        bottom = min(ends.values())     # of a wall standing on a ramp, its shorter edge's: the last piece takes the slope
+        if len(ends) != 2 or bottom <= top or any((x, top, z) not in [c[:3] for c in v] for x, z in ends):
+            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall with a level top")
         # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
-        levels = [top] + list(range(top + WALL_CUT_STEP, bottom - WALL_CUT_STEP // 4, WALL_CUT_STEP)) + [bottom]
+        last = min(bottom, max(ends.values()) - WALL_CUT_STEP // 4)
+        levels = [top] + list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP)) + [bottom]
         new = {}
 
         def corner(i, y):
@@ -670,7 +673,8 @@ def cut_walls(lvl):
 
         pieces = []
         for a, b in zip(levels, levels[1:]):
-            pieces.append((*[corner(i, a if v[i][1] == top else b) for i in range(4)], *quad[4:]))
+            pieces.append((*[corner(i, a if v[i][1] == top else v[i][1] if b == bottom else b) for i in range(4)],
+                           *quad[4:]))
         room.quads[number] = pieces[0]
         room.quads.extend(pieces[1:])
         cuts += 1
