@@ -2153,6 +2153,26 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Every item kept the floor height of its start in the level: a gorilla of Palace Midas saved in the middle of a step "climbed" from it on its first tick, into a wall with no path box, and the host stopped on a read past the zones. `gameLoad` reads the floor under each once all are in place, as retail's 0602c5ac does.
 - 4,017 saves loaded and played on a tick, over every level: none of these left, no crash. Known and left: Folly's crocodile 74 comes back in its water form and turns to its land form (retail doesn't save the type either), a lightning's and a sword's own timing, and Atlantis' double, once fallen, mirrors Lara again after a load, as in retail, whose save has no word of it.
 
+### 455. Items taken are back after "Current Position"
+*Severity: a second relic, cog or key in the inventory, nothing lost · Confidence: confirmed (the user on the Saturn, the host's saves, retail's code) · Fix: done, on main (2026-12-22)*
+
+- An item taken turns invisible and leaves its room's list (`Pickup::collide`). Where its sector has a pickup trigger, the trigger then makes it inactive (`Pickup::use`), so that it runs once, and only the list keeps the item away. `ItemObj::load` puts every item back on its room's list: such an item was there to take again after each load, with the inventory still holding the first.
+- 14 items in six levels: Obelisk of Khamoon's four relics, Lost Valley's three cogs, Qualopec's scion, a key in Folly, three in the Cistern, and the Sanctuary's uzi clips and scarab. In the game since the vendored core. A level started from the list was never touched by it.
+- **Fix:** `Pickup::load` takes one saved inactive off its room's list, as retail's load does (0602c5ac at 0602ca00: PickUpCollision and a status of 2, then RemoveDrawnItem). Retail leaves the scions out, whose collision is another; ours takes them too. A save from before loads right; a second item already taken stays in the inventory.
+- Cost: 48 bytes of code, no other RAM, nothing in a frame.
+- Checked: 348 saves loaded over the six levels on the host, none of the 14 back; Mednafen, the release's program in the Obelisk: a relic taken, saved, Lara killed, "Current Position" loaded, 2 relics before the fix and 1 with it, also from a save the old program wrote. The level's own row starts afresh, none held.
+- The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
+
+### 457. "Current Position" counts the level played as finished: its statistics come up
+*Severity: a screen that shouldn't be there � Confidence: confirmed (the host, every level; Mednafen) � Fix: done, on main (2026-12-22)*
+
+- `nextLevel` takes any level past this one for the level's end, and `LVL_LOAD`, the passport's "Current Position", is past them all: the statistics are due after every load picked in play (since 7cf974a, 2026-11-17, issue 163).
+- In Natla's Mines, whose statistics come before its cutscene, they come up in front of the load itself, which follows once they are put away. In every level they are still due after it, and "Exit to Title" shows them first. Loaded from the title, it doesn't happen.
+- **Fix:** `nextLevel` leaves `LVL_LOAD` out. One compare as a level ends or loads, nothing in a frame.
+- Found by `tools/savesweep.py death` (host/deathtest.h): a save, random play, a death, then each row of the passport.
+- Checked: on the host, 443 spots over every level, no menu in front of a load, none due after it. Mednafen, the release's program: the Obelisk, a load then "Exit to Title", the statistics without the fix and the title with it; a load in the Mines goes straight in; a level's end still shows its statistics, then "Save Game?".
+- Left as it is: the Great Pyramid's Scion, shot, is back whole after a load. Its hit points aren't saved, nor in the PC game's code (TR1X's SetupScion3 saves its flags alone). Retail's own load not read for it.
+
 ### 451. Lost Valley: Lara freezes in mid-slide on a slope beside another
 *Severity: she hangs on the slope, the slide starting again every tick · Confidence: confirmed (retail played beside the host) · Fix: done, on main (2026-12-22)*
 
