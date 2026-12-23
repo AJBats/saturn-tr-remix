@@ -695,6 +695,16 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 465. The Sanctuary's sphinx hall is slow from the Sphinx's back
+*Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
+
+- Reported in play at 240p, 2026-12-22: LEVEL8C room 1, 39450 -6912 48640, heading 4000, on the Sphinx's back facing its head: 20 fps. The hall behind the head and under the back was drawn and then covered: 725 of 943 VDP1 commands left no pixel.
+- **Fix:** four flat solid shapes in `saturn/occluders.txt`, the first ones the game uses, and a new word there, `above`: a shape that counts only with the camera above its top, as a tunnel runs inside the Sphinx's body.
+- Saturn, 240p, a run each: 20 to 30 fps there (slave work 39.5 to 24.9 ms, VDP1 34.8 to 23.6); 30 fps further back (38400) too.
+- Checked: random sight lines from the hall's air meet a drawn face before each shape; pictures with and without the shapes at 20 places in Mednafen, nothing missing.
+- Cost: 108 bytes of the program, in every level. Where the Sphinx hides nothing, 0 to 0.2 ms of slave work in 8 of 9 views, 0.7 at the ninth (38400, z 57000, heading 8000; 30 fps), Mednafen. No other level has shapes.
+- Still slow, Mednafen: falling past the face, 15 to 20 fps while the camera is pressed to it (a shape inside the face gained 1 to 2 ms, left out), and the shoulders (39450, z 46400 and 51000, turned to the head), about 20.
+
 ### 464. A common wall in Khamoon, the Mines, Atlantis and the Pyramid shows its darker twin's picture in Remix
 *Severity: visible · Confidence: confirmed in Mednafen (the PlayStation in the Obelisk and the Great Pyramid) · Fix: on main; not looked at on the Saturn*
 

@@ -12,7 +12,7 @@ import os
 import re
 import sys
 
-LINE = re.compile(r'(LVL_\w+)' + r'\s+(-?\d+)' * 6 + r'(?:\s+([+-][xyz]))?$')
+LINE = re.compile(r'(LVL_\w+)' + r'\s+(-?\d+)' * 6 + r'(?:\s+([+-][xyz])(?:\s+(above))?)?$')
 AXES = 'xyz'
 DEFAULT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'saturn', 'occluders.txt')
 
@@ -38,7 +38,7 @@ def parse(src):
             if v[2 * axis] != v[2 * axis + 1]:
                 sys.exit(f'{src}:{n}: a side given for a box not flat on that axis: {line}')
             side = axis + 1 if m.group(8)[0] == '+' else -(axis + 1)
-        boxes.append((m.group(1), *v, side))
+        boxes.append((m.group(1), *v, side, int(bool(m.group(9)))))
     return boxes
 
 
@@ -50,7 +50,8 @@ def check(name):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import levelgaps
     import trsat
-    ids = {'LEVEL7A': 'LVL_TR1_7A', 'LEVEL3A': 'LVL_TR1_3A', 'LEVEL1': 'LVL_TR1_1', 'LEVEL2': 'LVL_TR1_2'}
+    ids = {'LEVEL7A': 'LVL_TR1_7A', 'LEVEL3A': 'LVL_TR1_3A', 'LEVEL1': 'LVL_TR1_1', 'LEVEL2': 'LVL_TR1_2',
+           'LEVEL8C': 'LVL_TR1_8C'}
     level = trsat.load(levelgaps.DATA, name)
     bad = 0
     for box in parse(DEFAULT):
@@ -101,12 +102,12 @@ def main():
     if sys.argv[1] == 'check':
         sys.exit(1 if check(sys.argv[2]) else 0)
     src, out = sys.argv[1], sys.argv[2]
-    rows = [f'    {{ {b[0]}, {{ {{ {b[1]}, {b[3]}, {b[5]} }}, {{ {b[2]}, {b[4]}, {b[6]} }}, {b[7]} }} }},' for b in parse(src)]
+    rows = [f'    {{ {b[0]}, {{ {{ {b[1]}, {b[3]}, {b[5]} }}, {{ {b[2]}, {b[4]}, {b[6]} }}, {b[7]}, {b[8]} }} }},' for b in parse(src)]
     with open(out, 'w', newline='\n') as f:
         f.write(f'// Made from {src} by tools/occluders.py\n')
         f.write('static const Occluder gOccluders[] = {\n')
         # with none, one for no level, as gDepthHints has
-        f.write('\n'.join(rows) + '\n' if rows else '    { 0xFF, { { 0, 0, 0 }, { 0, 0, 0 }, 0 } },\n')
+        f.write('\n'.join(rows) + '\n' if rows else '    { 0xFF, { { 0, 0, 0 }, { 0, 0, 0 }, 0, 0 } },\n')
         f.write('};\n')
 
 
