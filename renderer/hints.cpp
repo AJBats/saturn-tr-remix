@@ -166,9 +166,15 @@ static bool roomFaceDepth(uint32_t room, uint32_t index, bool triangle, HintRoom
     if (side >= 0)
         return false;
 
-    // the corners as projected this frame, past this CPU's cache (verticesRoomWait), in the meshes' buckets
-    depth = facesFan(uncached((const Vertex*)((const uint8_t*)r.vertices + corners[0])),
-                     uncached((const Vertex*)((const uint8_t*)r.vertices + corners[2]))) + OT_LEAD - OT_MESH_LEAD;
+    // the corners as projected this frame, past this CPU's cache (verticesRoomWait): the farthest's distance, in
+    // the meshes' buckets, as the pieces a near face is split into sort by their own
+    depth = 0;
+    for (int32_t i = 0; i < (triangle ? 3 : 4); i++)
+    {
+        const Vertex* v = uncached((const Vertex*)((const uint8_t*)r.vertices + corners[i]));
+        const int32_t d = facesFan(v, v) + OT_LEAD - OT_MESH_LEAD;
+        depth = d > depth ? d : depth;
+    }
     return true;
 }
 

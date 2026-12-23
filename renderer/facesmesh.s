@@ -191,7 +191,7 @@
 
 ! r6 = the bucket of the middle of A and C, doubled, by its distance about
 ! (faces.h facesFan), and the command's last word: its gouraud table; r0, r14
-    .macro  DEPTH
+    .macro  DEPTH at
     .ifdef DEPTH_STUDY
     mov     #72, r0
     mov.l   @(r0, r13), r0      ! CommandList.study: a command at a has its corners' depths at this + (a >> 1)
@@ -223,12 +223,18 @@
     mov.w   @(4, r1), r0
     mov     r0, r14
     mov.w   @(4, r3), r0
-    add     r14, r0
-    mulu.w  r0, r6
+    add     r0, r14
+    mulu.w  r14, r6
     mov.l   r12, @(28, r9)      ! w7
+    mov.w   .LfanLimit\at, r0
     sts     macl, r6
     shlr16  r6
+    cmp/hi  r0, r6
+    bf/s    1f
     add     r6, r6
+    bsr     .LfanDepth          ! a long face close by, out of the sum's reach
+    mov     r14, r6
+1:
     .endm
 
 ! the command's first word, the material's control word xored with r5,
@@ -511,7 +517,7 @@ _facesMeshAsm:
 .LQuadMirror\sfx:
     MIRROR
 .LQuadDepth\sfx:
-    DEPTH
+    DEPTH   Q\sfx
 .LQuadLink\sfx:
     LINK
 .LQuadCorners\sfx:
@@ -526,6 +532,9 @@ _facesMeshAsm:
 .LfullQuads\sfx:
     bra     .Ldone
     nop
+.LfanLimitQ\sfx:
+    .short  1360                ! faces.h OT_FAN_LIMIT
+    .short  0
 
 .LquadsDone\sfx:
     mov.l   @(28, r15), r0
@@ -571,7 +580,7 @@ _facesMeshAsm:
 1:  ! a quad A B C C
     MIRROR
 .LTriDepth\sfx:
-    DEPTH
+    DEPTH   T\sfx
 .LTriLink\sfx:
     LINK
 .LTriCorners\sfx:
@@ -586,6 +595,9 @@ _facesMeshAsm:
 .LfullTris\sfx:
     bra     .Ldone
     nop
+.LfanLimitT\sfx:
+    .short  1360
+    .short  0
 
     ! v0 (r1), x (r2), y (r3): the parallelogram v0, x, x + y - v0, y, its v0
     ! at corner A or D
@@ -598,7 +610,7 @@ _facesMeshAsm:
 1:  mov     r3, r7
     mov     #0, r5
 .LParaDepth\sfx:
-    DEPTH                       ! v0 + x + y + y
+    DEPTH   P\sfx                       ! v0 + x + y + y
 .LParaLink\sfx:
     LINK
 .LParaCorner\sfx:
@@ -654,6 +666,9 @@ _facesMeshAsm:
 .LfullPara\sfx:
     bra     .Ldone
     nop
+.LfanLimitP\sfx:
+    .short  1360
+    .short  0
 
 .LquadVoid\sfx:
     bsr     .Lvoid
@@ -713,6 +728,14 @@ _facesMeshAsm:
     mov.l   @r15+, r9
     rts
     mov.l   @r15+, r8
+
+! r6 a long face's bucket, doubled, from its A's and C's z summed there: by its depth alone
+.LfanDepth:
+    shlr2   r6
+    shlr2   r6
+    shlr    r6
+    rts
+    add     r6, r6
 
     ! offFrame(A) + offFrame(D) > offFrame(B) + offFrame(C): the corners
     ! swapped to B A D C, r5 the control word's flip; r0, r6, r14

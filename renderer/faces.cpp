@@ -2788,7 +2788,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
-              offsetof(RoomRun, edgeLines) == 364 && offsetof(RoomRun, centre) == 368 && offsetof(RoomRun, fan) == 370 &&
+              offsetof(RoomRun, edgeLines) == 364 && offsetof(RoomRun, centre) == 368 && offsetof(RoomRun, fan) == 370 && offsetof(RoomRun, fanLimit) == 372 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2873,6 +2873,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.edgeLines = t.edgeLines;
     run.centre = -OT_CENTRE;
     run.fan = OT_FAN;
+    run.fanLimit = OT_FAN_LIMIT;
 #ifdef SLIVER_TOGGLE
     if (t.edgeLines == EDGE_SLIVERS && *(volatile int32_t*)uncached(&gSliversOff)) {
         run.edgeLines = EDGE_ON;

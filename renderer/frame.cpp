@@ -429,7 +429,7 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
         return;
     if (mode & MESH_GRID)
     {
-        facesMeshBlock(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
+        facesMeshSorted(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
         return;
     }
     facesMeshAsm(set, vertices, plain, &gMeshList);

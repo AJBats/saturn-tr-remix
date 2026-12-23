@@ -322,6 +322,8 @@ bool facesUnlink(CommandList &list, uint32_t link, int32_t depth);
 #endif
 // A push block's faces: hidden, its draw's flags (saturn/blocks.cpp blockFaces: MESH_BLOCK_BITS bits).
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden);
+// ... or a thing's sorted nearer or farther than the others (MESH_SORTED_NEAR), by its draw's flags.
+void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags);
 
 // The shadows' faces: an octagon's three quads.
 const FaceSet* facesShadow();
@@ -402,10 +404,14 @@ struct RoomRun;
 // what the square of how far it lies to the side adds, 19.5 units a bucket.
 #define OT_FAN      1680
 #define OT_CENTRE   352     // twice the frame's middle: FRAME_WIDTH
+#define OT_FAN_LIMIT    1360
 inline int32_t facesFan(const Vertex* a, const Vertex* c)
 {
-    const int32_t x = a->x + c->x - OT_CENTRE;
-    return uint32_t(a->z + c->z) * (OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
+    // To the bit what facesroom.s BUCKET and facesmesh.s DEPTH work out in 16 bits, as a hint finds a face by it. A
+    // long face close by can lie past the sum's reach, and the table's: by its depth alone.
+    const int32_t x = int16_t(a->x + c->x - OT_CENTRE);
+    const uint32_t z = uint16_t(a->z + c->z), bucket = z * uint16_t(OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
+    return bucket > OT_FAN_LIMIT ? z >> 5 : bucket;
 }
 // ... a point's, x on the frame, its depth in 16ths
 inline int32_t facesFanPoint(int32_t x, int32_t depth)
@@ -587,12 +593,14 @@ struct RoomRun
     int32_t edgeLines;          // +364 RoomTextures'
     int16_t centre;             // +368 -OT_CENTRE: facesFan's
     int16_t fan;                // +370 OT_FAN
+    int16_t fanLimit;           // +372 OT_FAN_LIMIT
+    int16_t fanPad;
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +372 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +376 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +376 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +380 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +372 the list's (+380 with FINE_COMPACT)
+    uintptr_t study;            // +376 the list's (+384 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;

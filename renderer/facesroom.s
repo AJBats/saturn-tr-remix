@@ -68,12 +68,13 @@
     .equ    RUN_EDGE_LINES, 364     ! a face over this many lines seen edge on is left out (faces.h EDGE_LINES, DECIDE)
     .equ    RUN_CENTRE,     368
     .equ    RUN_FAN,        370
+    .equ    RUN_LIMIT,      372
     .ifdef FINE_COMPACT
-    .equ    RUN_COMPACT,    372
-    .equ    RUN_CONV,       376
-    .equ    RUN_STUDY,      380
+    .equ    RUN_COMPACT,    376
+    .equ    RUN_CONV,       380
+    .equ    RUN_STUDY,      384
     .else
-    .equ    RUN_STUDY,      372
+    .equ    RUN_STUDY,      376
     .endif
     .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
@@ -351,7 +352,7 @@
     .endm
 
 ! r6 the bucket of the middle of A and C, doubled, by its distance about (faces.h facesFan); r0, r14
-    .macro  BUCKET
+    .macro  BUCKET apart=0, depth=.LfanDepth
     .ifdef DEPTH_STUDY
     mov.l   @(RUN_STUDY, gbr), r0
     mov     r9, r14
@@ -381,14 +382,28 @@
     mov.w   @(RUN_FAN, gbr), r0
     add     r0, r6
     mulu.w  r14, r6
+    mov.w   @(RUN_LIMIT, gbr), r0
     sts     macl, r6
     shlr16  r6
+    cmp/hi  r0, r6
+    bf/s    1f
     add     r6, r6
+    .if \apart
+    shlr2   r14                 ! .LfanDepth's
+    shlr2   r14
+    shlr    r14
+    mov     r14, r6
+    add     r6, r6
+    .else
+    bsr     \depth
+    mov     r14, r6
+    .endif
+1:
     .endm
 
 ! r6 the bucket of the corners' smallest z, doubled, for a face measured by its nearest corner
 ! (FACE_NEAREST_BYTE: one the level marks so, against a face whose far corner it reaches past); r0
-    .macro  BUCKET_NEAREST
+    .macro  BUCKET_NEAREST apart=0, depth=.LfanDepth
     .ifdef DEPTH_STUDY
     mov.l   @(RUN_STUDY, gbr), r0
     mov     r9, r14
@@ -418,9 +433,23 @@
     mov.w   @(RUN_FAN, gbr), r0
     add     r0, r6
     mulu.w  r14, r6
+    mov.w   @(RUN_LIMIT, gbr), r0
     sts     macl, r6
     shlr16  r6
+    cmp/hi  r0, r6
+    bf/s    1f
     add     r6, r6
+    .if \apart
+    shlr2   r14                 ! .LfanDepth's
+    shlr2   r14
+    shlr    r14
+    mov     r14, r6
+    add     r6, r6
+    .else
+    bsr     \depth
+    mov     r14, r6
+    .endif
+1:
     .endm
 
 ! T clear and on to 'to' when the face at r4 is measured by its nearest corner; r0
@@ -718,7 +747,11 @@
 1:  bsr     .Lvoid
     nop
     bf      .Lnext\sfx
+    .if \facing
+    bra     .Ldone
+    .else
     bra     .LdoneNear
+    .endif
     nop
 
 .Lwithin\sfx:                   ! left out, unless C splits what's near
@@ -740,7 +773,11 @@
     bsr     .LcarefulTri
     nop
     bf      .Lnext\sfx
+    .if \facing
+    bra     .Ldone
+    .else
     bra     .LdoneNear
+    .endif
     nop
     .else
 .Lcut\sfx:
@@ -748,7 +785,11 @@
     bsr     .Lcareful
     nop
     bf      .Lnext\sfx
+    .if \facing
+    bra     .Ldone
+    .else
     bra     .LdoneNear
+    .endif
     nop
     .endif
 
@@ -772,7 +813,11 @@
     nop
 1:  cmp/pz  r0
     bt      2f
+    .if \facing
+    bra     .Ldone
+    .else
     bra     .LdoneNear          ! and the list is full
+    .endif
     nop
 2:  cmp/eq  #1, r0
     bf      3f
@@ -895,7 +940,11 @@
     bt      .LFaceLit\sfx
     cmp/pz  r0
     bt      1f
+    .if \facing
+    bra     .Ldone
+    .else
     bra     .LdoneNear
+    .endif
     nop
 1:  bra     .Lnext\sfx
     nop
@@ -1060,7 +1109,11 @@
     ! a face the level marks to be measured by its nearest corner (only in this run: no
     ! triangle, nor a face square to an axis, is marked)
 .Lnearest\sfx:
+    .if \tri
+    BUCKET_NEAREST 0, .LfanDepthTri
+    .else
     BUCKET_NEAREST
+    .endif
     bra     .LTailLink\sfx
     nop
     .endif
@@ -1078,7 +1131,11 @@
     .if (\tri + \facing) == 0
     NEAREST .Lnearest\sfx
     .endif
+    .if \tri
+    BUCKET 0, .LfanDepthTri
+    .else
     BUCKET
+    .endif
 .LTailLink\sfx:
     LINK
 .LTailCorners\sfx:
@@ -1168,7 +1225,11 @@
     mov     #0x50, r8
     shll8   r8
     shll16  r8                  ! w0: CMD_SKIP_JUMP << 16
+    .if \tri
+    BUCKET 0, .LfanDepthTri
+    .else
     BUCKET
+    .endif
     LINK
     NEXT
     bt      .Lfull\sfx
@@ -1358,6 +1419,15 @@ _facesRoomAsm:
     FACES   Facing, 0, 1, .LrunDone
 
 ! --- what the faces share ------------------------------------------------------
+
+! r6 a long face's bucket, doubled, from its A's and C's z summed there: close by, out of facesFan's reach, by its
+! depth alone
+.LfanDepth:
+    shlr2   r6
+    shlr2   r6
+    shlr    r6
+    rts
+    add     r6, r6
 
     ! the face's flags r0 (CLIP_FRAME or CLIP_NO_FAST): w1 without Fast,
     ! then .Lmirror if off the frame
@@ -1841,6 +1911,13 @@ _facesRoomAsm:
     .align 2
     .align 2
     FACES   Any, 0, 0, .LrunDone
+
+.LfanDepthTri:                  ! .LfanDepth in reach of the triangles
+    shlr2   r6
+    shlr2   r6
+    shlr    r6
+    rts
+    add     r6, r6
 
     .align 2
 .LdoneNear:                     ! .Ldone in reach of all three
@@ -2767,10 +2844,10 @@ _facesRoomNear:
     jsr     @r0
     nop
 5:  NEAREST 41f
-    BUCKET
+    BUCKET 1
     bra     42f
     nop
-41: BUCKET_NEAREST
+41: BUCKET_NEAREST 1
 42: LINK
     QUAD_CORNERS
     mov     #-64, r0
@@ -2992,7 +3069,7 @@ _facesRoomNear:
     mov.l   .LnearMirror, r0
     jsr     @r0
     nop
-5:  BUCKET
+5:  BUCKET 1
     LINK
     QUAD_CORNERS
     mov.l   @(RUN_PLAIN, gbr), r0
@@ -3177,7 +3254,7 @@ _facesRoomNear:
     mov.l   .LsliverMirror, r0
     jsr     @r0
     nop
-5:  BUCKET
+5:  BUCKET 1
     mov.l   .LpieceShade, r0
     bsr     .LsliverTwo
     nop
@@ -3206,10 +3283,10 @@ _facesRoomNear:
 2:  mov     #0, r0
     mov.b   r0, @r4
     NEAREST 3f
-    BUCKET
+    BUCKET 1
     bra     4f
     nop
-3:  BUCKET_NEAREST
+3:  BUCKET_NEAREST 1
 4:  mov.l   .LroomShade, r0
     lds.l   @r15+, pr           ! on into .LsliverTwo
 
