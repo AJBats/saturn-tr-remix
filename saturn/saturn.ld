@@ -33,7 +33,7 @@ SECTIONS
            (tools/relmeasure.py, the ledge; 2026-12-17). Without it each change to the renderer's C moved
            these and the frame's time with them, up to half a millisecond. The gap before is zeros. Testing:
            make DRAW_CODE_AT=N tries another place. */
-        . += ((DEFINED(DRAW_CODE_AT) ? DRAW_CODE_AT : 0x300) - .) & 0x3FF;
+        . += ((DEFINED(DRAW_CODE_AT) ? DRAW_CODE_AT : 0x350) - .) & 0x3FF;
         *(.text._ZN6renderL14stagesTogether*)
         /* a function given its old size, so that what follows stays (a larger one is an error) */
         __frame_mesh = .;
