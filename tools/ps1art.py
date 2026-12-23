@@ -36,6 +36,23 @@ def rect(t):
     return min(xs), min(ys), max(xs) + 1, max(ys) + 1
 
 
+def picture(psx, which, texels, colors):
+    """The PlayStation's object texture `which` as match() would give it for the Saturn's one, whatever others
+    lie nearer: laid the way nearest the Saturn's. For one with no see-through colour."""
+    t = psx.object_textures[which]
+    x0, y0, x1, y1 = rect(t)
+    rows = np.frombuffer(psx.tiles[t["tile"]], dtype=np.uint8).reshape(256, 128)[y0:y1]
+    theirs = np.stack([rows & 15, rows >> 4], axis=2).reshape(y1 - y0, 256)[:, x0:x1]
+    table = psx.cluts[t["clut"]]
+    ours = texart.to_rgb(colors)[texels].astype(int)
+    lain = [o for o in orientations(theirs) if o.shape == texels.shape]
+    away = [float(np.abs(texart.to_rgb(table)[o].astype(int) - ours).mean()) for o in lain]
+    k = int(np.argmin(away))
+    if away[k] > MATCH_MAX or 0 in [table[i] for i in np.unique(theirs)]:
+        raise ValueError(f"PlayStation texture {which} isn't the picture asked for: {away[k]:.2f} of 31 away")
+    return lain[k].copy(), [(c & 0x7FFF) | 0x8000 for c in table], away[k]
+
+
 MADE = {}   # textures_of()'s, by what they are made of
 
 

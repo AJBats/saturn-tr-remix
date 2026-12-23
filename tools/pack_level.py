@@ -1744,7 +1744,11 @@ class TextureTable:
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
             own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
-            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
+            named = PS1_PICTURES.get(self.lvl.name, {}).get(members[0])
+            if ps1 and named is not None:
+                found = ps1art.picture(psx, named, texels, self.sources[members[0]][1])
+            else:
+                found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
@@ -3469,6 +3473,12 @@ def mark_empty(lvl):
 # Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
 # ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
 OWN_PICTURES = {"LEVEL8C": (66,)}
+
+
+# Room textures whose PlayStation one is named (Saturn's -> PlayStation's object texture), read from the faces on the
+# same corners in both levels: the PlayStation has the wall twice, once darker, and the Saturn's colours, a tenth
+# darker than their own, lie nearer the wrong one.
+PS1_PICTURES = {"LEVEL8A": {14: 259}, "LEVEL8B": {13: 314}, "LEVEL10A": {54: 356}, "LEVEL10B": {25: 328}, "LEVEL10C": {25: 306}}
 
 
 # Room textures that are rock running out into the black of the sky. Remix brightens past the base light by adding to
