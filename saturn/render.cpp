@@ -735,15 +735,20 @@ Room** renderWalk(Room* cameraRoom)
 }
 
 // The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
-// their room (MeshStore.reach). Models of one node, which roomsItemSeen isn't asked about. A room's window is empty but between the walk and the draw of its things (Room::reset).
-static const uint16* gDoors;
-static uint32 gDoorCount;
-
+// their room (MeshStore.reach): models of one node, which roomsItemSeen isn't asked about. A room's window is empty
+// but between the walk and the draw of its things (Room::reset). No variable of its own: one would move the others.
 __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* cameraRoom)
 {
     Room** visible = renderWalk(cameraRoom);
+    const uint8* store = (const uint8*)osMeshStore();
+    const uint32 reach = ((const render::MeshStore*)store)->reach;
+    if (!reach)
+        return visible;
+    const uint16* d = (const uint16*)(store + reach);
+    const uint32 count = d[1];
     int32 drawn = -1;
-    for (const uint16 *d = gDoors, *end = d + 2 * gDoorCount; d < end; d += 2)
+    d += 2 + 2 * d[0];
+    for (const uint16* end = d + 2 * count; d < end; d += 2)
     {
         const Room &beyond = rooms[d[1]];
         ItemObj &item = items[d[0]];
@@ -1828,8 +1833,6 @@ void renderLevelInit()
     d.actors = isCutsceneLevel();
     d.plants = store->plants ? (const uint16_t*)(storeBytes + store->plants) : nullptr;
     d.reach = store->reach ? (const uint16_t*)(storeBytes + store->reach) : nullptr;
-    gDoorCount = d.reach ? d.reach[1] : 0;
-    gDoors = d.reach ? d.reach + 2 + 2 * d.reach[0] : nullptr;
     render::drawsInit(d);
 
     render::PoseLevel p;
