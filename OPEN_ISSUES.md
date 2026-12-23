@@ -754,7 +754,7 @@ issue says otherwise.
 - **Fix**: small / medium / large.
 
 ### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
-*Kind: picture · Size: a face at a time, a few frames, up to 14,368 px seen · Fix: done on branch `medipack-hole`, not on main; not run on the Saturn*
+*Kind: picture · Size: a face at a time, a few frames, up to 14,368 px seen · Fix: done, on main (2026-12-23); not run on the Saturn*
 
 - Reported 2026-12-22, the user's recording. LEVEL8C room 12, the medipack at 34304, -8704, 49664; the face is the steep ceiling over it, (34816,-12288,50176) to (33792,-8704,49152). Lara at 34550, 49500 facing 0xC000: gone while the camera closes from x 35007 to 34906, about 20 vertical blanks.
 - **Cause:** the projection holds screen coordinates to -1024..1023. Two corners of the ceiling lie far past that; held, the quad winds the other way on the frame and `facesroom.s` drops it as seen from behind. The test in room space that saves such faces ran only with a corner at the near plane.
