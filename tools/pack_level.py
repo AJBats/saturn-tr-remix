@@ -268,6 +268,7 @@ def doors_reach_out(lvl):
     on the way, against its room's portals."""
     kinds = {ITEM[f"DOOR_{i}"] for i in range(1, 9)} | {ITEM["TRAP_DOOR_1"], ITEM["TRAP_DOOR_2"]}
     models = {m["type"]: m["anim"] for m in lvl.models if m["type"] in kinds and m["anim"] != 0xFFFF}
+    counts = {m["type"]: m["count"] for m in lvl.models}
     starts = sorted({m["anim"] for m in lvl.models if m["anim"] != 0xFFFF}) + [len(lvl.anims)]
     out = []
     for index, item in enumerate(lvl.items):
@@ -291,6 +292,8 @@ def doors_reach_out(lvl):
                     if past > DOOR_PAST and all(min(v[b] for v in verts) < hi[b] and max(v[b] for v in verts) > lo[b]
                                                 for b in range(3) if b != axis):
                         found.add(beyond)
+        if found and counts[item["type"]] != 1:
+            sys.exit(f"{lvl.name}: door item {index} has {counts[item['type']]} nodes: roomsItemSeen would hide it")
         out += [(index, beyond) for beyond in sorted(found)]
     return out
 

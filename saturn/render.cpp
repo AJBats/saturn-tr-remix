@@ -735,7 +735,7 @@ Room** renderWalk(Room* cameraRoom)
 }
 
 // The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
-// their room (MeshStore.reach). A room's window is empty but between the walk and the draw of its things (Room::reset).
+// their room (MeshStore.reach). Models of one node, which roomsItemSeen isn't asked about. A room's window is empty but between the walk and the draw of its things (Room::reset).
 static const uint16* gDoors;
 static uint32 gDoorCount;
 
@@ -752,14 +752,7 @@ __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* ca
         drawn = d[0];
         setViewport(beyond.clip);
         setPaletteIndex(ROOM_FLAG_WATER(item.room->info->flags) ? 1 : 0);
-        uint32 first = gCallCount;
         item.draw();
-        for (; first < uint32(gCallCount); first++)
-        {
-            if (gCalls[first].kind == render::CALL_MODEL) {
-                gCalls[first].room = uint8(d[1] + 1);
-            }
-        }
     }
     return visible;
 }
