@@ -905,6 +905,63 @@ def trim_statics(lvl, meshes):
           f"{len(tops)} textures of top rows")
 
 
+# Statics that hang from their room into another: saturn/static_parts/<level>.txt, a line
+# "room static to-room face[,face...]". The faces named (their numbers in the disc mesh) leave that placement's mesh
+# for a static of their own, placed in to-room at the same spot. A static is drawn while its room is in view, so a part
+# in another room vanishes, still on screen, once the opening between the two leaves the frame (retail does this too).
+# No face is added; the corners along the seam are held twice, at the same coordinates, so the two parts meet exactly.
+def static_parts(name):
+    out = []
+    for words in level_lines("static_parts", name):
+        if len(words) != 4:
+            raise ValueError(f"{name}: static part {words}: 'room static to-room face[,face...]'")
+        out.append((*(int(w) for w in words[:3]), [int(f) for f in words[3].split(",")]))
+    return out
+
+
+def part_statics(lvl, meshes):
+    """The level's static parts made (static_parts): two new meshes a line, the faces that stay and those that go, each
+    with the corners and the visible box its own faces need."""
+    for index, number, to, faces in static_parts(lvl.name):
+        where = f"{lvl.name}: static part, room {index} static {number}"
+        room, beyond = (next(r for r in lvl.rooms if r.index == i) for i in (index, to))
+        placed = room.static_meshes[number]
+        base = next(s for s in lvl.static_meshes if s["id"] == placed["mesh_id"])
+        mesh = meshes[base["mesh"]]
+        if len(set(faces)) != len(faces) or not 0 < len(faces) < len(mesh.faces) or max(faces) >= len(mesh.faces):
+            raise ValueError(f"{where}: faces {faces} of {len(mesh.faces)}")
+        if tuple(base["cbox"]) != (1, 1, 1, 1, 1, 1):
+            raise ValueError(f"{where}: it can be walked into, and its box would stand in both rooms")
+        if sum(m["mesh_id"] == base["id"] for r in lvl.rooms for m in r.static_meshes) != 1:
+            raise ValueError(f"{where}: its static stands in more places than this")
+        used = {s["id"] for s in lvl.static_meshes}
+        moved = next((i for i in range(diet.STATIC_IDS) if i not in used), None)
+        if moved is None:
+            raise ValueError(f"{where}: no static id left")
+
+        def part(numbers):
+            corners = sorted({i for f in numbers for i in mesh.faces[f][1]})
+            at = {old: new for new, old in enumerate(corners)}
+            cut = copy.copy(mesh)
+            cut.vertices = [mesh.vertices[i] for i in corners]
+            cut.intensities = mesh.intensities and [mesh.intensities[i] for i in corners]
+            cut.normals = mesh.normals and [mesh.normals[i] for i in corners]
+            cut.faces = [(kind, tuple(at[i] for i in idx), flags)
+                         for kind, idx, flags in (mesh.faces[f] for f in numbers)]
+            return cut, tuple(end(v[axis] for v in cut.vertices) for axis in range(3) for end in (min, max))
+
+        stay, stay_box = part([f for f in range(len(mesh.faces)) if f not in faces])
+        go, go_box = part(faces)
+        meshes[base["mesh"]] = stay
+        base["vbox"] = stay_box
+        meshes.append(go)
+        lvl.mesh_offsets.append(max(max(lvl.mesh_offsets), len(lvl.mesh_data)) + 4)
+        lvl.static_meshes.append(dict(base, id=moved, mesh=len(meshes) - 1, vbox=go_box))
+        beyond.static_meshes.append(dict(placed, mesh_id=moved))
+        print(f"{where}: {len(faces)} of its {len(mesh.faces)} faces now a static of room {to}, "
+              f"{len(stay.vertices) + len(go.vertices) - len(mesh.vertices)} corners held twice")
+
+
 # Room quads given other corners of their room: saturn/wall_fixes/<level>.txt, a line "room quad" and the four
 # corners in the quad's own order, each x:y:z in world units and one the room already has (a file of its own, so a
 # change repacks that level alone). For a wall the level leaves short of the ceiling, a strip open onto nothing
@@ -2104,6 +2161,7 @@ class Packer:
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
         trim_statics(lvl, self.meshes)
+        part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
             diet.vine_merge_plan(lvl, self.meshes)
