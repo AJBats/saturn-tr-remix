@@ -267,22 +267,6 @@ void debugUpdate()
 #elif defined(HW_TRACE_AT)
     // a test disc for tools/hw.py: the overlay away, then after this many frames the trace on show
     static int32 tracedFrames;
-#ifdef HW_TRACE_LATE
-    // the trace kept for a late frame: past HW_TRACE_AT the count waits for one of three vertical blanks or
-    // more, then for the frame after it
-    static uint32 blankWas;
-    static int32 after;
-    const bool late = gVblankCount - blankWas > 2;
-    blankWas = gVblankCount;
-    if (after) {
-        after++;
-    } else if (late && tracedFrames == HW_TRACE_AT) {
-        after = 1;
-    }
-    if (tracedFrames == HW_TRACE_AT && after < 2) {
-        gPage = PAGE_NONE;
-    } else
-#endif
     if (tracedFrames < HW_TRACE_AT + 1)
     {
         gPage = ++tracedFrames > HW_TRACE_AT ? PAGE_PLAYBACK : PAGE_NONE;

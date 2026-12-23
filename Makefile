@@ -147,9 +147,6 @@ endif
 ifdef HW_TRACE_AT
 CFLAGS  += -DHW_TRACE_AT=$(HW_TRACE_AT)    # testing, with HW_LOG: the trace's playback by itself after this many frames
 endif
-ifdef HW_TRACE_LATE
-CFLAGS  += -DHW_TRACE_LATE  # testing, with HW_TRACE_AT: ... and then the first late frame (three vertical blanks), kept with those before it
-endif
 ifdef HW_LOG
 CFLAGS  += -DHW_LOG     # testing on hardware: the boot log, stats, measurements and frame trace on screen
 endif
