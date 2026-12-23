@@ -145,7 +145,9 @@ static void deathHere(int32 tick, int32 seed, int32 length, int32 turn)
         deathWait(child, rows[i], tick);
     }
 
+    gHostSaveReal = false;      // a crystal met on the way doesn't save over it
     monkeyRun(tick, seed, length);
+    gHostSaveReal = true;
     if (gNextLevel != LVL_MAX || !isPlayLevel(gLevelID))
         return;     // out of the level: no death there
     for (int32 i = 0; i < 300 && gameInPlay(); i++)     // until the passport opens on its own
