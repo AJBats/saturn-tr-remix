@@ -660,6 +660,25 @@ def rebase_curve_channels(channels):
     return curve
 
 
+ROCK_BASE = 16      # the light the dark rock's colours are held at (pack_level.DARK_ROCK_LIGHT / 8)
+
+
+def rock_adds(colours, rows):
+    """rebase_adds for a dark rock, its colours held at ROCK_BASE: the least squared difference from the
+    PlayStation's brightness at every light, past the base too (saturn/render.cpp rockCurve)."""
+    counts = np.bincount(np.array(rows).ravel(), minlength=16)
+    channels = np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in colours], np.int64)
+    luma, last, adds = np.array(LUMA, np.int64), -15, [0] * LEVELS
+    for light in range(LEVELS - 1, -1, -1):
+        lit = channels * 8 * light // ROCK_BASE
+        want = sum(np.clip(lit + d, 0, 255) >> 3 for d in PS1_DITHER) @ luma
+        steps = np.arange(last, 32)
+        diff = ((np.clip(channels[None] - steps[:, None, None], 0, 31) @ luma) * 16 - want) >> 8
+        last = int(steps[np.argmin((counts * 256 // counts.sum() * diff * diff).sum(axis=1))])
+        adds[light] = -last
+    return adds
+
+
 def rebase_adds(colours, rows, curve=None):
     """What the game's room shades add to each channel at light 0 .. 31 for a texture of these
     colours and texels (saturn/render.cpp rebaseInit, OPEN_ISSUES 398). With the PlayStation's light:
