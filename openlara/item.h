@@ -1434,13 +1434,27 @@ void ItemObj::update()
 // Whether the solid floor an item stands over hides it whole: the camera under that floor, and every line from it
 // to the item through floor that is rock. The renderer's order can't tell: a ledge's underside sorts by its farthest
 // corner, so what stands on it was drawn over it, and a ceiling on VDP2 (saturn/planes.txt) lies behind all that's
-// drawn. Yes only where it's sure: not over a slope, a trapdoor or an opening's edge.
+// drawn. A slope counts from its lowest corner. Yes only where it's sure: not over a trapdoor or an opening's edge.
 #define ITEM_SIGHT __attribute__((noinline, section(".itemsight")))     // after all the other code (saturn.ld)
 
 #ifdef DEPTH_STUDY
 int32 gFloorShows;  // a test: set, nothing is left out; the items left out counted after it
 int32 gFloorHid;
 #endif
+
+// Where a sector's floor is rock right across: its height, a slope's at its lowest corner.
+ITEM_SIGHT static int32 floorRock(const Sector* s)
+{
+    int32 floor = s->floor << 8;
+    if (s->floorIndex)
+    {
+        const FloorData* fd = level.floors + s->floorIndex;
+        if (FD_FLOOR_TYPE(fd[0]) == FLOOR_TYPE_FLOOR) {
+            floor += (abs(FD_SLANT_X(fd[1])) + abs(FD_SLANT_Z(fd[1]))) << 8;
+        }
+    }
+    return floor;
+}
 
 // Asked only of an item with its foot above the camera.
 ITEM_SIGHT static bool floorHides(const ItemObj* item)
@@ -1457,7 +1471,7 @@ ITEM_SIGHT static bool floorHides(const ItemObj* item)
     const Sector* sectors = item->room->data.sectors;
     const int32 rx = info->x << 8, rz = info->z << 8;
     const Sector* own = sectors + ((item->pos.x - rx) >> 10) * info->zSectors + ((item->pos.z - rz) >> 10);
-    const int32 floor = own->floor << 8;
+    const int32 floor = floorRock(own);
     if (own->roomBelow != NO_ROOM || cam.y <= floor || item->pos.y > floor)
         return false;
 
@@ -1477,7 +1491,9 @@ ITEM_SIGHT static bool floorHides(const ItemObj* item)
         across = X_MAX(-sprite->l, sprite->r);
         top = sprite->t;
     }
-    top = floor - item->pos.y - top;
+    // less two lines of the frame: where no more than that would show, a thing half behind a ledge is better not drawn
+    // than drawn over it
+    top = floor - item->pos.y - top - (X_MAX(abs(cam.x - item->pos.x), abs(cam.z - item->pos.z)) >> 7);
     if (top < 0) {
         top = 0;
     }
@@ -1505,10 +1521,8 @@ ITEM_SIGHT static bool floorHides(const ItemObj* item)
                 if (Room* next = s->getNextRoom()) {
                     s = next->getSector(rx + (sx << 10) + 512, rz + (sz << 10) + 512);
                 }
-                if (s->floorIndex && FD_FLOOR_TYPE(level.floors[s->floorIndex]) == FLOOR_TYPE_FLOOR)
-                    return false;   // a slope
             }
-            if (s->roomBelow != NO_ROOM || (s->floor << 8) > floor || (set && s->floor == NO_FLOOR))
+            if (s->roomBelow != NO_ROOM || floorRock(s) > floor || (set && s->floor == NO_FLOOR))
                 return false;
         }
     }
