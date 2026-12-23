@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -695,6 +695,27 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 465. The Sanctuary's sphinx hall is slow from the Sphinx's back
+*Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
+
+- Reported in play at 240p, 2026-12-22: LEVEL8C room 1, 39450 -6912 48640, heading 4000, on the Sphinx's back facing its head: 20 fps. The hall behind the head and under the back was drawn and then covered: 725 of 943 VDP1 commands left no pixel.
+- **Fix:** four flat solid shapes in `saturn/occluders.txt`, the first ones the game uses, and a new word there, `above`: a shape that counts only with the camera above its top, as a tunnel runs inside the Sphinx's body.
+- Saturn, 240p, a run each: 20 to 30 fps there (slave work 39.5 to 24.9 ms, VDP1 34.8 to 23.6); 30 fps further back (38400) too.
+- Checked: random sight lines from the hall's air meet a drawn face before each shape; pictures with and without the shapes at 20 places in Mednafen, nothing missing.
+- Cost: 108 bytes of the program, in every level. Where the Sphinx hides nothing, 0 to 0.2 ms of slave work in 8 of 9 views, 0.7 at the ninth (38400, z 57000, heading 8000; 30 fps), Mednafen. No other level has shapes.
+- Still slow, Mednafen: falling past the face, 15 to 20 fps while the camera is pressed to it (a shape inside the face gained 1 to 2 ms, left out), and the shoulders (39450, z 46400 and 51000, turned to the head), about 20.
+
+### 464. A common wall in Khamoon, the Mines, Atlantis and the Pyramid shows its darker twin's picture in Remix
+*Severity: visible · Confidence: confirmed in Mednafen (the PlayStation in the Obelisk and the Great Pyramid) · Fix: on main; not looked at on the Saturn*
+
+- Found looking for 462's fault elsewhere. The PlayStation has these walls twice, once darker; the Saturn's colours are a tenth darker than their own, so `tools/ps1art.py`'s nearest match took the wrong twin. In Khamoon the wall came out orange and speckled where the PlayStation's is yellow sand with streaks.
+- Which: LEVEL8A texture 14 (265 quads), LEVEL8B 13 (790), LEVEL10A 54 (268), LEVEL10B 25 (122), LEVEL10C 25 (424). Read from the faces on the same corners in both levels' data; all 16 levels compared so.
+- **Fix, in the level data:** those five name their PlayStation texture (`PS1_PICTURES` in tools/pack_level.py). Original lighting's data is unchanged.
+- Cost: none found. LEVEL8A's and 8B's files packed with and without it are the same sizes, the other three the same as main's. Mednafen, 240p, LEVEL8B under water (room 70), the same program with either data, seven visits each: main CPU 21.6 to 21.9 ms both, second CPU 5.3 to 5.4, VDP1 27.4; 30 fps. The first visit with the new data read 33.1 ms for its first seconds, at 30 fps: taken for a wait the counters miss (it fills the two fields exactly), not proven.
+- **462's other candidates, looked into:** Mines 80 and Atlantis 94 get the same rock at a slightly different scale, not worth a change. The near-black textures of LEVEL2, 6, 7A and 7B are water flecks, their black see-through. The Colosseum's two underwater grilles (LEVEL5 texture 44, rooms 31 and 39) show dark grey between the bars; left.
+- **The dark rock, on main too (Alan has seen the pictures):** the dark rock of the Mines, Atlantis and the Pyramid turned grey in its cracks where brightly lit; the PlayStation's stays black. Same cause as 462's grey: a level added to every channel past the base light, where the PlayStation multiplies. Those textures (9 to 12 a level, a fifth black or more) now keep the PlayStation's own colours (light 128 of 128, not 104) and the game fits their steps at every light, not only below the base (`DARK_ROCK` in tools/pack_level.py, `rockCurve` in saturn/render.cpp, `rock_adds` in tools/planepack.py). Reckoned for the two main rocks over their faces' lights past the base, the brightness is off by 0.6 to 0.9 of 31, 2.9 to 3.8 before. Seen next to the PlayStation at LEVEL10A room 33 (96768, -7168, 28160, heading 0) and LEVEL10B room 98 (59904, 11520, 38400, heading 4000); the Pyramid's brightly lit rock not seen in the game.
+- Its cost: the level files are the same sizes, the program 684 bytes more. Mednafen, 240p, 8 spots in the three levels: CPU work within 0.3 ms either way, VDP1 the same or up to 1.3 ms less. A first build read 10 ms more of the main CPU at LEVEL10C room 46, at 30 fps: a trace showed the CPU in vdp1Drawn, waiting for VDP1 outside the counted wait; the final build reads as before. The odd reading of LEVEL8B above looks like the same. Not run on the Saturn.
+
 ### 462. Grey squares and pale streaks on the ceiling of the Sanctuary's sphinx hall
 *Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: done, on main (2026-12-23); not looked at on the Saturn*
 
@@ -704,7 +725,7 @@ files (and PC TR1, which TRX plays) still have.
 - **The grey:** textures 26, 33 and 66 are rock running out into black, lit 14 to 17 there. Remix lights past 13 add a step to every texel where the PlayStation multiplies, so black turned grey (446's and 448's cause).
 - **Fix, in the level data:** texture 66 keeps the Saturn's picture (`OWN_PICTURES`), and 80 corners of those three are held at 13 (`SKY_EDGES`, both in tools/pack_level.py). LEVEL8C's files keep their sizes, and no other level's change (LEVEL10A, 10B and GYM packed both ways; neither table names another level).
 - Cost: none. The same program size; Mednafen at 240p, release discs without and with it, 240 fields a spot, medians: main CPU 23.27 and 22.94 ms at the reported view (it swings by frame), 14.03 and 13.99, 8.22 and 8.23 at two more; second CPU 25.27 and 25.49, 22.96 and 22.99, 12.13 and 12.15; VDP1 32.99 and 32.97, 30.11 and 29.97, 24.10 and 24.12. Before and after pictures from four spots.
-- **Left:** two more wrong pictures by the same cause, not looked at in the game: Natla's Mines texture 80 (about 50 faces) and Atlantis texture 94 (2 faces). Other levels light near-black textures past 13 too (LEVEL7A 37 to 40, LEVEL2 35 to 38, LEVEL6 42 to 45, LEVEL10A 77), not looked at either.
+- The other levels: issue 464.
 
 ### 456. The Load Game list fills the screen late in the game, over "GAME OVER" and "Load Game"
 *Severity: visible · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-23)*
