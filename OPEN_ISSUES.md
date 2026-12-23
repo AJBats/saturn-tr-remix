@@ -722,6 +722,9 @@ files (and PC TR1, which TRX plays) still have.
 - Retail can't: its ControlPhase (`0600f66c`) adds up the vertical blanks and keeps the rest.
 - **Fix:** a tick run ahead of the clock is taken off the next frame's. The cap of 5 ticks a frame is as it was.
 - Mednafen, Sanctuary room 6 at 55190, 54784, 240 lines, up and action, one slip asked for: 144 ticks in 140 frames of 2 vertical blanks before, 140 after. With no slip, or the reading 1.3 ms later: 140 in both.
+- The same with nothing forced: on the Sphinx's back (room 3 at 39450, -6912, 48640), turning on the spot, 900 frames at 27 pictures a second in slowed Mednafen: 1,034 ticks where the clock allows 996 before, 995 after.
+- A second one beside it: the menu's closing (and any hand-over back to play) gave the slave the master's clock, which has `renderTickSlip`'s slips taken off, and the slave compared it with the clock as it is: up to 5 ticks at once in the first frame back. Ten slips forced: 5 ticks before, 1 after. The slave now gets the clock it reads.
+- Not touched: cutscenes, the menu and the title update on the master, whose count was right. The level's time counts the ticks run, so it now keeps to the clock too. The CD's music plays by itself.
 - The bot's routes and the soaks run one tick a frame (`TICK_REPLAY`), so they never showed this, and that build's main.cpp compiles to the same code with the fix. 12 bytes more in the object file. No speed measured: a few instructions a frame.
 
 ### 458. The top lines dark for one field as the game comes back from the inventory
