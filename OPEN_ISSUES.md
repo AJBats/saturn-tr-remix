@@ -709,7 +709,7 @@ files (and PC TR1, which TRX plays) still have.
 - Cost: 272 bytes of program after all other code, no variable, nothing that runs each frame moved. Saturn, release layout, Caves ledge, twice each: master 24.53 -> 24.56 ms, slave 18.43 -> 18.44, 29.97 fps both. Uncommitted builds read 24.60: their longer build name ("-dirty") moves the data by 16 bytes.
 - At the trap doors, slowed Mednafen, 292 frames with a door brought back: master +0.6 ms, VDP1's list +1.7, 30 fps held.
 - Long cases seen in Mednafen with the fix, in LEVEL2, 4, 7A, 7B, 8A, 10A and 10B: the doors stand in place. LEVEL2's door 27 and LEVEL4's door 86 with the list off and on from one state: off, 27 goes twice in the stretch and 86 once; on, neither does.
-- Left as it was: LEVEL2's door 27 (her swimming toward it, ticks 10,000 to 10,050 of the level) turns black for a few pictures and back to its own teal, the list off or on. Not looked into.
+- Left as it was: LEVEL2's door 27 (her swimming toward it, ticks 10,000 to 10,050 of the level) turned black for a few pictures and back to its own teal, the list off or on: issue 474.
 - **What it costs in sight:** an open door between the camera and her hides her, as it always has while its room is listed. `GONE=1`'s "hide" lines, four or more of six sight lines crossed, the bot's 15 levels: 83 times, 101 s, as it was; 31 more by the fix, 9 s, the longest 1.3 s (LEVEL10B's start). LEVEL7A item 70: 0.4 s.
 
 ### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
@@ -721,6 +721,17 @@ files (and PC TR1, which TRX plays) still have.
 - Against retail's way, `LOOKCOMPARE=1` (host/looktest.h), 2,078,064 looks at 57,724 places in all 15 levels: 99.2% settle in the same place; at her feet 14,400 -> 0; no change away from steep slopes. Worse where retail was fine: 447 looks. The worst of the Caves: room 3 @ 71168, 0, 44144, heading 0, look and down, the camera right behind her head.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
+
+### 474. A door standing in the next room flashes black
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on branch door-black; not on main*
+
+- Seen 2026-12-23 checking 470: LEVEL2 item 27 (room 21), open, hanging into the flooded room 26, her swimming toward it: solid black for 18 of 169 pictures in three stretches, else its own teal.
+- **Cause:** ours. A room seen through windows of under 256 pixels alone fades to black (renderer/rooms.h ROOM_FADE_DARK), and what stands in it with it. The door is room 21's, but its leaf is in room 26, in plain sight. With the tiny window test poked off, the same 18 pictures change and no other.
+- **Retail Saturn and the PlayStation don't:** her on the bot's line in both, the door's own colour in every picture till it goes with its room (470).
+- **Which doors:** `GONE=1`'s "dark" lines (host/gonetest.h), the bot's 15 levels, within 8192 and three points of 27 showing: 25 doors in 11 levels, 60 times, 16 s in all; the longest 2.9 s (LEVEL10C item 19), 1.9 s (LEVEL4 item 90). LEVEL8A's trap doors 34 and 35 are among them. All are on 470's list.
+- **Fix:** a door on that list takes the fade of the room it swings into, if that one is in the frame's walk and fades less (`saturn/render.cpp` poseUseDoors, in place of the frame's call of poseUse). Only a frame with a room fading looks.
+- Seen, Mednafen, a state of each build: those 18 pictures change, in the door's own pixels alone.
+- Cost: 312 bytes of program after all other code, no variable, no code that runs each frame moved; the release's memory is the same (they fit before the data's 1 KB boundary). Saturn, release layout, Caves ledge, twice: master 24.56 ms, slave 18.45, 29.97 fps; main 24.56, 18.44, 29.97.
 
 ### 472. The great Sphinx's beard vanishes while its tip still shows
 *Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation do it too, checked in Mednafen) · Fix: on main (2026-12-23, Alan's OK after playing it in Mednafen); not run on the Saturn*
