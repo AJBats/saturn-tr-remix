@@ -456,7 +456,7 @@ void screenShow(const char* name, int32_t width)
 }
 
 // The frames back over the picture, fading in.
-// From the vblank-out interrupt: the frames stand at PICTURE_DIM since screenCapture.
+// From an interrupt, in the vertical blank: the frames stand at PICTURE_DIM since screenCapture.
 static void showCapturedFrames()
 {
     showFrames();
