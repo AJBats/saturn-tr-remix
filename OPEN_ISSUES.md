@@ -840,6 +840,17 @@ issue says otherwise.
   estimated.
 - **Fix**: small / medium / large.
 
+### 468. Looking down by the Sphinx's keyhole, black covers the view
+*Kind: picture Â· Size: up to the whole view, one spot measured Â· Fix: done, on main; not run on the Saturn*
+
+- Reported 2026-12-23, the user on the Saturn. LEVEL8C room 3, Lara at 42496, -12032, 48640 facing the block with the keyhole, Look held with Up.
+- **Cause:** the black lid that closes the hole over the hall (`sky_lid`, `plug-holes`). A quad with a corner behind the camera is cut into tiles, but the black texture is too small to cut, so it was drawn whole with its corners held at the near plane, over what stands in front.
+- **Fix:** such a piece is cut at the frame's sides and drawn in its place in the order (`nearBlack`). Behind everything instead, rooms past it showed through in Khamoon and Atlantis. Retail and the PlayStation show the floor and the block there, and so do we now.
+- The jump at the block is the same as in retail: Lara rises 154 units in both, and room 3's ceiling is at -13056 in retail and PlayStation data, the height of our lid.
+- Checked by the Sphinx, Mednafen, 240p, six looks from each of six places: five looks uncovered, no new black. VDP1 at the keyhole 42.3 -> 35.9 ms. 736 bytes.
+- Checked at the black pieces of the 8 levels that have them, 435 views, 44 of them from the game's own camera and the rest made up right against a piece. Views with over 30 undrawn pixels: 61 before, 21 after; from the game's own camera 2 before, none after.
+- **Left:** six made-up views gained cracks 1 to 3 pixels wide beside a piece (LEVEL8B, LEVEL7B, LEVEL8C, up to 326 pixels in all); a more exact cut didn't change them. LEVEL8C room 15 leaves up to 8,000 pixels undrawn from right under its ceiling, before and after.
+
 ### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
 *Kind: picture · Size: a face at a time, a few frames, up to 14,368 px seen · Fix: done, on main (2026-12-23); not run on the Saturn*
 
