@@ -696,14 +696,14 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 456. The Load Game list fills the screen late in the game, over "GAME OVER" and "Load Game"
-*Severity: visible · Confidence: confirmed in Mednafen · Fix: on branch `load-list` (2026-12-22)*
+*Severity: visible · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-23)*
 
 - Reported 2026-12-22, the user, on the Saturn at 240 lines: dead in the Obelisk of Khamoon, the list's 12 rows ran from the top of the screen over GAME OVER at one end and the page's name at the other, with the passport behind the text. All 15 levels and Current Position would be 16 rows, 292 lines tall.
 - Retail's requester (`06028198`, its record at `06062484`) shows five rows of 18, scrolled to the chosen one, with a mark at the top or bottom where there is more. Its panel is a black rectangle with a blue glow drawn half-transparent three times (`0603b25c`): the passport shows through very faintly, the room, which is VDP2's, not at all.
 - **Fix:** the list is retail's (the user's choice, 2026-12-22): its place, five rows, panel, "Select Level" heading, chosen row's glow and outline, marks for more above and below, and its colours. As there, A on the passport's page opens it, only up and down work in it, B goes back to the page, and GAME OVER and the page's name are hidden while it is up. In play, after dying and for the title's Start Game list of levels.
 - Current Position comes chosen, as there. Differs from retail: up from the first row goes to the last, down from the last to the first (retail stops); the heading, the chosen row and the marks are drawn once, not blended several times; the page before the list keeps our plain name and GAME OVER.
 - 1,036 bytes of code and data, 1,056 less for a level. The drawing code whose place in the cache is chosen hasn't moved.
-- Mednafen, a game saved at the Obelisk's crystal: after dying and in play, at 240 lines with 3, 11 and 15 levels reached, at 224 with 11; at the title, 224 lines, both lists, where a level picked from the scrolled one (City of Khamoon) is the one that loaded. Not run on the Saturn. Lightning, the other user of the changed quad code, wasn't watched.
+- Mednafen, a game saved at the Obelisk's crystal: after dying and in play, at 240 lines with 3, 11 and 15 levels reached, at 224 with 11; at the title, 224 lines, both lists, where a level picked from the scrolled one (City of Khamoon) is the one that loaded. Lightning, the other user of the changed quad code, in Thor's room (Folly): 36 pictures, the same before and after. Not run on the Saturn.
 
 ### 454. The health bar loses its frame and background when the scene is full
 *Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
