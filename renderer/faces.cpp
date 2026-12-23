@@ -276,8 +276,6 @@ const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 // light, 255 black. Each shade's is the level's (tools/huerows.py step_codes, its light curve).
 const uint8_t gHueStrengths[HUE_STRENGTHS] = { 32, 22, 15, 10, 7, 5, 3, 2 };
 #define HUE_CODE0   40
-#define HUE_SHADE0  72          // the neutral light's shade: light 13 in quarters, (124 - 72) / 4
-#define HUE_ADD_BELOW 8         // shades, 2 lights: few seams beside faces wholly above the neutral light, little of the add's own yellow
 #define HUE_WHOLE   8           // strength 0's blue: priority register 2 for 1, not mixed
 #define HUE_FINE    456         // a quarter coarse entry in fine ones, of 1024: log 1.1 / log 1.055 / 4
 static const int16_t kHueStrengthCodes[HUE_STRENGTHS] = { 0, -16, -32, -49, -64, -78, -99, -116 };     // 4 log1.1(s / 32)
@@ -300,8 +298,8 @@ template <class CodeOf> static void hueRow(HueRow* row, int32_t r, int32_t n, ui
         const uint32_t rest = uint32_t(16 + (b ? b : HUE_WHOLE)) << 10 | 16 << 5;
         const int32_t steps = ((q * HUE_FINE + 512 + (1024 << 10)) >> 10) - 1024;
         words[i] = uint16_t(rest | (c == HUE_CODES - 1 ? 0 : max(0, min(31, 16 + ((q + 2 + 1024) >> 2) - 256))));
-        words[n + i] = uint16_t(rest | max(0, min(16, 16 + steps)));
-        if (r && fine && c != HUE_CODES - 1 && steps >= -16) {
+        words[n + i] = uint16_t(rest | max(0, min(31, 16 + steps)));
+        if (fine && c != HUE_CODES - 1 && steps >= -16) {
             row->limit = i;
         }
     }
@@ -316,9 +314,7 @@ void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb, uint
     }
     uint8_t* byCode = memory;
     uint8_t* byShade = byCode + HUE_ROWS_EACH * HUE_ROW_BYTES(HUE_CODES);
-    uint16_t* addCode = (uint16_t*)(byShade + HUE_ROWS_EACH * HUE_ROW_BYTES(ROOM_SHADES));  // gouraud's add by code
-    uint16_t* addShade = addCode + HUE_CODES;                                               // ... by shade
-    uint32_t* codeHeader = (uint32_t*)(addShade + ROOM_SHADES);
+    uint32_t* codeHeader = (uint32_t*)(byShade + HUE_ROWS_EACH * HUE_ROW_BYTES(ROOM_SHADES));
     const HueRow** codeRows = (const HueRow**)(codeHeader + HUE_HEADER);
     uint32_t* shadeHeader = (uint32_t*)(codeRows + HUE_CODES);
     const HueRow** shadeRows = (const HueRow**)(shadeHeader + HUE_HEADER);
@@ -347,36 +343,7 @@ void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb, uint
     for (int32_t s = 0; s < ROOM_SHADES; s++) {
         shadeRows[s] = (const HueRow*)(byShade + rowOf(codes[s]) * HUE_ROW_BYTES(ROOM_SHADES));
     }
-    // gouraud's add, row 0's fine words: as the level's plain shades with the PlayStation's light (render.cpp
-    // shadeLevel): a level a light above the neutral one, the light rounded up to whole levels; a
-    // step code's that of the first shade as dark
-    for (int32_t s = 0; s < ROOM_SHADES; s++) {
-        addShade[s] = uint16_t(max(0, min(31, 16 + HUE_SHADE0 / 4 - (s >> 2))) * 1057);
-    }
-    for (int32_t c = 0, s = 0; c < HUE_CODES; c++)
-    {
-        while (s + 1 < ROOM_SHADES && codes[s] < c) {
-            s++;
-        }
-        addCode[c] = addShade[s];
-    }
-    const auto adds = [rgb](uint8_t* rows, const uint16_t* words, int32_t n, int32_t limit)
-    {
-        HueRow* row = (HueRow*)rows;
-        uint16_t* fine = (uint16_t*)(rows + row->fine);
-        for (int32_t i = 0; i < n; i++) {
-            fine[i] = words[i];
-        }
-        row->delta = rgb;
-        row->limit = rgb ? limit : -1;
-        row->flat = 0;
-    };
-    adds(byCode, addCode, HUE_CODES, codes[HUE_SHADE0 + HUE_ADD_BELOW]);
-    adds(byShade, addShade, ROOM_SHADES, HUE_SHADE0 + HUE_ADD_BELOW);
-    codeHeader[0] = shadeHeader[0] = 0;
-    codeHeader[1] = shadeHeader[1] = rgb;
-    codeHeader[2] = uint32_t(addCode);
-    shadeHeader[2] = uint32_t(addShade);
+    codeHeader[0] = shadeHeader[0] = rgb;
     gHue.byShade = shadeRows;
     gHue.code = codes;
     gHue.byCode = codeRows;
@@ -964,7 +931,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         shading = SHADE_FAR;    // its mean colour alone, a palette number: as in the dry
     }
     if (gHue.byShade && shading == SHADE_WATER) {
-        w[1] += ((const uint32_t*)gHue.byShade - HUE_HEADER)[1];    // the water's tint adds to the colours: their RGB copy
+        w[1] += ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
     }
     if (gHue.byShade && shading != SHADE_WATER)
     {
@@ -983,15 +950,13 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         {
             w[1] += of->delta;
             row = (const uint16_t*)((const uint8_t*)of + of->fine);
-            flat = of->flat ? of->flat : 2 * 1057;
+            flat = of->flat;
         }
         uint32_t e[4] = { row[a->g], row[b->g], row[c->g], row[d->g] };
-        const uint32_t grey = flat > 31 ? 1057 : 1;
         if (list.shade && int32_t(max(max(e[0], e[1]), max(e[2], e[3])) - min(min(e[0], e[1]), min(e[2], e[3]))) <= flat)
         {
             // about one light: its mean, through a copy of the colour table (facesroom.s .LhueRow)
-            const uint32_t mean = grey == 1 ? (e[0] + e[1] + e[2] + e[3] + 2) >> 2
-                : (((e[0] & 31) + (e[1] & 31) + (e[2] & 31) + (e[3] & 31) + 2) >> 2) * grey;
+            const uint32_t mean = (e[0] + e[1] + e[2] + e[3] + 2) >> 2;
             const uint32_t copy = shadedCopy(list.shade, w[1], mean);
             if (copy) {
                 w[1] = (w[1] & (0xFFFFFFFF << 19)) | copy;

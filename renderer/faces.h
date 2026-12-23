@@ -107,29 +107,28 @@ extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 //
 // Two ladders: the coarse one, 10% an entry, reaches black; the fine one, 5.5%, on a copy of the colour
 // tables, takes every face whose darkest corner lies within gouraud's 16 fine steps of its strength:
-// light changes across it in steps half as big. A face with a corner above the neutral light and none
-// more than HUE_ADD_BELOW under it takes gouraud's add instead, to white, on its colour table's RGB copy:
-// row 0's fine words. byShade nullptr: the level isn't on hue rows. No shaded copies but for a face of
-// about one light, which needs no gouraud then.
+// light changes across it in steps half as big. Above the neutral light a colour goes on up its row, past
+// full brightness too, each channel cut at full as the PlayStation cuts it. byShade nullptr: the level isn't
+// on hue rows. No shaded copies but for a face of about one light, which needs no gouraud then.
 //
-// byShade and byCode each point past a header of three words: 0; the RGB copies' distance from the colour tables, in 8 bytes
-// (command word 1's colour table moved on by it); the additive words by shade or code. Each pointer is a
+// byShade and byCode each point past a header of a word: the RGB copies' distance from the colour tables, in 8 bytes
+// (command word 1's colour table moved on by it), for faces under water. Each pointer is a
 // HueRow with its gouraud words by shade or code after it, the coarse ones, then the fine ones.
 #define HUE_STRENGTHS   8
-#define HUE_ROWS_EACH   (HUE_STRENGTHS + 1)     // row 0: strength 0 for a face with a corner past the neutral light, never fine
+#define HUE_ROWS_EACH   (HUE_STRENGTHS + 1)     // row 0: strength 0 for a face with a corner past the neutral light
 #define HUE_CODES       256         // near pieces' step codes: 4 x coarse entries below the brightest light's
-#define HUE_HEADER      3           // words before byShade's and byCode's pointers
+#define HUE_HEADER      1           // words before byShade's and byCode's pointers
 struct HueRow
 {
     uint32_t delta;                 // +0 the fine tables' distance from the coarse, in 8 bytes
     int32_t limit;                  // +4 the darkest corner's shade or code still fine (-1: none)
     uint32_t fine;                  // +8 the fine words, from this
     int32_t flat;                   // +12 fine corners at most this many entries apart draw their mean through a
-                                    //     copy of the colour table (coarse: 1); 0: greys, as elsewhere (2 levels)
+                                    //     copy of the colour table (coarse: 1)
 };
 #define HUE_ROW_BYTES(n)    (sizeof(render::HueRow) + (n) * 2 * 2)
 #define HUE_BYTES       (HUE_ROWS_EACH * (HUE_ROW_BYTES(HUE_CODES) + HUE_ROW_BYTES(ROOM_SHADES)) + \
-                         (HUE_CODES + ROOM_SHADES) * 2 + (HUE_CODES + ROOM_SHADES + 2 * HUE_HEADER) * 4 + ROOM_SHADES)
+                         (HUE_CODES + ROOM_SHADES + 2 * HUE_HEADER) * 4 + ROOM_SHADES)
 extern const uint8_t gHueStrengths[HUE_STRENGTHS];  // each strength in 32nds of the colour kept
 struct HueShading
 {

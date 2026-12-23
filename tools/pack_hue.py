@@ -20,7 +20,8 @@ drop_unread, pack = Table.drop_unread, Table.pack
 
 # The objects that stand among the walls and are of their stone: they go on the coarse rows in place, no copies,
 # but for a colour table something else is drawn with too (Lara, creatures, what is held).
-WORLD = ("BLOCK_", "DOOR_", "TRAP_DOOR", "SWITCH", "BRIDGE", "KEY_HOLE", "PUZZLE_HOLE", "PUZZLE_DONE", "DROP_BLOCK", "COLUMN")
+WORLD = ("BLOCK_", "MOVING_BLOCK", "DOOR_", "DRAWBRIDGE", "TRAP_", "HAMMER_", "SWITCH", "BRIDGE_", "KEYHOLE_", "PUZZLEHOLE_",
+         "GEARS_", "MIDAS_HAND", "CENTAUR_STATUE", "SCION_HOLDER")
 
 
 WATER_SIGHT = int(os.environ.get("WATER_SIGHT", "1"))

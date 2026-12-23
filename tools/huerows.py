@@ -282,18 +282,13 @@ def light_curve(lvl, table):
     return [float(np.interp(light, xs, ys)) for light in range(PS1_BASE + 1)]
 
 
-# Above the neutral light a colour on the rows brightens by this much of the PlayStation's: as much as the light
-# added to its neighbours whose corners all lie above it, or the faces between would stand out
-BRIGHTER = 0.6
-
-
 def step_codes(curve):
     """Each room shade's step code (renderer/faces.cpp): HUE_CODE0 less 4 x the entries its factor
     moves a colour, 255 for black; shade s at light (124 - s) / 4."""
     out = []
     for s in range(ROOM_SHADES):
         light = (124 - s) / 4
-        f = 1 + (light / PS1_BASE - 1) * BRIGHTER if light >= PS1_BASE else float(np.interp(light, range(PS1_BASE + 1), curve))
+        f = light / PS1_BASE if light >= PS1_BASE else float(np.interp(light, range(PS1_BASE + 1), curve))
         out.append(255 if f <= 0 else max(0, min(254, math.floor(HUE_CODE0 - 4 * steps(f) + 0.5))))
     return out
 
@@ -353,11 +348,13 @@ class LevelRows:
 # by FINE_STEP, in tiers of brightness (each row reaches only so far down), and serve every face whose
 # lights lie within 16 such steps; COARSE_ROWS step by STEP and reach black for the rest. The room
 # colour tables come three times: on the coarse rows in place, then a copy on the fine rows, then one
-# as they were (RGB), for faces at or above the neutral light. The rows and codes go in a block of
+# as they were (RGB), for faces under water. The rows and codes go in a block of
 # their own after them.
 FINE_STEP, FINE_TIER, FINE_TIERS = 1.055, 1.9, 3
 FINE_ROWS, COARSE_ROWS = 21, 9
 FINE_LOW = 9                            # a fine entry under this is kept for darker lights where another row serves
+HEADROOM = 1.5                          # a row's top over its tier's: lights above the neutral one go up into it, each
+                                        # channel cut at full as the PlayStation's multiply is
 BLOCK_BYTES = 16 + 8 + ROOM_SHADES + 4096
 BLOCK_MAGIC = (0x48554532, 0x524F5753, 0x5A5A1234, 0xC3C3A5A5)
 
@@ -381,6 +378,27 @@ def hue_means(v, w, k):
     return hues
 
 
+def hue_spread(v, w, k):
+    """k hues of colours v weighted w for the least colour error: seeded one by one where the error left is
+    most, then k-means; and that error."""
+    d = v / np.maximum(v.max(1, keepdims=True), 1e-9)
+    weight = w * v.max(1) ** 2
+    apart = lambda hues: (((d[:, None] - np.array(hues)[None]) ** 2) * WEIGHTS).sum(2)
+    hues = [d[weight.argmax()]]
+    while len(hues) < k:
+        left = apart(hues).min(1) * weight
+        hues.append(d[left.argmax()])
+    hues = np.array(hues)
+    for _ in range(40):
+        nearest = apart(hues).argmin(1)
+        for j in range(len(hues)):
+            m = nearest == j
+            if m.any():
+                h = (d[m] * weight[m][:, None]).sum(0)
+                hues[j] = h / h.max()
+    return hues, float((apart(hues).min(1) * weight).sum())
+
+
 class Ladder:
     """Rows from 'first' on, 'step' apart, in tiers of brightness; word(colour) its palette number."""
 
@@ -389,27 +407,37 @@ class Ladder:
         tops = [31 / FINE_TIER ** i for i in range(tiers)] + [0]
         bright = v.max(1)
         inside = [(bright <= tops[i]) & (bright > tops[i + 1]) for i in range(tiers)]
-        loads = np.array([w[m].sum() * tops[i] for i, m in enumerate(inside)])
-        share = np.maximum(2, np.floor(count * loads / loads.sum())).astype(int)
-        while share.sum() > count:
-            share[share.argmax()] -= 1
+        held = [i for i in range(tiers) if inside[i].any()]
+        if tiers == 1:
+            hues = {0: hue_means(v, w, count)}
+        else:       # a row at a time to the tier whose colours it brings the nearest
+            w = w ** 0.85
+            share = {i: 1 for i in held}
+            fit_of = lambda i, k: hue_spread(v[inside[i]], w[inside[i]], k)
+            now, more = {i: fit_of(i, 1) for i in held}, {i: fit_of(i, 2) for i in held}
+            while sum(share.values()) < count:
+                i = max(held, key=lambda i: now[i][1] - more[i][1])
+                share[i] += 1
+                now[i], more[i] = more[i], fit_of(i, share[i] + 1)
+            hues = {i: now[i][0] for i in held}
         rows = []
-        for i, m in enumerate(inside):
-            if not m.any():
-                continue
-            for hue in hue_means(v[m], w[m], share[i]):
-                e = np.minimum(hue[None] * (tops[i] * step ** (np.arange(ENTRIES) - 31.0))[:, None], 31)
+        for i in held:
+            for hue in hues[i]:
+                e = hue[None] * (tops[i] * HEADROOM * step ** (np.arange(ENTRIES) - 31.0))[:, None]
                 if i == tiers - 1:
                     e[0] = 0
-                rows.append(np.round(e * 8) / 8)
-        self.rows = np.array(rows)
+                rows.append(e)
+        self.exact = np.array(rows)
+        self.rows = np.minimum(np.round(self.exact * 8) / 8, 31)
         self.low = FINE_LOW if tiers > 1 else 0
+        self.high = ENTRIES - math.ceil(math.log(HEADROOM) / math.log(step))    # past it a colour can't brighten
 
     def word(self, colour):
         c = colour & 0x7FFF
         if c not in self.words:
-            d = (((self.rows - [(c >> s) & 31 for s in (0, 5, 10)]) ** 2) * WEIGHTS).sum(2)
+            d = (((self.exact - [(c >> s) & 31 for s in (0, 5, 10)]) ** 2) * WEIGHTS).sum(2)
             d[:, :self.low] += 1
+            d[:, self.high:] += 8
             row, entry = divmod(int(d.argmin()), ENTRIES)
             self.words[c] = PR_CALC | ((self.first + row) << 5 | entry if c else 0)
         return self.words[c]

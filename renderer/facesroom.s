@@ -1666,7 +1666,7 @@ _facesRoomAsm:
     .align 2
 .LwaterHue:     .long   .LhueRow
 2:  mov     r8, r6              ! hue rows: the water's tint is an add to the colours, on their RGB copy
-    add     #-8, r6
+    add     #-4, r6
     mov.l   @r6, r0
     mov.l   @(4, r9), r6
     add     r6, r0
@@ -1931,8 +1931,6 @@ _facesRoomAsm:
     SHADE_TABLE r2
     SHADE_TABLE r3
     SHADE_TABLE r7
-    tst     r13, r13
-    bt      .LhueAdd            ! light added: greys
     mov     r1, r6              ! least
     mov     r1, r8              ! greatest
     .irp    v, r2, r3, r7
@@ -1961,13 +1959,8 @@ _facesRoomAsm:
     TABLE
     rts
     nop
-.LhueAdd:
-    mov.l   .LhueFar, r0
-    jmp     @r0
-    nop
     .align 2
 .LhueCopy:      .long   .LcopyOf
-.LhueFar:       .long   .LfarShade
 
 ! --- near the camera, as the original (faces.cpp, issue 263) --------------------
 
