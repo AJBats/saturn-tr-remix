@@ -695,6 +695,15 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 467. The Obelisk's ledge with three pillars is slow looking down
+*Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
+
+- Reported in play at 240p, 2026-12-22, with a photo: LEVEL8B room 49, 46400 -8448 61445, heading 1C00, look held and down. Worst straight down: 47950, z 61800, heading 3000. The whole height of the shaft and the rooms at its foot are drawn.
+- **Fix, two commits:** 5b5f8a5, `saturn/view_faces/LEVEL8B.txt`: 237 faces of 15 rooms that can't show from some of the ledge's 10 camera squares aren't drawn from there. e8a2588: a list can hold an item (`still 66` in the file), and the wrapped creature at the hall's end (item 66, a mutant, 22 meshes) isn't drawn from the 6 squares it can't show from. Only its drawing is skipped, and only while it is wrapped: once it wakes it is drawn as before, so the view can drop below 30 again.
+- Saturn, 240p, a run each, before, with the list, with both: straight down 28.41, 28.73, 29.97 fps, master work 33.5, 33.8, 26.4 ms, slave 31.7, 31.6, 24.9, VDP1 31.3, 30.0, 29.4. The photo's view 30 fps before and with the list, VDP1 31.6 to 28.3 ms.
+- Cost: 1.1 KB of the Obelisk's data; 0.5 KB of the program in every level, 1.0 KB of high RAM as it rounds.
+- Checked in Mednafen with the list off and on from the same moment: no hole, normal and flipped level. The list names faces by number: a change to one of its rooms' faces stops the packer until `python -I tools/viewfaces.py make LEVEL8B` is run again.
+
 ### 465. The Sanctuary's sphinx hall is slow from the Sphinx's back
 *Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
 
