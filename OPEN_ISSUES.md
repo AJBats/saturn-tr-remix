@@ -699,9 +699,9 @@ files (and PC TR1, which TRX plays) still have.
 *Severity: visible · Confidence: confirmed in Mednafen · Fix: on branch `load-list` (2026-12-22)*
 
 - Reported 2026-12-22, the user, on the Saturn at 240 lines: dead in the Obelisk of Khamoon, the list's 12 rows ran from the top of the screen over GAME OVER at one end and the page's name at the other, with the passport behind the text. All 15 levels and Current Position would be 16 rows, 292 lines tall.
-- Retail's requester (`06028198`, its record at `06062484`) shows five rows of 18, scrolled to the chosen one, on black, with a mark at the top or bottom where there is more.
-- **Fix:** the same five rows, on black, the ring's arrows for the marks. Current Position still comes chosen, and up from the first row still goes to the last. The title's Start Game list of levels (nine rows before) is drawn the same way. No heading: the page's name under it says Load Game.
-- 56 bytes of code, 16 bytes less for a level.
+- Retail's requester (`06028198`, its record at `06062484`) shows five rows of 18, scrolled to the chosen one, with a mark at the top or bottom where there is more. Its panel is a black rectangle with a blue glow drawn half-transparent three times (`0603b25c`): the passport shows through very faintly, the room, which is VDP2's, not at all.
+- **Fix:** the same five rows, the ring's arrows for the marks. The room and the passport show through (the user's wish, 2026-12-22: the first version was solid black); the bright passport is darkened twice, to a quarter, where it was halved. Current Position still comes chosen, and up from the first row still goes to the last. The title's Start Game list of levels (nine rows before) is drawn the same way. No heading: the page's name under it says Load Game.
+- 92 bytes of code (the solid black 60, no panel 56, darkened once 52); any of them leaves 16 bytes less for a level.
 - Mednafen, a game saved at the Obelisk's crystal: after dying and in play, at 224 and 240 lines, with 3, 11 and 15 levels reached; at the title, 224 lines, where a level picked from the scrolled list (City of Khamoon) is the one that loaded.
 
 ### 454. The health bar loses its frame and background when the scene is full

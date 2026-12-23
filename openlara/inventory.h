@@ -201,7 +201,7 @@ struct Inventory
     int32   optionsCount;
     int32   optionsWidth;
     int32   optionsHeight;
-    bool    optionsList;        // the levels' lists: LIST_ROWS on show at once, scrolled to the chosen one, on black
+    bool    optionsList;        // the levels' lists: LIST_ROWS on show at once, scrolled to the chosen one
 
     int32 gammaWait;            // ticks till held left or right steps the gamma again
     bool controlsShown;         // the Controls page, the title's picture dimmed under it
@@ -1941,8 +1941,10 @@ struct Inventory
         }
         int32 y = (LAYOUT_HEIGHT - h) / 2 - 12;
 
-        // a list's rows are read over black, as retail's
-        renderFill((FRAME_WIDTH - w) / 2 + 1, y + 1, w - 2, h - 2, optionsList ? 0 : 25, 2);
+        // the scene shows through; a list, whose passport is bright, is darkened twice
+        for (int32 i = optionsList; i >= 0; i--) {
+            renderFill((FRAME_WIDTH - w) / 2 + 1, y + 1, w - 2, h - 2, 25, 2);
+        }
         renderBorder((FRAME_WIDTH - w) / 2, y, w, h, 14, 10, 2);
 
         if (scrolled)
