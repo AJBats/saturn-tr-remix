@@ -695,6 +695,16 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
+*Severity: visible · Confidence: confirmed (in play, and in retail to the unit) · Fix: on main (2026-12-23), a change from retail; the user is still trying it in play; not run on the Saturn*
+
+- Reported in play, 2026-12-23: LEVEL8C room 12, 34304 -8704 49800, by the large medipack: look held shows her feet. Retail Saturn puts eye and target in the same places, 18 looks of 18.
+- Cause, retail's: while the camera looks for its place, slopes steeper than 2 are read flat (ChunkyFlag). In a nook whose ceiling comes down to the floor that leaves no room, and LookCamera puts its target halfway between the two, at her feet.
+- **Fix:** `LOOK_SLOPES` 2 in `openlara/camera.h`, LookCamera only: where the flat reading leaves less than her height at the target, the slopes are read as they are.
+- Against retail's way, `LOOKCOMPARE=1` (host/looktest.h), 2,078,064 looks at 57,724 places in all 15 levels: 99.2% settle in the same place; at her feet 14,400 -> 0; no change away from steep slopes. Worse where retail was fine: 447 looks. The worst of the Caves: room 3 @ 71168, 0, 44144, heading 0, look and down, the camera right behind her head.
+- Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
+- The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed.
+
 ### 467. The Obelisk's ledge with three pillars is slow looking down
 *Severity: speed Â· Confidence: measured on the Saturn Â· Fix: on main (2026-12-23); Alan played it on the Saturn*
 
