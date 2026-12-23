@@ -1,0 +1,8 @@
+{
+ "about": "The low dark table among the chairs: its base plate's underside, flush with solid floor in its one placement, left out",
+ "static": 11,
+ "expect": [24, 24],
+ "vertices": [],
+ "remove": [19],
+ "faces": []
+}
