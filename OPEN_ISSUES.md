@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -695,6 +695,27 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 462. Grey squares and pale streaks on the ceiling of the Sanctuary's sphinx hall
+*Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: done, on main (2026-12-23); not looked at on the Saturn*
+
+- Reported in play on the Saturn at 240p, 2026-12-22, with a photo: from the top of the sphinx (LEVEL8C room 3, 43520, -11876, 47500, heading 7000), square tiles at the edge of the open black over the hall. Remix lighting.
+- Not the black faces that plug the holes up there (issue 447): those are the black round the tiles.
+- **The streaks:** room texture 66 is 32x16 on the Saturn and 16x16 on the PlayStation, so `tools/ps1art.py`'s match took another texture's picture for it, 3.16 of 31 off and under its limit of 3.5.
+- **The grey:** textures 26, 33 and 66 are rock running out into black, lit 14 to 17 there. Remix lights past 13 add a step to every texel where the PlayStation multiplies, so black turned grey (446's and 448's cause).
+- **Fix, in the level data:** texture 66 keeps the Saturn's picture (`OWN_PICTURES`), and 80 corners of those three are held at 13 (`SKY_EDGES`, both in tools/pack_level.py). LEVEL8C's files keep their sizes, and no other level's change (LEVEL10A, 10B and GYM packed both ways; neither table names another level).
+- Cost: none. The same program size; Mednafen at 240p, release discs without and with it, 240 fields a spot, medians: main CPU 23.27 and 22.94 ms at the reported view (it swings by frame), 14.03 and 13.99, 8.22 and 8.23 at two more; second CPU 25.27 and 25.49, 22.96 and 22.99, 12.13 and 12.15; VDP1 32.99 and 32.97, 30.11 and 29.97, 24.10 and 24.12. Before and after pictures from four spots.
+- **Left:** two more wrong pictures by the same cause, not looked at in the game: Natla's Mines texture 80 (about 50 faces) and Atlantis texture 94 (2 faces). Other levels light near-black textures past 13 too (LEVEL7A 37 to 40, LEVEL2 35 to 38, LEVEL6 42 to 45, LEVEL10A 77), not looked at either.
+
+### 456. The Load Game list fills the screen late in the game, over "GAME OVER" and "Load Game"
+*Severity: visible · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-23)*
+
+- Reported 2026-12-22, the user, on the Saturn at 240 lines: dead in the Obelisk of Khamoon, the list's 12 rows ran from the top of the screen over GAME OVER at one end and the page's name at the other, with the passport behind the text. All 15 levels and Current Position would be 16 rows, 292 lines tall.
+- Retail's requester (`06028198`, its record at `06062484`) shows five rows of 18, scrolled to the chosen one, with a mark at the top or bottom where there is more. Its panel is a black rectangle with a blue glow drawn half-transparent three times (`0603b25c`): the passport shows through very faintly, the room, which is VDP2's, not at all.
+- **Fix:** the list is retail's (the user's choice, 2026-12-22): its place, five rows, panel, "Select Level" heading, chosen row's glow and outline, marks for more above and below, and its colours. As there, A on the passport's page opens it, only up and down work in it, B goes back to the page, and GAME OVER and the page's name are hidden while it is up. In play, after dying and for the title's Start Game list of levels.
+- Current Position comes chosen, as there. Differs from retail: up from the first row goes to the last, down from the last to the first (retail stops); the heading, the chosen row and the marks are drawn once, not blended several times; the page before the list keeps our plain name and GAME OVER.
+- 1,036 bytes of code and data, 1,056 less for a level. The drawing code whose place in the cache is chosen hasn't moved.
+- Mednafen, a game saved at the Obelisk's crystal: after dying and in play, at 240 lines with 3, 11 and 15 levels reached, at 224 with 11; at the title, 224 lines, both lists, where a level picked from the scrolled one (City of Khamoon) is the one that loaded. Lightning, the other user of the changed quad code, in Thor's room (Folly): 36 pictures, the same before and after. Not run on the Saturn.
+
 ### 454. The health bar loses its frame and background when the scene is full
 *Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
 
@@ -702,6 +723,28 @@ files (and PC TR1, which TRX plays) still have.
 - Found by PERF_SOAK's count of the tables (`tools/perfsoak.py tables`) on the bot's route: only the Colosseum (from tick 319270) and Palace Midas (443816). On 2026-12-21's main the list was full for 457 and 28 vertical blanks. On fdcb26d's the Colosseum asks for 259 draws at most, over 256 for 8 vertical blanks, and Midas for 246.
 - **Fix:** a rectangle straight after another in the same bucket is one more face of its draw, so a bar takes 1 place. The most at the two fights: 246 and 233. The bar whole in every picture taken of both. 88 bytes of code (draws.s 48, frame.cpp 40).
 - Speed, slowed Mednafen, 120 frames, release builds without and with it (not measured on the Saturn; differences under 0.2 ms are not to be trusted). Main CPU: Caves ledge with the bar on screen 24.28 and 24.08 ms, without the bar 24.48 and 24.41, Cistern with the bar 30.01 and 29.90. Second CPU: 17.74 and 17.68, 18.26 and 18.20, 26.78 and 26.74. VDP1 the same within 0.03.
+
+### 463. The game runs faster than the clock for a moment
+*Severity: play and look, now and then · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-23), counted on the Saturn*
+
+- Reported in play in the Sanctuary of the Scion: Lara climbs a corner of the big hall faster than elsewhere. In the recording the same climb is played three times at a steady 30 pictures a second; the first gains 3 ticks on the others, 10 ticks in 7 pictures as she pulls herself up.
+- Cause, since 33102ae (2026-11-01): the slave reads the clock partway through the frame before the one it updates, and runs one tick at least. Two frames that read the same tick ran one each, and the next still caught up its own: a tick more than the time that passed. It takes a reading near a tick's edge, which moves with the load of the view and with `renderTickSlip`'s slips of a vertical blank. Items, creatures, effects and the level's time all run fast; the CD's music doesn't.
+- Retail can't: its ControlPhase (`0600f66c`) adds up the vertical blanks and keeps the rest.
+- **Fix:** a tick run ahead of the clock is taken off the next frame's. The cap of 5 ticks a frame is as it was.
+- Mednafen, Sanctuary room 6 at 55190, 54784, 240 lines, up and action, one slip asked for: 144 ticks in 140 frames of 2 vertical blanks before, 140 after. With no slip, or the reading 1.3 ms later: 140 in both.
+- The same with nothing forced: on the Sphinx's back (room 3 at 39450, -6912, 48640), turning on the spot, 900 frames at 27 pictures a second in slowed Mednafen: 1,034 ticks where the clock allows 996 before, 995 after.
+- On the Saturn, the same spot and turning, 3,600 frames (about 129 s), two runs each: 4,089 and 4,073 ticks where the clock allows 3,869 before (5.7 and 5.3% fast); 3,856 and 3,855 after, the clock's own count. 27.9 pictures a second before, 28.0 after.
+- A second one beside it: the menu's closing (and any hand-over back to play) gave the slave the master's clock, which has `renderTickSlip`'s slips taken off, and the slave compared it with the clock as it is: up to 5 ticks at once in the first frame back. Ten slips forced: 5 ticks before, 1 after. The slave now gets the clock it reads.
+- Not touched: cutscenes, the menu and the title update on the master, whose count was right. The level's time counts the ticks run, so it now keeps to the clock too. The CD's music plays by itself.
+- The bot's routes and the soaks run one tick a frame (`TICK_REPLAY`), so they never showed this, and nothing in that build reads what the fix changes: their game code compiles the same, only main() reads the clock once more. 12 bytes more in the object file. Its cost in ms is not priced: all four Saturn runs were out of step with VDP1. The code is a few instructions a frame.
+
+### 458. The top lines dark for one field as the game comes back from the inventory
+*Severity: visible · Confidence: confirmed (the user's recording of the Saturn, and Mednafen) · Fix: done, on main (2026-12-22), not run on the Saturn*
+
+- Reported in play in the Sanctuary of the Scion at 240 lines. The recording shows it at both unpauses in it: the top four or so lines dark for one field. Not 453, whose fix was in that build.
+- Cause, since 7ac9e3f (2026-10-25): what VDP2 shows changed with the first frame back (the picture off, the frames' dim of 64 lifted) in the vblank-out interrupt, after its wait for the screen's first line, and after the start of a plot if one was queued. Until then that frame showed through the inventory's dim.
+- Now in the vertical blank before it, as soon as the buffer change is certain, where the planes' own registers change. The menu's opening and a level's first frame go the same way.
+- Mednafen, release builds, every field compared with the next. Sanctuary's start, three unpauses at 224 lines and three at 240: 3 or 4 dark lines at all six before, none after. Fixed build at the starts of the Cistern and the Colosseum (planes), both heights: menu opened and closed twice each and the level's start, no such lines. 88 bytes of high RAM; a frame's work is the same but for one test a vertical blank.
 
 ### 453. Wrong quads for one frame as the game comes back from the inventory
 *Severity: visible · Confidence: confirmed in Mednafen and on the Saturn · Fix: done, on main (2026-12-22)*
@@ -744,6 +787,18 @@ issue says otherwise.
 - **Size**: what it is worth or costs, and whether that was measured or
   estimated.
 - **Fix**: small / medium / large.
+
+### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
+*Kind: picture � Size: a face at a time, a few frames, up to 14,368 px seen � Fix: done, on main (2026-12-23); not run on the Saturn*
+
+- Reported 2026-12-22, the user's recording. LEVEL8C room 12, the medipack at 34304, -8704, 49664; the face is the steep ceiling over it, (34816,-12288,50176) to (33792,-8704,49152). Lara at 34550, 49500 facing 0xC000: gone while the camera closes from x 35007 to 34906, about 20 vertical blanks.
+- **Cause:** the projection holds screen coordinates to -1024..1023. Two corners of the ceiling lie far past that; held, the quad winds the other way on the frame and `facesroom.s` drops it as seen from behind. The test in room space that saves such faces ran only with a corner at the near plane.
+- **Fix:** a face wound the wrong way with one of its first three corners at a limit is tested in room space too (`.Lheld`, `roomQuadNear`). No level data.
+- Why `tools/voidsweep.py` missed it: it casts rays at the level's own faces, and this one is there and faces the camera.
+- Checked, Mednafen, Holes view: the closing camera 13,288 px undrawn -> 0 at all 30 steps. 61 random places and headings round the medipack: three holes (13,288 to 14,368 px) -> none; two slivers of 21 and 64 px at the frame's edge are there before and after, not looked into.
+- Cost, Mednafen slowed to the Saturn's speed, HW_LOG build, 240p: 0.02 to 0.24 ms of the slave in six views from the spot, the master and VDP1 the same. Where the hole was, the ceiling is drawn now: 5 or 6 commands, VDP1 14.4 -> 16.8 ms, the slave 2.9 -> 3.9, 30 fps. The program file is 16 bytes longer.
+- **Elsewhere:** by calculation over the bot's run (every 100th view, the camera's room and its neighbours, what stands in front ignored, so upper bounds) every level loses a face this way at times. Over 1000 px: LEVEL1 room 15, LEVEL4 47 62 19, LEVEL5 29 8, LEVEL6 56 24 45, LEVEL7B 111, LEVEL8A 5 52 41, LEVEL8C 1, LEVEL10C 59. None looked at in the game.
+- **Not checked:** the same winding test in `facesmesh.s` (objects); the PlayStation at this spot.
 
 ### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
 *Kind: picture · Size: one shaft, four trapdoors · Fix: done, the trapdoors (d2cbc88) and the other holes (branch `plug-holes`), on main*

@@ -1544,8 +1544,8 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     if (a->clip & b->clip & c->clip & d->clip & CLIP_EDGES)
         return;
     const uint32_t cut = (a->clip | b->clip | c->clip | d->clip) & CLIP_PLANE;
-    if (cut && !roomQuadFacing(room, q))
-        return;     // facesroom.s has tested the others
+    if (!roomQuadFacing(room, q))
+        return;     // on the frame, a corner held at a limit can turn it over (facesroom.s .LfaceWound)
     const int32_t farthest = zMax(a, b, c, d);
     if (cut && farthest >= gViewFar)
     {

@@ -370,6 +370,8 @@ void renderGlyph(int32 vx, int32 vy, int32 index) {}
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph) {}
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z) {}
 void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int32 color2, int32 z) {}
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z) {}
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z) {}
 void renderBar(int32 x, int32 y, int32 width, int32 filled, BarType type) {}
 bool renderBackground(const void* background) { return false; }
 void* copyBackground() { return NULL; }
