@@ -628,6 +628,7 @@ static void hostTick(int32 tick, uint32 k)
 #include "monkey.h"
 #include "deathtest.h"
 #include "looktest.h"
+#include "gonetest.h"
 
 static void printLara(int32 tick)
 {
@@ -976,6 +977,11 @@ int main(int argc, char** argv)
             const Camera &c = players[0]->extraL->camera;
             printf("view %d %d %d %d %d %d %d %d %d %d\n", tick, int32(gLevelID), int32(c.view.room - rooms), c.view.pos.x,
                    c.view.pos.y, c.view.pos.z, c.target.pos.x, c.target.pos.y, c.target.pos.z, int32(gSaveGame.flipped));
+        }
+
+        static bool goneOn = getenv("GONE") != NULL;      // GONE=1: host/gonetest.h
+        if (goneOn && players[0]) {
+            goneTell(tick);
         }
 
         if (getenv("BOUNCE") && players[0] && players[0]->extraL->camera.bounce) {

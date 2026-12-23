@@ -696,6 +696,14 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 470. A thing reaching out of its room goes with the room: a door in Khamoon gone for one picture
+*Severity: visible, brief at the spot seen · Confidence: confirmed there (Mednafen); how often elsewhere is an estimate still · Fix: none tried*
+
+- Found by the bot's run, 2026-12-23: LEVEL8A, her at 31358 0 37321 in room 12, turning. The golden door beside her (item 70) isn't drawn for one picture (3 blanks) and the wall behind it shows.
+- **Cause:** an item is drawn with its own room only. The open door stands out into room 12 but is room 47's; the camera at z 37887, in the doorway's plane, sees that doorway edge-on, its window has no width, and room 47 isn't listed. As with the Sphinx's beard, by a static's room. TR1X draws items by the same rule (`draw.c`, a room's item list); retail Saturn wasn't caught at it: turned alike there, its camera takes another way.
+- Not a full table, and not issue 461 (large near faces dropped by the slave).
+- **Count:** `GONE=1` (host/gonetest.h) walks the rooms from the camera after each tick and tells the items on the frame, not behind a wall, whose room isn't listed. It names this door at this moment. Over the bot's 15 levels: 268 times, 99 of them a third or more of the thing within 6000. Not all real: it doesn't know of other items in the way, counts invisible camera targets, and trap doors and a boulder (LEVEL7B item 61, 606 ticks) aren't looked at in the game yet.
+
 ### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
 *Severity: visible · Confidence: confirmed (in play, and in retail to the unit) · Fix: on main (2026-12-23), a change from retail; the user is still trying it in play; not run on the Saturn*
 
