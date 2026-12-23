@@ -437,9 +437,7 @@ BLACK_GAPS = {
                 (19, gap_face("x", 52224, (-1280, 0), (22528, 23552), -1)),
                 *((9, gap_face("x", 19456, (-512, 1280), (z, z + 1024), 1)) for z in (20480, 21504)),     # a doorway
                 *((8, gap_face("x", 44032, (-3584, -3072), (z, z + 1024), -1)) for z in (15360, 19456, 25600)),
-                *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28)),
-                (75, gap_face("x", 63488, (-4096, -3072), (61440, 62464), 1)),
-                (76, gap_face("x", 63488, (-4096, -3072), (61440, 62464), -1))],
+                *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28))],
     "LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
                 *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048),
                 *((15, gap_face("z", 39936, x, (-13312, -13056), -1)) for x in ((43008, 47104), (47104, 51200), (51200, 53248))),
@@ -955,6 +953,11 @@ def ps1_gaps(lvl, data_dir):
                 room.sectors[index] = (s[0], s[1], int(words[4]), s[3], int(words[5]), s[5])
             else:
                 room.sectors[index] = (s[0], int(words[4])) + s[2:]
+        elif kind == "portal":
+            room, to = lvl.rooms[int(words[1])], int(words[2])
+            corners = [tuple(int(v) for v in w.split(":")) for w in words[3:7]]
+            (n,) = [i for i, p in enumerate(room.portals) if p[0] == to]
+            room.portals[n] = (to, room.portals[n][1], [(x - room.x, y, z - room.z) for x, y, z in corners])
         elif kind == "box":
             i, place = int(words[1]), tuple(int(v) for v in words[2:7])
             if i == len(lvl.boxes):     # added: no overlaps and in no zone till its lines say

@@ -1703,6 +1703,11 @@ branch `psx-sounds`.
   wall 1,381 high; the PC keeps the Saturn's.
 - The Obelisk's new lintel face takes the texture of the face it replaces (the
   same 64 x 48 picture).
+- **The Obelisk doorway's opening, 2026-12-22 (Alan saw a black square over it on the Saturn; branch `obelisk-doorway`):** the PS1's faces and floor data
+  were taken, but not its portal, so the walk still saw through the lower 1,024 only: a hole above it from 2026-12-13, closed in black by 447. Now
+  `portal` lines take the PS1's opening (tools/ps1gaps.py), and 447's two faces there are gone. Every opening in all 16 levels compared with the PS1's:
+  no other differs, and none of 447's other faces covers one. Mednafen, from Alan's spot: the square is gone, 30 fps before and after; not timed on
+  the Saturn. The small black patch at the hole in room 76's floor is the tiny-window rule (under 256 px), not a hole.
 
 ### 410. Lara's handstand climb-out (animation 159) is another animation on the Saturn
 *Closed 2026-12-14: the PS1's taken (the user's call, with 40): its last frame, commands and keyframes 21-96 (the PC's are the same) written over the Saturn's in every level (saturn/ps1_gaps/LARA.txt from tools/ps1gaps.py, pack_level.py ps1_lara). On the host, the Obelisk's first hang: the handstand ends where the plain pull-up does; the Saturn's animation ran 15 frames longer and left her 111 to the side.*
