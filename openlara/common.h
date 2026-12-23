@@ -3205,6 +3205,7 @@ void clear();
 // given (drawn if the model is), a room's static mesh.
 Room** renderWalk(Room* cameraRoom);
 void renderModel(const ItemObj* item);
+bool renderItemUnseen(int32 item);      // the level's list (saturn/view_faces/) has it hidden from the camera's place
 void renderModelUnder(const ItemObj* item);    // the inventory's: under the matrix on top, lit by gLight*
 void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop = false);   // a level mesh under the matrix on top, lit along gLightView; onTop: sorted over what it lies on
 void renderMeshSwap(int32 a, int32 b);          // two level meshes trade places for drawing
