@@ -437,9 +437,7 @@ BLACK_GAPS = {
                 (19, gap_face("x", 52224, (-1280, 0), (22528, 23552), -1)),
                 *((9, gap_face("x", 19456, (-512, 1280), (z, z + 1024), 1)) for z in (20480, 21504)),     # a doorway
                 *((8, gap_face("x", 44032, (-3584, -3072), (z, z + 1024), -1)) for z in (15360, 19456, 25600)),
-                *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28)),
-                (75, gap_face("x", 63488, (-4096, -3072), (61440, 62464), 1)),
-                (76, gap_face("x", 63488, (-4096, -3072), (61440, 62464), -1))],
+                *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28))],
     "LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
                 *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048),
                 *((15, gap_face("z", 39936, x, (-13312, -13056), -1)) for x in ((43008, 47104), (47104, 51200), (51200, 53248))),
@@ -645,11 +643,14 @@ def cut_walls(lvl):
         fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
-        top, bottom = min(c[1] for c in v), max(c[1] for c in v)
-        if sorted(c[1] for c in v) != [top, top, bottom, bottom]:
-            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall")
+        top = min(c[1] for c in v)
+        ends = {(c[0], c[2]): max(o[1] for o in v if (o[0], o[2]) == (c[0], c[2])) for c in v}
+        bottom = min(ends.values())     # of a wall standing on a ramp, its shorter edge's: the last piece takes the slope
+        if len(ends) != 2 or bottom <= top or any((x, top, z) not in [c[:3] for c in v] for x, z in ends):
+            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall with a level top")
         # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
-        levels = [top] + list(range(top + WALL_CUT_STEP, bottom - WALL_CUT_STEP // 4, WALL_CUT_STEP)) + [bottom]
+        last = min(bottom, max(ends.values()) - WALL_CUT_STEP // 4)
+        levels = [top] + list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP)) + [bottom]
         new = {}
 
         def corner(i, y):
@@ -672,7 +673,8 @@ def cut_walls(lvl):
 
         pieces = []
         for a, b in zip(levels, levels[1:]):
-            pieces.append((*[corner(i, a if v[i][1] == top else b) for i in range(4)], *quad[4:]))
+            pieces.append((*[corner(i, a if v[i][1] == top else v[i][1] if b == bottom else b) for i in range(4)],
+                           *quad[4:]))
         room.quads[number] = pieces[0]
         room.quads.extend(pieces[1:])
         cuts += 1
@@ -955,6 +957,11 @@ def ps1_gaps(lvl, data_dir):
                 room.sectors[index] = (s[0], s[1], int(words[4]), s[3], int(words[5]), s[5])
             else:
                 room.sectors[index] = (s[0], int(words[4])) + s[2:]
+        elif kind == "portal":
+            room, to = lvl.rooms[int(words[1])], int(words[2])
+            corners = [tuple(int(v) for v in w.split(":")) for w in words[3:7]]
+            (n,) = [i for i, p in enumerate(room.portals) if p[0] == to]
+            room.portals[n] = (to, room.portals[n][1], [(x - room.x, y, z - room.z) for x, y, z in corners])
         elif kind == "box":
             i, place = int(words[1]), tuple(int(v) for v in words[2:7])
             if i == len(lvl.boxes):     # added: no overlaps and in no zone till its lines say
@@ -1736,7 +1743,8 @@ class TextureTable:
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and "own" not in t else None
+            own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
+            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
                 colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
@@ -3458,6 +3466,34 @@ def mark_empty(lvl):
         room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
 
 
+# Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
+# ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
+OWN_PICTURES = {"LEVEL8C": (66,)}
+
+
+# Room textures that are rock running out into the black of the sky. Remix brightens past the base light by adding to
+# every texel, where the PlayStation multiplies, so their black came out as grey squares: their corners go no
+# lighter than the base, and the same corners of the faces beside them too, so no seam shows.
+SKY_EDGES = {"LEVEL8C": (26, 33, 66)}
+
+
+def dim_sky_edges(lvl):
+    """SKY_EDGES' corners held at the base light, in the corners' fine lights (cornerfit). Call after cornerfit."""
+    textures = SKY_EDGES.get(lvl.name, ())
+    at = lambda room, v: (room.x + v[0], v[1], room.z + v[2])
+    edge = {at(room, room.vertices[i]) for room in lvl.rooms
+            for face in room.quads + room.triangles for n in (3 if len(face) == 4 else 4,) if face[n] in textures
+            for i in face[:n]}
+    dimmed = 0
+    for room in lvl.rooms:
+        for v, light in room.fine.items():
+            if at(room, v) in edge and light > planepack.PS1_BASE:
+                room.fine[v] = float(planepack.PS1_BASE)
+                dimmed += 1
+    if edge:
+        print(f"{lvl.name}: {dimmed} corners of the sky's rock edge held at the base light")
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
@@ -3479,6 +3515,7 @@ def main():
             keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
+            dim_sky_edges(lvl)
     fix_triggers(lvl)
     ps1_gaps(lvl, data_dir)
     ps1_lara(lvl)
