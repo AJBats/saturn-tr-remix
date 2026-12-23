@@ -10,3 +10,26 @@
 64 88
 64 91
 64 94
+# The sand shaft round the gold block, seen from the block and from the ramp beside it (Alan's two recordings of
+# 2026-12-22): its walls 1792 to 4096 high, one quad each, at 1024 a piece, the seams where their neighbours' lie.
+# Room 64 first, then the same walls in its other state, room 37
+64 33
+64 30
+64 38
+64 36
+64 28
+64 23
+64 65
+64 61
+64 57
+64 53
+37 38
+37 35
+37 43
+37 41
+37 33
+37 27
+37 70
+37 66
+37 62
+37 58
