@@ -5,9 +5,9 @@ Both discs hold the same room textures at the same size, each 4-bit in 16
 colours of its own; the Saturn's are about a tenth darker and reduced to
 their 16 colours separately. A Saturn texture's PlayStation one is the one
 most of its faces have in the PlayStation's level, on the same corners
-(faces_there). One with no face there, or see-through, is found by picture:
-of the PlayStation's textures of its size, in the 8 ways one can lie, the
-nearest (match).
+(faces_there). One with no face there is found by picture: of the
+PlayStation's textures of its size, in the 8 ways one can lie, the nearest
+(match).
 """
 import collections
 import os
@@ -41,31 +41,50 @@ def rect(t):
 
 def faces_there(lvl, psx):
     """Per room texture of the Saturn's, how many of its faces have each of the PlayStation's object textures on
-    the same corners: {texture: Counter}, those drawn see-through left out. Both levels as read, before any face
-    is moved, cut or taken away."""
-    clear = {q[4] for room in lvl.rooms for q in room.quads if q[5]}
-    clear |= {t for first, last in lvl.anim_ranges for t in range(first, last + 1) if clear & set(range(first, last + 1))}
+    the same corners: {texture: Counter}. A frame of an animated texture that no face starts at has the
+    PlayStation's frame as many places on from a known one. Both levels as read, before any face is
+    moved, cut or taken away."""
     there = collections.defaultdict(collections.Counter)
     for ours, theirs in zip(lvl.rooms, psx.rooms):
         for faces, others, n in ((ours.quads, theirs.quads, 4), (ours.triangles, theirs.triangles, 3)):
             at = {frozenset(theirs.vertices[i][:3] for i in f[:n]): f[n] for f in reversed(others)}
             for f in faces:
                 which = at.get(frozenset(ours.vertices[i][:3] for i in f[:n]))
-                if which is not None and f[n] not in clear:
+                if which is not None:
                     there[f[n]][which] += 1
+    for first, last in lvl.anim_ranges:
+        known = {t: there[t].most_common(1)[0][0] for t in range(first, last + 1) if t in there}
+        for frames in psx.anim_ranges:
+            if len(frames) == last - first + 1 and known and all(w in frames for w in known.values()):
+                shifts = {(frames.index(w) - t) % len(frames) for t, w in known.items()}
+                if len(shifts) == 1:
+                    shift = shifts.pop()
+                    for t in range(first, last + 1):
+                        if t not in known:
+                            there[t][frames[(t + shift) % len(frames)]] = 1
     return there
 
 
-def picture(psx, which, texels, colors):
+def see_through(lvl):
+    """The Saturn's room textures drawn see-through, with every frame of an animated one."""
+    clear = {q[4] for room in lvl.rooms for q in room.quads if q[5]}
+    return clear | {t for first, last in lvl.anim_ranges for t in range(first, last + 1)
+                    if clear & set(range(first, last + 1))}
+
+
+def picture(psx, which, texels, colors, clear=False):
     """The PlayStation's object texture `which` for a Saturn one of any size, as match() gives one: laid the way
     nearest the Saturn's, and brought to its size (the PlayStation has some textures half or three quarters as
-    wide). None if it has a see-through colour."""
+    wide). clear: the Saturn draws colour 0 see-through, so the PlayStation's holes get it, and nothing else
+    does. None if it isn't clear and the PlayStation's has holes."""
     t = psx.object_textures[which]
     x0, y0, x1, y1 = rect(t)
     rows = np.frombuffer(psx.tiles[t["tile"]], dtype=np.uint8).reshape(256, 128)[y0:y1]
     theirs = np.stack([rows & 15, rows >> 4], axis=2).reshape(y1 - y0, 256)[:, x0:x1]
     table = psx.cluts[t["clut"]]
-    if 0 in [table[i] for i in np.unique(theirs)]:
+    if clear:
+        theirs, table = holes_first(theirs, table)
+    elif 0 in [table[i] for i in np.unique(theirs)]:
         return None
     ours, rgb = texart.to_rgb(colors)[texels].astype(int), texart.to_rgb(table).astype(int)
     h, w = texels.shape
@@ -78,6 +97,28 @@ def picture(psx, which, texels, colors):
         if best is None or d < best[2]:
             best = (o.copy(), [(c & 0x7FFF) | 0x8000 for c in table], d)
     return best
+
+
+def holes_first(texels, table):
+    """A PlayStation picture with its holes (colour 0) at index 0 and no other texel there: the colour that was
+    there takes an index no texel uses, or with none free, the two colours nearest each other become one."""
+    table, holes = list(table), np.isin(texels, [i for i, c in enumerate(table) if c == 0])
+    solid = [i for i in np.unique(texels[~holes])]
+    out = texels.copy()
+    if 0 in solid:
+        free = [i for i in range(1, 16) if i not in solid]
+        if not free:
+            rgb, count = texart.to_rgb(table).astype(int), np.bincount(texels.ravel(), minlength=16)
+            _, a, b = min((int(np.abs(rgb[a] - rgb[b]).sum()) * int(min(count[a], count[b])), a, b)
+                          for a in range(16) for b in range(a))
+            keep, gone = (a, b) if count[a] >= count[b] else (b, a)
+            out[out == gone] = keep
+            free = [gone] if gone else []
+        if free:
+            out[(out == 0) & ~holes] = free[0]
+            table[free[0]] = table[0]
+    out[holes] = 0
+    return out, table
 
 
 MADE = {}   # textures_of()'s, by what they are made of

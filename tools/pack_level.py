@@ -1730,13 +1730,14 @@ class TextureTable:
     def ps1_art(self, psx):
         """The room textures' texels and colours from the PlayStation's
         (tools/ps1art.py): the picture it has on the same faces, or for one
-        see-through or with no face there the same picture by its looks
+        with no face there the same picture by its looks
         (PS1_PALETTE; psx None: the Saturn's own), and their colours at the base light
         (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
         see-through) and before room_art."""
         ps1 = ps1art.textures_of(psx) if psx else None
         if ps1 and not hasattr(self.lvl, "ps1_there"):      # main() reads it before the faces change
             self.lvl.ps1_there = ps1art.faces_there(self.lvl, psx)
+            self.lvl.ps1_clear = ps1art.see_through(self.lvl)
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             if "derived" not in t:
@@ -1755,8 +1756,9 @@ class TextureTable:
                     self.entries[i][3] |= TEX_ATTR_DARK_ROCK
             found = None
             if ps1 and "own" not in t:
-                if there and not transparent:
-                    found = ps1art.picture(psx, there.most_common(1)[0][0], texels, self.sources[members[0]][1])
+                if there:
+                    found = ps1art.picture(psx, there.most_common(1)[0][0], texels, self.sources[members[0]][1],
+                                           transparent or any(i in self.lvl.ps1_clear for i in members))
                 if found is None:
                     found = ps1.match(texels, self.sources[members[0]][1], transparent)
                     if found:
@@ -3522,6 +3524,7 @@ def main():
         mark_empty(lvl)
     if os.environ.get("PS1_PALETTE") == "1" and len(sys.argv) > 4 and os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
         lvl.ps1_there = ps1art.faces_there(lvl, trpsx.load(sys.argv[4], name))
+        lvl.ps1_clear = ps1art.see_through(lvl)
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
