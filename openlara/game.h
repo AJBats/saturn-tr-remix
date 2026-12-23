@@ -159,7 +159,7 @@ void nextLevel(LevelID next)
     // play level past any cutscene between (retail's level-complete
     // sequencer, 060163d8), or after the Pyramid before the ending; the
     // Mines' before its cutscene (statsBeforeCutscene)
-    if (next > gLevelID && isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM)
+    if (next > gLevelID && next != LVL_LOAD && isPlayLevel(gLevelID) && gLevelID != LVL_TR1_GYM)
     {
         gLevelStats.time = gSaveGame.time;
         gLevelStats.kills = gSaveGame.kills;
