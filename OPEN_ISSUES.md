@@ -2264,7 +2264,7 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
 
 ### 459. A cutscene's camera starts where the last level left its count
-*Severity: visible, and the scene ends early · Confidence: confirmed (the host, all four cutscenes; Mednafen, CUT1) · Fix: done on branch `burst-sound`, not merged*
+*Severity: visible, and the scene ends early · Confidence: confirmed (the host, all four cutscenes; Mednafen, CUT1) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
 
 - A cutscene uses Lara's own camera, and `Camera::initCinematic` didn't reset its `timer`, the camera frame shown. It went on from her last camera trigger's time: on the bot's route 60 frames in after Qualopec, -1 after Tihocan (the 16 bytes before the list read as a camera), 2 after the Mines, 90 after Atlantis. Another route can leave another count.
 - **Effect:** the camera's cuts run that far ahead of the actors and the sound, and the scene, which ends with its camera's last frame, ends that much early. After Qualopec: at 51.3 s, where the track's last words are at 52.5 to 53 s (issue 382).
@@ -2273,11 +2273,12 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Found by the host's logic built with GCC's address and undefined-behaviour checks (`host/sanitize.sh`): an overflow in the view's scale from a camera frame that was none.
 
 ### 460. The bang of a bursting body part is lost
-*Severity: audible · Confidence: confirmed (the host) · Fix: done on branch `burst-sound`, not merged*
+*Severity: audible · Confidence: confirmed (the host) · Fix: on main (2026-12-23, Alan's OK), not run on the Saturn*
 
 - A sound that isn't a loop keeps the address of its place while it plays, and its level and pan follow it every tick (`soundSlotsUpdate`). `BodyPart::burst` gave it a local variable's address, gone as the function returns: level and pan came from whatever lay there after. On the host it read as out of hearing and the bang was stopped in the tick it started. In 7B, 8B, 8C, 10B and 10C on the bot's route. What the Saturn's stack holds there isn't looked at.
 - **Fix:** the sound plays from the explosion the piece becomes. All 15 levels play the same tick for tick.
 - Found by the same check, clean on all 15 levels with both fixes.
+- 2026-12-23: the same mummy (Obelisk, item 70) killed on the PlayStation in Mednafen bangs for a bit under 3 s, as ours does with the fix (levels of the recordings compared). Retail Saturn (`0603202c`) and the PS1 (`0x8004cb74`) both play sound 104 there. The bang likely went silent with 76575ee (2026-11-19), when sounds began to follow their place's address: read from the history, not tried.
 
 ### 457. "Current Position" counts the level played as finished: its statistics come up
 *Severity: a screen that shouldn't be there · Confidence: confirmed (the host, every level; Mednafen) · Fix: done, on main (2026-12-22)*
