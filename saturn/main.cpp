@@ -857,6 +857,7 @@ int main()
         }
 #endif
         lastTick = tick;
+        const uint32 clock = gVblankCount >> 1;     // the slave's, which takes no slips off
 
         uint32 t0 = timerTicks();
         traceEndAt(TRACE_MASTER, t0, TR_TICK_WAIT);
@@ -898,7 +899,7 @@ int main()
 #endif
         renderPoll();
         uint32 starts = gLevelStarts;
-        frameUpdate(delta, tick);
+        frameUpdate(delta, clock);
         if (gLevelStarts != starts) {
             lastTick = (gVblankCount - tickDelay) >> 1;    // see frameUpdate
         }
