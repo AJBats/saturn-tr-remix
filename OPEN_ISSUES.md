@@ -706,6 +706,15 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 472. The great Sphinx's beard vanishes while its tip still shows
+*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation do it too, checked in Mednafen) · Fix: on main (2026-12-23, Alan's OK after playing it in Mednafen); not run on the Saturn*
+
+- Reported in play, 2026-12-22, a recording: LEVEL8C room 13, 44032 -1280 38400, heading 0, looking down with Look and Up. The beard goes in one frame with some 30 lines of it still on the screen.
+- **Cause:** the head is one static of room 3, and its jaw and beard hang 4,600 units below that room, into rooms 1 and 0. A static is drawn only while its own room is listed, and room 3's opening leaves the frame first.
+- **Fix, in the level data:** `saturn/static_parts/LEVEL8C.txt` makes 29 of the head's 56 faces (jaw and beard) a static of room 1, at the same place. The packer (`part_statics`) refuses a static with a collision box or one placed twice.
+- Cost: 208 bytes in this level, no new faces, nothing in the program. Slowed Mednafen, 240p, four views: master within 0.3 ms, slave within 0.03, VDP1 the same.
+- 37 other statics reach past an opening; three of them, simulated from 400 views each, lost a visible part in at most 3. Left alone.
+
 ### 466. Stretched walls in the Sanctuary's sphinx hall and secret water room
 *Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these two rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
 
