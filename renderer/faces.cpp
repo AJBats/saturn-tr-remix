@@ -1234,6 +1234,10 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 #define CLIP_BEHIND     0x40    // behind it
 #define CLIP_HELD       0x80    // over OFF_FRAME_MAX off the frame
 
+#define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
+#define BLACK_MARGIN    8       // the black pieces are cut this far off the frame (nearBlack)
+#define BLACK_NEAR      8       // and this near the camera
+
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
 // A piece's corner: where it lies from the camera, << 8, and as drawn.
@@ -1412,8 +1416,8 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
                       const Texture &tex, const uint32_t* w, uint32_t flags, int32_t quarter, const NearPoint &a,
                       const NearPoint &b, const NearPoint &c, const NearPoint &d)
 {
-    if (tex.size & 0x0101)
-        return false;   // VDP1 takes widths by 8; a tile's texels must start on a byte
+    if (tex.size & TEX_NO_TILES)
+        return false;
     int32_t slot = cachedSlot(t, tex, DETAIL_TILES);
     if (slot < 0)
         return false;
@@ -1437,6 +1441,73 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
         }
     }
     return true;
+}
+
+// A quadrant of the black that closes a hole (pack_level.py black_texture), whose texture is too small for tiles, cut
+// at the frame's sides: its corners held near them would put it over what it doesn't cover. Drawn nearer than the
+// near plane too, as nothing else covers the hole there.
+NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, CommandList &list, int32_t edge,
+                                const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size, const NearPoint* const* corners)
+{
+    int32_t points[2][4 + 5][3];    // each plane adds a corner at most; quarters of a unit
+    int32_t n = 4;
+    for (int32_t i = 0; i < 4; i++)
+    {
+        points[0][i][0] = asr16<6>(corners[i]->x);
+        points[0][i][1] = asr16<6>(corners[i]->y);
+        points[0][i][2] = asr16<6>(corners[i]->z);
+    }
+    for (int32_t plane = 0; plane < 5; plane++)
+    {
+        const int32_t (*from)[3] = points[plane & 1];
+        int32_t (*to)[3] = points[~plane & 1];
+        // how far inside the plane: z less the near one, or a side's
+        int32_t in[4 + 5];
+        for (int32_t i = 0; i < n; i++)
+        {
+            const int32_t across = from[i][plane >> 1 & 1] * 256;
+            in[i] = plane == 4 ? (from[i][2] - BLACK_NEAR * 4) * 256
+                : from[i][2] * ((plane & 2 ? FRAME_HEIGHT : FRAME_WIDTH) / 2 + BLACK_MARGIN) + (plane & 1 ? across : -across);
+        }
+        int32_t count = 0;
+        for (int32_t i = 0; i < n; i++)
+        {
+            const int32_t next = i + 1 < n ? i + 1 : 0;
+            if (in[i] >= 0)
+            {
+                for (int32_t k = 0; k < 3; k++) {
+                    to[count][k] = from[i][k];
+                }
+                count++;
+            }
+            if ((in[i] >= 0) != (in[next] >= 0))
+            {
+                const int32_t here = asr16<8>(in[i]), way = here - asr16<8>(in[next]);
+                const int32_t part = way ? (here << 12) / way : 0;
+                for (int32_t k = 0; k < 3; k++) {
+                    to[count][k] = from[i][k] + (((from[next][k] - from[i][k]) * part) >> 12);
+                }
+                count++;
+            }
+        }
+        n = count;
+        if (n < 3)
+            return;
+    }
+    NearPoint p[4 + 5];
+    for (int32_t i = 0; i < n; i++)
+    {
+        // one nearer than the plane goes out to it along its line of sight, to the same place on the frame
+        const int32_t z = max(points[1][i][2], 1), out = max(z, NEAR_PLANE * 4);
+        p[i].x = points[1][i][0] * out / z * 64;
+        p[i].y = points[1][i][1] * out / z * 64;
+        p[i].z = out * 64;
+        p[i].v.g = corners[0]->v.g;
+        nearProject(room, split, p[i]);
+    }
+    for (int32_t i = 1; i + 1 < n; i += 2) {
+        nearCommand(list, edge, w, flags, srca, size, p[0], p[i], p[i + 1], p[i + 2 < n ? i + 2 : i + 1]);
+    }
 }
 
 // Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
@@ -1525,7 +1596,9 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         NearTest test = tests[i];
         if (test == NEAR_OFF)
             continue;
-        if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
+        if (test != NEAR_CLEAN && (tex.size & TEX_NO_TILES)) {
+            nearBlack(room, split, list, t.edgeLines, w, flags, srca, tex.size, p);
+        } else if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
             nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
         }
     }

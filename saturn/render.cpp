@@ -410,6 +410,12 @@ void renderObjectsRoom(int32 room)
     gObjectsRoom = room;
 }
 
+bool renderItemUnseen(int32 item)
+{
+    const int32_t camera[3] = { gCameraViewPos.x, gCameraViewPos.y, gCameraViewPos.z };
+    return render::viewItemUnseen(item, camera);
+}
+
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
 {
     if (render::CallRecord* c = call(render::CALL_SPRITE, index))
@@ -1303,6 +1309,61 @@ static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const ui
     }
 }
 
+// A dark rock's (tools/pack_level.py DARK_ROCK): its table holds its colours at light ROCK_BASE, and its steps
+// off, below 0 a level brighter each, are fitted so at every light, as a level added to all of them past the
+// base would turn its black grey (tools/planepack.py rock_adds, the same).
+#define TEX_ATTR_DARK_ROCK  0x0800
+#define ROCK_BASE           16
+
+static void rockCurve(const uint16* colours, const uint32* counts, int8* curve)
+{
+    static const int32 luma[3] = { 77, 150, 29 };
+    static const int8 dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };
+    uint32 total = 0;
+    for (int32 c = 0; c < 16; c++) {
+        total += counts[c];
+    }
+    int32 last = -15;
+    for (int32 l = 31; l >= 0; l--)
+    {
+        int32 want[16];
+        for (int32 c = 0; c < 16; c++)
+        {
+            want[c] = 0;
+            for (int32 k = 0; k < 3; k++)
+            {
+                const int32 lit = ((colours[c] >> (5 * k)) & 31) * 8 * l / ROCK_BASE;
+                int32 sum = 0;
+                for (int32 i = 0; i < 16; i++) {
+                    sum += X_CLAMP(lit + dither[i], 0, 255) >> 3;
+                }
+                want[c] += luma[k] * sum;
+            }
+        }
+        uint32 least = 0xFFFFFFFF;
+        for (int32 d = last; d < 32; d++)
+        {
+            uint32 err = 0;
+            for (int32 c = 0; c < 16; c++)
+            {
+                int32 seen = 0;
+                for (int32 k = 0; k < 3; k++) {
+                    seen += luma[k] * X_CLAMP(((colours[c] >> (5 * k)) & 31) - d, 0, 31);
+                }
+                const int32 diff = (seen * 16 - want[c]) >> 8;
+                err += (counts[c] * 256 / total) * uint32(diff * diff);
+            }
+            if (err < least)
+            {
+                least = err;
+                last = d;
+            }
+        }
+        curve[l] = int8(last);
+    }
+    curve[32] = curve[31];
+}
+
 // What a table k steps down is off by over the texels: at a corner as lit as the texture, where the
 // gouraud lifts the channels the table took to 0, and at one hi steps down, past what it can darken.
 static uint32 pickLight(const uint32* counts, int32 k)
@@ -1449,16 +1510,22 @@ static void rebaseInit(uint32 count)
             rebaseCurve(ps1, colours, counts, own);
             curve = own;
         }
+        const bool rock = textures[i].attr & TEX_ATTR_DARK_ROCK;
+        int8 rocks[33];
+        if (rock) {
+            rockCurve(colours, counts, rocks);
+        }
         uint16 shades[ROOM_SHADES];
         for (int32 s = 0; s < ROOM_SHADES; s++)
         {
 #ifdef FINE_LIGHT
             const int32 q = 1 << SHADE_FINE, fine = X_MAX(31 * q - s, 0), light = fine >> SHADE_FINE, part = fine & (q - 1);
-            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
+            const int32 d = rock ? (rocks[light] * (q - part) + rocks[light + 1] * part + q / 2) >> SHADE_FINE
+                          : light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
                                               : (curve[light] * (q - part) + curve[light + 1] * part + q / 2) >> SHADE_FINE;
 #else
             const int32 light = 31 - s;
-            const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
+            const int32 d = rock ? rocks[light] : light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
 #endif
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }

@@ -176,6 +176,7 @@ def vram_check(name, blob, sub, items):
 
 # VDP1 CMDCTRL direction bits, kept in texture attributes
 TEX_ATTR_FLIP_H = 0x10
+TEX_ATTR_DARK_ROCK = 0x800    # a room texture's colours held at the PlayStation's own, its shades fitted (saturn/render.cpp)
 TEX_ATTR_FLIP_V = 0x20
 
 # Turned object textures (render.cpp turnObjectQuads before step 8): a mesh
@@ -481,7 +482,8 @@ BLACK_SIDE = 8          # their texture's quadrants, texels each way
 # other, each with the whole texture: saturn/wall_cuts/<level>.txt, a line "room quad" each by the level's own
 # numbers (a file of its own, so a change repacks that level alone). Only for a texture that is a material (sand,
 # rock) and reads the same repeated. Each piece sorts by its own far corner, so a wall that runs away from the
-# camera no longer goes behind what its near end hides, and warps less.
+# camera no longer goes behind what its near end hides, and warps less. A line "room quad at Y ..." names the heights
+# to cut at, top to bottom, for a wall whose top or foot slopes or that needs its short pieces only where Lara gets near.
 WALL_CUT_STEP = 1024
 
 
@@ -494,7 +496,9 @@ def level_lines(folder, name):
 
 
 def wall_cuts(name):
-    return [(int(words[0]), int(words[1])) for words in level_lines("wall_cuts", name) if len(words) == 2]
+    """(room, quad, None or the heights a line "room quad at Y ..." names)"""
+    return [(int(words[0]), int(words[1]), [int(y) for y in words[3:]] or None)
+            for words in level_lines("wall_cuts", name) if len(words) == 2 or words[2] == "at"]
 
 
 # A line "room quad[,quad...] N [texture ...]" of the same file cuts a wall evenly: the quads, stacked one above the
@@ -504,7 +508,7 @@ def wall_cuts(name):
 def even_cuts(name):
     out = []
     for words in level_lines("wall_cuts", name):
-        if len(words) == 2:
+        if len(words) == 2 or words[2] == "at":
             continue
         quads, parts, textures = [int(q) for q in words[1].split(",")], int(words[2]), [int(t) for t in words[3:]]
         if parts < len(quads) or textures and len(textures) != parts:
@@ -636,34 +640,45 @@ def mip_specs(name):
 
 def cut_walls(lvl):
     """The level's wall cuts made: the quad keeps its number as the top piece, the others are added after the
-    room's last, their new corners on the wall's two upright edges with the light between the ends'."""
+    room's last, their new corners on the wall's two upright edges with the light between the ends'. The end
+    pieces take the slope of a top or a foot that isn't level."""
     cuts = made = 0
-    for index, number in wall_cuts(lvl.name):
+    for index, number, heights in wall_cuts(lvl.name):
         room = next(r for r in lvl.rooms if r.index == index)
         fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
-        top = min(c[1] for c in v)
-        ends = {(c[0], c[2]): max(o[1] for o in v if (o[0], o[2]) == (c[0], c[2])) for c in v}
-        bottom = min(ends.values())     # of a wall standing on a ramp, its shorter edge's: the last piece takes the slope
-        if len(ends) != 2 or bottom <= top or any((x, top, z) not in [c[:3] for c in v] for x, z in ends):
-            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall with a level top")
-        # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
-        last = min(bottom, max(ends.values()) - WALL_CUT_STEP // 4)
-        levels = [top] + list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP)) + [bottom]
+        where = f"{lvl.name} room {index} quad {number}"
+        edges = {}
+        for x, y, z, _ in v:
+            edges.setdefault((x, z), []).append(y)
+        if len(edges) != 2 or any(len(set(ys)) != 2 for ys in edges.values()):
+            raise ValueError(f"{where}: not an upright wall")
+        top, bottom = max(min(ys) for ys in edges.values()), min(max(ys) for ys in edges.values())
+        if heights is None:
+            # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
+            if bottom <= top or any(min(ys) != top for ys in edges.values()):
+                raise ValueError(f"{where}: not an upright wall with a level top")
+            last = min(bottom, max(max(ys) for ys in edges.values()) - WALL_CUT_STEP // 4)
+            inner = list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP))
+        else:
+            inner = heights
+            if inner != sorted(set(inner)) or not top < inner[0] or not inner[-1] < bottom or any(y % 256 for y in inner):
+                raise ValueError(f"{where}: cut heights {inner} not on the 256 grid between {top} and {bottom}, downwards")
         new = {}
 
         def corner(i, y):
             """The room's vertex on corner i's upright edge at height y."""
             x, _, z, light = v[i]
-            if y == v[i][1]:
-                return quad[i]
-            other = next(c for c in v if c[0] == x and c[2] == z and c[1] != v[i][1])
-            if y == other[1]:
-                return quad[v.index(other)]
             if (x, y, z) not in new:
+                other = next(c for c in v if c[0] == x and c[2] == z and c[1] != v[i][1])
                 t = (y - v[i][1]) / (other[1] - v[i][1])
                 k = round((light & 31) + ((other[3] & 31) - (light & 31)) * t)
+                if heights is not None:     # one the level has there, or another wall's cut made
+                    for n, c in enumerate(room.vertices):
+                        if c[:3] == (x, y, z) and abs((c[3] & 31) - k) <= 1:
+                            new[x, y, z] = n
+                            return n
                 room.vertices.append((x, y, z, (light & 0x8000) | k << 10 | k << 5 | k))
                 new[x, y, z] = len(room.vertices) - 1
                 if fine is not None:
@@ -672,9 +687,9 @@ def cut_walls(lvl):
             return new[x, y, z]
 
         pieces = []
-        for a, b in zip(levels, levels[1:]):
-            pieces.append((*[corner(i, a if v[i][1] == top else v[i][1] if b == bottom else b) for i in range(4)],
-                           *quad[4:]))
+        for a, b in zip([None] + inner, inner + [None]):
+            ends = [a if c[1] == min(edges[c[0], c[2]]) else b for c in v]
+            pieces.append((*[quad[i] if y is None else corner(i, y) for i, y in enumerate(ends)], *quad[4:]))
         room.quads[number] = pieces[0]
         room.quads.extend(pieces[1:])
         cuts += 1
@@ -1785,26 +1800,43 @@ class TextureTable:
 
     def ps1_art(self, psx):
         """The room textures' texels and colours from the PlayStation's
-        (tools/ps1art.py), where it has the same picture (PS1_PALETTE; psx
-        None: the Saturn's own), and their colours at the base light
+        (tools/ps1art.py): the picture it has on the same faces, or for one
+        with no face there the same picture by its looks
+        (PS1_PALETTE; psx None: the Saturn's own), and their colours at the base light
         (PS1_LIGHTING). Call after the rooms are packed (faces mark textures
         see-through) and before room_art."""
         ps1 = ps1art.textures_of(psx) if psx else None
+        if ps1 and not hasattr(self.lvl, "ps1_there"):      # main() reads it before the faces change
+            self.lvl.ps1_there = ps1art.faces_there(self.lvl, psx)
+            self.lvl.ps1_clear = ps1art.see_through(self.lvl)
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             if "derived" not in t:
                 groups.setdefault(t["sub"][0] * 8, []).append(i)
-        kept, diffs = [], []
+        kept, diffs, by_looks = [], [], []
         for offset, members in groups.items():
             t = self.lvl.room_textures[members[0]]
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
-            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
+            there = sum((self.lvl.ps1_there[i] for i in members if i in self.lvl.ps1_there), collections.Counter()) if ps1 else None
+            rock = BASE_LIGHT is not None and members[0] in DARK_ROCK.get(self.lvl.name, ())
+            held = DARK_ROCK_LIGHT if rock else BASE_LIGHT
+            if rock:
+                for i in members:
+                    self.entries[i][3] |= TEX_ATTR_DARK_ROCK
+            found = None
+            if ps1 and "own" not in t:
+                if there:
+                    found = ps1art.picture(psx, there.most_common(1)[0][0], texels, self.sources[members[0]][1],
+                                           transparent or any(i in self.lvl.ps1_clear for i in members))
+                if found is None:
+                    found = ps1.match(texels, self.sources[members[0]][1], transparent)
+                    if found:
+                        by_looks += members
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
-                colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
+                colors = [ps1art.lit(c, held) for c in self.sources[members[0]][1]]
                 for i in members:
                     colr = self.sources[i][2]
                     self.sources[i] = (self.sources[i][0], tuple(colors), colr, False)
@@ -1813,7 +1845,7 @@ class TextureTable:
                 continue
             texels, colors, d = found
             diffs.append(d)
-            colors = [ps1art.lit(c, BASE_LIGHT) for c in colors]
+            colors = [ps1art.lit(c, held) for c in colors]
             pixels = texart.pack_texels(texels)
             self.sub[offset:offset + len(pixels)] = pixels
             for i in members:
@@ -1824,7 +1856,8 @@ class TextureTable:
         self.derived_follow()
         if ps1:
             print(f"{self.lvl.name}: {len(self.lvl.room_textures) - len(kept)} of {len(self.lvl.room_textures)} room textures "
-                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31); the Saturn's kept: {kept}")
+                  f"the PlayStation's (mean difference {sum(diffs) / max(len(diffs), 1):.2f} of 31, at most {max(diffs, default=0):.2f}); "
+                  f"by looks: {by_looks}; the Saturn's kept: {kept}")
 
     def room_art(self):
         """The room textures as tools/texart.py draws them:
@@ -1878,6 +1911,7 @@ class TextureTable:
             pixels_p, colors, colr_p, _ = self.sources[parent]
             colr = self.sources[i][2]
             self.sources[i] = (pixels, colors, colr, False)
+            self.entries[i][3] |= self.entries[parent][3] & TEX_ATTR_DARK_ROCK
             for level in range(ROOM_TABLES):
                 at, src = colr + level * TABLE_BYTES, colr_p + level * TABLE_BYTES
                 self.blob[at:at + TABLE_BYTES] = self.blob[src:src + TABLE_BYTES]
@@ -3524,9 +3558,12 @@ def mark_empty(lvl):
         room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
 
 
-# Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
-# ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
-OWN_PICTURES = {"LEVEL8C": (66,)}
+# Dark rock, a fifth of it black or more, and brightly lit somewhere: a level added to every channel past the base light turned its cracks grey where the
+# PlayStation, multiplying, leaves them black. Its colours are held at light DARK_ROCK_LIGHT of 128 instead of
+# BASE_LIGHT, and the game fits its shades to them at every light (TEX_ATTR_DARK_ROCK, planepack.rock_adds).
+DARK_ROCK = {"LEVEL10A": (2, 7, 10, 11, 12, 73, 77, 78, 80, 83, 84, 88), "LEVEL10B": (46, 47, 51, 54, 55, 56, 87, 93, 114),
+             "LEVEL10C": (43, 44, 49, 52, 53, 54, 76, 77, 78, 79, 81, 104)}
+DARK_ROCK_LIGHT = 128
 
 
 # Room textures that are rock running out into the black of the sky. Remix brightens past the base light by adding to
@@ -3557,6 +3594,9 @@ def main():
     lvl = trsat.load(data_dir, name)
     if name not in ("TITLE", "LEVEL3A") and not planepack.plan_for(name):
         mark_empty(lvl)
+    if os.environ.get("PS1_PALETTE") == "1" and len(sys.argv) > 4 and os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
+        lvl.ps1_there = ps1art.faces_there(lvl, trpsx.load(sys.argv[4], name))
+        lvl.ps1_clear = ps1art.see_through(lvl)
     if os.environ.get("PS1_LIGHTING") == "1":
         if len(sys.argv) <= 4 or not os.path.exists(os.path.join(sys.argv[4], name + ".PSX")):
             sys.exit("PS1_LIGHTING=1 needs the PlayStation's level")
