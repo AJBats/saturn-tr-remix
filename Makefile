@@ -167,6 +167,12 @@ endif
 ifeq ($(SPLIT_TOGGLE),1)
 CFLAGS  += -DSPLIT_TOGGLE -Wa,--defsym,SPLIT_TOGGLE=1  # testing (issue 398): the pad's C turns near faces' splitting off and on, in place of the guns
 endif
+ifeq ($(SLIVER_TOGGLE),1)
+CFLAGS  += -DSLIVER_TOGGLE  # testing: the pad's C turns the slivers drawn as two triangles off and on, in place of the guns
+endif
+ifdef SLIVERS
+CFLAGS  += -DSLIVERS=$(SLIVERS)  # testing: the levels whose slivers are, a bit a LVL_TR1 number (0: none)
+endif
 ifeq ($(DEEP_STATS),1)
 CFLAGS  += -DDEEP_STATS
 endif

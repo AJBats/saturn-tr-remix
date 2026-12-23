@@ -43,6 +43,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
@@ -57,6 +58,7 @@ if not os.path.exists(ds.NM):
 
 OUT = os.path.join(ROOT, 'build', 'perfsoak')
 STEP = 240
+CHECKPOINT_SECONDS = 120     # between the states a run to --save-at can go on from
 IDLE = 30000            # a worker with no frame counted for this long ends
 # the renderer's fixed tables (saturn/render.cpp gPerfTablesLeft, in its order) and their sizes; the last two are no
 # tables but rooms left out of a frame, for want of vertices or of a copy of their geometry (fewest left: minus how many)
@@ -162,6 +164,40 @@ def pair_at(window, tick):
     return len(window.pairs), first
 
 
+def checkpoint(out, a, i):
+    return os.path.join(out, f'{a.level}_checkpoint{i}').replace(os.sep, '/')
+
+
+def save_checkpoint(m, out, a, i, written):
+    """A run to --save-at, to go on from if it is stopped: two states in turn, a state's note written once it is whole."""
+    base = checkpoint(out, a, i)
+    if os.path.exists(base + '.json'):
+        os.replace(base + '.json', base + '.old')
+    m.send(f'save_state {base}.mcs', 'ok save_state', 120)
+    with open(base + '.tmp', 'w') as f:
+        json.dump(dict(state=base + '.mcs', written=written, time=time.time(), disc=disc_mark(a), size=os.path.getsize(base + '.mcs')), f)
+    os.replace(base + '.tmp', base + '.json')
+
+
+def disc_mark(a):
+    """A state holds its disc's program: only that very build and replay go on from it."""
+    with open(f'{a.disc}/0MAIN.BIN', 'rb') as f, open(a.replay, 'rb') as g:
+        return f'{zlib.crc32(f.read()):08x}{zlib.crc32(g.read()):08x}'
+
+
+def newest_checkpoint(out, a):
+    found = []
+    for i in range(2):
+        try:
+            with open(checkpoint(out, a, i) + '.json') as f:
+                note = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if note['disc'] == disc_mark(a) and os.path.exists(note['state']) and os.path.getsize(note['state']) == note['size']:
+            found.append(note)
+    return max(found, key=lambda n: n['time'], default=None)
+
+
 def worker(a):
     cap, syms, cursor, replay_ring, window, replay_file = depthsoak.tools(a.disc, a.replay)
     soak = symbol(a.disc, '_gPerfSoak')
@@ -184,11 +220,19 @@ def worker(a):
     os.makedirs(out, exist_ok=True)
     try:
         m.send('deterministic', 'deterministic', 10)
+        resumed = newest_checkpoint(out, a) if a.save_at else None
         # stopped where the game is about to start, its memory set up (from boot, the level and cursor are
         # anything before that), and there written the level's carry if it isn't the chain's start
-        m.send(f'breakpoint {symbol(a.disc, "_replayCarryPoint"):08X}', 'ok breakpoint', 10)
-        m.send('run', 'break pc=', 600)
-        if carry:
+        if not resumed:
+            m.send(f'breakpoint {symbol(a.disc, "_replayCarryPoint"):08X}', 'ok breakpoint', 10)
+            m.send('run', 'break pc=', 600)
+        if resumed:
+            m.send(f'load_state {resumed["state"]}', 'ok load_state', 120)
+            window.written = resumed['written']
+            window.fill(m, m.word(cursor))
+            mine, taken = m.word(syms['gLevelID']), m.word(ring_at)
+            print(f'going on from {resumed["state"]}', flush=True)
+        elif carry:
             tick, level, seed_logic, seed_draw, progress = carry
             at, first = pair_at(window, tick)
             data = struct.pack('>7I', 1, level, tick, at, first, seed_logic & 0xFFFFFFFF, seed_draw & 0xFFFFFFFF) + progress
@@ -199,7 +243,9 @@ def worker(a):
         else:
             mine = ids.index('LVL_TR1_1')
         m.send('breakpoint_clear', 'breakpoint', 10)
-        m.send(f'poke {soak:x} ff ff ff ff', 'ok poke', 30)    # another level: the counts start again
+        if not resumed:
+            m.send(f'poke {soak:x} ff ff ff ff', 'ok poke', 30)    # another level: the counts start again
+        checkpoints, checkpoint_at = 0, time.time()
         if vram:
             vtaken = m.word(vram_at)    # this level's frames from here
         pairs = len(window.pairs)
@@ -248,6 +294,9 @@ def worker(a):
             if at >= pairs or m.word(syms['gLevelID']) != mine:
                 break
             window.fill(m, at)
+            if a.save_at and time.time() - checkpoint_at > CHECKPOINT_SECONDS:
+                save_checkpoint(m, out, a, checkpoints % 2, window.written)
+                checkpoints, checkpoint_at = checkpoints + 1, time.time()
             raw = m.read(soak, SOAK.size)
             written = m.word(ring_at)
             if written > taken:

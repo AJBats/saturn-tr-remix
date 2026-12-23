@@ -216,6 +216,9 @@ static void replayReport()
 #ifdef SPLIT_TOGGLE
 extern "C" volatile int32 gSplitsOff;
 #endif
+#ifdef SLIVER_TOGGLE
+extern "C" volatile int32 gSliversOff;
+#endif
 static void updateInput()
 {
     uint16 pad = padButtons();
@@ -242,6 +245,15 @@ static void updateInput()
         *(volatile int32*)uncached(&gSplitsOff) = !*(volatile int32*)uncached(&gSplitsOff);
     }
     *(volatile uint32*)uncached(&held) = c;
+    keys &= ~IK_C;
+#endif
+#ifdef SLIVER_TOGGLE
+    static uint32 sliverHeld;
+    const uint32 cNow = keys & IK_C;
+    if (cNow && !*(volatile uint32*)uncached(&sliverHeld)) {
+        *(volatile int32*)uncached(&gSliversOff) = !*(volatile int32*)uncached(&gSliversOff);
+    }
+    *(volatile uint32*)uncached(&sliverHeld) = cNow;
     keys &= ~IK_C;
 #endif
 

@@ -89,7 +89,7 @@ struct FrameLevel
     ShadeCache* shade[2];
     uint32_t pmod;              // textured faces' draw mode
     int32_t lod;                // RoomTextures.lod
-    uint32_t edges;             // its room faces seen edge on are left out: 0 none, 1 those alone (faces.h EDGE_ON), 2 thin strips too (EDGE_LINES)
+    uint32_t edges;             // its room faces seen edge on are left out: 0 none, 1 those alone, and slivers drawn as two triangles (faces.h EDGE_SLIVERS), 2 thin strips too (EDGE_LINES)
     uint32_t pools[3];
     uint32_t frame;             // the cache's frame now
     uint32_t roomTextures;

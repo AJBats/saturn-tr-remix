@@ -352,10 +352,11 @@ struct RoomMaterial
 // A room face seen edge on, over EDGE_LINES lines and under half a pixel of area for each, is left out in the levels
 // that ask (frame.h FrameLevel.edges): VDP1 walks a row of pixels over and over for it, and what lies either side
 // covers where it lies. So is a thin strip VDP1 walks dear: under 2 pixels thick, its lines times their length over
-// 24 times its area; with EDGE_ON (odd) the thin strips are drawn. EDGE_NONE elsewhere: no face has so many lines,
-// every face is drawn.
+// 24 times its area; with EDGE_ON (odd) the thin strips are drawn, and with EDGE_SLIVERS as two triangles where that is
+// fewer lines (facesroom.s .LsliverTwo). EDGE_NONE elsewhere: no face has so many lines, every face is drawn whole.
 #define EDGE_LINES      8
 #define EDGE_ON         9
+#define EDGE_SLIVERS    11
 #define EDGE_NONE       0x7FFFFFFF
 
 struct RoomTextures
@@ -368,7 +369,7 @@ struct RoomTextures
     uint32_t frame;             // the frame's: a slot drawn is marked with it
     int32_t lod;                // 4 x the texels a pixel along a face's lines past which it
                                 // takes the next mip level; 0, full res only
-    int32_t edgeLines;          // EDGE_LINES or EDGE_ON in a level whose faces seen edge on are left out, else EDGE_NONE
+    int32_t edgeLines;          // EDGE_LINES, EDGE_ON or EDGE_SLIVERS in a level whose faces seen edge on are left out, else EDGE_NONE
     uint32_t pmod;              // textured faces' draw mode
     uint32_t pools[3];          // each level's pool in VDP1 VRAM: full res, half, quarter
     int32_t (*miss)(uint32_t key, uint32_t size, uint32_t variant);  // a texture the cache
