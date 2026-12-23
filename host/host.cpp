@@ -371,6 +371,8 @@ void renderGlyph(int32 vx, int32 vy, int32 index) {}
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph) {}
 void renderFill(int32 x, int32 y, int32 width, int32 height, int32 shade, int32 z) {}
 void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int32 color2, int32 z) {}
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z) {}
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z) {}
 void renderBar(int32 x, int32 y, int32 width, int32 filled, BarType type) {}
 bool renderBackground(const void* background) { return false; }
 void* copyBackground() { return NULL; }
@@ -623,6 +625,7 @@ static void hostTick(int32 tick, uint32 k)
 #include "bot.h"
 #include "savetest.h"
 #include "monkey.h"
+#include "deathtest.h"
 
 static void printLara(int32 tick)
 {
@@ -910,6 +913,7 @@ int main(int argc, char** argv)
         hostTick(tick, keysAt(tick));
         saveTest(tick);
         monkeyTest(tick);
+        deathTest(tick);
 
         // CARRY=1: each level as it loaded (a replay's carry line, its pairs from the tick after this one)
         if (carryOn && gReplayCarryTaken.on)

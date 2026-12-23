@@ -525,6 +525,46 @@ void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int
     renderRect(x + width - 1, y, 1, height, FACE_TYPE_LINE_V, c2, z);
 }
 
+// A box or a line between two corners in the colours of the four at glow in facesother.s's kGlow: a box's
+// go round from its top left; a line's first two are its ends'.
+static void glowQuad(int32 x0, int32 y0, int32 x1, int32 y1, int32 glow, int32 z)
+{
+    if (render::CallRecord* c = call(render::CALL_QUAD, glow))
+    {
+        y0 += LAYOUT_TOP;
+        y1 += LAYOUT_TOP;
+        const bool line = x0 == x1 || y0 == y1;
+        const int32 a = x0 << 16 | y0, b = x1 << 16 | y1;
+        c->args[0] = a;
+        c->args[1] = line ? b : x1 << 16 | y0;
+        c->args[2] = b;
+        c->args[3] = line ? a : x0 << 16 | y1;
+        c->args[5] = z;
+    }
+}
+
+// Retail's shaded box (0602edc0, 0603b25c): its four quarters, from the top left round.
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z)
+{
+    const int32 w = width >> 1, h = height >> 1;
+    glowQuad(x,     y,     x + w - 1, y + h - 1, glow,      z);
+    glowQuad(x + w, y,     x + width - 1, y + h - 1, glow + 8,  z);
+    glowQuad(x + w, y + h, x + width - 1, y + height - 1, glow + 16, z);
+    glowQuad(x,     y + h, x + w - 1, y + height - 1, glow + 24, z);
+}
+
+// Retail's shaded outline (0602edc0, 0603b0f0): eight half sides from the top left round, a colour a corner and
+// a middle.
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z)
+{
+    static const uint8 kRound[9][2] = { {0, 0}, {1, 0}, {2, 0}, {2, 1}, {2, 2}, {1, 2}, {0, 2}, {0, 1}, {0, 0} };
+    for (int32 i = 0; i < 8; i++)
+    {
+        glowQuad(x + (kRound[i][0] * width >> 1), y + (kRound[i][1] * height >> 1),
+                 x + (kRound[i + 1][0] * width >> 1), y + (kRound[i + 1][1] * height >> 1), glow + i * 2, z);
+    }
+}
+
 // Bar rows top to bottom: health and air retail's (its base (15, 15, 15)
 // through the gouraud tables at 0x06063abc and 0x06063ad8).
 static const uint16 BAR_COLORS[BAR_MAX][BAR_HEIGHT] = {
@@ -1269,6 +1309,61 @@ static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const ui
     }
 }
 
+// A dark rock's (tools/pack_level.py DARK_ROCK): its table holds its colours at light ROCK_BASE, and its steps
+// off, below 0 a level brighter each, are fitted so at every light, as a level added to all of them past the
+// base would turn its black grey (tools/planepack.py rock_adds, the same).
+#define TEX_ATTR_DARK_ROCK  0x0800
+#define ROCK_BASE           16
+
+static void rockCurve(const uint16* colours, const uint32* counts, int8* curve)
+{
+    static const int32 luma[3] = { 77, 150, 29 };
+    static const int8 dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };
+    uint32 total = 0;
+    for (int32 c = 0; c < 16; c++) {
+        total += counts[c];
+    }
+    int32 last = -15;
+    for (int32 l = 31; l >= 0; l--)
+    {
+        int32 want[16];
+        for (int32 c = 0; c < 16; c++)
+        {
+            want[c] = 0;
+            for (int32 k = 0; k < 3; k++)
+            {
+                const int32 lit = ((colours[c] >> (5 * k)) & 31) * 8 * l / ROCK_BASE;
+                int32 sum = 0;
+                for (int32 i = 0; i < 16; i++) {
+                    sum += X_CLAMP(lit + dither[i], 0, 255) >> 3;
+                }
+                want[c] += luma[k] * sum;
+            }
+        }
+        uint32 least = 0xFFFFFFFF;
+        for (int32 d = last; d < 32; d++)
+        {
+            uint32 err = 0;
+            for (int32 c = 0; c < 16; c++)
+            {
+                int32 seen = 0;
+                for (int32 k = 0; k < 3; k++) {
+                    seen += luma[k] * X_CLAMP(((colours[c] >> (5 * k)) & 31) - d, 0, 31);
+                }
+                const int32 diff = (seen * 16 - want[c]) >> 8;
+                err += (counts[c] * 256 / total) * uint32(diff * diff);
+            }
+            if (err < least)
+            {
+                least = err;
+                last = d;
+            }
+        }
+        curve[l] = int8(last);
+    }
+    curve[32] = curve[31];
+}
+
 // What a table k steps down is off by over the texels: at a corner as lit as the texture, where the
 // gouraud lifts the channels the table took to 0, and at one hi steps down, past what it can darken.
 static uint32 pickLight(const uint32* counts, int32 k)
@@ -1415,16 +1510,22 @@ static void rebaseInit(uint32 count)
             rebaseCurve(ps1, colours, counts, own);
             curve = own;
         }
+        const bool rock = textures[i].attr & TEX_ATTR_DARK_ROCK;
+        int8 rocks[33];
+        if (rock) {
+            rockCurve(colours, counts, rocks);
+        }
         uint16 shades[ROOM_SHADES];
         for (int32 s = 0; s < ROOM_SHADES; s++)
         {
 #ifdef FINE_LIGHT
             const int32 q = 1 << SHADE_FINE, fine = X_MAX(31 * q - s, 0), light = fine >> SHADE_FINE, part = fine & (q - 1);
-            const int32 d = light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
+            const int32 d = rock ? (rocks[light] * (q - part) + rocks[light + 1] * part + q / 2) >> SHADE_FINE
+                          : light >= PS1_BASE ? -X_MIN((fine - PS1_BASE * q + q / 2) >> SHADE_FINE, 15)
                                               : (curve[light] * (q - part) + curve[light + 1] * part + q / 2) >> SHADE_FINE;
 #else
             const int32 light = 31 - s;
-            const int32 d = light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
+            const int32 d = rock ? rocks[light] : light >= PS1_BASE ? -X_MIN(light - PS1_BASE, 15) : int32(curve[light]);
 #endif
             shades[s] = d > 16 ? uint16(SHADE_DEEP | d) : uint16((16 - d) * 1057);
         }

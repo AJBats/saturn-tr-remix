@@ -1120,6 +1120,18 @@ struct Pickup : Object
         return false;
     }
 
+    // One taken whose trigger has run is no longer invisible (use()): off its
+    // room's list again, or it is back there to take (retail's load, 0602c5ac,
+    // for every pickup but the scions).
+    virtual uint8* load(uint8* data)
+    {
+        data = ItemObj::load(data);
+        if ((flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INACTIVE) {
+            room->remove(this);
+        }
+        return data;
+    }
+
     // The scions take Lara's special animation, under the level's cinematic
     // camera at her place: Qualopec's and the Sanctuary's at her yaw, taken at
     // its frame 44 (retail's PickUpScionCollision, 0602ac10); the one in

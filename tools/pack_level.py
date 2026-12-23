@@ -176,6 +176,7 @@ def vram_check(name, blob, sub, items):
 
 # VDP1 CMDCTRL direction bits, kept in texture attributes
 TEX_ATTR_FLIP_H = 0x10
+TEX_ATTR_DARK_ROCK = 0x800    # a room texture's colours held at the PlayStation's own, its shades fitted (saturn/render.cpp)
 TEX_ATTR_FLIP_V = 0x20
 
 # Turned object textures (render.cpp turnObjectQuads before step 8): a mesh
@@ -643,11 +644,14 @@ def cut_walls(lvl):
         fine = getattr(room, "fine", None)     # FINE_LIGHT's corners: a new one takes the light between its ends
         quad = room.quads[number]
         v = [room.vertices[i] for i in quad[:4]]
-        top, bottom = min(c[1] for c in v), max(c[1] for c in v)
-        if sorted(c[1] for c in v) != [top, top, bottom, bottom]:
-            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall")
+        top = min(c[1] for c in v)
+        ends = {(c[0], c[2]): max(o[1] for o in v if (o[0], o[2]) == (c[0], c[2])) for c in v}
+        bottom = min(ends.values())     # of a wall standing on a ramp, its shorter edge's: the last piece takes the slope
+        if len(ends) != 2 or bottom <= top or any((x, top, z) not in [c[:3] for c in v] for x, z in ends):
+            raise ValueError(f"{lvl.name} room {index} quad {number}: not an upright wall with a level top")
         # a piece each WALL_CUT_STEP from the top, the last taking a remainder under a quarter of a step
-        levels = [top] + list(range(top + WALL_CUT_STEP, bottom - WALL_CUT_STEP // 4, WALL_CUT_STEP)) + [bottom]
+        last = min(bottom, max(ends.values()) - WALL_CUT_STEP // 4)
+        levels = [top] + list(range(top + WALL_CUT_STEP, last, WALL_CUT_STEP)) + [bottom]
         new = {}
 
         def corner(i, y):
@@ -670,7 +674,8 @@ def cut_walls(lvl):
 
         pieces = []
         for a, b in zip(levels, levels[1:]):
-            pieces.append((*[corner(i, a if v[i][1] == top else b) for i in range(4)], *quad[4:]))
+            pieces.append((*[corner(i, a if v[i][1] == top else v[i][1] if b == bottom else b) for i in range(4)],
+                           *quad[4:]))
         room.quads[number] = pieces[0]
         room.quads.extend(pieces[1:])
         cuts += 1
@@ -1739,10 +1744,20 @@ class TextureTable:
             w, h = t["w"] * 2, t["h"] * 2
             transparent = any(self.entries[i][3] & TEX_ATTR_AKILL for i in members)
             texels = texart.texels_of(bytes(self.sub[offset:offset + w * h // 2]), w, h)
-            found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and "own" not in t else None
+            own = "own" in t or members[0] in OWN_PICTURES.get(self.lvl.name, ())
+            named = PS1_PICTURES.get(self.lvl.name, {}).get(members[0])
+            rock = BASE_LIGHT is not None and members[0] in DARK_ROCK.get(self.lvl.name, ())
+            held = DARK_ROCK_LIGHT if rock else BASE_LIGHT
+            if rock:
+                for i in members:
+                    self.entries[i][3] |= TEX_ATTR_DARK_ROCK
+            if ps1 and named is not None:
+                found = ps1art.picture(psx, named, texels, self.sources[members[0]][1])
+            else:
+                found = ps1.match(texels, self.sources[members[0]][1], transparent) if ps1 and not own else None
             if found is None:       # the Saturn's own texels, its colours at the baseline all the same
                 kept += members
-                colors = [ps1art.lit(c, BASE_LIGHT) for c in self.sources[members[0]][1]]
+                colors = [ps1art.lit(c, held) for c in self.sources[members[0]][1]]
                 for i in members:
                     colr = self.sources[i][2]
                     self.sources[i] = (self.sources[i][0], tuple(colors), colr, False)
@@ -1751,7 +1766,7 @@ class TextureTable:
                 continue
             texels, colors, d = found
             diffs.append(d)
-            colors = [ps1art.lit(c, BASE_LIGHT) for c in colors]
+            colors = [ps1art.lit(c, held) for c in colors]
             pixels = texart.pack_texels(texels)
             self.sub[offset:offset + len(pixels)] = pixels
             for i in members:
@@ -1816,6 +1831,7 @@ class TextureTable:
             pixels_p, colors, colr_p, _ = self.sources[parent]
             colr = self.sources[i][2]
             self.sources[i] = (pixels, colors, colr, False)
+            self.entries[i][3] |= self.entries[parent][3] & TEX_ATTR_DARK_ROCK
             for level in range(ROOM_TABLES):
                 at, src = colr + level * TABLE_BYTES, colr_p + level * TABLE_BYTES
                 self.blob[at:at + TABLE_BYTES] = self.blob[src:src + TABLE_BYTES]
@@ -3461,6 +3477,48 @@ def mark_empty(lvl):
         room.empty = not (room.quads or room.triangles or room.sprites or room.static_meshes or room.index in placed)
 
 
+# Room textures that keep the Saturn's own picture and colours: the PlayStation's is another size, and
+# ps1art's match took another texture for it (Sanctuary's was near black, and got one with white streaks).
+OWN_PICTURES = {"LEVEL8C": (66,)}
+
+
+# Room textures whose PlayStation one is named (Saturn's -> PlayStation's object texture), read from the faces on the
+# same corners in both levels: the PlayStation has the wall twice, once darker, and the Saturn's colours, a tenth
+# darker than their own, lie nearer the wrong one.
+PS1_PICTURES = {"LEVEL8A": {14: 259}, "LEVEL8B": {13: 314}, "LEVEL10A": {54: 356}, "LEVEL10B": {25: 328}, "LEVEL10C": {25: 306}}
+
+
+# Dark rock, a fifth of it black or more, and brightly lit somewhere: a level added to every channel past the base light turned its cracks grey where the
+# PlayStation, multiplying, leaves them black. Its colours are held at light DARK_ROCK_LIGHT of 128 instead of
+# BASE_LIGHT, and the game fits its shades to them at every light (TEX_ATTR_DARK_ROCK, planepack.rock_adds).
+DARK_ROCK = {"LEVEL10A": (2, 7, 10, 11, 12, 73, 77, 78, 80, 83, 84, 88), "LEVEL10B": (46, 47, 51, 54, 55, 56, 87, 93, 114),
+             "LEVEL10C": (43, 44, 49, 52, 53, 54, 76, 77, 78, 79, 81, 104)}
+DARK_ROCK_LIGHT = 128
+
+
+# Room textures that are rock running out into the black of the sky. Remix brightens past the base light by adding to
+# every texel, where the PlayStation multiplies, so their black came out as grey squares: their corners go no
+# lighter than the base, and the same corners of the faces beside them too, so no seam shows.
+SKY_EDGES = {"LEVEL8C": (26, 33, 66)}
+
+
+def dim_sky_edges(lvl):
+    """SKY_EDGES' corners held at the base light, in the corners' fine lights (cornerfit). Call after cornerfit."""
+    textures = SKY_EDGES.get(lvl.name, ())
+    at = lambda room, v: (room.x + v[0], v[1], room.z + v[2])
+    edge = {at(room, room.vertices[i]) for room in lvl.rooms
+            for face in room.quads + room.triangles for n in (3 if len(face) == 4 else 4,) if face[n] in textures
+            for i in face[:n]}
+    dimmed = 0
+    for room in lvl.rooms:
+        for v, light in room.fine.items():
+            if at(room, v) in edge and light > planepack.PS1_BASE:
+                room.fine[v] = float(planepack.PS1_BASE)
+                dimmed += 1
+    if edge:
+        print(f"{lvl.name}: {dimmed} corners of the sky's rock edge held at the base light")
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
@@ -3482,6 +3540,7 @@ def main():
             keep = touched if os.environ.get("LIGHTS_LAST") == "1" else darkened
             for room, lights in zip(lvl.rooms, cornerfit.fit(lvl, psx, name, keep)):
                 room.fine = lights
+            dim_sky_edges(lvl)
     fix_triggers(lvl)
     ps1_gaps(lvl, data_dir)
     ps1_lara(lvl)
