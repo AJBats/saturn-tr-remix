@@ -79,7 +79,7 @@ struct SaveView
 {
     struct Item {
         int32 type, room, x, y, z, ax, ay, az, flags, vSpeed, hSpeed, anim, frame, state, next, goal, water, head, aggression,
-              health, timer, mood, turn, floor, listed, ai, intensity;
+              health, timer, mood, turn, floor, listed, ai, intensity, there;
     } items[MAX_ITEMS];
     int32 itemsCount;
     struct Sec { int32 floorIndex, box, below, floor, above, ceiling; };
@@ -91,7 +91,7 @@ struct SaveView
 
 static const char* const kItemFields[] = { "type", "room", "x", "y", "z", "ax", "ay", "az", "flags", "vSpeed", "hSpeed", "anim",
     "frame", "state", "next", "goal", "water", "headOffset", "aggression", "health", "timer", "mood", "turnSpeed", "roomFloor",
-    "listed", "ai", "intensity" };
+    "listed", "ai", "intensity", "there" };
 
 static const char* const kLaraFields[] = { "swimTimer", "weaponState", "moveAngle", "hitFrame", "hitTimer", "weapon", "goalWeapon",
     "headX", "headY", "torsoX", "torsoY", "armRanim", "armRframe", "armLanim", "armLframe", "targetR", "ammo0", "ammo1", "ammo2",
@@ -117,7 +117,17 @@ static void saveView(SaveView &v)
         SaveView::Item &s = v.items[i];
         s = { o.type, o.room ? int32(o.room - rooms) : -1, o.pos.x, o.pos.y, o.pos.z, o.angle.x, o.angle.y, o.angle.z,
               o.flags, o.vSpeed, o.hSpeed, o.animIndex, o.frameIndex, o.state, o.nextState, o.goalState, o.waterState, o.headOffset,
-              o.aggression, o.health, o.timer, o.type == ITEM_LARA ? 0 : o.mood, o.turnSpeed, o.roomFloor, 0, o.extra != NULL, o.intensity };
+              o.aggression, o.health, o.timer, o.type == ITEM_LARA ? 0 : o.mood, o.turnSpeed, o.roomFloor, 0, o.extra != NULL, o.intensity, 0 };
+    }
+    // there to be drawn or touched: on its room's list, and not invisible (draw.h, Lara's collideObjects)
+    for (int32 r = 0; r < level.roomsCount; r++)
+    {
+        for (const ItemObj* o = rooms[r].firstItem; o; o = o->nextItem)
+        {
+            if (o - items < gLevelItemsCount && (o->flags & ITEM_FLAG_STATUS) != ITEM_FLAG_STATUS_INVISIBLE) {
+                v.items[o - items].there++;
+            }
+        }
     }
     for (const ItemObj* o = ItemObj::sFirstActive; o; o = o->nextActive)
     {
@@ -166,6 +176,7 @@ static void saveView(SaveView &v)
     for (int32 i = 0; i < MAX_FLIPMAPS; i++) *g++ = gSaveGame.flipmaps[i];
 }
 
+static const char* gSaveTag = "sv";      // the start of each line told
 static void saveDiff(int32 tick)
 {
     const char* name = (const char*)gLevelInfo[gLevelID].data;
@@ -175,7 +186,7 @@ static void saveDiff(int32 tick)
         const int32 *p = &a.items[i].type, *q = &b.items[i].type;
         for (uint32 f = 0; f < X_COUNT(kItemFields); f++) {
             if (p[f] != q[f]) {
-                printf("sv %d %s item %d %d %s %d %d\n", tick, name, i, a.items[i].type, kItemFields[f], p[f], q[f]);
+                printf("%s %d %s item %d %d %s %d %d\n", gSaveTag, tick, name, i, a.items[i].type, kItemFields[f], p[f], q[f]);
             }
         }
     }
@@ -183,7 +194,7 @@ static void saveDiff(int32 tick)
     for (int32 r = 0; r < level.roomsCount; r++)
     {
         if (a.sectorsCount[r] != b.sectorsCount[r]) {
-            printf("sv %d %s room %d - sectors %d %d\n", tick, name, r, a.sectorsCount[r], b.sectorsCount[r]);
+            printf("%s %d %s room %d - sectors %d %d\n", gSaveTag, tick, name, r, a.sectorsCount[r], b.sectorsCount[r]);
             continue;
         }
         const int32 zs = rooms[r].info->zSectors;
@@ -191,24 +202,24 @@ static void saveDiff(int32 tick)
             const int32 *p = &a.sectors[r][i].floorIndex, *q = &b.sectors[r][i].floorIndex;
             for (int32 f = 0; f < 6; f++) {
                 if (p[f] != q[f]) {
-                    printf("sv %d %s room %d %d,%d sector.%s %d %d\n", tick, name, r, i / zs, i % zs, secFields[f], p[f], q[f]);
+                    printf("%s %d %s room %d %d,%d sector.%s %d %d\n", gSaveTag, tick, name, r, i / zs, i % zs, secFields[f], p[f], q[f]);
                 }
             }
         }
     }
     for (int32 i = 0; i < level.boxesCount; i++) {
         if (a.overlap[i] != b.overlap[i]) {
-            printf("sv %d %s box %d - overlap %x %x\n", tick, name, i, a.overlap[i], b.overlap[i]);
+            printf("%s %d %s box %d - overlap %x %x\n", gSaveTag, tick, name, i, a.overlap[i], b.overlap[i]);
         }
     }
     for (int32 i = 0; i < level.camerasCount; i++) {
         if (a.cameraFlags[i] != b.cameraFlags[i]) {
-            printf("sv %d %s camera %d - flags %x %x\n", tick, name, i, a.cameraFlags[i], b.cameraFlags[i]);
+            printf("%s %d %s camera %d - flags %x %x\n", gSaveTag, tick, name, i, a.cameraFlags[i], b.cameraFlags[i]);
         }
     }
     for (uint32 f = 0; f < X_COUNT(kLaraFields); f++) {
         if (a.lara[f] != b.lara[f]) {
-            printf("sv %d %s lara 0 - %s %d %d\n", tick, name, kLaraFields[f], a.lara[f], b.lara[f]);
+            printf("%s %d %s lara 0 - %s %d %d\n", gSaveTag, tick, name, kLaraFields[f], a.lara[f], b.lara[f]);
         }
     }
     static const char* const gameFields[] = { "levelItems", "effect", "effectTimer", "track", "flipped", "stats", "time", "dynSectors" };
@@ -217,10 +228,10 @@ static void saveDiff(int32 tick)
         if (a.game[i] == b.game[i])
             continue;
         if (i < 8) {
-            printf("sv %d %s game 0 - %s %d %d\n", tick, name, gameFields[i], a.game[i], b.game[i]);
+            printf("%s %d %s game 0 - %s %d %d\n", gSaveTag, tick, name, gameFields[i], a.game[i], b.game[i]);
         } else {
             int32 k = i - 8;
-            printf("sv %d %s game %d - %s %d %d\n", tick, name, k < 128 ? k & 63 : k - 128, k < 64 ? "trackFlags" : k < 128 ? "ring" : "flipmap",
+            printf("%s %d %s game %d - %s %d %d\n", gSaveTag, tick, name, k < 128 ? k & 63 : k - 128, k < 64 ? "trackFlags" : k < 128 ? "ring" : "flipmap",
                    a.game[i], b.game[i]);
         }
     }
@@ -275,17 +286,66 @@ static void saveLoadHere()
     gHanded = false;
 }
 
+// as a crystal takes a save: Lara standing on the ground, her hands free (object.h Crystal)
+static bool saveSpot()
+{
+    const Lara* lara = players[0];
+    return gameInPlay() && gLevelID != LVL_TR1_GYM && lara->health > 0 && lara->state == Lara::STATE_STOP &&
+           !(lara->flags & ITEM_FLAG_GRAVITY) && lara->extraL->weaponState == WEAPON_STATE_FREE;
+}
+
+// PICKUPS=1: the pickups with a trigger under them (it marks one taken as used, where another stays invisible). The
+// floor data is read end to end, not by the rooms' sectors: a closed door blanks those in front of it.
+static void savePickups()
+{
+    // up to the next of the level's tables: it holds no count of its own
+    const void* const tables[] = { level.roomsInfo, level.meshes, level.meshOffsets, level.anims, level.animStates, level.animRanges,
+        level.animCommands, level.nodes, level.animFrames, level.models, level.staticMeshes, level.boxes, level.overlaps, level.itemsInfo };
+    const FloorData* end = NULL;
+    for (uint32 i = 0; i < X_COUNT(tables); i++)
+    {
+        const FloorData* t = (const FloorData*)tables[i];
+        if (t > level.floors && (!end || t < end)) {
+            end = t;
+        }
+    }
+    for (const FloorData* fd = level.floors + 1; fd < end;)
+    {
+        const uint32 cmd = *fd++;
+        const int32 type = FD_FLOOR_TYPE(cmd);
+        if (type != FLOOR_TYPE_TRIGGER)
+        {
+            fd += type != FLOOR_TYPE_LAVA;
+            continue;
+        }
+        fd++;
+        const int32 item = FD_ARGS(*fd);
+        if (FD_TRIGGER_TYPE(cmd) == TRIGGER_TYPE_PICKUP && item < level.itemsCount) {
+            printf("pickup %s item %d type %d\n", (const char*)gLevelInfo[gLevelID].data, item, items[item].type);
+        }
+        uint32 action;
+        do {
+            action = *fd++;
+            if (FD_ACTION(action) == TRIGGER_ACTION_ACTIVATE_CAMERA || FD_ACTION(action) == TRIGGER_ACTION_FLYBY) {
+                action = *fd++;
+            }
+        } while (!FD_END(action) && fd < end);
+    }
+}
+
 static void saveTest(int32 tick)
 {
+    static LevelID listed = getenv("PICKUPS") ? LVL_TR1_TITLE : LVL_MAX;
+    if (listed != LVL_MAX && listed != gLevelID && isPlayLevel(gLevelID)) {
+        listed = gLevelID;
+        savePickups();
+    }
     static const int32 every = getenv("SAVETEST") ? atoi(getenv("SAVETEST")) : 0;
     static int32 due = getenv("SAVESHARD") ? atoi(getenv("SAVESHARD")) : 0;     // SAVESHARD=K: ticks K past them
     static const int32 at = getenv("SAVEAT") ? atoi(getenv("SAVEAT")) : -1;
     if (!every && at < 0)
         return;
-    // as a crystal takes a save: Lara standing on the ground, her hands free (object.h Crystal)
-    const Lara* lara = players[0];
-    const bool ok = gameInPlay() && gLevelID != LVL_TR1_GYM && lara->health > 0 && lara->state == Lara::STATE_STOP &&
-                    !(lara->flags & ITEM_FLAG_GRAVITY) && lara->extraL->weaponState == WEAPON_STATE_FREE;
+    const bool ok = saveSpot();
     if (every > 0 && tick >= due && ok)
     {
         while (due <= tick) {
