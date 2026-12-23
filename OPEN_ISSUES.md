@@ -2163,6 +2163,16 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Checked: 348 saves loaded over the six levels on the host, none of the 14 back; Mednafen, the release's program in the Obelisk: a relic taken, saved, Lara killed, "Current Position" loaded, 2 relics before the fix and 1 with it, also from a save the old program wrote. The level's own row starts afresh, none held.
 - The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
 
+### 457. "Current Position" counts the level played as finished: its statistics come up
+*Severity: a screen that shouldn't be there · Confidence: confirmed (the host, every level; Mednafen) · Fix: done, on main (2026-12-22)*
+
+- `nextLevel` takes any level past this one for the level's end, and `LVL_LOAD`, the passport's "Current Position", is past them all: the statistics are due after every load picked in play (since 7cf974a, 2026-11-17, issue 163).
+- In Natla's Mines, whose statistics come before its cutscene, they come up in front of the load itself, which follows once they are put away. In every level they are still due after it, and "Exit to Title" shows them first. Loaded from the title, it doesn't happen.
+- **Fix:** `nextLevel` leaves `LVL_LOAD` out. One compare as a level ends or loads, nothing in a frame.
+- Found by `tools/savesweep.py death` (host/deathtest.h): a save, random play, a death, then each row of the passport.
+- Checked: on the host, 443 spots over every level, no menu in front of a load, none due after it. Mednafen, the release's program: the Obelisk, a load then "Exit to Title", the statistics without the fix and the title with it; a load in the Mines goes straight in; a level's end still shows its statistics, then "Save Game?".
+- Left as it is: the Great Pyramid's Scion, shot, is back whole after a load. Its hit points aren't saved, nor in the PC game's code (TR1X's SetupScion3 saves its flags alone). Retail's own load not read for it.
+
 ### 451. Lost Valley: Lara freezes in mid-slide on a slope beside another
 *Severity: she hangs on the slope, the slide starting again every tick Â· Confidence: confirmed (retail played beside the host) Â· Fix: done, on main (2026-12-22)*
 
