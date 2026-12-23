@@ -2168,8 +2168,23 @@ one more blink while hunting and couldn't find its spot again: not confirmed, no
 - Checked: 348 saves loaded over the six levels on the host, none of the 14 back; Mednafen, the release's program in the Obelisk: a relic taken, saved, Lara killed, "Current Position" loaded, 2 relics before the fix and 1 with it, also from a save the old program wrote. The level's own row starts afresh, none held.
 - The save sweep compared each item's fields, not whether its room lists it: "there" in host/savetest.h does (branch `save-reload-check`).
 
+### 459. A cutscene's camera starts where the last level left its count
+*Severity: visible, and the scene ends early · Confidence: confirmed (the host, all four cutscenes) · Fix: done on branch `burst-sound`, not merged*
+
+- A cutscene uses Lara's own camera, and `Camera::initCinematic` didn't reset its `timer`, the camera frame shown. It went on from her last camera trigger's time: on the bot's route 60 frames in after Qualopec, -1 after Tihocan (the 16 bytes before the list read as a camera), 2 after the Mines, 90 after Atlantis. Another route can leave another count.
+- **Effect:** the camera's cuts run that far ahead of the actors and the sound, and the scene, which ends with its camera's last frame, ends that much early. After Qualopec: at 51.3 s, where the track's last words are at 52.5 to 53 s (issue 382).
+- **Fix:** the count set to 0 as a cutscene starts.
+- Found by the host's logic built with GCC's address and undefined-behaviour checks (`host/sanitize.sh`): an overflow in the view's scale from a camera frame that was none.
+
+### 460. The bang of a bursting body part is lost
+*Severity: audible · Confidence: confirmed (the host) · Fix: done on branch `burst-sound`, not merged*
+
+- A sound that isn't a loop keeps the address of its place while it plays, and its level and pan follow it every tick (`soundSlotsUpdate`). `BodyPart::burst` gave it a local variable's address, gone as the function returns: level and pan came from whatever lay there after. On the host it read as out of hearing and the bang was stopped in the tick it started. In 7B, 8B, 8C, 10B and 10C on the bot's route. What the Saturn's stack holds there isn't looked at.
+- **Fix:** the sound plays from the explosion the piece becomes. All 15 levels play the same tick for tick.
+- Found by the same check, clean on all 15 levels with both fixes.
+
 ### 457. "Current Position" counts the level played as finished: its statistics come up
-*Severity: a screen that shouldn't be there � Confidence: confirmed (the host, every level; Mednafen) � Fix: done, on main (2026-12-22)*
+*Severity: a screen that shouldn't be there · Confidence: confirmed (the host, every level; Mednafen) · Fix: done, on main (2026-12-22)*
 
 - `nextLevel` takes any level past this one for the level's end, and `LVL_LOAD`, the passport's "Current Position", is past them all: the statistics are due after every load picked in play (since 7cf974a, 2026-11-17, issue 163).
 - In Natla's Mines, whose statistics come before its cutscene, they come up in front of the load itself, which follows once they are put away. In every level they are still due after it, and "Exit to Title" shows them first. Loaded from the title, it doesn't happen.
