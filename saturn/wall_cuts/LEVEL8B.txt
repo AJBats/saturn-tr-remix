@@ -10,6 +10,21 @@
 64 88
 64 91
 64 94
+# The green pool inside the big hall's walkway (room 70, seen from room 72 too): its walls stand 1792 to 3072 high on
+# the pool's floor, one quad each of plain sand, so they sorted by that floor's depth and the floors of the pockets
+# behind them painted over them. The twelve that mend the most, over 500 views from above the water and under it.
+70 145
+70 166
+70 173
+70 177
+70 213
+70 250
+70 275
+70 279
+70 285
+70 292
+70 297
+70 332
 # The sand shaft round the gold block, seen from the block and from the ramp beside it (Alan's two recordings of
 # 2026-12-22): its walls 1792 to 4096 high, one quad each, at 1024 a piece, the seams where their neighbours' lie.
 # Room 64 first, then the same walls in its other state, room 37
