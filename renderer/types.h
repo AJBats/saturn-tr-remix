@@ -445,7 +445,8 @@ enum CallKind { CALL_VIEWPORT = 1, CALL_MODEL, CALL_STATIC, CALL_SHADOW, CALL_SP
 struct CallRecord
 {
     uint8_t kind;
-    uint8_t room;           // a sprite: a room's (fogged, and none within 640 of the camera)
+    uint8_t room;           // a sprite: a room's (fogged, and none within 640 of the camera); a model: the room
+                            // it's drawn with + 1 where that isn't its own (saturn/render.cpp renderWalkDoors)
     uint16_t index;         // a model's or shadow's ItemRecord, a static's room, a sprite's, a rectangle's type,
                             // a glyph's sprite, a mesh's matrix (FrameCalls.matrices), a quad's colour
     uint32_t flags;         // the faces' at the call (FACE_WATER)
@@ -600,9 +601,10 @@ struct MeshStore
     uint32_t mips;              // the MeshMips' offset; 0: none
     uint32_t plants;            // the trees' MeshPlants' offset; 0: none
     uint32_t reach;             // the statics reaching through a portal of their room (tools/pack_level.py
-                                // static_reaches_out): a count and a pad, then for each room beyond, the static's
+                                // static_reaches_out): their count and the doors', then for each room beyond, the static's
                                 // room << 8 | its index there and that room (REACH_SEEN while in view, draws.cpp),
-                                // uint16 pairs in order; 0: none
+                                // uint16 pairs in order; then each door's item and the room it swings into
+                                // (doors_reach_out; saturn/render.cpp renderWalkDoors), in order; 0: none
     uint32_t view;              // the ViewFaces' offset; 0: none
     uint32_t ring;              // the records and faces only the inventory's ring draws, to the store's end
                                 // (saturn/render.cpp ringLevel); 0: none

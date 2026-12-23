@@ -734,6 +734,36 @@ Room** renderWalk(Room* cameraRoom)
     return visible;
 }
 
+// The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
+// their room (MeshStore.reach). A room's window is empty but between the walk and the draw of its things (Room::reset).
+static const uint16* gDoors;
+static uint32 gDoorCount;
+
+__attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* cameraRoom)
+{
+    Room** visible = renderWalk(cameraRoom);
+    int32 drawn = -1;
+    for (const uint16 *d = gDoors, *end = d + 2 * gDoorCount; d < end; d += 2)
+    {
+        const Room &beyond = rooms[d[1]];
+        ItemObj &item = items[d[0]];
+        if (!beyond.clip.x1 || item.room->clip.x1 || d[0] == drawn || (item.flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
+            continue;
+        drawn = d[0];
+        setViewport(beyond.clip);
+        setPaletteIndex(ROOM_FLAG_WATER(item.room->info->flags) ? 1 : 0);
+        uint32 first = gCallCount;
+        item.draw();
+        for (; first < uint32(gCallCount); first++)
+        {
+            if (gCalls[first].kind == render::CALL_MODEL) {
+                gCalls[first].room = uint8(d[1] + 1);
+            }
+        }
+    }
+    return visible;
+}
+
 // --- the shaded copies of colour tables ----------------------------------------
 
 // TR shade 0 (lit) .. 31 (dark) as a gouraud level (16 = colour unchanged:
@@ -1805,6 +1835,8 @@ void renderLevelInit()
     d.actors = isCutsceneLevel();
     d.plants = store->plants ? (const uint16_t*)(storeBytes + store->plants) : nullptr;
     d.reach = store->reach ? (const uint16_t*)(storeBytes + store->reach) : nullptr;
+    gDoorCount = d.reach ? d.reach[1] : 0;
+    gDoors = d.reach ? d.reach + 2 + 2 * d.reach[0] : nullptr;
     render::drawsInit(d);
 
     render::PoseLevel p;

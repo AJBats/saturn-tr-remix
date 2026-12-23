@@ -808,7 +808,7 @@
     .align  1
 .LshadowReach: .word 768
     .align  2
-.LitemSeen: .long   _roomsItemSeen
+.LitemSeen: .long   _roomsItemSeenDoor
 .LsinCos:   .long   _gSinCosTable
 
     ! no room in the list for it: a pose, and a draw for each node and two

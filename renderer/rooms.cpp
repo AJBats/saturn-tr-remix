@@ -1090,6 +1090,18 @@ extern "C" int32_t roomsItemSeen(const ItemRecord* item, const int16_t* frameA, 
     return 0;
 }
 
+extern "C" __attribute__((section(".itemsight"))) int32_t roomsItemSeenDoor(ItemRecord* item, const int16_t* frameA,
+                                                                            const int16_t* frameB, const CallRecord* call)
+{
+    if (!call->room)
+        return roomsItemSeen(item, frameA, frameB, call);
+    const uint16_t own = item->room;
+    item->room = uint16_t(call->room - 1);
+    const int32_t seen = roomsItemSeen(item, frameA, frameB, call);
+    item->room = own;       // its light stays its own room's
+    return seen;
+}
+
 extern "C" void roomsMakeWay(RoomsContext* ctx, int32_t over)
 {
     RoomSeen* seen = ctx->seen;

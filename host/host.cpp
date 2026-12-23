@@ -356,6 +356,7 @@ void renderRoomsFlipped() {}
 void renderTexturesShifted() {}
 static Room* gNoRooms[1];
 Room** renderWalk(Room* cameraRoom) { return gNoRooms; }
+Room** renderWalkDoors(Room* cameraRoom) { return gNoRooms; }
 void renderModel(const ItemObj* item) {}
 void renderModelUnder(const ItemObj* item) {}
 void renderMesh(int32 mesh, int32 ambient, int32 range, bool onTop) {}

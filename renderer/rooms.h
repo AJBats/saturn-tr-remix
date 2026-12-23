@@ -162,6 +162,9 @@ const int32_t (*roomsFills(int32_t &count))[4];
 // yes to all (the walk not done before the draws: the lab's).
 extern "C" int32_t roomsItemSeen(const ItemRecord* item, const int16_t* frameA, const int16_t* frameB,
                                  const CallRecord* call);
+// The same, by the room the call draws it with where that isn't its own (CallRecord.room).
+extern "C" int32_t roomsItemSeenDoor(ItemRecord* item, const int16_t* frameA, const int16_t* frameB,
+                                     const CallRecord* call);
 void roomsItemsTest(bool on);
 
 // A portal's corner past the far plane takes its depth there, its x and y

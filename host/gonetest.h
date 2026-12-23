@@ -6,7 +6,7 @@
 //
 // N: of the 27 points spread through its box, those on the frame with nothing of the rooms before them (trace); other
 // items aren't looked at. Only rooms with a portal from a listed one: rooms may lie over each other. The box's eight corners on the frame follow (x, y, z the bits of the corner's number; 9999 9999 for
-// one behind the eye).
+// one behind the eye), then the rooms listed.
 
 static double gGoneWin[256][4];     // each room's window, x0 y0 x1 y1
 static bool gGoneIn[256];
@@ -165,6 +165,12 @@ static void goneTell(int32 tick)
                 } else {
                     printf(" %d %d", int32(FRAME_WIDTH / 2 + (m[0][0] * d[0] + m[0][1] * d[1] + m[0][2] * d[2]) * 256 / z),
                            int32(FRAME_HEIGHT / 2 + (m[1][0] * d[0] + m[1][1] * d[1] + m[1][2] * d[2]) * 256 / z));
+                }
+            }
+            printf(" listed");
+            for (int32 j = 0; j < level.roomsCount; j++) {
+                if (gGoneIn[j]) {
+                    printf(" %d", j);
                 }
             }
             printf("\n");
