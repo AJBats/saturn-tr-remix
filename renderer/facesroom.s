@@ -749,9 +749,9 @@
     nop
     .endif
 
-    ! wound the wrong way on the frame: it is, unless the near plane holds a
-    ! corner, which can turn a quad over (the original tests only those with
-    ! none near); then C asks in room space
+    ! wound the wrong way on the frame: it is, unless a corner is held, at the
+    ! near plane (the original tests only those with none near) or at the
+    ! coordinates' limit, which can turn a quad over; then C asks in room space
 .LfaceClose\sfx:                 ! r0 corner A's z >> 8
     .ifdef RENDER_LAB
     mov     r0, r6
@@ -807,10 +807,12 @@
     or      r0, r6
     mov.l   @(4, r7), r0
     or      r6, r0
-    tst     #CLIP_PLANE, r0
+    tst     #CLIP_PLANE | CLIP_FRAME, r0
     bt      .Lnext\sfx
+    mov.l   .LheldAt\sfx, r6
+    jsr     @r6
     tst     #CLIP_GONE, r0
-    bf      .Lnext\sfx          ! a corner past the far plane as well as one behind the near
+    bf      .Lnext\sfx
     .if \tri
     bra     .LcarefulTri\sfx
     nop
@@ -832,6 +834,7 @@
     nop
     .align 2
 .LbehindAt\sfx: .long   .Lbehind
+.LheldAt\sfx:   .long   .Lheld
 
 .LtoPlain\sfx:
     bra     .Lplain\sfx
@@ -2861,6 +2864,44 @@ _facesRoomNear:
     rts
     sett
 7:  bra     5b
+    nop
+
+    ! the face with corners r1 r2 r3 r7 may show, and one of the three its winding is told from lies past the
+    ! coordinates the projection holds corners to (roomproject.s .Llo, .Lhi: -1024..1023), or one at the near
+    ! plane: T set. r0 the corners' clip flags ored, T clear with one past the far plane; r6, r8
+.Lheld:
+    bf      9f
+    tst     #CLIP_PLANE, r0
+    bf      7f
+    mov.l   @(4, r1), r0
+    mov.l   @(4, r2), r6
+    and     r6, r0
+    mov.l   @(4, r3), r6
+    and     r6, r0
+    mov.l   @(4, r7), r6
+    and     r6, r0
+    tst     #CLIP_EDGES, r0
+    bf/s    9f                  ! wholly beyond a frame edge
+    mov     #4, r6
+    shll8   r6
+    neg     r6, r8              ! -1024
+    add     #-1, r6             ! 1023
+    .irp    v, r1, r2, r3
+    mov.w   @\v, r0
+    cmp/eq  r6, r0
+    bt      8f
+    cmp/eq  r8, r0
+    bt      8f
+    mov.w   @(2, \v), r0
+    cmp/eq  r6, r0
+    bt      8f
+    cmp/eq  r8, r0
+    bt      8f
+    .endr
+9:  rts
+    clrt
+7:  sett
+8:  rts
     nop
 
     ! a piece's command: corners r1 r2 r3 r7 (A D C B on a level along the quad's

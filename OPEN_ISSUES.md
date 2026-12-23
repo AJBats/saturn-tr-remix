@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -695,6 +695,17 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 462. Grey squares and pale streaks on the ceiling of the Sanctuary's sphinx hall
+*Severity: visible · Confidence: confirmed in Mednafen (retail Saturn and the PlayStation in the same place) · Fix: done, on main (2026-12-23); not looked at on the Saturn*
+
+- Reported in play on the Saturn at 240p, 2026-12-22, with a photo: from the top of the sphinx (LEVEL8C room 3, 43520, -11876, 47500, heading 7000), square tiles at the edge of the open black over the hall. Remix lighting.
+- Not the black faces that plug the holes up there (issue 447): those are the black round the tiles.
+- **The streaks:** room texture 66 is 32x16 on the Saturn and 16x16 on the PlayStation, so `tools/ps1art.py`'s match took another texture's picture for it, 3.16 of 31 off and under its limit of 3.5.
+- **The grey:** textures 26, 33 and 66 are rock running out into black, lit 14 to 17 there. Remix lights past 13 add a step to every texel where the PlayStation multiplies, so black turned grey (446's and 448's cause).
+- **Fix, in the level data:** texture 66 keeps the Saturn's picture (`OWN_PICTURES`), and 80 corners of those three are held at 13 (`SKY_EDGES`, both in tools/pack_level.py). LEVEL8C's files keep their sizes, and no other level's change (LEVEL10A, 10B and GYM packed both ways; neither table names another level).
+- Cost: none. The same program size; Mednafen at 240p, release discs without and with it, 240 fields a spot, medians: main CPU 23.27 and 22.94 ms at the reported view (it swings by frame), 14.03 and 13.99, 8.22 and 8.23 at two more; second CPU 25.27 and 25.49, 22.96 and 22.99, 12.13 and 12.15; VDP1 32.99 and 32.97, 30.11 and 29.97, 24.10 and 24.12. Before and after pictures from four spots.
+- **Left:** two more wrong pictures by the same cause, not looked at in the game: Natla's Mines texture 80 (about 50 faces) and Atlantis texture 94 (2 faces). Other levels light near-black textures past 13 too (LEVEL7A 37 to 40, LEVEL2 35 to 38, LEVEL6 42 to 45, LEVEL10A 77), not looked at either.
+
 ### 454. The health bar loses its frame and background when the scene is full
 *Severity: small, a few frames · Confidence: confirmed in Mednafen · Fix: done, on main (2026-12-22)*
 
@@ -762,6 +773,18 @@ issue says otherwise.
 - **Size**: what it is worth or costs, and whether that was measured or
   estimated.
 - **Fix**: small / medium / large.
+
+### 461. A large face close to the camera goes undrawn: a hall of mirrors by the Sanctuary's large medipack
+*Kind: picture � Size: a face at a time, a few frames, up to 14,368 px seen � Fix: done, on main (2026-12-23); not run on the Saturn*
+
+- Reported 2026-12-22, the user's recording. LEVEL8C room 12, the medipack at 34304, -8704, 49664; the face is the steep ceiling over it, (34816,-12288,50176) to (33792,-8704,49152). Lara at 34550, 49500 facing 0xC000: gone while the camera closes from x 35007 to 34906, about 20 vertical blanks.
+- **Cause:** the projection holds screen coordinates to -1024..1023. Two corners of the ceiling lie far past that; held, the quad winds the other way on the frame and `facesroom.s` drops it as seen from behind. The test in room space that saves such faces ran only with a corner at the near plane.
+- **Fix:** a face wound the wrong way with one of its first three corners at a limit is tested in room space too (`.Lheld`, `roomQuadNear`). No level data.
+- Why `tools/voidsweep.py` missed it: it casts rays at the level's own faces, and this one is there and faces the camera.
+- Checked, Mednafen, Holes view: the closing camera 13,288 px undrawn -> 0 at all 30 steps. 61 random places and headings round the medipack: three holes (13,288 to 14,368 px) -> none; two slivers of 21 and 64 px at the frame's edge are there before and after, not looked into.
+- Cost, Mednafen slowed to the Saturn's speed, HW_LOG build, 240p: 0.02 to 0.24 ms of the slave in six views from the spot, the master and VDP1 the same. Where the hole was, the ceiling is drawn now: 5 or 6 commands, VDP1 14.4 -> 16.8 ms, the slave 2.9 -> 3.9, 30 fps. The program file is 16 bytes longer.
+- **Elsewhere:** by calculation over the bot's run (every 100th view, the camera's room and its neighbours, what stands in front ignored, so upper bounds) every level loses a face this way at times. Over 1000 px: LEVEL1 room 15, LEVEL4 47 62 19, LEVEL5 29 8, LEVEL6 56 24 45, LEVEL7B 111, LEVEL8A 5 52 41, LEVEL8C 1, LEVEL10C 59. None looked at in the game.
+- **Not checked:** the same winding test in `facesmesh.s` (objects); the PlayStation at this spot.
 
 ### 447. City of Khamoon: a hall of mirrors behind the sand room's ceiling trapdoors
 *Kind: picture · Size: one shaft, four trapdoors · Fix: done, the trapdoors (d2cbc88) and the other holes (branch `plug-holes`), on main*
