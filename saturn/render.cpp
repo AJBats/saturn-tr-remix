@@ -519,6 +519,46 @@ void renderBorder(int32 x, int32 y, int32 width, int32 height, int32 color1, int
     renderRect(x + width - 1, y, 1, height, FACE_TYPE_LINE_V, c2, z);
 }
 
+// A box or a line between two corners in the colours of the four at glow in facesother.s's kGlow: a box's
+// go round from its top left; a line's first two are its ends'.
+static void glowQuad(int32 x0, int32 y0, int32 x1, int32 y1, int32 glow, int32 z)
+{
+    if (render::CallRecord* c = call(render::CALL_QUAD, glow))
+    {
+        y0 += LAYOUT_TOP;
+        y1 += LAYOUT_TOP;
+        const bool line = x0 == x1 || y0 == y1;
+        const int32 a = x0 << 16 | y0, b = x1 << 16 | y1;
+        c->args[0] = a;
+        c->args[1] = line ? b : x1 << 16 | y0;
+        c->args[2] = b;
+        c->args[3] = line ? a : x0 << 16 | y1;
+        c->args[5] = z;
+    }
+}
+
+// Retail's shaded box (0602edc0, 0603b25c): its four quarters, from the top left round.
+void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z)
+{
+    const int32 w = width >> 1, h = height >> 1;
+    glowQuad(x,     y,     x + w - 1, y + h - 1, glow,      z);
+    glowQuad(x + w, y,     x + width - 1, y + h - 1, glow + 8,  z);
+    glowQuad(x + w, y + h, x + width - 1, y + height - 1, glow + 16, z);
+    glowQuad(x,     y + h, x + w - 1, y + height - 1, glow + 24, z);
+}
+
+// Retail's shaded outline (0602edc0, 0603b0f0): eight half sides from the top left round, a colour a corner and
+// a middle.
+void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z)
+{
+    static const uint8 kRound[9][2] = { {0, 0}, {1, 0}, {2, 0}, {2, 1}, {2, 2}, {1, 2}, {0, 2}, {0, 1}, {0, 0} };
+    for (int32 i = 0; i < 8; i++)
+    {
+        glowQuad(x + (kRound[i][0] * width >> 1), y + (kRound[i][1] * height >> 1),
+                 x + (kRound[i + 1][0] * width >> 1), y + (kRound[i + 1][1] * height >> 1), glow + i * 2, z);
+    }
+}
+
 // Bar rows top to bottom: health and air retail's (its base (15, 15, 15)
 // through the gouraud tables at 0x06063abc and 0x06063ad8).
 static const uint16 BAR_COLORS[BAR_MAX][BAR_HEIGHT] = {
