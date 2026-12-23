@@ -1471,6 +1471,11 @@ over 14.6, at most 188 · Fix: medium, parked*
 - **Open, the list asks for more than is seen:** a room is listed by its window's rectangle; the model
   (`tools/roomstream.py`) lists 27 rooms in a closed Khamoon corridor. Which listed rooms put pixels on
   screen is not measured.
+- **What a waiting room leaves on screen, 2026-12-22:** City of Khamoon, the level with most rooms waiting,
+  the bot's route from tick 675,900 to 712,581 of 740,200, each of the 270 moments with a room waiting played
+  twice in Mednafen, as built and with everything copied at once. In 261 of them at most 114 of 84,480 pixels
+  differ. In the other nine 4,425 to 52,164 do; the pictures of all nine show no room missing (the four
+  largest are the same view a frame apart). The other levels not looked at.
 - **Parked (the user, 2026-12-04: only if seen in play testing):** a quad keeps its turn and mip level in
   its flags' top byte; a room thrown out and copied again has lost them, so single faces near their
   tipping point differ from main's (27 of 155 sampled ticks, 17 to 1,251 pixels; a build that throws
