@@ -604,7 +604,8 @@ def load(name):
     out = {}
     for f in sorted(glob.glob(os.path.join(OUT, name, '*.json'))):
         r = json.load(open(f))
-        out[r['level']] = r
+        if 'level' in r:        # run.json lies there too
+            out[r['level']] = r
     return out
 
 

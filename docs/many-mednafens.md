@@ -68,7 +68,8 @@ With the instruction cache modelled and another project's seven workers on the s
 | 8 | 205 |
 | 12 | 186 |
 
-So 8 is the default, and the whole game is about 1 hour 40 minutes. A normal program's waits and work took as long as
+So 8 is the default. The whole game took 1 hour 56 minutes on 2026-12-22 (175 ticks a second), with that other project
+and one to three other Mednafens going; no level crashed or had to be taken up again. A normal program's waits and work took as long as
 with nothing running.
 
     python -I tools/perfsoak.py stop NAME
