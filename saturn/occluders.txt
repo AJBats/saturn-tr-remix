@@ -2,7 +2,8 @@
 #
 # A box names a shape nothing can be seen through: a pillar, a mass of rock between
 # rooms, or a flat rectangle (x0 = x1, y0 = y1 or z0 = z1), which takes the side of its
-# plane it can be seen from last (+x, -y ...). What lies wholly behind it on the frame
+# plane it can be seen from last (+x, -y ...), and "above" after that if it only counts with
+# the camera above its top. What lies wholly behind it on the frame
 # isn't drawn: a portal isn't walked through, a room face isn't made (renderer/rooms.h).
 # World units, as room vertices have them.
 #
@@ -12,7 +13,13 @@
 #
 # level       x0     x1     y0     y1     z0     z1
 
-# None in the game yet. The Cistern's three pillars by room 103, tried and checked on the Saturn
+# The Sanctuary's Sphinx: the head and neck from behind, the body under its back from behind (not for a
+# camera lower, which can be in the tunnel inside or look along it), the head and neck from the front.
+LVL_TR1_8C    43008  43008  -11264 -6912  46080  51200  -x
+LVL_TR1_8C    41984  41984  -6912  -4608  46080  51200  -x above
+LVL_TR1_8C    43008  43008  -11264 -6912  46080  51200  +x
+
+# Not in the game: the Cistern's three pillars by room 103, tried and checked on the Saturn
 # (issue 281), for when the Cistern wants them:
 # LVL_TR1_7A    45056  46080  -3072  0      51200  52224
 # LVL_TR1_7A    45056  46080  -3072  0      55296  56320

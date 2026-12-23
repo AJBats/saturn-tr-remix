@@ -1412,6 +1412,7 @@ _roomsSeenAsm:
 
     .equ    SOLID,          28
     .equ    SOLID_SIDE,     24
+    .equ    SOLID_ABOVE,    26
     .equ    BOXES_SEEN,     6
     .equ    BOX_REACH,      1       ! << 16: further along an axis isn't looked at, the products fit
     .equ    BOX_NEAR_Z,     128     ! a corner nearer: its projection isn't the box's outline
@@ -1674,7 +1675,7 @@ _roomsBoxesAsm:
     cmp/eq  #3, r0
     bt      .LboxNext
     ! a flat one from its side
-    mov.l   @(SOLID_SIDE,r8), r0
+    mov.w   @(SOLID_SIDE,r8), r0
     tst     r0, r0
     bt      .LboxSolid
     mov     r0, r1
@@ -1689,6 +1690,13 @@ _roomsBoxesAsm:
     bf      3f
     neg     r2, r2
 3:  cmp/pl  r2
+    bf      .LboxNext
+    ! ... and one for a camera above its top
+    mov.w   @(SOLID_ABOVE,r8), r0
+    tst     r0, r0
+    bt      .LboxSolid
+    mov.l   @(B_D+8,r15), r2
+    cmp/pl  r2
     bf      .LboxNext
 .LboxSolid:
     ! the depth at its low corner, the most and least its axes can take that to: all in view
@@ -1863,7 +1871,7 @@ _roomsBoxesAsm:
     mov.l   @(B_NEAR,r10), r0
     mov.l   r0, @(BOX_NEAR,r3)
     ! past its sides that face the camera: a flat one's plane alone
-    mov.l   @(SOLID_SIDE,r8), r0
+    mov.w   @(SOLID_SIDE,r8), r0
     cmp/pz  r0
     bt      4f
     neg     r0, r0
