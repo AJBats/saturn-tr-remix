@@ -733,7 +733,8 @@ files (and PC TR1, which TRX plays) still have.
 - The hall's black ceiling (462) looks the same after it.
 - Fuller versions of the hall: 126 walls (about 85%; the rock repeats in rows from afar) and 235 (99%). Alan took A.
 - **Two-statue hall and room 52, on main too (Alan played both beside the old walls):** the hall full of water (4, 5, 21, 22) and drained (51, 55, 53, 54) has a list each, 110 faces more a state; room 52 with its passage (48, 49) 105 faces, every stretched wall. 5.9 KB of low RAM. Slowed Mednafen, 240p: no view slower than before; the slow ones were so already (drained, from the west ledge at 28160 12544 50688, heading 4000: 20 fps both). Not run on the Saturn.
-- **Left:** the hall's carved walls round the statue niche (rooms 22/54), and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
+- **The carved wall left of the west ledge in the drained hall (54/18, 54/56, 22/18), on main too (Alan's OK by a picture):** 8 faces, 160 bytes, 30 fps there in slowed Mednafen; its rows of signs repeat well.
+- **Left as they are:** the other carved walls round the niche, and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62. Other levels have such walls too (12,600 in all, 266 KB to cut); Alan calls them out while playtesting, and only those are cut.
 
 ### 467. The Obelisk's ledge with three pillars is slow looking down
 *Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
