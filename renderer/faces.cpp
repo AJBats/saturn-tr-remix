@@ -611,6 +611,14 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
 static inline void shade(CommandList &list, const Material &m, Shading shading,
                          const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
+    if ((m.flags & MAT_HUE) && gHue.byShade)
+    {
+        // facesmesh.s .LhueObject
+        const uint16_t* row = (const uint16_t*)(gHue.byShade[min(min(a->g, b->g), min(c->g, d->g))] + 1);
+        list.grd[0] = uint32_t(row[a->g]) << 16 | row[b->g];
+        list.grd[1] = uint32_t(row[c->g]) << 16 | row[d->g];
+        return;
+    }
     shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, list.shadeGouraud, a, b, c, d);
 }
 
@@ -932,6 +940,9 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[6] = d->xy;
     // near and far alike: corners about a level take a shaded copy (facesroom.s NEAR_LEVELS, .LfarShade)
     Shading shading = flags & FACE_WATER ? SHADE_WATER : SHADE_FAR;
+    if (gHue.byShade && shading == SHADE_WATER) {
+        w[1] += ((const uint32_t*)gHue.byShade - HUE_HEADER)[1];    // the water's tint adds to the colours: their RGB copy
+    }
     if (gHue.byShade && shading != SHADE_WATER)
     {
         // hue rows: the strength the brightest corner takes, each corner's red (facesroom.s .LhueRow)

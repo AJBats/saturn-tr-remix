@@ -65,6 +65,7 @@ void renderTexturesShifted();
 
 // A level's draw distance, in world units, with the lighting it loads with.
 int32 renderDrawFar(LevelID level);
+uint32 renderHueLoaded(uint32 texSize);     // the level's hue rows, a block at its textures' end, read and cut off
 
 #if defined(HW_LOG) || defined(PERF_SOAK)
 // Testing: the level's draw distance or retail's, from the next frame's top.

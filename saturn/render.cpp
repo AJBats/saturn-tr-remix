@@ -1586,8 +1586,8 @@ static void rebaseInit(uint32 count)
 // numbers. VDP2 reads them as sprite type 4 from colour RAM in its 1024-colour mode, 8 bits a channel,
 // and darkens those pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with
 // the line colour screen, black, inserted under the sprites. Other pixels, RGB ones among them, stay at
-// priority 6 and aren't mixed. The rows, step codes and copies' distances come in a block of the
-// level's textures, found by its first words. A trial: not on a level with a VDP2 floor.
+// priority 6 and aren't mixed. The rows, step codes and copies' distances come in a block at the
+// end of the level's textures, which goes once read (os.cpp osLoadLevel). A trial: not on a level with a VDP2 floor.
 struct HueBlock                             // tools/huerows.py block
 {
     uint32 magic[4];
@@ -1602,15 +1602,27 @@ struct HueBlock                             // tools/huerows.py block
 #define LINE_COLOUR_ADDR    0x7FFFC     // its table, a word: CRAM 0, black; before the back screen's colour
 #define VDP2_CCRS(n)        REG16(0x25F80100 + 2 * (n))
 
-static const volatile HueBlock* hueBlock()
+static struct { bool on; uint32 rgb, fine; uint8 codes[ROOM_SHADES]; } gHueLoaded;   // the loaded level's, its colours in CRAM
+
+uint32 renderHueLoaded(uint32 texSize)
 {
-    for (uint32 at = VDP1_VRAM; at + sizeof(HueBlock) <= VDP1_VRAM + 0x80000; at += 32)
-    {
-        const volatile HueBlock* b = (const volatile HueBlock*)at;
-        if (b->magic[0] == 0x48554532 && b->magic[1] == 0x524F5753 && b->magic[2] == 0x5A5A1234 && b->magic[3] == 0xC3C3A5A5)
-            return b;
+    gHueLoaded.on = false;
+    const volatile HueBlock* b = (const volatile HueBlock*)(VDP1_VRAM + VRAM_TEX_BASE + texSize - sizeof(HueBlock));
+    if (texSize < sizeof(HueBlock) || b->magic[0] != 0x48554532 || b->magic[1] != 0x524F5753 ||
+        b->magic[2] != 0x5A5A1234 || b->magic[3] != 0xC3C3A5A5)
+        return texSize;
+    gHueLoaded.on = true;
+    gHueLoaded.rgb = b->rgb;
+    gHueLoaded.fine = b->fine;
+    for (int32 s = 0; s < ROOM_SHADES; s++) {
+        gHueLoaded.codes[s] = b->codes[s];
     }
-    return nullptr;
+    screenSpriteCalc(true);     // the colours go in as they're read: 1024 longs
+    volatile uint32* cram = (volatile uint32*)VDP2_CRAM;
+    for (int32 n = 0; n < 1024; n++) {
+        cram[n] = b->rows[n];
+    }
+    return texSize - sizeof(HueBlock);
 }
 
 // The scene behind the inventory (screen.cpp screenCapture) is the frame buffer's words in VDP2's
@@ -1632,20 +1644,11 @@ static void hueCapture(uint16_t* pixels, uint32_t count)
 
 static void hueInit()
 {
-    const volatile HueBlock* b = gPs1Colours && PS1_LIGHTING && !planeLevel() ? hueBlock() : nullptr;
-    const bool on = b != nullptr;
-    uint8 codes[ROOM_SHADES];
-    for (int32 s = 0; on && s < ROOM_SHADES; s++) {
-        codes[s] = b->codes[s];
-    }
-    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, codes, on ? b->rgb : 0, on ? b->fine : 0);
+    const bool on = gHueLoaded.on && !planeLevel();
+    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, gHueLoaded.codes, gHueLoaded.rgb, gHueLoaded.fine);
     screenSpriteCalc(on);
     if (on)
     {
-        volatile uint32* cram = (volatile uint32*)VDP2_CRAM;
-        for (int32 n = 0; n < 1024; n++) {
-            cram[n] = b->rows[n];
-        }
         REG16(VDP2_VRAM + LINE_COLOUR_ADDR) = 0;
         VDP2_LCTAU = (LINE_COLOUR_ADDR >> 17) & 7;
         VDP2_LCTAL = (LINE_COLOUR_ADDR >> 1) & 0xFFFF;

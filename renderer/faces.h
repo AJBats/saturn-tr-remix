@@ -33,6 +33,7 @@ struct Material
 };
 
 #define MAT_SHADEABLE   1   // a shaded copy of its colour table may stand in for gouraud
+#define MAT_HUE         2   // its colour table on the hue rows, the coarse ones (HueShading): an object of the walls' stone
 #define MAT_SHADOW      0   // the shadows' material
 
 // Room faces' shades by texture (OPEN_ISSUES 398, render.cpp rebaseInit): each texture's

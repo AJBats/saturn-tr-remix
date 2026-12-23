@@ -8,16 +8,58 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import facepack  # noqa: E402
 import huerows  # noqa: E402
+import itemtables  # noqa: E402
 import pack_level  # noqa: E402
+import trsat  # noqa: E402
 
 Table = pack_level.TextureTable
 drop_unread, pack = Table.drop_unread, Table.pack
 
 
+# The objects that stand among the walls and are of their stone: they go on the coarse rows in place, no copies,
+# but for a colour table something else is drawn with too (Lara, creatures, what is held).
+WORLD = ("BLOCK_", "DOOR_", "TRAP_DOOR", "SWITCH", "BRIDGE", "KEY_HOLE", "PUZZLE_HOLE", "PUZZLE_DONE", "DROP_BLOCK", "COLUMN")
+
+
+def world_tables(lvl):
+    """The colour tables in the level's object textures of the static meshes and WORLD alone."""
+    if os.environ.get("HUE_OBJECTS") == "0":
+        return set()
+    names = {v: k for k, v in trsat.item_types().items()}
+    return {lut for lut, who in USERS(lvl).items()
+            if all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
+
+
+USERS, TABLES = itemtables.users, itemtables.tables
+# their colours the PlayStation's own, not stored for the additive light
+itemtables.tables = lambda lvl, *a: {lut: at for lut, at in TABLES(lvl, *a).items() if lut not in world_tables(lvl)}
+material = facepack.Materials.add
+
+
+def material_on_rows(self, key, w0, w1, w2, flags):
+    if key[0] == "texture" and w1 & 0xFFFF in HUE_COLR:
+        flags = facepack_MAT_HUE
+    return material(self, key, w0, w1, w2, flags)
+
+
+facepack.Materials.add = material_on_rows
+facepack_MAT_HUE = 2        # renderer/faces.h
+HUE_COLR = set()
+
+
 def drop_unread_on_rows(self):
-    self.hue = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES)
+    self.hue = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
+                             sorted(self.obj_off + lut for lut in world_tables(self.lvl)))
+    luts = {self.obj_off + lut for lut in world_tables(self.lvl)}
+    on = [i for i, e in enumerate(self.entries) if (e[1] << 3) - pack_level.VRAM_TEX_BASE in luts]
+    for lut in {(self.entries[i][1] << 3) - pack_level.VRAM_TEX_BASE for i in on}:
+        words = struct.unpack_from(">16H", self.blob, lut)
+        struct.pack_into(">16H", self.blob, lut, *[self.hue.word(c) for c in words])
     drop_unread(self)
+    HUE_COLR.update(self.entries[i][1] for i in on)
+    print(f"{self.lvl.name}: {len(HUE_COLR)} colour tables of objects among the walls on the coarse rows")
 
 
 def pack_on_rows(self):
@@ -28,6 +70,10 @@ def pack_on_rows(self):
         struct.pack_into(">H", out, i * 16 + 8, self.hue.word(mean))
     return bytes(out)
 
+
+# the block at the blob's end goes once the game has read it
+vram_check = pack_level.vram_check
+pack_level.vram_check = lambda name, blob, *rest: vram_check(name, blob - huerows.BLOCK_BYTES, *rest)
 
 Table.drop_unread, Table.pack = drop_unread_on_rows, pack_on_rows
 pack_level.main()

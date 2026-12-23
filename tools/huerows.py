@@ -353,6 +353,7 @@ class LevelRows:
 FINE_STEP, FINE_TIER, FINE_TIERS = 1.055, 1.9, 3
 FINE_ROWS, COARSE_ROWS = 21, 9
 FINE_LOW = 9                            # a fine entry under this is kept for darker lights where another row serves
+BLOCK_BYTES = 16 + 8 + ROOM_SHADES + 4096
 BLOCK_MAGIC = (0x48554532, 0x524F5753, 0x5A5A1234, 0xC3C3A5A5)
 
 
@@ -409,10 +410,14 @@ class Ladder:
         return self.words[c]
 
 
-def apply(lvl, table, tables=3, table_bytes=32):
+def apply(lvl, table, tables=3, table_bytes=32, others=()):
     """The level's room colour tables on the two ladders, their copies and block added; the coarse one."""
     from texart import to_rgb
     rooms, _ = level_colours(lvl, table)
+    share = 0.15 * sum(rooms.values()) / max(len(others) * 16, 1)
+    for lut in others:      # the objects' colour tables that go on the rows, 15% of the rooms' weight
+        for c in struct.unpack_from(">16H", table.blob, lut):
+            rooms[c & 0x7FFF] = rooms.get(c & 0x7FFF, 0) + share
     keep = sorted(c for c in rooms if c)
     v, w = np.array(to_rgb(keep), float), np.array([rooms[c] for c in keep])
     fine = Ladder(v, w, 1, FINE_ROWS, FINE_STEP, FINE_TIERS)

@@ -1652,6 +1652,16 @@ _facesRoomAsm:
     ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r6, r8,
     ! r14
 .LwaterShade:
+    mov.l   @(RUN_HUE, gbr), r0
+    tst     r0, r0
+    bt      1f
+    mov.l   @r0, r6             ! hue rows: the water's tint is an add to the colours, on their RGB copy
+    add     #-8, r6
+    mov.l   @r6, r0
+    mov.l   @(4, r9), r6
+    add     r6, r0
+    mov.l   r0, @(4, r9)
+1:
     mov.l   @(RUN_SHADE_LEVEL, gbr), r0
     mov     r0, r6
     mov     #4, r14

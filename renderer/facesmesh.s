@@ -50,6 +50,7 @@
     .equ    FAR_BUCKET,     1280    ! faces.cpp's: behind everything
     .equ    VOIDS_NONE,     2       ! faces.h FaceVoidWay
     .equ    MAT_SHADEABLE,  1
+    .equ    MAT_HUE,        2
     .equ    MESH_INSIDE,    1
     .equ    MESH_WATER,     2
     .equ    TRI_PARALLELOGRAM, 1
@@ -276,6 +277,14 @@
 ! colour table for one shade at all four; r0, r5, r6
     .macro  SHADE
 prof_shade_s\@:                 ! the profile's parts (tools/profile_regions.py)
+    mov.l   @(12, r14), r0
+    tst     #MAT_HUE, r0
+    bt      6f
+    bsr     .LhueObject
+    nop
+    bra     3f
+    nop
+6:
     mov.l   @(32, r13), r6      ! shadeGouraud
     mov.b   @(6, r1), r0
     extu.b  r0, r0
@@ -362,6 +371,14 @@ prof_shade_e\@:
 
 ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r5, r6, r14
     .macro  WATER_SHADE
+    mov.l   @(12, r14), r0
+    tst     #MAT_HUE, r0
+    bt      6f
+    bsr     .LhueObject
+    nop
+    bra     3f
+    nop
+6:
     mov.l   @(40, r13), r6      ! shadeLevel
     mov     #4, r14
     shll8   r14                 ! 1024
@@ -369,7 +386,7 @@ prof_shade_e\@:
     WATER   r2
     WATER   r3
     WATER   r7
-    shll16  r1
+3:  shll16  r1
     or      r2, r1
     mov.l   r1, @r10
     shll16  r3
@@ -795,6 +812,37 @@ _facesMeshAsm:
     .endif
     or      r0, r6
     .endm
+
+    ! a face of an object on hue rows (faces.h MAT_HUE): corners r1, r2, r3, r7 to their gouraud words, on
+    ! the coarse row of the strength its brightest corner takes. r0, r6
+    .align 2
+.LhueObject:
+    mov.b   @(6, r1), r0
+    extu.b  r0, r6
+    .irp    v, r2, r3, r7
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    cmp/hs  r6, r0
+    bt      1f
+    mov     r0, r6
+1:
+    .endr
+    mov.l   .LhueAt, r0
+    mov.l   @r0, r0             ! byShade
+    shll2   r6
+    mov.l   @(r0, r6), r6
+    add     #12, r6             ! past the HueRow's head
+    .irp    v, r1, r2, r3, r7
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    add     r0, r0
+    mov.w   @(r0, r6), \v
+    .endr
+    extu.w  r2, r2
+    rts
+    extu.w  r7, r7
+    .align 2
+.LhueAt:        .long   _gHue
 
     ! a face whose shades r1, r2, r3, r7 take more than gouraud's 16 steps, as
     ! faces.cpp rebaseDeep does it: a colour darkened in place, or a textured

@@ -427,6 +427,7 @@ const void* osLoadLevel(LevelID id)
 
     // textures go straight to VDP1 VRAM, where the level's texture entries point
     uint32 texSize = loadOrHalt(name, ".TEX", (void*)(VDP1_VRAM + VRAM_TEX_BASE), VRAM_TEX_SIZE);
+    texSize = renderHueLoaded(texSize);
 
     // high work RAM: the meshes as the renderer reads them, first
     highReset();
