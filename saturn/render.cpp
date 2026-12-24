@@ -375,35 +375,43 @@ void renderMeshSwap(int32 a, int32 b)
 }
 
 // How many buckets nearer than a thing's Lara's shadow is sorted (faces.h MESH_ON_FLOOR_SHIFT): before the middle of the
-// nearest of the floor's squares it lies on, which it would be cut off by.
+// nearest of the floor's squares it lies on, which it would be cut off by, whole or in the four pieces a near one is
+// drawn in (faces.h NEAR_SPLIT).
 static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(const ItemObj* item, int32 floor)
 {
-    enum { REACH = 130, STEP = 128, SLOPE = 512 };
-    const int32 cx = gCameraViewPos.x - item->pos.x, cz = gCameraViewPos.z - item->pos.z;
+    enum { REACH = 170, STEP = 128, SLOPE = 512 };
+    const int32 px = item->pos.x, pz = item->pos.z;
+    const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
     const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
-    const int32 sx = (item->pos.x & ~1023) + 512 - item->pos.x, sz = (item->pos.z & ~1023) + 512 - item->pos.z;
-    // the squares beside hers it reaches into, on the camera's side
-    const int32 dx = cx > 0 ? (sx + 512 < REACH ? 1024 : 0) : (sx - 512 > -REACH ? -1024 : 0);
-    const int32 dz = cz > 0 ? (sz + 512 < REACH ? 1024 : 0) : (sz - 512 > -REACH ? -1024 : 0);
+    if (!length)
+        return 0;
     int32 nearest = 0;
-    for (int32 i = 0; i < 4 && length; i++)
+    for (int32 size = 1024; size >= 512; size >>= 1)
     {
-        const int32 x = sx + (i & 1 ? dx : 0), z = sz + (i & 2 ? dz : 0);
-        const int32 towards = (x * cx + z * cz) / length;
-        if (towards <= nearest)
-            continue;
-        if (i)
+        // the middle of hers, and the ones beside it that the shadow reaches into on the camera's side
+        const int32 half = size >> 1;
+        const int32 sx = (px & -size) + half - px, sz = (pz & -size) + half - pz;
+        const int32 dx = cx > 0 ? (sx + half < REACH ? size : 0) : (sx - half > -REACH ? -size : 0);
+        const int32 dz = cz > 0 ? (sz + half < REACH ? size : 0) : (sz - half > -REACH ? -size : 0);
+        for (int32 i = 0; i < 4; i++)
         {
-            // one its floor goes on into, not a step's
-            const int32 wx = item->pos.x + x, wz = item->pos.z + z;
-            const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
-            if (sector->floor == NO_FLOOR || abs((sector->floor << 8) - floor) > (sector->floorIndex ? SLOPE : STEP))
+            const int32 x = sx + (i & 1 ? dx : 0), z = sz + (i & 2 ? dz : 0);
+            const int32 towards = x * cx + z * cz;
+            if (towards <= nearest)
                 continue;
+            const int32 wx = px + x, wz = pz + z;
+            if (((wx ^ px) | (wz ^ pz)) >> 10)
+            {
+                // a square her floor goes on into, not a step's
+                const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
+                if (sector->floor == NO_FLOOR || abs((sector->floor << 8) - floor) > (sector->floorIndex ? SLOPE : STEP))
+                    continue;
+            }
+            nearest = towards;
         }
-        nearest = towards;
     }
     // 19.5 units a bucket; 5 for its own faces' middles, past the head start every thing has
-    const int32 buckets = (nearest * 105 >> 11) + 5 - (OT_LEAD - OT_MESH_LEAD);
+    const int32 buckets = (nearest / length * 105 >> 11) + 5 - (OT_LEAD - OT_MESH_LEAD);
     return buckets > MESH_SORTED_BUCKETS ? buckets << MESH_ON_FLOOR_SHIFT : 0;
 }
 
