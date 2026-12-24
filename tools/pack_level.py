@@ -2891,7 +2891,7 @@ class Packer:
         spr_base = VRAM_TEX_BASE + self.textures.spr_off
         for s in lvl.sprite_textures:
             out.pack("4H4h", (spr_base + s["tile"] * 8) >> 3, (spr_base + s["clut"] * 8) >> 3,
-                     ((s["w"] // 8) << 8) | s["h"], TEX_ATTR_AKILL, s["l"], s["t"], s["r"], s["b"])
+                     ((s["w"] // 8) << 8) | s["h"], TEX_ATTR_AKILL | s.get("attr", 0), s["l"], s["t"], s["r"], s["b"])
 
         sprite_sequences = out.align4()
         for stype, count, start in lvl.sprite_sequences:

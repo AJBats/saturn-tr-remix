@@ -100,7 +100,10 @@ def material_on_rows(self, key, w0, w1, w2, flags):
         own = w1 & 0x7FFF | 0x8000      # which it takes under water, as the textures do
         w1 = w1 & 0xFFFF0000 | HUE_OF[0].word(own)
         flags = facepack_MAT_HUE | facepack_MAT_HUE_WET | own - (w1 & 0xFFFF) << 16
-    if key[0] == "texture" and w1 & 0xFFFF in HUE_COLR:
+    if key[0] == "texture" and w1 & 0xFFFF in CARD_COLR:
+        apart = CARD_COLR[w1 & 0xFFFF]
+        flags = facepack_MAT_HUE | (facepack_MAT_HUE_WET | apart << 16 if apart else 0)
+    elif key[0] == "texture" and w1 & 0xFFFF in HUE_COLR:
         flags = facepack_MAT_HUE | (facepack_MAT_HUE_WET | 4 << 16 if w1 & 0xFFFF in WET_COLR else 0)
     return material(self, key, w0, w1, w2, flags)
 
@@ -108,6 +111,7 @@ def material_on_rows(self, key, w0, w1, w2, flags):
 facepack.Materials.add = material_on_rows
 facepack_MAT_HUE, facepack_MAT_HUE_WET = 2, 4        # renderer/faces.h
 HUE_COLR, WET_COLR, HUE_OF = set(), set(), []
+CARD_COLR = {}      # a card's colour table: how far on its own colours are, in 8 bytes, or None
 
 
 PLANE_FINE, PLANE_COARSE = [int(v) for v in os.environ.get("PLANE_ROWS", "14,6").split(",")]     # a level with a VDP2 plane: fewer rows, 22 palettes after them for the plane
@@ -142,6 +146,24 @@ def object_areas(lvl):
     return out
 
 
+# sprites drawn as they are, or on the screen: they stay off the rows
+BRIGHT = {"GLYPHS", "SPLASH", "BUBBLE", "BLOOD", "SMOKE", "RICOCHET", "EXPLOSION", "SPARKLES", "EXPLOSIVE", "FLAME",
+          "LAVA_PARTICLE"}
+SPRITE_HUE = 0x40           # their attribute: on the rows (renderer/facesother.s)
+SPRITE_SHARE = 0.1
+
+
+def lit_sprites(self):
+    """The sprites the rooms' light falls on, pickups and plants, that share no colour table with others."""
+    names, bright = {v: k for k, v in trsat.item_types().items()}, set()
+    for kind, count, start in self.lvl.sprite_sequences:
+        if names.get(kind, "") in BRIGHT:
+            bright.update(range(start, start + count))
+    sprites = self.lvl.sprite_textures
+    theirs = {sprites[i]["clut"] for i in bright if i < len(sprites)}
+    return [s for s in sprites if s["clut"] not in theirs]
+
+
 def object_weights(self, luts):
     """{colour: weight} of the objects' colours by the area each covers, and Lara's alone: Lara, always in sight, half
     of it whatever else the level holds, creatures a quarter, the rest a quarter."""
@@ -163,6 +185,14 @@ def object_weights(self, luts):
         for c, k in held.items():
             out[c] = out.get(c, 0) + share * k / whole
         lara = lara or held
+    sprites, data = lit_sprites(self), self.lvl.sprite_tex_data
+    for s in sprites:
+        b = np.frombuffer(bytes(data[s["tile"] * 8:s["tile"] * 8 + s["w"] * s["h"] // 2]), np.uint8)
+        counts = np.bincount(np.concatenate([b >> 4, b & 15]), minlength=16)
+        counts[0] = 0           # see-through
+        for c, k in zip(struct.unpack_from(">16H", self.blob, self.spr_off + s["clut"] * 8), counts):
+            if k:
+                out[c & 0x7FFF] = out.get(c & 0x7FFF, 0) + SPRITE_SHARE * k / counts.sum() / len(sprites)
     return out, lara
 
 
@@ -182,6 +212,15 @@ def merged(tables, used):
         else:
             out.append((mine, [name]))
     return [([held.get(k, 0) for k in range(16)], members) for held, members in out]
+
+
+MADE, custom = {}, Table.custom
+CARDS_DRY = {"LEVEL7B"}     # no VDP1 memory for its far cards' own colours: they go without the water's tint
+
+
+def custom_noted(self, *a):
+    MADE.setdefault(id(self), []).append(custom(self, *a))
+    return MADE[id(self)][-1]
 
 
 def drop_unread_on_rows(self):
@@ -204,6 +243,11 @@ def drop_unread_on_rows(self):
         read = range(16) if pixels is None else {v for b in set(bytes(pixels)) for v in (b >> 4, b & 15)}
         used.setdefault(at(self.entries[i]), {0, 15}).update(read)
 
+    # the tables of the pictures the packer makes (tools/diet.py's cards), each with its texels
+    table_of = lambda i: (self.entries[i][1] << 3) - pack_level.VRAM_TEX_BASE
+    cards, moved_made = MADE.get(id(self), []) if ALL_OBJECTS else [], {}
+    made = sorted({table_of(i) for i in cards})
+
     def pairs(rows):
         own = {}
         for lut in wet:
@@ -217,9 +261,20 @@ def drop_unread_on_rows(self):
             blob += struct.pack(">32H", *held, *colours)
             for lut in members:
                 moved[lut] = blob_at
+        own = {}
+        for table in made:          # their row tables stay with the texels, their colours once each
+            words = bytes(self.blob[table:table + 32])
+            if self.lvl.name not in CARDS_DRY and any(room.flags & 1 for room in self.lvl.rooms):
+                if words not in own:
+                    own[words] = len(blob)
+                    blob += words
+                moved_made[table] = own[words]
+            struct.pack_into(">16H", self.blob, table, *[rows.word(c) for c in struct.unpack(">16H", words)])
         base = self.add_segment(blob)
         for lut in wet:
             moved[lut] += base
+        for table in moved_made:
+            moved_made[table] += base
 
     weights = object_weights(self, luts) if ALL_OBJECTS else None
     self.hue, theirs = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
@@ -233,6 +288,14 @@ def drop_unread_on_rows(self):
                 print("  Lara 255 off on", [(c >> s & 31) * 8 for s in (0, 5, 10)], "->", got.round().astype(int).tolist(), round(k))
         print(f"{self.lvl.name}: Lara: a colour {huerows.colours_off(theirs, weights[1]):.1f} of 255 off on average")
     HUE_OF.append(theirs)
+    if ALL_OBJECTS:
+        sprites = lit_sprites(self)
+        for at_clut in {self.spr_off + s["clut"] * 8 for s in sprites}:
+            words = struct.unpack_from(">16H", self.blob, at_clut)
+            struct.pack_into(">16H", self.blob, at_clut, *[theirs.word(c) for c in words])
+        for s in sprites:
+            s["attr"] = SPRITE_HUE
+        print(f"{self.lvl.name}: {len(sprites)} of {len(self.lvl.sprite_textures)} sprites on the coarse rows")
     dry = {}
     for lut in sorted({at(self.entries[i]) for i in on} - set(wet)):
         dry[lut] = [theirs.word(c) for c in struct.unpack_from(">16H", self.blob, self.obj_off + lut)]
@@ -253,7 +316,9 @@ def drop_unread_on_rows(self):
         self.entries[i][1] = (pack_level.VRAM_TEX_BASE + to) >> 3
         pixels, colors, _, ends = self.sources[i]
         self.sources[i] = (pixels, colors, to, ends)
-    drop_unread(self)
+    apart = {i: (moved_made[table_of(i)] - table_of(i)) >> 3 for i in cards if moved_made}
+    drop_unread(self)           # moves what follows the objects' textures as one, the cards and their colours
+    CARD_COLR.update({self.entries[i][1]: apart.get(i) for i in cards})
     HUE_COLR.update(self.entries[i][1] for i in on)
     WET_COLR.update(self.entries[i][1] for i in both)
     print(f"{self.lvl.name}: {len(HUE_COLR)} colour tables of objects among the walls on the coarse rows, "
@@ -273,5 +338,5 @@ def pack_on_rows(self):
 vram_check = pack_level.vram_check
 pack_level.vram_check = lambda name, blob, *rest: vram_check(name, blob - huerows.BLOCK_BYTES, *rest)
 
-Table.drop_unread, Table.pack = drop_unread_on_rows, pack_on_rows
+Table.custom, Table.drop_unread, Table.pack = custom_noted, drop_unread_on_rows, pack_on_rows
 pack_level.main()
