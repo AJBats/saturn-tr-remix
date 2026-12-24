@@ -120,7 +120,7 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define FOG_CHANGES     48          // the most changes in the fog by depth: 31 dry, under water its red too
 #define FOG_LINES       64          // the most lines a frame's fog changes at: both sets'
 #define FOG_THIN        3           // the fewest lines between the line interrupt's changes of it
-#define FOG_THIN_HUE    4           // ... on hue rows, whose fog has more steps
+#define FOG_THIN_HUE    3           // ... on hue rows, whose fog has more steps
 
 #define DVSR            REG32(0xFFFFFF00)
 #define DVDNTH          REG32(0xFFFFFF10)
@@ -140,13 +140,13 @@ struct Frame
 };
 
 // The fog by the table's entries, dry or wet: entries past each change's (nearer) take its fog,
-// till the next; those before the first take the far one's. Its levels and, under water, the
+// till the next; those before the first take the far one's: how much it takes (gInfo.fog) and, under water, the
 // steps more its red loses.
 struct Fog
 {
-    struct { int16_t entry; uint8_t level, water; } changes[FOG_CHANGES];
+    struct { int16_t entry; uint8_t amount, water; } changes[FOG_CHANGES];
     int32_t count;
-    uint8_t farLevel, farWater;
+    uint8_t farAmount, farWater;
 };
 
 // Info.flags (tools/planepack.py FLOODS, UNION_CLIP): the flip map puts the floor under water; the level keeps the
@@ -379,37 +379,43 @@ void planeFar(int32_t far)
 static void fogWrite(int32_t scale)
 {
     gFogScale = scale;
+    // on hue rows in half steps, the steps' own amounts between: a whole one is a fifth of the light where little is left
+    const int32_t shift = gInfo.flags & PLANE_HUE ? DEPTH_STEP_SHIFT - 1 : DEPTH_STEP_SHIFT;
+    const int32_t steps = DEPTH_STEPS << (DEPTH_STEP_SHIFT - shift);
     for (int32_t i = 0; i < 4; i++)
     {
         const int32_t s = i >> 1, wet = i & 1;
+        const uint8_t* amounts = gInfo.fog[s];
         Fog &t = gFog[s][wet];
         t.count = 0;
-        int32_t level = 0, water = 0;
-        for (int32_t d = DEPTH_STEPS - 1; d >= 0; d--)
+        int32_t last = 0, water = 0;
+        for (int32_t d = steps - 1; d >= 0; d--)
         {
-            const int32_t z = (d << DEPTH_STEP_SHIFT) * scale / DEPTH_SCALE;
-            int32_t fog = (z - FOG_MIN) >> DEPTH_STEP_SHIFT;
-            fog = fog < 0 ? 0 : fog > FOG_LEVELS - 1 ? FOG_LEVELS - 1 : fog;
+            const int32_t z = (d << shift) * scale / DEPTH_SCALE;
+            int32_t fog = (z - FOG_MIN) >> shift;
+            const int32_t most = ((FOG_LEVELS - 1) << DEPTH_STEP_SHIFT) >> shift;
+            fog = fog < 0 ? 0 : fog > most ? most : fog;
+            const int32_t amount = shift == DEPTH_STEP_SHIFT ? amounts[fog] : (amounts[fog >> 1] + amounts[(fog + 1) >> 1] + 1) >> 1;
             int32_t w = 0;
             if (wet && z > 1024)
             {
                 w = ((z - 1024) >> 10) << 1;
                 w = w > FOG_STEPS ? FOG_STEPS : w;
             }
-            if (d == DEPTH_STEPS - 1)
+            if (d == steps - 1)
             {
-                t.farLevel = uint8_t(fog);
+                t.farAmount = uint8_t(amount);
                 t.farWater = uint8_t(w);
             }
-            else if ((gInfo.fog[s][fog] != gInfo.fog[s][level] || w != water) && t.count < FOG_CHANGES)
+            else if ((amount != last || w != water) && t.count < FOG_CHANGES)
             {
                 // entries past this one's are at depth step d or nearer
-                t.changes[t.count].entry = int16_t(DEPTH_Z / ((d + 1) << DEPTH_STEP_SHIFT));
-                t.changes[t.count].level = uint8_t(fog);
+                t.changes[t.count].entry = int16_t(DEPTH_Z / ((d + 1) << shift));
+                t.changes[t.count].amount = uint8_t(amount);
                 t.changes[t.count].water = uint8_t(w);
                 t.count++;
             }
-            level = fog;
+            last = amount;
             water = w;
         }
     }
@@ -597,14 +603,14 @@ static inline int32_t tableHeight(int32_t height, int32_t downMost, int32_t down
     return height > least ? height : least;
 }
 
-// From line y on, set s's fog is at this level, its red that much more under water: one more of the
+// From line y on, the fog takes this much (gInfo.fog's), its red that much more under water: one more of the
 // frame's fog lines, unless it changes nothing.
-static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, int32_t s, uint32_t level, uint32_t water)
+static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, uint32_t amount, uint32_t water)
 {
     // on hue rows its fog is a ratio with black, as the walls' light, the water's red still an offset
     const bool hue = gInfo.flags & PLANE_HUE;
-    const uint32_t ratio = hue ? gInfo.fog[s][level] : 0;
-    const uint32_t greenBlue = hue ? 0 : gInfo.fog[s][level];
+    const uint32_t ratio = hue ? amount : 0;
+    const uint32_t greenBlue = hue ? 0 : amount;
     const uint32_t red = greenBlue + water > FOG_STEPS ? FOG_STEPS : greenBlue + water;
     int32_t n = f.fogCount;
     if (n && f.fog[n - 1].red == red && f.fog[n - 1].greenBlue == greenBlue && f.fog[n - 1].ratio == ratio)
@@ -622,7 +628,7 @@ static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, int
 // VDP2 does: 16.16, the table's place in the integer part): where each line's entry passes a change.
 // Going down the floor's lines its entries rise, nearer; the ceiling's fall, further. The lines from one
 // division, a step's reciprocal: a line off at most, as a step of 8 off on it.
-static void fogLines(Frame &f, const Fog &t, int32_t s, uint32_t read, uint32_t step, int32_t y0, int32_t y1)
+static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32_t y0, int32_t y1)
 {
     if (y0 >= y1 || !step)
         return;     // none of its lines, or no plane on them: the table's far end, transparent
@@ -633,7 +639,7 @@ static void fogLines(Frame &f, const Fog &t, int32_t s, uint32_t read, uint32_t 
     while (k < t.count && (int32_t(t.changes[k].entry) + 1) << 16 <= first) {
         k++;
     }
-    fogAt(f, y0, s, k ? t.changes[k - 1].level : t.farLevel, k ? t.changes[k - 1].water : t.farWater);
+    fogAt(f, y0, k ? t.changes[k - 1].amount : t.farAmount, k ? t.changes[k - 1].water : t.farWater);
     if (by > 0)
     {
         for (; k < t.count; k++)
@@ -642,7 +648,7 @@ static void fogLines(Frame &f, const Fog &t, int32_t s, uint32_t read, uint32_t 
             const int32_t y = y0 + int32_t((uint64_t(gap) * per) >> 32) + 1;
             if (y >= y1)
                 break;
-            fogAt(f, y, s, t.changes[k].level, t.changes[k].water);
+            fogAt(f, y, t.changes[k].amount, t.changes[k].water);
         }
     }
     else
@@ -653,7 +659,7 @@ static void fogLines(Frame &f, const Fog &t, int32_t s, uint32_t read, uint32_t 
             const int32_t y = y0 + int32_t((uint64_t(gap) * per) >> 32) + 1;
             if (y >= y1)
                 break;
-            fogAt(f, y, s, k ? t.changes[k - 1].level : t.farLevel, k ? t.changes[k - 1].water : t.farWater);
+            fogAt(f, y, k ? t.changes[k - 1].amount : t.farAmount, k ? t.changes[k - 1].water : t.farWater);
         }
     }
 }
@@ -784,8 +790,8 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     f.fogCount = 0;
     if (gInfo.lineSteps)
         return;
-    fogLines(f, gFog[1][gWater], 1, f.reads[1][0], f.reads[1][1], 0, below);
-    fogLines(f, gFog[0][floorWet], 0, f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
+    fogLines(f, gFog[1][gWater], f.reads[1][0], f.reads[1][1], 0, below);
+    fogLines(f, gFog[0][floorWet], f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
     fogThin(f);
 }
 

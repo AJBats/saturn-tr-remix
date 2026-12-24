@@ -8,6 +8,8 @@ import os
 import struct
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import facepack  # noqa: E402
 import huerows  # noqa: E402
@@ -26,6 +28,7 @@ WORLD = ("BLOCK_", "MOVING_BLOCK", "DOOR_", "DRAWBRIDGE", "TRAP_", "HAMMER_", "S
          "GEARS_", "MIDAS_HAND", "CENTAUR_STATUE", "SCION_HOLDER")
 
 
+ALL_OBJECTS = os.environ.get("HUE_OBJECTS", "all") == "all"
 WATER_SIGHT = int(os.environ.get("WATER_SIGHT", "1"))
 
 
@@ -56,11 +59,13 @@ def world_tables(lvl):
     if os.environ.get("HUE_OBJECTS") == "0":
         return set()
     names = {v: k for k, v in trsat.item_types().items()}
+    if ALL_OBJECTS:     # Lara, creatures and items too: all but what only the inventory draws
+        return {lut for lut, who in USERS(lvl).items() if not all(names.get(w, "").startswith("INV_") for w in who)}
     return {lut for lut, who in USERS(lvl).items()
             if all(w == "static" or names.get(w, "").startswith(WORLD) for w in who)}
 
 
-USERS, TABLES = itemtables.users, functools.lru_cache(None)(itemtables.tables)
+USERS, TABLES = functools.lru_cache(None)(itemtables.users), functools.lru_cache(None)(itemtables.tables)
 
 
 def tables_off_rows(lvl, *a):
@@ -68,6 +73,8 @@ def tables_off_rows(lvl, *a):
     here, as the level is read: later its meshes are cut (static_trims) and no longer read back."""
     on = world_tables(lvl)
     underwater(lvl)
+    USERS(lvl)
+    object_areas(lvl)
     return {lut: at for lut, at in TABLES(lvl, *a).items() if lut not in on}
 
 
@@ -76,6 +83,8 @@ material = facepack.Materials.add
 
 
 def material_on_rows(self, key, w0, w1, w2, flags):
+    if ALL_OBJECTS and key[0] in ("colour", "mean"):    # no texture: its colour as its palette number
+        flags, w1 = facepack_MAT_HUE, w1 & 0xFFFF0000 | HUE_OF[0].word(w1 & 0x7FFF)
     if key[0] == "texture" and w1 & 0xFFFF in HUE_COLR:
         flags = facepack_MAT_HUE | (facepack_MAT_HUE_WET if w1 & 0xFFFF in WET_COLR else 0)
     return material(self, key, w0, w1, w2, flags)
@@ -83,16 +92,76 @@ def material_on_rows(self, key, w0, w1, w2, flags):
 
 facepack.Materials.add = material_on_rows
 facepack_MAT_HUE, facepack_MAT_HUE_WET = 2, 4        # renderer/faces.h
-HUE_COLR, WET_COLR = set(), set()
+HUE_COLR, WET_COLR, HUE_OF = set(), set(), []
 
 
-PLANE_FINE, PLANE_COARSE = 14, 6     # a level with a VDP2 plane: fewer rows, 22 palettes after them for the plane
+PLANE_FINE, PLANE_COARSE = [int(v) for v in os.environ.get("PLANE_ROWS", "14,6").split(",")]     # a level with a VDP2 plane: fewer rows, 22 palettes after them for the plane
+
+
+# rows for walls, fine and coarse, and for objects, where Lara, creatures and items are on them too
+ALL_ROWS = [int(v) for v in os.environ.get("ALL_ROWS", "18,6,7").split(",")]
+ALL_PLANE_ROWS = [int(v) for v in os.environ.get("ALL_PLANE_ROWS", "12,5,6").split(",")]
+
+
+@functools.lru_cache(None)
+def object_areas(lvl):
+    """[{object texture: the area drawn with it}] of Lara, of the creatures and of all else."""
+    names = {v: k for k, v in trsat.item_types().items()}
+    meshes, out = trsat.meshes(lvl), [{}, {}, {}]
+
+    def add(mesh, kind):
+        textured = [f for f in mesh.faces if f[0] not in (trsat.MESH_T_COLOR, trsat.MESH_R_COLOR)]
+        for (_, corners, _), t in zip(textured, itemtables.mesh_textures(mesh)):
+            p = np.array([mesh.vertices[k] for k in corners], float)
+            p = p if len(p) == 4 else p[[0, 1, 2, 2]]
+            area = np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) + np.linalg.norm(np.cross(p[2] - p[0], p[3] - p[0]))
+            out[kind][t] = out[kind].get(t, 0) + area / 2
+    for m in lvl.models:
+        name = names.get(m["type"], "")
+        kind = 0 if name in ("LARA", "LARA_BRAID") else 1 if name in trsat.CREATURES else 2
+        for k in range(m["start"], m["start"] + m["count"]):
+            if not name.startswith("INV_"):
+                add(meshes[k], kind)
+    for s in lvl.static_meshes:
+        add(meshes[s["mesh"]], 2)
+    return out
+
+
+def object_weights(self, luts):
+    """{colour: weight} of the objects' colours by the area each covers, and Lara's alone: Lara, always in sight, half
+    of it whatever else the level holds, creatures a quarter, the rest a quarter."""
+    data, out, lara = self.lvl.object_tex_data, {}, {}
+    for kind, share in zip(object_areas(self.lvl), LARA_SHARE):
+        held = {}
+        for t, area in kind.items():
+            t = self.lvl.object_textures[t]
+            pixels, n = t["tile"] * 8, t["w"] * t["h"] // 2
+            lut = ((t["clut"] + t["tile"]) & 0xFFFF) * 8
+            if lut not in luts or not n or pixels + n > len(data):
+                continue
+            b = np.frombuffer(bytes(data[pixels:pixels + n]), np.uint8)
+            counts = np.bincount(np.concatenate([b >> 4, b & 15]), minlength=16) / (2 * n)
+            for c, k in zip(struct.unpack_from(">16H", self.blob, self.obj_off + lut), counts):
+                if k:
+                    held[c & 0x7FFF] = held.get(c & 0x7FFF, 0) + area * k
+        whole = sum(held.values())
+        for c, k in held.items():
+            out[c] = out.get(c, 0) + share * k / whole
+        lara = lara or held
+    return out, lara
+
+
+LARA_SHARE = [float(v) for v in os.environ.get("LARA_SHARE", ".5,.25,.25").split(",")]
 
 
 def drop_unread_on_rows(self):
+    if ALL_OBJECTS:
+        huerows.FINE_ROWS, huerows.COARSE_ROWS, huerows.OBJECT_ROWS = ALL_ROWS
     if planepack.plan_for(self.lvl.name) and os.environ.get("PLANES") != "0":
         huerows.FINE_ROWS, huerows.COARSE_ROWS = PLANE_FINE, PLANE_COARSE
-        rows = 1 + PLANE_FINE + PLANE_COARSE
+        if ALL_OBJECTS:
+            huerows.FINE_ROWS, huerows.COARSE_ROWS, huerows.OBJECT_ROWS = ALL_PLANE_ROWS
+        rows = 1 + huerows.FINE_ROWS + huerows.COARSE_ROWS + huerows.OBJECT_ROWS
         planepack.HUE = {"first": rows * 2, "palettes": 64 - rows * 2}
     luts = world_tables(self.lvl)
     at = lambda e: (e[1] << 3) - pack_level.VRAM_TEX_BASE - self.obj_off
@@ -111,11 +180,29 @@ def drop_unread_on_rows(self):
         for lut in wet:
             moved[lut] += base
 
-    self.hue = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
-                             sorted(self.obj_off + lut for lut in luts), pairs)
+    weights = object_weights(self, luts) if ALL_OBJECTS else None
+    self.hue, theirs = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
+                             () if ALL_OBJECTS else sorted(self.obj_off + lut for lut in luts), pairs,
+                                     weights[0] if weights else None)
+    if weights:
+        if os.environ.get("HUE_LOOK"):
+            for c, k in sorted(weights[1].items(), key=lambda v: -v[1])[:12]:
+                w = theirs.word(c)
+                got = theirs.exact[theirs.places.index((w & 1023) >> 5), w & 31] * 8
+                print("  Lara 255 off on", [(c >> s & 31) * 8 for s in (0, 5, 10)], "->", got.round().astype(int).tolist(), round(k))
+        print(f"{self.lvl.name}: Lara: a colour {huerows.colours_off(theirs, weights[1]):.1f} of 255 off on average")
+    HUE_OF.append(theirs)
     for lut in {at(self.entries[i]) for i in on} - set(wet):
         words = struct.unpack_from(">16H", self.blob, self.obj_off + lut)
-        struct.pack_into(">16H", self.blob, self.obj_off + lut, *[self.hue.word(c) for c in words])
+        struct.pack_into(">16H", self.blob, self.obj_off + lut, *[theirs.word(c) for c in words])
+    # the inventory's textures go after all of it but the block, which goes once read
+    after = len(self.blob) - huerows.BLOCK_BYTES
+    for i in {i for key, i in self.index.items() if key[0] == "item"}:
+        e = self.entries[i]
+        e[:2] = [v + (after - self.cache_off >> 3) if v else v for v in e[:2]]
+        pixels, colors, lut, ends = self.sources[i]
+        self.sources[i] = pixels, colors, lut if lut is None else lut + after - self.cache_off, ends
+    self.cache_off = after
     both = [i for i in on if at(self.entries[i]) in moved]
     for i in both:
         to = moved[at(self.entries[i])]

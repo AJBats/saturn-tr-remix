@@ -352,6 +352,7 @@ class LevelRows:
 # their own after them.
 FINE_STEP, FINE_TIER, FINE_TIERS = 1.055, 1.9, 3
 FINE_ROWS, COARSE_ROWS = 21, 9
+OBJECT_ROWS = 0                         # ... and coarse ones beside those for the objects' colours
 FINE_LOW = 9                            # a fine entry under this is kept for darker lights where another row serves
 HEADROOM = 1.5                          # a row's top over its tier's: lights above the neutral one go up into it, each
                                         # channel cut at full as the PlayStation's multiply is
@@ -378,37 +379,41 @@ def hue_means(v, w, k):
     return hues
 
 
-def hue_spread(v, w, k):
-    """k hues of colours v weighted w for the least colour error: seeded one by one where the error left is
-    most, then k-means; and that error."""
+def hue_spread(v, w, k, there=()):
+    """k hues of colours v weighted w for the least colour error, beside those there: seeded one by one where the
+    error left is most, then k-means; and that error."""
     d = v / np.maximum(v.max(1, keepdims=True), 1e-9)
     weight = w * v.max(1)       # dark colours count for their share: a cast shows as much on them
     apart = lambda hues: (((d[:, None] - np.array(hues)[None]) ** 2) * WEIGHTS).sum(2)
-    hues = [d[weight.argmax()]]
+    hues = list(there) or [d[weight.argmax()]]
+    k += len(there)
     while len(hues) < k:
         left = apart(hues).min(1) * weight
         hues.append(d[left.argmax()])
     hues = np.array(hues)
     for _ in range(40):
         nearest = apart(hues).argmin(1)
-        for j in range(len(hues)):
+        for j in range(len(there), len(hues)):
             m = nearest == j
             if m.any():
                 h = (d[m] * weight[m][:, None]).sum(0)
                 hues[j] = h / h.max()
-    return hues, float((apart(hues).min(1) * weight).sum())
+    return hues[len(there):], float((apart(hues).min(1) * weight).sum())
 
 
 class Ladder:
     """Rows from 'first' on, 'step' apart, in tiers of brightness; word(colour) its palette number."""
 
-    def __init__(self, v, w, first, count, step, tiers):
+    def __init__(self, v, w, first, count, step, tiers, beside=None):
         self.first, self.words = first, {}
         tops = [31 / FINE_TIER ** i for i in range(tiers)] + [0]
         bright = v.max(1)
         inside = [(bright <= tops[i]) & (bright > tops[i + 1]) for i in range(tiers)]
         held = [i for i in range(tiers) if inside[i].any()]
-        if tiers == 1:
+        self.hues = []
+        if beside:      # more rows as those of another ladder, which its colours may take too
+            hues = {0: hue_spread(v, w, count, beside.hues)[0]}
+        elif tiers == 1:
             hues = {0: hue_means(v, w, count)}
         else:       # a row at a time to the tier whose colours it brings the nearest
             w = w ** 0.85
@@ -422,6 +427,7 @@ class Ladder:
             hues = {i: now[i][0] for i in held}
         rows = []
         for i in held:
+            self.hues += list(hues[i])
             for hue in hues[i]:
                 e = hue[None] * (tops[i] * HEADROOM * step ** (np.arange(ENTRIES) - 31.0))[:, None]
                 if i == tiers - 1:
@@ -429,6 +435,10 @@ class Ladder:
                 rows.append(e)
         self.exact = np.array(rows)
         self.rows = np.minimum(np.round(self.exact * 8) / 8, 31)
+        self.places = [self.first + i for i in range(len(self.rows))]
+        if beside:
+            self.exact = np.concatenate([beside.exact, self.exact])
+            self.places = beside.places + self.places
         self.low = FINE_LOW if tiers > 1 else 0
         self.high = ENTRIES - math.ceil(math.log(HEADROOM) / math.log(step))    # past it a colour can't brighten
 
@@ -439,15 +449,26 @@ class Ladder:
             d[:, :self.low] += 1
             d[:, self.high:] += 8
             row, entry = divmod(int(d.argmin()), ENTRIES)
-            self.words[c] = PR_CALC | ((self.first + row) << 5 | entry if c else 0)
+            self.words[c] = PR_CALC | (self.places[row] << 5 | entry if c else 0)
         return self.words[c]
 
 
-def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None):
-    """The level's room colour tables on the two ladders, their copies and block added; the coarse one."""
+def colours_off(ladder, weights):
+    """How far the ladder's entry for a colour is from it, of 255, on average over {colour: weight}."""
+    from texart import to_rgb
+    held = sorted(c for c in weights if c)
+    words = [ladder.word(c) for c in held]
+    got = np.array([ladder.exact[ladder.places.index((w & 1023) >> 5), w & 31] for w in words])
+    off = np.sqrt((((got - np.array(to_rgb(held), float)) ** 2) * WEIGHTS).sum(1) / WEIGHTS.sum())
+    return 8 * float(np.average(off, weights=[weights[c] for c in held]))
+
+
+def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None, objects=None):
+    """The level's room colour tables on the two ladders, their copies and block added; the coarse one. objects:
+    {colour: weight}, OBJECT_ROWS more coarse rows for them, and the objects' ladder instead."""
     from texart import to_rgb
     rooms, _ = level_colours(lvl, table)
-    share = 0.15 * sum(rooms.values()) / max(len(others) * 16, 1)
+    share = float(os.environ.get("HUE_SHARE", "0.15")) * sum(rooms.values()) / max(len(others) * 16, 1)
     for lut in others:      # the objects' colour tables that go on the rows, 15% of the rooms' weight
         for c in struct.unpack_from(">16H", table.blob, lut):
             rooms[c & 0x7FFF] = rooms.get(c & 0x7FFF, 0) + share
@@ -455,6 +476,15 @@ def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None):
     v, w = np.array(to_rgb(keep), float), np.array([rooms[c] for c in keep])
     fine = Ladder(v, w, 1, FINE_ROWS, FINE_STEP, FINE_TIERS)
     coarse = Ladder(v, w, 1 + len(fine.rows), COARSE_ROWS, STEP, 1)
+    theirs, more = coarse, []
+    if objects:
+        their = sorted(c for c in objects if c)
+        tv, tw = np.array(to_rgb(their), float), np.array([objects[c] for c in their])
+        theirs = Ladder(tv, tw, 1 + len(fine.rows) + len(coarse.rows), OBJECT_ROWS, STEP, 1, coarse)
+        more = [theirs.rows]
+    for what, ladder, held in (("walls, fine", fine, rooms), ("walls, coarse", coarse, rooms), ("objects", theirs, objects)):
+        if held:
+            print(f"{lvl.name}: {what}: a colour {colours_off(ladder, held):.1f} of 255 off on average")
     done = sorted({table.sources[i][2] for i in range(len(lvl.room_textures))} - {None})
     lo, hi = done[0], done[-1] + tables * table_bytes
     was = bytes(table.blob[lo:hi])
@@ -469,7 +499,7 @@ def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None):
     rgb_at = table.add_segment(was)
     put(lo, coarse)
     put(fine_at, fine)
-    cram = np.concatenate([np.zeros((1, ENTRIES, 3)), fine.rows, coarse.rows]) * 8
+    cram = np.concatenate([np.zeros((1, ENTRIES, 3)), fine.rows, coarse.rows] + more) * 8
     cram = np.minimum(np.round(cram), 255).astype(int).reshape(-1, 3)
     if len(cram) > 1024:
         raise ValueError(f"hue rows: {len(cram)} colours")
@@ -478,9 +508,9 @@ def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None):
     if (fine_at - lo) % 8 or (rgb_at - lo) % 8:
         raise ValueError("hue rows: the copies aren't 8-byte apart from the tables")
     if before_block:         # the block is to be the last
-        before_block(coarse)
+        before_block(theirs)
     table.add_segment(struct.pack(">4I2I", *BLOCK_MAGIC, *deltas) + bytes(step_codes(light_curve(lvl, table)))
                       + struct.pack(">1024I", *longs))
     print(f"{lvl.name}: two hue ladders, {len(fine.rows)} fine rows and {len(coarse.rows)} coarse, "
           f"{len(keep)} colours; copies 2 x {(hi - lo) / 1024:.1f} KB and a block of 4.2 KB")
-    return coarse
+    return coarse, theirs
