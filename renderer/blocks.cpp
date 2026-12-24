@@ -271,6 +271,35 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
     }
 }
 
+// The quads that don't stand upright and the triangles, which a crumbling floor's flat faces are (its sides are quads).
+BLOCK_CODE
+static void facesMeshFlat(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list)
+{
+    struct { FaceSet set; uint32_t faces[3 * 16]; } __attribute__((aligned(4))) kept;
+    static_assert(sizeof(FaceQuad) == 12 && sizeof(FaceTriangle) == 12, "copied as longwords");
+    typedef uint32_t __attribute__((may_alias)) Longword;
+    const FaceQuad* const quads = faceQuads(set);
+    const Longword* from = (const Longword*)quads;
+    Longword* to = kept.faces;
+    uint32_t n = 0, flat = 0;
+    for (uint32_t i = 0; i < uint32_t(set->quads) + set->triangles && n < 16; i++, from += 3)
+    {
+        if (i < set->quads)
+        {
+            if (quads[i].half & QUAD_UPRIGHT)
+                continue;
+            flat++;
+        }
+        to[0] = from[0];
+        to[1] = from[1];
+        to[2] = from[2];
+        to += 3;
+        n++;
+    }
+    kept.set = { uint16_t(flat), uint16_t(n - flat), 0, 0 };
+    facesMeshAsm(&kept.set, vertices, mode, list);
+}
+
 // Lara's parts come here each frame, so apart from the block's work and its stack.
 BLOCK_CODE
 void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
@@ -280,10 +309,10 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         facesMeshBlock(set, vertices, mode, list, flags);
         return;
     }
-    const int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : MESH_SORTED_BUCKETS;
+    const int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
     list->heads += by;
     list->tails += by;
-    facesMeshAsm(set, vertices, mode, list);
+    (flags & MESH_FLAT ? facesMeshFlat : facesMeshAsm)(set, vertices, mode, list);
     list->heads -= by;
     list->tails -= by;
 }

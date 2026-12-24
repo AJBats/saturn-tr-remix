@@ -217,6 +217,31 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
     return true;
 }
 
+// Whether a push block stands between the camera and Lara, by her: her head start would draw her over it.
+static __attribute__((section(".blockdraw"), noinline)) bool behindBlock(const ItemObj* lara)
+{
+    const int32 cx = gCameraViewPos.x - lara->pos.x, cz = gCameraViewPos.z - lara->pos.z;
+    for (const ItemObj* item = lara->room->firstItem; item; item = item->nextItem)
+    {
+        if (uint32(item->type - ITEM_BLOCK_1) > ITEM_BLOCK_4 - ITEM_BLOCK_1)
+            continue;
+        // from her: the block, near enough for the head start to matter
+        const int32 x = item->pos.x - lara->pos.x, z = item->pos.z - lara->pos.z;
+        if (uint32(x + 1400) > 2800 || uint32(z + 1400) > 2800)
+            continue;
+        // no side of it that shows has her before it (one seen edge on doesn't count: its corner hides half of her),
+        // nor its top her on it
+        if ((cx > x + 768 && x + 512 < 0) || (cx < x - 768 && x - 512 > 0) || (cz > z + 768 && z + 512 < 0) ||
+            (cz < z - 768 && z - 512 > 0) || lara->pos.y <= item->pos.y - 1024 + 16)
+            continue;
+        // and it is as near the line of sight as half its width across its corners and half hers
+        const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) >> 1);
+        if (abs(cx * (z >> 4) - cz * (x >> 4)) < length * (900 >> 4))
+            return true;
+    }
+    return false;
+}
+
 // The flags of an item's kind: a push block's sides, or how the renderer sorts it beside the rooms (faces.h
 // MESH_SORTED_NEAR). After the code every frame runs, which it doesn't move.
 static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const ItemObj* item)
@@ -235,9 +260,28 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
                 return FACE_GRID | item->headOffset;
             break;
         case ITEM_LARA:
+            return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR);
         case ITEM_TRAP_FLOOR:
         case ITEM_TRAP_FLOOR_LOD:
-            return FACE_GRID | MESH_SORTED_NEAR;
+            // down (object.h TrapFloor's STATE_DOWN, or landed): under what stands there, spikes
+            if (item->state == 3 || (item->state == 2 && !(item->flags & ITEM_FLAG_GRAVITY)))
+                return FACE_GRID | MESH_SORTED_FAR;
+            // whole, from above: the floor round it hides its sides (object.h TrapFloor)
+            return FACE_GRID | MESH_SORTED_NEAR |
+                   (item->headOffset && item->animIndex == level.models[item->type].animIndex && gCameraViewPos.y < item->pos.y - 512 ? MESH_FLAT : 0);
+        case ITEM_TRAP_SPIKES:
+            // under a crumbling floor still whole, from above: not drawn (renderModel's call is the last)
+            for (const ItemObj* over = item->room->firstItem; over; over = over->nextItem)
+            {
+                if (over->type == ITEM_TRAP_FLOOR && over->headOffset && over->state == 0 &&
+                    !((over->pos.x ^ item->pos.x) >> 10) && !((over->pos.z ^ item->pos.z) >> 10) && gCameraViewPos.y < over->pos.y - 512)
+                {
+                    gItemCount--;
+                    gCallCount--;
+                    break;
+                }
+            }
+            break;
         case ITEM_TRAP_SLAM:
             return FACE_GRID | MESH_SORTED_FAR;
     }
@@ -337,6 +381,7 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         return;
     if (render::CallRecord* c = call(render::CALL_SHADOW, gItemCount - 1))
     {
+        c->flags = c[-1].flags;     // sorted as what casts it
         c->args[0] = floor;
         c->args[1] = size;
     }
