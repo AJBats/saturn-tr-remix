@@ -145,6 +145,12 @@ struct UnderHint
     uint8 first, count;         // its ways in gUnderWays
     uint16 item;
 };
+struct UnderSprites             // a room whose sprites (retail's plants) lie under it: the same for each of them
+{
+    uint8 level;
+    uint8 room;
+    uint8 first, count;
+};
 static const UnderHint* gUnderThings[UNDER_THINGS];     // the level's
 static const UnderWay* gUnderWayTable;          // depth_hints.h's gUnderWays
 static uint32 gUnderThingCount, gUnderMask;     // the mask: a bit for each item's index & 31
@@ -170,23 +176,15 @@ static inline int32 underMulQ16(int32 a, int32 b)
     return low;
 }
 
-// Whether the floor hides a hinted item this frame.
-static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
+// Whether a box (from lo to hi, from the camera, which is over the floor) is seen through none of the count
+// ways from first: the floor hides what is in it.
+static inline __attribute__((always_inline)) bool underBox(const int32* lo, const int32* hi, uint32 first, uint32 count)
 {
     const vec3i &c = gCameraViewPos;
-    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
-        return false;
-    // its box in the world, as far round as it turns, from the camera
-    const AABBs &box = item->getBoundingBox(false);
-    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
-    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
-    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
-    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
-    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
     const int32 cam[3] = { c.x, c.y, c.z };
     static const uint8 kOther[3][2] = { { 1, 2 }, { 0, 2 }, { 0, 1 } };
     int32 planeAxis = -1, planeAt = 0, fNear = 0, fFar = 0;
-    for (uint32 k = t.first; k < uint32(t.first + t.count); k++)
+    for (uint32 k = first; k < first + count; k++)
     {
         const UnderWay &w = gUnderWayTable[k];
         const int32 a = w.axis, p = w.at - cam[a];
@@ -215,6 +213,22 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
             return false;   // seen through it
     }
     return true;
+}
+
+// Whether the floor hides a hinted item this frame.
+static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
+{
+    const vec3i &c = gCameraViewPos;
+    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
+        return false;
+    // its box in the world, as far round as it turns, from the camera
+    const AABBs &box = item->getBoundingBox(false);
+    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
+    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
+    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
+    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
+    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
+    return underBox(lo, hi, t.first, t.count);
 }
 
 void renderModel(const ItemObj* item)
@@ -1024,6 +1038,28 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
 typedef render::DepthHint DepthHint;
 enum DepthHintKind { DEPTH_HINT_ITEM, DEPTH_HINT_STATIC };
 #include "depth_hints.h"     // ... and its things under the floor on VDP2 (underThing)
+
+// A room's sprite (retail's plants), left out where the floor on VDP2 hides it (depth_hints.txt "sprites"). After
+// all the other code (saturn.ld), in renderSprite's place in drawRoomObjects: no code that runs each frame moved.
+__attribute__((noinline, section(".itemsight")))
+void renderRoomSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
+{
+    const vec3i &c = gCameraViewPos;
+    for (const UnderSprites* u = gUnderSprites; u < gUnderSprites + sizeof(gUnderSprites) / sizeof(gUnderSprites[0]); u++)
+    {
+        if (u->room != gObjectsRoom || u->level != gLevelID || gUnderY == 0x7FFFFFFF || c.y >= gUnderY - 2)
+            continue;
+        // it faces the camera, and leans as far as the camera looks up or down
+        const Sprite &s = level.sprites[index];
+        const int32 across = X_MAX(X_MAX(abs(s.l), abs(s.r)), X_MAX(abs(s.t), abs(s.b))) + UNDER_SLACK;
+        const int32 x = vx - c.x, y = vy - c.y, z = vz - c.z;
+        const int32 lo[3] = { x - across, y + X_MIN(s.t, 0) - UNDER_SLACK, z - across };
+        const int32 hi[3] = { x + across, y + X_MAX(s.b, 0) + UNDER_SLACK, z + across };
+        if (underBox(lo, hi, u->first, u->count))
+            return;     // the floor hides it
+    }
+    renderSprite(vx, vy, vz, vg, index, room);
+}
 
 #define MAX_LEVEL_HINTS 32
 static DepthHint gLevelHints[MAX_LEVEL_HINTS];
