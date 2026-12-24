@@ -316,7 +316,7 @@ static void nextFrame()
     if (gameInPlay() && !gFlipsDue)
     {
         traceBegin(TRACE_SLAVE, TR_SLAVE_WALK);
-        renderWalkAhead(players[0]->extraL->camera.view.room);
+        renderWalkAheadSeen(players[0]->extraL->camera.view.room);
         traceEnd(TRACE_SLAVE, TR_SLAVE_WALK);
     }
     *uncached(&gNextRan) = 1;

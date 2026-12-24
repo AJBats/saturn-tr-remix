@@ -734,12 +734,43 @@ Room** renderWalk(Room* cameraRoom)
     return visible;
 }
 
+// The room the view is drawn from: the camera's, or if the eye is above or below that one, the room through one of its
+// portals that holds the eye. The original looks the eye's room up from the one the camera makes for (moveRetail), so
+// for a few ticks the eye can still be short of the room it is filed under: that room's portal faces away, and the
+// room it is in wouldn't be drawn. The camera's own room stays the original's.
+__attribute__((noinline, section(".itemsight"))) static Room* roomSeenFrom(Room* room)
+{
+    const Camera &camera = playersExtra[0].camera;
+    const int32 x = camera.view.pos.x, y = camera.view.pos.y + camera.shift, z = camera.view.pos.z;
+    if (y >= room->info->yTop && y <= room->info->yBottom)
+        return room;
+    const Portal* p = room->data.portals;
+    for (const Portal* end = p + room->info->portalsCount; p < end; p++)
+    {
+        Room* next = rooms + p->roomIndex;
+        const RoomInfo &info = *next->info;
+        if (y < info.yTop || y > info.yBottom || uint32(x - (info.x << 8)) >= uint32(info.xSectors << 10) ||
+            uint32(z - (info.z << 8)) >= uint32(info.zSectors << 10))
+            continue;
+        const Sector* s = next->getSector(x, z);
+        if (s->floor != NO_FLOOR && y >= (s->ceiling << 8) && y <= (s->floor << 8))
+            return next;
+    }
+    return room;
+}
+
+// renderWalkAhead from the room the view will be drawn from.
+__attribute__((noinline, section(".itemsight"))) void renderWalkAheadSeen(Room* cameraRoom)
+{
+    renderWalkAhead(roomSeenFrom(cameraRoom));
+}
+
 // The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
 // their room (MeshStore.reach): models of one node, which roomsItemSeen isn't asked about. A room's window is empty
 // but between the walk and the draw of its things (Room::reset). No variable of its own: one would move the others.
 __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* cameraRoom)
 {
-    Room** visible = renderWalk(cameraRoom);
+    Room** visible = renderWalk(roomSeenFrom(cameraRoom));
     const uint8* store = (const uint8*)osMeshStore();
     const uint32 reach = ((const render::MeshStore*)store)->reach;
     if (!reach)
