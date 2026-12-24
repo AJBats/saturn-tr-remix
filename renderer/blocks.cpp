@@ -309,7 +309,17 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         facesMeshBlock(set, vertices, mode, list, flags);
         return;
     }
-    const int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
+    int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
+    if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF)
+    {
+        // as far as the lists reach: a shadow's eight corners' nearest bucket on from their start
+        int32_t first = on;
+        for (uint32_t i = 0; i < 8; i++) {
+            const int32_t to = facesFan(vertices + i, vertices + i) + OT_MESH_LEAD;
+            first = to < first ? to : first;
+        }
+        by = -max(first, MESH_SORTED_BUCKETS);
+    }
     list->heads += by;
     list->tails += by;
     (flags & MESH_FLAT ? facesMeshFlat : facesMeshAsm)(set, vertices, mode, list);

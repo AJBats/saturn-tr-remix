@@ -281,6 +281,7 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_BEHIND         2u      // ... with MESH_SORTED_FAR: MESH_BEHIND_BUCKETS farther in its place (Lara, a push block before her)
 #define MESH_BEHIND_BUCKETS 12
 #define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
+#define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
 #define BEHIND_BELOW        2

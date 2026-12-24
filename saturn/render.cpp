@@ -374,6 +374,39 @@ void renderMeshSwap(int32 a, int32 b)
     gMeshIndex[b] = t;
 }
 
+// How many buckets nearer than a thing's Lara's shadow is sorted (faces.h MESH_ON_FLOOR_SHIFT): before the middle of the
+// nearest of the floor's squares it lies on, which it would be cut off by.
+static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(const ItemObj* item, int32 floor)
+{
+    enum { REACH = 130, STEP = 128, SLOPE = 512 };
+    const int32 cx = gCameraViewPos.x - item->pos.x, cz = gCameraViewPos.z - item->pos.z;
+    const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
+    const int32 sx = (item->pos.x & ~1023) + 512 - item->pos.x, sz = (item->pos.z & ~1023) + 512 - item->pos.z;
+    // the squares beside hers it reaches into, on the camera's side
+    const int32 dx = cx > 0 ? (sx + 512 < REACH ? 1024 : 0) : (sx - 512 > -REACH ? -1024 : 0);
+    const int32 dz = cz > 0 ? (sz + 512 < REACH ? 1024 : 0) : (sz - 512 > -REACH ? -1024 : 0);
+    int32 nearest = 0;
+    for (int32 i = 0; i < 4 && length; i++)
+    {
+        const int32 x = sx + (i & 1 ? dx : 0), z = sz + (i & 2 ? dz : 0);
+        const int32 towards = (x * cx + z * cz) / length;
+        if (towards <= nearest)
+            continue;
+        if (i)
+        {
+            // one its floor goes on into, not a step's
+            const int32 wx = item->pos.x + x, wz = item->pos.z + z;
+            const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
+            if (sector->floor == NO_FLOOR || abs((sector->floor << 8) - floor) > (sector->floorIndex ? SLOPE : STEP))
+                continue;
+        }
+        nearest = towards;
+    }
+    // 19.5 units a bucket; 5 for its own faces' middles, past the head start every thing has
+    const int32 buckets = (nearest * 105 >> 11) + 5 - (OT_LEAD - OT_MESH_LEAD);
+    return buckets > MESH_SORTED_BUCKETS ? buckets << MESH_ON_FLOOR_SHIFT : 0;
+}
+
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
 {
     // its model's call is the last
@@ -382,6 +415,9 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
     if (render::CallRecord* c = call(render::CALL_SHADOW, gItemCount - 1))
     {
         c->flags = c[-1].flags;     // sorted as what casts it
+        if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
+            c->flags |= shadowBuckets(item, floor);
+        }
         c->args[0] = floor;
         c->args[1] = size;
     }
