@@ -228,6 +228,12 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
         case ITEM_BLOCK_3:
         case ITEM_BLOCK_4:
             return FACE_GRID | blockFaces(item);
+        case ITEM_TRAP_DOOR_1:
+        case ITEM_TRAP_DOOR_2:
+            // shut, from above: the floor round it hides its sides, whatever their depths (object.h TrapDoor)
+            if (item->animIndex == level.models[item->type].animIndex && gCameraViewPos.y < item->pos.y)
+                return FACE_GRID | item->headOffset;
+            break;
         case ITEM_LARA:
         case ITEM_TRAP_FLOOR:
         case ITEM_TRAP_FLOOR_LOD:

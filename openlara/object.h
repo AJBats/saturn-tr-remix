@@ -863,7 +863,30 @@ struct TrapDoor : Object
         STATE_OPEN
     };
 
-    TrapDoor(Room* room) : Object(room) {}
+    // headOffset: the sides of it that a floor as high hides while it's shut, a bit each: -x +x -z +z of its mesh
+    TrapDoor(Room* room) : Object(room)
+    {
+        const AABBs &box = getBoundingBox(false);
+        const int32 length = (box.maxZ - box.minZ + 512) >> 10;     // squares, from its own on
+        const int32 turn = uint16(angle.y + 0x2000) >> 14;
+        const int32 s = turn & 1 ? 2 - turn : 0, c = turn & 1 ? 0 : 1 - turn;
+        headOffset = 0;
+        for (int32 side = 0; side < 4; side++)
+        {
+            bool hidden = true;
+            for (int32 i = 0; i < (side < 2 ? length : 1); i++)
+            {
+                const int32 dx = side < 2 ? side * 2048 - 1024 : 0;
+                const int32 dz = side < 2 ? i << 10 : side == 2 ? -1024 : length << 10;
+                const int32 x = pos.x + dx * c + dz * s, z = pos.z + dz * c - dx * s;
+                const Sector* sector = room->getRoom(x, pos.y - 16, z)->getSector(x, z);
+                // level: a slope's floor is its highest corner, and a floor that is a way down (another trap door's) hides nothing
+                hidden &= sector->floor == NO_FLOOR || ((sector->floor << 8) <= pos.y && sector->roomBelow == NO_ROOM &&
+                          !(sector->floorIndex && FD_FLOOR_TYPE(level.floors[sector->floorIndex]) == FLOOR_TYPE_FLOOR));
+            }
+            headOffset |= hidden << side;
+        }
+    }
 
     virtual void update()
     {
