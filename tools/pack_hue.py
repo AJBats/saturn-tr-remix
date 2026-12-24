@@ -32,6 +32,11 @@ ALL_OBJECTS = os.environ.get("HUE_OBJECTS", "all") == "all"
 WATER_SIGHT = int(os.environ.get("WATER_SIGHT", "1"))
 
 
+# Lara's meshes in the water, by joint: the thighs with their holsters, the shotgun on the back (openlara/lara.h)
+SWIMMING = {"LARA": range(15), "LARA_SPEC": range(15), "LARA_PISTOLS": (1, 4), "LARA_MAGNUMS": (1, 4),
+            "LARA_UZIS": (1, 4), "LARA_SHOTGUN": (7,)}
+
+
 @functools.lru_cache(None)
 def underwater(lvl):
     """The colour tables of the static meshes and items in water rooms and those up to WATER_SIGHT doorways away,
@@ -47,6 +52,14 @@ def underwater(lvl):
     for m in lvl.models:
         if m["type"] in types:
             drawn += range(m["start"], m["start"] + m["count"])
+    if ALL_OBJECTS and any(water):      # Lara swims wherever there is water, her guns put away
+        named = trsat.item_types()
+        for name, joints in SWIMMING.items():
+            if name == "LARA_SPEC" and lvl.name != "GYM":       # what she wears at home, elsewhere other things
+                continue
+            for m in lvl.models:
+                if m["type"] == named.get(name):
+                    drawn += [m["start"] + j for j in joints if j < m["count"]]
     for mesh in drawn:
         for t in itemtables.mesh_textures(meshes[mesh]):
             luts.update(itemtables.texture_tables(lvl.object_textures[t]))
@@ -154,6 +167,21 @@ def object_weights(self, luts):
 LARA_SHARE = [float(v) for v in os.environ.get("LARA_SHARE", ".5,.25,.25").split(",")]
 
 
+def merged(tables, used):
+    """[(16 words, [names])]: tables that agree on every colour both read as one, the colours none reads 0."""
+    out = []
+    for name in sorted(tables, key=lambda n: (-len(used[n]), n)):
+        mine = {k: tables[name][k] for k in used[name]}
+        for held, members in out:
+            if all(held.get(k, w) == w for k, w in mine.items()):
+                held.update(mine)
+                members.append(name)
+                break
+        else:
+            out.append((mine, [name]))
+    return [([held.get(k, 0) for k in range(16)], members) for held, members in out]
+
+
 def drop_unread_on_rows(self):
     if ALL_OBJECTS:
         huerows.FINE_ROWS, huerows.COARSE_ROWS, huerows.OBJECT_ROWS = ALL_ROWS
@@ -168,14 +196,25 @@ def drop_unread_on_rows(self):
     on = [i for i, e in enumerate(self.entries) if at(e) in luts]
     wet = sorted({at(self.entries[i]) for i in on} & underwater(self.lvl))
     lights, steps, moved = TABLES(self.lvl), itemtables.object_steps(), {}
+    used = {}                   # colour table -> the colours its textures read; the first and last, special, always
+    for i in on:
+        pixels = self.sources[i][0]
+        read = range(16) if pixels is None else {v for b in set(bytes(pixels)) for v in (b >> 4, b & 15)}
+        used.setdefault(at(self.entries[i]), {0, 15}).update(read)
 
     def pairs(rows):
-        blob = b""
-        for n, lut in enumerate(wet):
+        own = {}
+        for lut in wet:
             words = struct.unpack_from(">16H", self.blob, self.obj_off + lut)
-            blob += struct.pack(">16H", *[rows.word(c) for c in words])
-            blob += struct.pack(">16H", *[itemtables.stored(c, lights[lut], steps) if lut in lights else c for c in words])
-            moved[lut] = n * 2 * pack_level.TABLE_BYTES
+            own[lut] = ([rows.word(c) for c in words],
+                        [itemtables.stored(c, lights[lut], steps) if lut in lights else c for c in words])
+        blob = b""
+        for held, members in merged({lut: rows for lut, (rows, _) in own.items()}, used):
+            blob_at = len(blob)
+            colours = [next((own[lut][1][k] for lut in members if k in used[lut]), 0) for k in range(16)]
+            blob += struct.pack(">32H", *held, *colours)
+            for lut in members:
+                moved[lut] = blob_at
         base = self.add_segment(blob)
         for lut in wet:
             moved[lut] += base
@@ -184,7 +223,7 @@ def drop_unread_on_rows(self):
     self.hue, theirs = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
                              () if ALL_OBJECTS else sorted(self.obj_off + lut for lut in luts), pairs,
                                      weights[0] if weights else None)
-    if weights:
+    if weights and weights[1]:
         if os.environ.get("HUE_LOOK"):
             for c, k in sorted(weights[1].items(), key=lambda v: -v[1])[:12]:
                 w = theirs.word(c)
@@ -192,9 +231,12 @@ def drop_unread_on_rows(self):
                 print("  Lara 255 off on", [(c >> s & 31) * 8 for s in (0, 5, 10)], "->", got.round().astype(int).tolist(), round(k))
         print(f"{self.lvl.name}: Lara: a colour {huerows.colours_off(theirs, weights[1]):.1f} of 255 off on average")
     HUE_OF.append(theirs)
-    for lut in {at(self.entries[i]) for i in on} - set(wet):
-        words = struct.unpack_from(">16H", self.blob, self.obj_off + lut)
-        struct.pack_into(">16H", self.blob, self.obj_off + lut, *[theirs.word(c) for c in words])
+    dry = {}
+    for lut in sorted({at(self.entries[i]) for i in on} - set(wet)):
+        dry[lut] = [theirs.word(c) for c in struct.unpack_from(">16H", self.blob, self.obj_off + lut)]
+    for held, members in merged(dry, used):
+        for lut in members:         # equal tables are stored once (drop_unread)
+            struct.pack_into(">16H", self.blob, self.obj_off + lut, *held)
     # the inventory's textures go after all of it but the block, which goes once read
     after = len(self.blob) - huerows.BLOCK_BYTES
     for i in {i for key, i in self.index.items() if key[0] == "item"}:
