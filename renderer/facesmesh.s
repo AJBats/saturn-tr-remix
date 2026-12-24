@@ -335,8 +335,8 @@ prof_shade_e\@:
 
 ! corner v's gouraud colour under water in place (render.cpp waterGouraud):
 ! its shade's level (its quarter levels' whole), red losing 2 for every 1024
-! beyond the first 1024 of depth; r6 shadeLevel, r14 1024; r0, r5
-    .macro  WATER v
+! beyond the first 1024 of depth; r6 shadeLevel, r14 1024; then to 'out', if given; r0, r5
+    .macro  WATER v, grey, out
     mov.b   @(6, \v), r0
     extu.b  r0, r0
     shlr2   r0
@@ -353,26 +353,31 @@ prof_shade_e\@:
     cmp/pz  \v
     bt      1f
     mov     #0, \v
-1:  mov     r5, r0
-    shll2   r0
-    shll2   r0
-    shll    r0
-    or      r5, r0
-    shll2   r0
-    shll2   r0
-    shll    r0
+1:  mov.w   \grey, r0           ! 1056
+    mulu.w  r0, r5
+    sts     macl, r0
+    .ifnb \out
+    bra     \out
+    .endif
     or      r0, \v              ! level << 10 | level << 5 | red
     .endm
 
 ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r5, r6, r14
     .macro  WATER_SHADE
-8:  mov.l   9f, r0              ! away from here (.hue)
+8:  mov.l   @(40, r13), r6      ! shadeLevel
+    tst     r6, r6
+    bt      5f                  ! a level on hue rows
+    mov     #4, r14
+    shll8   r14                 ! 1024
+    WATER   r1, 2f
+    WATER   r2, 2f
+    WATER   r3, 2f
+    WATER   r7, 2f, 3f
+5:  mov.l   9f, r0
     jsr     @r0
     nop
     bra     3f
     nop
-    .align 2
-9:  .long   .LwaterObject
     .if WATER_STUB == 0
     .set    WATER_STUB, 1
     ! .Ldeep, from the loops: a level on hue rows gives every shade HUE_MARK, to come here (saturn/render.cpp
@@ -384,12 +389,20 @@ prof_shade_e\@:
     bt      7f
     bra     .Ldeep
     nop
-7:  mov.l   6f, r0
+7:  bra     .LhueAway
+    nop
+    .elseif WATER_STUB == 1
+    .set    WATER_STUB, 2
+.LhueAway:
+    mov.l   6f, r0
     jmp     @r0
     nop
     .align 2
 6:  .long   .LhueFace
     .endif
+2:  .short  1056
+    .align 2
+9:  .long   .LwaterObject
     .space  WATER_BYTES - (. - 8b)      ! (what follows stays where it was in the cache)
 3:  shll16  r1
     or      r2, r1
@@ -1820,7 +1833,7 @@ _facesMeshCardsAsm:
     .align  2
 .LfacingFocal:  .long   _gFocalScaleY  ! a facing card stands upright: its length goes up the screen
 
-! --- under water, and on hue rows ------------------------------------------------
+! --- on hue rows ------------------------------------------------------------------
 ! After all other code (saturn.ld .hue), so that it moves none of it.
 
     .section .hue, "ax"
@@ -1842,15 +1855,17 @@ _facesMeshCardsAsm:
     shlr16  r0
     add     r6, r0
     mov.l   r0, @(4, r9)
-6:  mov.l   @(40, r13), r6      ! shadeLevel
+6:  mov.l   .LhueAt, r6
+    mov.l   @(16, r6), r6       ! levels
     mov     #4, r14
     shll8   r14                 ! 1024
-    WATER   r1
-    WATER   r2
-    WATER   r3
-    WATER   r7
+    WATER   r1, .LhueGrey
+    WATER   r2, .LhueGrey
+    WATER   r3, .LhueGrey
+    WATER   r7, .LhueGrey
     rts
     nop
+.LhueGrey:      .short  1056
 
     ! a face in the dry on a level on hue rows: its shades r1, r2, r3, r7, each HUE_MARK | shade, to its
     ! gouraud table: on the rows, or as other levels' if its colours aren't (gHue.greys); r0, r5, r6

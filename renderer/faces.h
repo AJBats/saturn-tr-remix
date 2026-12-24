@@ -138,6 +138,7 @@ struct HueShading
     const HueRow* const* byCode;        // +8 as byShade, by step code
     const uint16_t* greys;              // +12 the objects' entries as on other levels, for what isn't on the rows:
                                         //     CommandList.shadeGouraud has marks there
+    const uint8_t* levels;              // +16 CommandList.shadeLevel, which is none there
 };
 extern HueShading gHue asm("_gHue");
 #define HUE_MARK        0xC000          // | a shade: the entries of CommandList.shadeGouraud on a level on hue rows, which

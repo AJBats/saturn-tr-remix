@@ -1662,6 +1662,7 @@ static void hueInit()
     uint8* const memory = on ? (uint8*)highAlloc(((HUE_BYTES + 3) & ~3) + sizeof(gShadeGouraud)) : nullptr;
     render::facesHueInit(memory, gHueLoaded.codes, gHueLoaded.rgb, gHueLoaded.fine);
     render::gHue.greys = gShadeGouraud;
+    render::gHue.levels = gShadeLevel;
     gHueMarks = on ? (uint16*)(memory + ((HUE_BYTES + 3) & ~3)) : nullptr;
     hueMarks();
     screenSpriteCalc(on);
@@ -2011,7 +2012,7 @@ void renderLevelInit()
     f.palette = level.palette;
     f.sprites = (const render::Sprite*)level.sprites;
     f.shadeGouraud = gHueMarks ? gHueMarks : gShadeGouraud;
-    f.shadeLevel = gShadeLevel;
+    f.shadeLevel = gHueMarks ? nullptr : gShadeLevel;
     f.shade[0] = vram ? &gShadeCaches[0] : nullptr;     // none without VRAM for the copies
     f.shade[1] = vram ? &gShadeCaches[1] : nullptr;
     f.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_HSS;

@@ -516,7 +516,7 @@ static inline const uint16_t* roomShades(uint32_t w1)
 // so distant things fade to teal (render.cpp waterGouraud).
 static inline uint32_t waterColour(const CommandList &list, const Vertex* v)
 {
-    int32_t c = list.shadeLevel[v->g >> SHADE_FINE];
+    int32_t c = (list.shadeLevel ? list.shadeLevel : gHue.levels)[v->g >> SHADE_FINE];
     int32_t r = c;
     if (v->z > 1024)
     {
@@ -2933,7 +2933,7 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
               offsetof(RoomRun, edgeLines) == 364 &&
               offsetof(RoomRun, hue) == 368 && offsetof(RoomRun, water) == 372 &&
-              offsetof(HueShading, greys) == 12 &&
+              offsetof(HueShading, greys) == 12 && offsetof(HueShading, levels) == 16 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&

@@ -647,7 +647,7 @@
 ! corner v's gouraud colour under water in place (render.cpp waterGouraud):
 ! its shade's level, red losing 2 for every 1024 beyond the first 1024 of
 ! depth; r6 shadeLevel, r14 1024; r0, r8
-    .macro  WATER v
+    .macro  WATER v, grey
     mov.b   @(6, \v), r0
     extu.b  r0, r0
     .ifdef FINE_LIGHT
@@ -669,14 +669,9 @@
     cmp/pz  \v
     bt      1f
     mov     #0, \v
-1:  mov     r8, r0
-    shll2   r0
-    shll2   r0
-    shll    r0
-    or      r8, r0
-    shll2   r0
-    shll2   r0
-    shll    r0
+1:  mov.w   \grey, r0           ! 1056
+    mulu.w  r0, r8
+    sts     macl, r0
     or      r0, \v              ! level << 10 | level << 5 | red
     .endm
 
@@ -1641,11 +1636,26 @@ _facesRoomAsm:
     ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r6, r8,
     ! r14
 .LwaterShade:
-    mov.l   .LwaterAt, r0       ! away from here (.hue), and with it a dry face on hue rows (r13 SHADING_HUE)
+    mov.l   @(RUN_SHADE_LEVEL, gbr), r0
+    tst     r0, r0
+    bt      .LwaterAway         ! a level on hue rows, dry faces too (SHADING_HUE)
+    mov     r0, r6
+    mov     #4, r14
+    shll8   r14                 ! 1024
+    WATER   r1, .LwaterGrey
+    WATER   r2, .LwaterGrey
+    WATER   r3, .LwaterGrey
+    WATER   r7, .LwaterGrey
+    TABLE
+    rts
+    nop
+.LwaterAway:
+    mov.l   .LwaterAt, r0
     jmp     @r0
     nop
+.LwaterGrey:    .short  1056
     .align 2
-.LwaterAt:      .long   .LtailWater
+.LwaterAt:      .long   .LhueShade
     .space  WATER_ROOM - (. - .LwaterShade)     ! (what follows stays where it was in the cache)
 
 .LvoidNone:
@@ -3086,7 +3096,7 @@ _facesRoomNear:
     .endif
 .LnearDeep:     .long   .LdeepStub
 .LnearHueRow:   .long   .LhueRow
-.LnearWater:    .long   .LpieceWet
+.LnearWater:    .long   .LwaterShade
 
 ! --- slivers --------------------------------------------------------------------
 !
@@ -3394,7 +3404,7 @@ _facesRoomNear:
 .LsliverLevels: .short  NEAR_LEVELS * 1057
 
     .align  2
-.LsliverWater:  .long   .LtailWater
+.LsliverWater:  .long   .LwaterShade
 .LsliverFar:    .long   .LfarShade
 .LsliverDeep:   .long   .LdeepStub
 .LsliverLevel:  .long   .LlevelShade
@@ -3438,35 +3448,34 @@ _facesRoomNear:
     nop
 
     .align  2
-.LpieceWater:   .long   .LpieceWet
+.LpieceWater:   .long   .LwaterShade
 .LpieceHue:     .long   .LhueRow
     .ifdef FINE_LIGHT
 .LpieceSteps:   .long   _gStepShades
     .endif
 
-! --- under water, and on hue rows ------------------------------------------------
+! --- on hue rows ------------------------------------------------------------------
 ! After all other code (saturn.ld .hue), so that it moves none of it.
 
     .section .hue, "ax"
     .align 2
-    ! the gouraud table of corners r1, r2, r3, r7 of a face that isn't in the dry as it always was, r13 its
-    ! shading: under water, or on hue rows; r0 .. r3, r6 .. r8, r13, r14
-.LtailWater:
-    mov     r13, r0
-    cmp/eq  #SHADING_HUE, r0
-    bf      .LwetShade
+    ! the gouraud table of corners r1, r2, r3, r7 of a face on a level on hue rows; r0 .. r3, r6 .. r8, r14, and in
+    ! the dry r13
+.LhueShade:
     mov.l   @(RUN_HUE, gbr), r0
-    bra     .LhueRow
     mov.l   @r0, r8             ! by shade
-.LwetShade:
-    mov.l   @(RUN_HUE, gbr), r0
-    tst     r0, r0
-    bt      .LwetGrey
-    mov.l   @r0, r8
+    mov.l   @(RUN_WATER, gbr), r0
+    cmp/pz  r0
+    bt      .LhueRow
     mov.b   @(5, r9), r0
     tst     #8, r0              ! PMOD_LUT16
     bf      2f
-    bra     .LhueRow            ! its mean colour alone, a palette number: as in the dry
+    sts.l   pr, @-r15           ! its mean colour alone, a palette number: as in the dry
+    bsr     .LhueRow
+    mov.l   r13, @-r15
+    mov.l   @r15+, r13
+    lds.l   @r15+, pr
+    rts
     nop
 2:  mov     r8, r6              ! the water's tint is an add to the colours, on their RGB copy
     add     #-4, r6
@@ -3474,28 +3483,19 @@ _facesRoomNear:
     mov.l   @(4, r9), r6
     add     r6, r0
     mov.l   r0, @(4, r9)
-.LwetGrey:
-    mov.l   @(RUN_SHADE_LEVEL, gbr), r0
-    mov     r0, r6
+    mov.l   @(RUN_HUE, gbr), r0
+    mov.l   @(16, r0), r6       ! levels
     mov     #4, r14
     shll8   r14                 ! 1024
-    WATER   r1
-    WATER   r2
-    WATER   r3
-    WATER   r7
+    WATER   r1, .LhueGrey
+    WATER   r2, .LhueGrey
+    WATER   r3, .LhueGrey
+    WATER   r7, .LhueGrey
     TABLE
     rts
     nop
-
-    ! the same for a piece near the camera, under water: r13 kept
-.LpieceWet:
-    sts.l   pr, @-r15
-    bsr     .LwetShade
-    mov.l   r13, @-r15
-    mov.l   @r15+, r13
-    lds.l   @r15+, pr
-    rts
-    nop
+.LhueGrey:      .short  1056
+    .align 2
 
     ! a face on hue rows (faces.h HueShading): corners r1, r2, r3, r7 to their gouraud table by r8,
     ! byShade or byCode, or none: about one light all over, through a copy of its colour table. The
