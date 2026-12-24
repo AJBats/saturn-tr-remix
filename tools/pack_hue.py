@@ -97,9 +97,11 @@ material = facepack.Materials.add
 
 def material_on_rows(self, key, w0, w1, w2, flags):
     if ALL_OBJECTS and key[0] in ("colour", "mean"):    # no texture: its colour as its palette number
-        flags, w1 = facepack_MAT_HUE, w1 & 0xFFFF0000 | HUE_OF[0].word(w1 & 0x7FFF)
+        own = w1 & 0x7FFF | 0x8000      # which it takes under water, as the textures do
+        w1 = w1 & 0xFFFF0000 | HUE_OF[0].word(own)
+        flags = facepack_MAT_HUE | facepack_MAT_HUE_WET | own - (w1 & 0xFFFF) << 16
     if key[0] == "texture" and w1 & 0xFFFF in HUE_COLR:
-        flags = facepack_MAT_HUE | (facepack_MAT_HUE_WET if w1 & 0xFFFF in WET_COLR else 0)
+        flags = facepack_MAT_HUE | (facepack_MAT_HUE_WET | 4 << 16 if w1 & 0xFFFF in WET_COLR else 0)
     return material(self, key, w0, w1, w2, flags)
 
 

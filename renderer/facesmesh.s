@@ -381,8 +381,9 @@ prof_shade_e\@:
     nop
     bra     3f
     nop
-5:  mov.l   @(4, r9), r0        ! w1: the table after it, the colours themselves
-    add     #4, r0
+5:  mov.l   @(4, r9), r6        ! w1: the table after it, the colours themselves, or a plain face's own
+    shlr16  r0
+    add     r6, r0
     mov.l   r0, @(4, r9)
 6:  mov.l   @(40, r13), r6      ! shadeLevel
     mov     #4, r14

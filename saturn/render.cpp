@@ -1218,7 +1218,7 @@ void renderHolesShown(bool shown)
 // A face no brighter than this of 31 at its brightest can't be seen: a plain black polygon
 // will do (faces.h RoomMaterial.skip), still hiding what it hides.
 #define DARK_LIMIT  3
-#define HUE_DARK_LIMIT 2       // on hue rows, where a wall keeps its picture further into the dark
+#define HUE_DARK_LIMIT 4       // on hue rows, where a wall keeps its picture further into the dark: of 248
 
 // From the colour tables as VDP1's memory has them, every mip level's: the shade from
 // which each room texture's faces are that dark. A half-transparent one darkens what's
@@ -1682,10 +1682,11 @@ static int32 shadeDarkness(uint32 i, int32 shade)
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
 
-// A colour's level at a shade on hue rows, whose light multiplies: 1.1^(1/4) darker a step code (renderer/faces.h).
+// A colour's level at a shade on hue rows, in eighths, as the light multiplies: 1.1^(1/4) darker a step code
+// (renderer/faces.h).
 static int32 hueShaded(int32 level, int32 shade)
 {
-    int32 v = level << 10;
+    int32 v = level << 13;
     for (int32 c = render::gHue.code[shade << SHADE_FINE]; c > 40; c--) {
         v = (v * 1000) >> 10;
     }

@@ -589,14 +589,12 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
     list.grd[1] = (c << 16) | d;
 }
 
-#define TABLE_UNITS     4       // a colour table, in VDP1's units of 8 bytes
-
 static inline void shade(CommandList &list, const Material &m, Shading shading,
                          const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
     if (shading == SHADE_WATER && (m.flags & MAT_HUE_WET))
     {
-        list.cmd[1] += TABLE_UNITS;
+        list.cmd[1] += m.flags >> 16;
     }
     else if ((m.flags & MAT_HUE) && gHue.byShade)
     {
