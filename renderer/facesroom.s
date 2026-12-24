@@ -103,7 +103,8 @@
     .equ    SHADING_PLAIN,  2
 
     .equ    FACE_UNSEEN_BYTE, 0x40  ! ... can't show from the camera's box (types.h FACE_UNSEEN)
-    .equ    FACE_NEAREST_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): measured by its nearest corner (faces.cpp)
+    .equ    FACE_UNDER_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): a wall under a floor (faces.cpp)
+    .equ    OT_UNDER,       13      ! faces.h's
 
 ! the face at r4's corners: A B C to r1 r2 r3, D to r7 (a triangle's C); r0
     .macro  CORNERS tri
@@ -401,9 +402,9 @@
 1:
     .endm
 
-! r6 the bucket of the corners' smallest z, doubled, for a face measured by its nearest corner
-! (FACE_NEAREST_BYTE: one the level marks so, against a face whose far corner it reaches past); r0
-    .macro  BUCKET_NEAREST apart=0, depth=.LfanDepth
+! ... for a wall under a floor (FACE_UNDER_BYTE: one the level marks so), farther by OT_UNDER: behind the floor it
+! lies under, whatever the camera's pitch
+    .macro  BUCKET_UNDER apart=0, depth=.LfanDepth
     .ifdef DEPTH_STUDY
     mov.l   @(RUN_STUDY, gbr), r0
     mov     r9, r14
@@ -449,13 +450,13 @@
     bsr     \depth
     mov     r14, r6
     .endif
-1:
+1:  add     #2 * OT_UNDER, r6
     .endm
 
-! T clear and on to 'to' when the face at r4 is measured by its nearest corner; r0
-    .macro  NEAREST to
+! T clear and on to 'to' when the face at r4 is a wall under a floor; r0
+    .macro  UNDER to
     mov.b   @(1, r4), r0
-    tst     #FACE_NEAREST_BYTE, r0
+    tst     #FACE_UNDER_BYTE, r0
     bf      \to
     .endm
 
@@ -1106,13 +1107,13 @@
     nop
 
     .if (\tri + \facing) == 0
-    ! a face the level marks to be measured by its nearest corner (only in this run: no
+    ! a face the level marks as a wall under a floor (only in this run: no
     ! triangle, nor a face square to an axis, is marked)
 .Lnearest\sfx:
     .if \tri
-    BUCKET_NEAREST 0, .LfanDepthTri
+    BUCKET_UNDER 0, .LfanDepthTri
     .else
-    BUCKET_NEAREST
+    BUCKET_UNDER
     .endif
     bra     .LTailLink\sfx
     nop
@@ -1129,7 +1130,7 @@
 .LTailBucket\sfx:
 1:
     .if (\tri + \facing) == 0
-    NEAREST .Lnearest\sfx
+    UNDER .Lnearest\sfx
     .endif
     .if \tri
     BUCKET 0, .LfanDepthTri
@@ -2110,7 +2111,7 @@ _facesRoomNear:
     shll8   r0                  ! 4096 (.LnearFastFar)
     cmp/gt  r0, r6
     bt      .LnearWhole         ! past 4096: whole with Fast, as DECIDE has it
-    NEAREST .LnearToC           ! measured by its nearest corner, it and its pieces: C's
+    UNDER .LnearToC           ! a wall under a floor, it and its pieces: C's
     mov.l   @(4, r15), r0
     or      #CLIP_NO_FAST, r0
     mov.l   r0, @(4, r15)       ! the face's clip flags, under pr
@@ -2843,11 +2844,11 @@ _facesRoomNear:
     mov.l   .LblackMirror, r0
     jsr     @r0
     nop
-5:  NEAREST 41f
+5:  UNDER 41f
     BUCKET 1
     bra     42f
     nop
-41: BUCKET_NEAREST 1
+41: BUCKET_UNDER 1
 42: LINK
     QUAD_CORNERS
     mov     #-64, r0
@@ -3282,11 +3283,11 @@ _facesRoomNear:
     nop
 2:  mov     #0, r0
     mov.b   r0, @r4
-    NEAREST 3f
+    UNDER 3f
     BUCKET 1
     bra     4f
     nop
-3:  BUCKET_NEAREST 1
+3:  BUCKET_UNDER 1
 4:  mov.l   .LroomShade, r0
     lds.l   @r15+, pr           ! on into .LsliverTwo
 

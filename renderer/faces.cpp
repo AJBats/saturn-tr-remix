@@ -726,13 +726,13 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes
 #define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
 #define ROOM_FACE_KIND      0x0003FFFF  // a room face's record's texture and kind
-#define FACE_NEAREST_KEPT   (1u << 23)  // in its record: measured by its nearest corner (facesroom.s FACE_NEAREST_BYTE)
-#define FACE_NEAREST        (1u << 28)  // ... the same in the flags it's drawn with
+#define FACE_UNDER_KEPT   (1u << 23)  // in its record: a wall under a floor (facesroom.s FACE_UNDER_BYTE)
+#define FACE_UNDER        (1u << 28)  // ... the same in the flags it's drawn with
 
-// The flags a room face is drawn with from its record's: its texture and kind, FACE_NEAREST.
+// The flags a room face is drawn with from its record's: its texture and kind, FACE_UNDER.
 static inline uint32_t roomFlags(const RoomQuad &q)
 {
-    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_NEAREST_KEPT) ? FACE_NEAREST : 0);
+    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_UNDER_KEPT) ? FACE_UNDER : 0);
 }
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
@@ -901,10 +901,10 @@ static inline int32_t zMin(const Vertex* a, const Vertex* b, const Vertex* c, co
     return min(min(a->z, b->z), min(c->z, d->z));
 }
 
-// A room face's bucket: its farthest corner's, or with FACE_NEAREST its nearest's.
+// A room face's bucket: its middle's by distance, a wall under a floor (FACE_UNDER) farther by OT_UNDER.
 static inline int32_t roomBucket(uint32_t flags, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
-    return facesFan(a, c);
+    return facesFan(a, c) + (flags & FACE_UNDER ? OT_UNDER : 0);
 }
 
 static inline int32_t span(const Vertex* a, const Vertex* b)

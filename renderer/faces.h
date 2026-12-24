@@ -408,6 +408,7 @@ struct RoomRun;
 #define OT_FAN      1680
 #define OT_CENTRE   352     // twice the frame's middle: FRAME_WIDTH
 #define OT_FAN_LIMIT    1360
+#define OT_UNDER    13      // a wall under a floor's, farther: a quarter of a square, 254 units (facesroom.s has it too)
 inline int32_t facesFan(const Vertex* a, const Vertex* c)
 {
     // To the bit what facesroom.s BUCKET and facesmesh.s DEPTH work out in 16 bits, as a hint finds a face by it. A
