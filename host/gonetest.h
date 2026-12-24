@@ -6,7 +6,10 @@
 //
 // N: of the 27 points spread through its box, those on the frame with nothing of the rooms before them (trace); other
 // items aren't looked at. Only rooms with a portal from a listed one: rooms may lie over each other. The box's eight corners on the frame follow (x, y, z the bits of the corner's number; 9999 9999 for
-// one behind the eye), then the rooms listed.
+// one behind the eye), then the rooms listed. "dark" in place of "gone": a door whose room is listed, but through a
+// window under GONE_TINY pixels, which fades it to black (renderer/rooms.h TINY_WINDOW), with N points outside it.
+
+#define GONE_TINY 256
 
 static double gGoneWin[256][4];     // each room's window, x0 y0 x1 y1
 static bool gGoneIn[256];
@@ -176,7 +179,10 @@ static void goneTell(int32 tick)
     for (int32 i = 0; i < level.itemsCount; i++)
     {
         const ItemObj &item = items[i];
-        if (!item.room || out[item.room - rooms] || !beside[item.room - rooms] || gGoneIn[item.room - rooms] || item.type == ITEM_LARA || (item.flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE ||
+        const double* w = item.room ? gGoneWin[item.room - rooms] : NULL;
+        const bool door = (item.type >= ITEM_DOOR_1 && item.type <= ITEM_DOOR_8) || item.type == ITEM_TRAP_DOOR_1 || item.type == ITEM_TRAP_DOOR_2;
+        const bool dark = w && door && gGoneIn[item.room - rooms] && item.room != c.view.room && (w[2] - w[0]) * (w[3] - w[1]) < GONE_TINY;
+        if (!item.room || out[item.room - rooms] || (!dark && (!beside[item.room - rooms] || gGoneIn[item.room - rooms])) || item.type == ITEM_LARA || (item.flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE ||
             models[item.type].count <= 0)
             continue;
         const vec3i to = item.pos - eye;
@@ -200,13 +206,13 @@ static void goneTell(int32 tick)
             a.pos = eye;
             a.room = b.room = c.view.room;
             b.pos = at;
-            if (!trace(a, b))
+            if (!trace(a, b) || (dark && b.room == item.room))
                 continue;
             seen++;
             nearest = z < nearest ? int32(z) : nearest;
         }
         if (seen) {
-            printf("gone %d %d %d %d %d camera %d %d %d %d points %d distance %d box", tick, int32(gLevelID), i, int32(item.type),
+            printf("%s %d %d %d %d %d camera %d %d %d %d points %d distance %d box", dark ? "dark" : "gone", tick, int32(gLevelID), i, int32(item.type),
                    int32(item.room - rooms), int32(c.view.room - rooms), eye.x, eye.y, eye.z, seen, nearest);
             for (int32 k = 0; k < 8; k++)
             {
