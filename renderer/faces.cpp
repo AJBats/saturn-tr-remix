@@ -598,13 +598,13 @@ static inline void shade(CommandList &list, const Material &m, Shading shading,
     }
     else if ((m.flags & MAT_HUE) && gHue.byShade)
     {
-        // facesmesh.s .LhueObject
+        // facesmesh.s .LhueWords
         const uint16_t* row = (const uint16_t*)(gHue.byShade[min(min(a->g, b->g), min(c->g, d->g))] + 1);
         list.grd[0] = uint32_t(row[a->g]) << 16 | row[b->g];
         list.grd[1] = uint32_t(row[c->g]) << 16 | row[d->g];
         return;
     }
-    shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, list.shadeGouraud, a, b, c, d);
+    shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, gHue.byShade ? gHue.greys : list.shadeGouraud, a, b, c, d);
 }
 
 // VDP1 draws a quad as lines from edge AD to edge BC, each ending at its
@@ -2932,7 +2932,8 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
               offsetof(RoomRun, edgeLines) == 364 &&
-              offsetof(RoomRun, hue) == 368 && sizeof(HueShading) == 12 &&
+              offsetof(RoomRun, hue) == 368 && offsetof(RoomRun, water) == 372 &&
+              offsetof(HueShading, greys) == 12 &&
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -3077,7 +3078,7 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
         rv.step = (DETAIL_SLOT_SIZE >> 2 * level) >> 3;
         rv.size = offsetof(RoomMaterial, sizes) + 2 * v;
         rv.turned = v & 1;
-        rv.shading = level ? SHADING_FAR : SHADING_NEAR;
+        rv.shading = run.hue ? SHADING_HUE : level ? SHADING_FAR : SHADING_NEAR;
         rv.variant = kVariants[v];
         run.wet[v] = rv;
         run.wet[v].shading = SHADING_WATER;
@@ -3153,7 +3154,8 @@ void facesRoom(const FaceRoom &room, RoomRun &run)
 #endif
     bool water = room.flags & FACE_WATER;
     run.vertices = room.vertices;
-    run.plain = water ? SHADING_WATER : SHADING_PLAIN;
+    run.plain = water ? SHADING_WATER : run.hue ? SHADING_HUE : SHADING_PLAIN;
+    run.water = water ? -1 : 0;
     run.variants = water ? run.wet : run.dry;
     run.room = &room;
     run.wibble = room.ripple ? kWibble : nullptr;

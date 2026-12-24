@@ -52,6 +52,8 @@
     .equ    MAT_SHADEABLE,  1
     .equ    MAT_HUE,        2
     .equ    MAT_HUE_WET,    4
+    .equ    WATER_BYTES,    206       ! WATER_SHADE's bytes as it was, up to its table
+    .set    WATER_STUB, 0
     .equ    MESH_INSIDE,    1
     .equ    MESH_WATER,     2
     .equ    TRI_PARALLELOGRAM, 1
@@ -278,14 +280,6 @@
 ! colour table for one shade at all four; r0, r5, r6
     .macro  SHADE
 prof_shade_s\@:                 ! the profile's parts (tools/profile_regions.py)
-    mov.l   @(12, r14), r0
-    tst     #MAT_HUE, r0
-    bt      6f
-    bsr     .LhueObject
-    nop
-    bra     3f
-    nop
-6:
     mov.l   @(32, r13), r6      ! shadeGouraud
     mov.b   @(6, r1), r0
     extu.b  r0, r0
@@ -309,7 +303,7 @@ prof_shade_s\@:                 ! the profile's parts (tools/profile_regions.py)
     or      r7, r0
     cmp/pz  r0
     bt      5f
-    bsr     .Ldeep              ! past gouraud's 16 steps (SHADE_DEEP)
+    bsr     .LdeepOrHue         ! past gouraud's 16 steps (SHADE_DEEP)
     nop
     bra     4f
     nop
@@ -372,26 +366,31 @@ prof_shade_e\@:
 
 ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r5, r6, r14
     .macro  WATER_SHADE
-    mov.l   @(12, r14), r0
-    tst     #MAT_HUE, r0
-    bt      6f
-    tst     #MAT_HUE_WET, r0
-    bf      5f
-    bsr     .LhueObject
+8:  mov.l   9f, r0              ! away from here (.hue)
+    jsr     @r0
     nop
     bra     3f
     nop
-5:  mov.l   @(4, r9), r6        ! w1: the table after it, the colours themselves, or a plain face's own
-    shlr16  r0
-    add     r6, r0
-    mov.l   r0, @(4, r9)
-6:  mov.l   @(40, r13), r6      ! shadeLevel
-    mov     #4, r14
-    shll8   r14                 ! 1024
-    WATER   r1
-    WATER   r2
-    WATER   r3
-    WATER   r7
+    .align 2
+9:  .long   .LwaterObject
+    .if WATER_STUB == 0
+    .set    WATER_STUB, 1
+    ! .Ldeep, from the loops: a level on hue rows gives every shade HUE_MARK, to come here (saturn/render.cpp
+    ! hueMarks), and then its faces go to .LhueFace
+.LdeepOrHue:
+    mov     #-64, r0
+    shll8   r0                  ! HUE_MARK
+    cmp/hs  r0, r1
+    bt      7f
+    bra     .Ldeep
+    nop
+7:  mov.l   6f, r0
+    jmp     @r0
+    nop
+    .align 2
+6:  .long   .LhueFace
+    .endif
+    .space  WATER_BYTES - (. - 8b)      ! (what follows stays where it was in the cache)
 3:  shll16  r1
     or      r2, r1
     mov.l   r1, @r10
@@ -818,37 +817,6 @@ _facesMeshAsm:
     .endif
     or      r0, r6
     .endm
-
-    ! a face of an object on hue rows (faces.h MAT_HUE): corners r1, r2, r3, r7 to their gouraud words, on
-    ! the coarse row of the strength its brightest corner takes. r0, r6
-    .align 2
-.LhueObject:
-    mov.b   @(6, r1), r0
-    extu.b  r0, r6
-    .irp    v, r2, r3, r7
-    mov.b   @(6, \v), r0
-    extu.b  r0, r0
-    cmp/hs  r6, r0
-    bt      1f
-    mov     r0, r6
-1:
-    .endr
-    mov.l   .LhueAt, r0
-    mov.l   @r0, r0             ! byShade
-    shll2   r6
-    mov.l   @(r0, r6), r6
-    add     #16, r6             ! past the HueRow's head
-    .irp    v, r1, r2, r3, r7
-    mov.b   @(6, \v), r0
-    extu.b  r0, r0
-    add     r0, r0
-    mov.w   @(r0, r6), \v
-    .endr
-    extu.w  r2, r2
-    rts
-    extu.w  r7, r7
-    .align 2
-.LhueAt:        .long   _gHue
 
     ! a face whose shades r1, r2, r3, r7 take more than gouraud's 16 steps, as
     ! faces.cpp rebaseDeep does it: a colour darkened in place, or a textured
@@ -1851,3 +1819,102 @@ _facesMeshCardsAsm:
 .LfacingHalve:  .short  936
     .align  2
 .LfacingFocal:  .long   _gFocalScaleY  ! a facing card stands upright: its length goes up the screen
+
+! --- under water, and on hue rows ------------------------------------------------
+! After all other code (saturn.ld .hue), so that it moves none of it.
+
+    .section .hue, "ax"
+    .align 2
+    ! corners r1, r2, r3, r7 under water to their gouraud words, the material r14 on hue rows or not; r0, r5, r6, r14
+.LwaterObject:
+    mov.l   @(12, r14), r0
+    tst     #MAT_HUE, r0
+    bt      6f
+    tst     #MAT_HUE_WET, r0
+    bf      5f
+    .irp    v, r1, r2, r3, r7
+    mov.b   @(6, \v), r0
+    extu.b  r0, \v
+    .endr
+    bra     .LhueWords
+    nop
+5:  mov.l   @(4, r9), r6        ! w1: the table after it, the colours themselves, or a plain face's own
+    shlr16  r0
+    add     r6, r0
+    mov.l   r0, @(4, r9)
+6:  mov.l   @(40, r13), r6      ! shadeLevel
+    mov     #4, r14
+    shll8   r14                 ! 1024
+    WATER   r1
+    WATER   r2
+    WATER   r3
+    WATER   r7
+    rts
+    nop
+
+    ! a face in the dry on a level on hue rows: its shades r1, r2, r3, r7, each HUE_MARK | shade, to its
+    ! gouraud table: on the rows, or as other levels' if its colours aren't (gHue.greys); r0, r5, r6
+.LhueFace:
+    .irp    v, r1, r2, r3, r7
+    extu.b  \v, \v
+    .endr
+    mov.l   @(12, r14), r0
+    tst     #MAT_HUE, r0
+    bt      1f
+    sts.l   pr, @-r15
+    bsr     .LhueWords
+    nop
+    bra     2f
+    lds.l   @r15+, pr
+1:  mov.l   .LhueAt, r6
+    mov.l   @(12, r6), r6       ! greys
+    .irp    v, r1, r2, r3, r7
+    mov     \v, r0
+    add     r0, r0
+    mov.w   @(r0, r6), \v
+    .endr
+    mov     r1, r0
+    or      r2, r0
+    or      r3, r0
+    or      r7, r0
+    cmp/pz  r0
+    bt      2f
+    mov.l   .LdeepAt, r0        ! past gouraud's 16 steps
+    jmp     @r0
+    mov.l   @(36, r13), r6      ! the list's cache
+2:  shll16  r1
+    extu.w  r2, r2
+    or      r2, r1
+    mov.l   r1, @r10
+    shll16  r3
+    extu.w  r7, r7
+    or      r7, r3
+    rts
+    mov.l   r3, @(4, r10)
+
+    ! shades r1, r2, r3, r7 to their gouraud words on hue rows (faces.h MAT_HUE): the coarse row of the strength
+    ! the brightest takes; r0, r6
+.LhueWords:
+    mov     r1, r6
+    .irp    v, r2, r3, r7
+    cmp/hs  r6, \v
+    bt      1f
+    mov     \v, r6
+1:
+    .endr
+    mov.l   .LhueAt, r0
+    mov.l   @r0, r0             ! byShade
+    shll2   r6
+    mov.l   @(r0, r6), r6
+    add     #16, r6             ! past the HueRow's head
+    .irp    v, r1, r2, r3, r7
+    mov     \v, r0
+    add     r0, r0
+    mov.w   @(r0, r6), \v
+    .endr
+    extu.w  r2, r2
+    rts
+    extu.w  r7, r7
+    .align 2
+.LhueAt:        .long   _gHue
+.LdeepAt:       .long   _facesDeep

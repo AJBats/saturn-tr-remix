@@ -742,6 +742,7 @@ Room** renderWalk(Room* cameraRoom)
 static uint8 gShadeLevel[32];
 static uint16 gShadeGouraud[SHADE_PLAIN + 32];  // the meshes' and sprites' entries by quarter levels, then the plain
                                                 // gouraud colours (faces.h CommandList.shadeGouraud)
+static uint16* gHueMarks;       // on hue rows (faces.h HUE_MARK): the lists' in its place, its plain colours the same
 static int32 gShadesFaded;      // the levels the ring's fade has them down (shadesFade)
 
 // With the PlayStation's colours (gPs1Colours) the level's colour tables hold their colours as light
@@ -811,6 +812,15 @@ static uint16 objectShadeFine(int32 q, int32 now)
     return objectShade(q >> 2, now);
 }
 
+static void hueMarks()
+{
+    if (!gHueMarks)
+        return;
+    for (int32 q = 0; q < SHADE_PLAIN + 32; q++) {
+        gHueMarks[q] = q < SHADE_PLAIN ? uint16(HUE_MARK | q) : gShadeGouraud[q];
+    }
+}
+
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
 static void shadesBuild(int32 now)
 {
@@ -823,6 +833,7 @@ static void shadesBuild(int32 now)
     for (int32 q = 0; q < SHADE_PLAIN; q++) {
         gShadeGouraud[q] = objectShadeFine(q, now);
     }
+    hueMarks();
 }
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
@@ -1648,7 +1659,11 @@ static void hueCapture(uint16_t* pixels, uint32_t count)
 static void hueInit()
 {
     const bool on = gHueLoaded.on && (!planeLevel() || planeHue());
-    render::facesHueInit(on ? (uint8*)highAlloc(HUE_BYTES) : nullptr, gHueLoaded.codes, gHueLoaded.rgb, gHueLoaded.fine);
+    uint8* const memory = on ? (uint8*)highAlloc(((HUE_BYTES + 3) & ~3) + sizeof(gShadeGouraud)) : nullptr;
+    render::facesHueInit(memory, gHueLoaded.codes, gHueLoaded.rgb, gHueLoaded.fine);
+    render::gHue.greys = gShadeGouraud;
+    gHueMarks = on ? (uint16*)(memory + ((HUE_BYTES + 3) & ~3)) : nullptr;
+    hueMarks();
     screenSpriteCalc(on);
     if (on)
     {
@@ -1985,6 +2000,9 @@ void renderLevelInit()
     }
     crashLog("ROOMTEX", roomTextures);
 
+    shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
+    hueInit();
+
     render::FrameLevel &f = gFrameLevel;
     f.faceSets = storeBytes + store->faceSets;
     f.materials = (const render::Material*)(storeBytes + store->materials);
@@ -1992,7 +2010,7 @@ void renderLevelInit()
     f.textures = (const render::Texture*)level.textures;
     f.palette = level.palette;
     f.sprites = (const render::Sprite*)level.sprites;
-    f.shadeGouraud = gShadeGouraud;
+    f.shadeGouraud = gHueMarks ? gHueMarks : gShadeGouraud;
     f.shadeLevel = gShadeLevel;
     f.shade[0] = vram ? &gShadeCaches[0] : nullptr;     // none without VRAM for the copies
     f.shade[1] = vram ? &gShadeCaches[1] : nullptr;
@@ -2018,8 +2036,6 @@ void renderLevelInit()
     f.meshesByDepth = isCutsceneLevel();
     f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
-    shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
-    hueInit();
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
@@ -2036,6 +2052,7 @@ void renderLevelInit()
 void renderLevelFree()
 {
     gListPending = false;   // its textures are gone
+    gHueMarks = nullptr;
     gRoomLevel = nullptr;
 }
 

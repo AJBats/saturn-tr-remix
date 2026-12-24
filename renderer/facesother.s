@@ -357,15 +357,22 @@ kGlow:
     .short  0x8000, 0xFFFF, 0x8000, 0xF8F0, 0x8000, 0xFFFF, 0x8000, 0xF8F0, 0x8000  ! the chosen row's (06061504)
 
     ! A sprite's gouraud table, by its shade: its Sprite r2, its corners r3, its command r1
-    .section .text.spriteShade, "ax"
+    .section .hue, "ax"         ! after all other code (saturn.ld)
     .align 2
 _spriteShade:
     mov.b   @(6, r3), r0        ! the shade
     extu.b  r0, r9
     mov.w   @(6, r2), r0
+    mov.l   .LhueAt, r10
     tst     #TEX_ATTR_HUE, r0
+    mov.l   @r10, r0            ! byShade, or 0
+    bf      4f
+    tst     r0, r0
     bt/s    1f
     mov.l   @(32, r7), r2       ! the objects' gouraud colours
+    bra     1f
+    mov.l   @(12, r10), r2      ! ... on a level on hue rows (faces.h HueShading.greys)
+4:
     ! on hue rows (faces.h HueShading): the coarse row of its strength
     mov.l   .LhueAt, r2
     mov.l   @r2, r2             ! byShade

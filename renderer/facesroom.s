@@ -67,12 +67,13 @@
     .equ    RUN_SHADE_OF,   360
     .equ    RUN_EDGE_LINES, 364     ! a face over this many lines seen edge on is left out (faces.h EDGE_LINES, DECIDE)
     .equ    RUN_HUE,        368     ! faces.h HueShading, or 0
+    .equ    RUN_WATER,        372     ! below 0 under water
     .ifdef FINE_COMPACT
-    .equ    RUN_COMPACT,    372
-    .equ    RUN_CONV,       376
-    .equ    RUN_STUDY,      380
+    .equ    RUN_COMPACT,    376
+    .equ    RUN_CONV,       380
+    .equ    RUN_STUDY,      384
     .else
-    .equ    RUN_STUDY,      372
+    .equ    RUN_STUDY,      376
     .endif
     .equ    RUN_STUDY_UNUSED, 0     ! DEPTH_STUDY's: a command at a has its corners' depths at this + (a >> 1)
     .equ    BOX_BYTES,      20      ! RoomBox
@@ -99,6 +100,8 @@
     .equ    DEEP_LEVELS,    2   ! ... a room face, near or far, deep (SHADE_DEEP) at every corner, a darkened one
     .equ    SHADING_FAR,    1
     .equ    SHADING_PLAIN,  2
+    .equ    SHADING_HUE,    -2
+    .equ    WATER_ROOM,     224       ! .LwaterShade's bytes as it was
 
     .equ    FACE_UNSEEN_BYTE, 0x40  ! ... can't show from the camera's box (types.h FACE_UNSEEN)
     .equ    FACE_NEAREST_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): measured by its nearest corner (faces.cpp)
@@ -716,7 +719,7 @@
 1:  bsr     .Lvoid
     nop
     bf      .Lnext\sfx
-    bra     .LdoneHop\sfx
+    bra     .LdoneNear
     nop
 
 .Lwithin\sfx:                   ! left out, unless C splits what's near
@@ -738,7 +741,7 @@
     bsr     .LcarefulTri
     nop
     bf      .Lnext\sfx
-    bra     .LdoneHop\sfx
+    bra     .LdoneNear
     nop
     .else
 .Lcut\sfx:
@@ -746,7 +749,7 @@
     bsr     .Lcareful
     nop
     bf      .Lnext\sfx
-    bra     .LdoneHop\sfx
+    bra     .LdoneNear
     nop
     .endif
 
@@ -770,7 +773,7 @@
     nop
 1:  cmp/pz  r0
     bt      2f
-    bra     .LdoneHop\sfx          ! and the list is full
+    bra     .LdoneNear          ! and the list is full
     nop
 2:  cmp/eq  #1, r0
     bf      3f
@@ -893,7 +896,7 @@
     bt      .LFaceLit\sfx
     cmp/pz  r0
     bt      1f
-    bra     .LdoneHop\sfx
+    bra     .LdoneNear
     nop
 1:  bra     .Lnext\sfx
     nop
@@ -1084,18 +1087,6 @@
 .LTailShade\sfx:
     cmp/pz  r13
     bf      .Lwater\sfx
-    mov.l   @(RUN_HUE, gbr), r0
-    tst     r0, r0
-    bt      .LTailGrey\sfx
-    mov.l   @r0, r8             ! hue rows: by shade
-    mov.l   .LhueRowAt\sfx, r0
-    jsr     @r0
-    nop
-    bra     .Lshaded\sfx
-    nop
-    .align 2
-.LhueRowAt\sfx: .long   .LhueRow
-.LTailGrey\sfx:
     TEXTURE_SHADES
     mov     r13, r0
     cmp/eq  #SHADING_PLAIN, r0
@@ -1137,7 +1128,7 @@
     bra     .Lnext\sfx
     nop
 .Lfull\sfx:
-    bra     .LdoneHop\sfx
+    bra     .LdoneNear
     nop
 
 .LfarOrPlain\sfx:
@@ -1366,9 +1357,6 @@ _facesRoomAsm:
 
     .align 2
     FACES   Facing, 0, 1, .LrunDone
-.LdoneHopFacing:                ! .Ldone in its reach
-    bra     .LdoneNear
-    nop
 
 ! --- what the faces share ------------------------------------------------------
 
@@ -1653,36 +1641,12 @@ _facesRoomAsm:
     ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r6, r8,
     ! r14
 .LwaterShade:
-    mov.l   @(RUN_HUE, gbr), r0
-    tst     r0, r0
-    bt      1f
-    mov.l   @r0, r8
-    mov.b   @(5, r9), r0
-    tst     #8, r0              ! PMOD_LUT16
-    bf      2f
-    mov.l   .LwaterHue, r0      ! its mean colour alone, a palette number: as in the dry
+    mov.l   .LwaterAt, r0       ! away from here (.hue), and with it a dry face on hue rows (r13 SHADING_HUE)
     jmp     @r0
     nop
     .align 2
-.LwaterHue:     .long   .LhueRow
-2:  mov     r8, r6              ! hue rows: the water's tint is an add to the colours, on their RGB copy
-    add     #-4, r6
-    mov.l   @r6, r0
-    mov.l   @(4, r9), r6
-    add     r6, r0
-    mov.l   r0, @(4, r9)
-1:
-    mov.l   @(RUN_SHADE_LEVEL, gbr), r0
-    mov     r0, r6
-    mov     #4, r14
-    shll8   r14                 ! 1024
-    WATER   r1
-    WATER   r2
-    WATER   r3
-    WATER   r7
-    TABLE
-    rts
-    nop
+.LwaterAt:      .long   .LtailWater
+    .space  WATER_ROOM - (. - .LwaterShade)     ! (what follows stays where it was in the cache)
 
 .LvoidNone:
     rts
@@ -1876,8 +1840,6 @@ _facesRoomAsm:
     FACES   Any, 0, 0, .LrunDone
 
     .align 2
-.LdoneHopAny:
-.LdoneHopTri:
 .LdoneNear:                     ! .Ldone in reach of all three
     mov.l   .LdoneAt, r0
     jmp     @r0
@@ -1885,78 +1847,6 @@ _facesRoomAsm:
     .align 2
 .LdoneAt:       .long   .Ldone
     FACES   Tri, 1, 0, .LdoneNear
-
-    ! a face on hue rows (faces.h HueShading): corners r1, r2, r3, r7 to their gouraud table by r8,
-    ! byShade or byCode, or none: about one light all over, through a copy of its colour table. The
-    ! row is the one r8 gives for the least of the four, the brightest corner; its fine words, on the
-    ! copy of the colour table the row tells (word 1 moved on), if the greatest, the darkest corner, is
-    ! at or under its limit and the face has its texture. r0, r1 .. r3, r6 .. r8, r13, r14
-.LhueRow:
-    .irp    v, r1, r2, r3, r7
-    mov.b   @(6, \v), r0
-    extu.b  r0, \v
-    .endr
-    mov     r1, r14             ! least
-    mov     r1, r13             ! greatest
-    .irp    v, r2, r3, r7
-    cmp/hi  \v, r14
-    bf      1f
-    mov     \v, r14
-1:  cmp/hi  r13, \v
-    bf      2f
-    mov     \v, r13
-2:
-    .endr
-    mov     r14, r0
-    shll2   r0
-    mov.l   @(r0, r8), r6       ! the HueRow
-    mov.b   @(5, r9), r0
-    tst     #8, r0              ! PMOD_LUT16: else its mean colour alone, on the coarse rows
-    bt/s    4f
-    mov     #-1, r8
-    mov.l   @(4, r6), r0
-    cmp/gt  r0, r13
-    bt/s    4f                  ! too dark for the fine words
-    mov     #1, r8              ! the coarse words' tolerance
-    mov.l   @r6, r8
-    mov.l   @(4, r9), r0
-    add     r8, r0
-    mov.l   r0, @(4, r9)        ! word 1: the copy
-    mov.l   @(12, r6), r8       ! the fine words' tolerance
-    mov.l   @(8, r6), r0
-    bra     5f
-    add     r0, r6
-4:  add     #16, r6
-5:  .irp    v, r1, r2, r3, r7
-    mov     \v, r0
-    add     r0, r0
-    mov.w   @(r0, r6), \v
-    .endr
-    mov     r14, r0             ! the words fall as the shades rise: the brightest corner's is the greatest
-    add     r0, r0
-    mov.w   @(r0, r6), r14
-    mov     r13, r0
-    add     r0, r0
-    mov.w   @(r0, r6), r0
-    sub     r0, r14
-    cmp/gt  r8, r14
-    bt      .LhueTable
-    mov.l   @(RUN_SHADE, gbr), r0
-    tst     r0, r0
-    bt      .LhueTable          ! no copies
-    add     r2, r1              ! about one light: the mean
-    add     r3, r1
-    add     r7, r1
-    add     #2, r1
-    mov.l   .LhueCopy, r6
-    jmp     @r6
-    shlr2   r1
-.LhueTable:
-    TABLE
-    rts
-    nop
-    .align 2
-.LhueCopy:      .long   .LcopyOf
 
 ! --- near the camera, as the original (faces.cpp, issue 263) --------------------
 
@@ -2381,7 +2271,7 @@ _facesRoomNear:
     ! .LnearSplit's first level, the corners copied with the steps they take off for shades
     ! (faces.cpp gStepShades); as they are under water
 .LnearFine:
-    mov.l   @(RUN_PLAIN, gbr), r0
+    mov.l   @(RUN_WATER, gbr), r0
     cmp/pz  r0
     bt      1f
     bra     .LnearSplit
@@ -2885,7 +2775,7 @@ _facesRoomNear:
     extu.b  r0, r0
     cmp/hs  r8, r0
     bf      8f
-    mov.l   @(RUN_PLAIN, gbr), r0
+    mov.l   @(RUN_WATER, gbr), r0
     cmp/pz  r0
     bf      8f
     mov.l   @r15, r0            ! the clip flags ored
@@ -3128,7 +3018,7 @@ _facesRoomNear:
 5:  BUCKET
     LINK
     QUAD_CORNERS
-    mov.l   @(RUN_PLAIN, gbr), r0
+    mov.l   @(RUN_WATER, gbr), r0
     cmp/pz  r0
     bf      8f
     mov.l   @(RUN_HUE, gbr), r0
@@ -3196,7 +3086,7 @@ _facesRoomNear:
     .endif
 .LnearDeep:     .long   .LdeepStub
 .LnearHueRow:   .long   .LhueRow
-.LnearWater:    .long   .LwaterShade
+.LnearWater:    .long   .LpieceWet
 
 ! --- slivers --------------------------------------------------------------------
 !
@@ -3463,14 +3353,7 @@ _facesRoomNear:
     mov.l   .LsliverWater, r0
     jmp     @r0
     nop
-1:  mov.l   @(RUN_HUE, gbr), r0
-    tst     r0, r0
-    bt      2f
-    mov.l   @r0, r8
-    mov.l   .LsliverHue, r0
-    jmp     @r0
-    nop
-2:  TEXTURE_SHADES
+1:  TEXTURE_SHADES
     mov     r13, r0
     cmp/eq  #SHADING_PLAIN, r0
     bf      3f
@@ -3511,15 +3394,14 @@ _facesRoomNear:
 .LsliverLevels: .short  NEAR_LEVELS * 1057
 
     .align  2
-.LsliverWater:  .long   .LwaterShade
+.LsliverWater:  .long   .LtailWater
 .LsliverFar:    .long   .LfarShade
-.LsliverHue:    .long   .LhueRow
 .LsliverDeep:   .long   .LdeepStub
 .LsliverLevel:  .long   .LlevelShade
 
     ! ... as .LnearDraw does a piece's
 .LsliverShadePiece:
-    mov.l   @(RUN_PLAIN, gbr), r0
+    mov.l   @(RUN_WATER, gbr), r0
     cmp/pz  r0
     bt      1f
     mov.l   .LpieceWater, r0
@@ -3556,8 +3438,133 @@ _facesRoomNear:
     nop
 
     .align  2
-.LpieceWater:   .long   .LwaterShade
+.LpieceWater:   .long   .LpieceWet
 .LpieceHue:     .long   .LhueRow
     .ifdef FINE_LIGHT
 .LpieceSteps:   .long   _gStepShades
     .endif
+
+! --- under water, and on hue rows ------------------------------------------------
+! After all other code (saturn.ld .hue), so that it moves none of it.
+
+    .section .hue, "ax"
+    .align 2
+    ! the gouraud table of corners r1, r2, r3, r7 of a face that isn't in the dry as it always was, r13 its
+    ! shading: under water, or on hue rows; r0 .. r3, r6 .. r8, r13, r14
+.LtailWater:
+    mov     r13, r0
+    cmp/eq  #SHADING_HUE, r0
+    bf      .LwetShade
+    mov.l   @(RUN_HUE, gbr), r0
+    bra     .LhueRow
+    mov.l   @r0, r8             ! by shade
+.LwetShade:
+    mov.l   @(RUN_HUE, gbr), r0
+    tst     r0, r0
+    bt      .LwetGrey
+    mov.l   @r0, r8
+    mov.b   @(5, r9), r0
+    tst     #8, r0              ! PMOD_LUT16
+    bf      2f
+    bra     .LhueRow            ! its mean colour alone, a palette number: as in the dry
+    nop
+2:  mov     r8, r6              ! the water's tint is an add to the colours, on their RGB copy
+    add     #-4, r6
+    mov.l   @r6, r0
+    mov.l   @(4, r9), r6
+    add     r6, r0
+    mov.l   r0, @(4, r9)
+.LwetGrey:
+    mov.l   @(RUN_SHADE_LEVEL, gbr), r0
+    mov     r0, r6
+    mov     #4, r14
+    shll8   r14                 ! 1024
+    WATER   r1
+    WATER   r2
+    WATER   r3
+    WATER   r7
+    TABLE
+    rts
+    nop
+
+    ! the same for a piece near the camera, under water: r13 kept
+.LpieceWet:
+    sts.l   pr, @-r15
+    bsr     .LwetShade
+    mov.l   r13, @-r15
+    mov.l   @r15+, r13
+    lds.l   @r15+, pr
+    rts
+    nop
+
+    ! a face on hue rows (faces.h HueShading): corners r1, r2, r3, r7 to their gouraud table by r8,
+    ! byShade or byCode, or none: about one light all over, through a copy of its colour table. The
+    ! row is the one r8 gives for the least of the four, the brightest corner; its fine words, on the
+    ! copy of the colour table the row tells (word 1 moved on), if the greatest, the darkest corner, is
+    ! at or under its limit and the face has its texture. r0, r1 .. r3, r6 .. r8, r13, r14
+.LhueRow:
+    .irp    v, r1, r2, r3, r7
+    mov.b   @(6, \v), r0
+    extu.b  r0, \v
+    .endr
+    mov     r1, r14             ! least
+    mov     r1, r13             ! greatest
+    .irp    v, r2, r3, r7
+    cmp/hi  \v, r14
+    bf      1f
+    mov     \v, r14
+1:  cmp/hi  r13, \v
+    bf      2f
+    mov     \v, r13
+2:
+    .endr
+    mov     r14, r0
+    shll2   r0
+    mov.l   @(r0, r8), r6       ! the HueRow
+    mov.b   @(5, r9), r0
+    tst     #8, r0              ! PMOD_LUT16: else its mean colour alone, on the coarse rows
+    bt/s    4f
+    mov     #-1, r8
+    mov.l   @(4, r6), r0
+    cmp/gt  r0, r13
+    bt/s    4f                  ! too dark for the fine words
+    mov     #1, r8              ! the coarse words' tolerance
+    mov.l   @r6, r8
+    mov.l   @(4, r9), r0
+    add     r8, r0
+    mov.l   r0, @(4, r9)        ! word 1: the copy
+    mov.l   @(12, r6), r8       ! the fine words' tolerance
+    mov.l   @(8, r6), r0
+    bra     5f
+    add     r0, r6
+4:  add     #16, r6
+5:  .irp    v, r1, r2, r3, r7
+    mov     \v, r0
+    add     r0, r0
+    mov.w   @(r0, r6), \v
+    .endr
+    mov     r14, r0             ! the words fall as the shades rise: the brightest corner's is the greatest
+    add     r0, r0
+    mov.w   @(r0, r6), r14
+    mov     r13, r0
+    add     r0, r0
+    mov.w   @(r0, r6), r0
+    sub     r0, r14
+    cmp/gt  r8, r14
+    bt      .LhueTable
+    mov.l   @(RUN_SHADE, gbr), r0
+    tst     r0, r0
+    bt      .LhueTable          ! no copies
+    add     r2, r1              ! about one light: the mean
+    add     r3, r1
+    add     r7, r1
+    add     #2, r1
+    mov.l   .LhueCopy, r6
+    jmp     @r6
+    shlr2   r1
+.LhueTable:
+    TABLE
+    rts
+    nop
+    .align 2
+.LhueCopy:      .long   .LcopyOf

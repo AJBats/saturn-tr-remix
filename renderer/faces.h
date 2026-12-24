@@ -136,8 +136,12 @@ struct HueShading
     const uint8_t* code;                // +4 each shade's step code, for near pieces (they share the
                                         //    light between corners in entries, as VDP1 does)
     const HueRow* const* byCode;        // +8 as byShade, by step code
+    const uint16_t* greys;              // +12 the objects' entries as on other levels, for what isn't on the rows:
+                                        //     CommandList.shadeGouraud has marks there
 };
 extern HueShading gHue asm("_gHue");
+#define HUE_MARK        0xC000          // | a shade: the entries of CommandList.shadeGouraud on a level on hue rows, which
+                                        // take every object's face out of the loops to facesmesh.s .LhueFace
 // The tables in 'memory' (HUE_BYTES), gHue on them, from codes: each room shade's step code, the
 // level's (tools/huerows.py step_codes), rgb and fine: the copies' distances (0: none).
 // memory nullptr: off.
@@ -550,7 +554,7 @@ void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* lev
                      const int32_t* unionClip);
 
 // A face's shading in facesroom.s.
-enum RoomShading { SHADING_WATER = -1, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };
+enum RoomShading { SHADING_HUE = -2, SHADING_WATER, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };
 
 // A variant of a room texture in the cache (a mip level, turned or not) as
 // facesroom.s draws it.
@@ -613,12 +617,13 @@ struct RoomRun
     const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
     int32_t edgeLines;          // +364 RoomTextures'
     const HueShading* hue;      // +368 &gHue on a level on hue rows, else none
+    int32_t water;              // +372 below 0 under water
 #ifdef FINE_COMPACT
-    const int8_t* compact;      // +372 gRebaseCompact: by class, the steps off for shades 128 .. 255
-    const uint16_t* conv;       // +376 a gouraud entry by steps off (-18 .. 47), at 0
+    const int8_t* compact;      // +376 gRebaseCompact: by class, the steps off for shades 128 .. 255
+    const uint16_t* conv;       // +380 a gouraud entry by steps off (-18 .. 47), at 0
 #endif
 #ifdef DEPTH_STUDY
-    uintptr_t study;            // +372 the list's (+380 with FINE_COMPACT)
+    uintptr_t study;            // +376 the list's (+384 with FINE_COMPACT)
 #endif
     const BoxSeen* seen;        // the frame's solid boxes (rooms.h roomsBoxes), for facesRoom
     int32_t seenCount;
