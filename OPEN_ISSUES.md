@@ -723,7 +723,7 @@ files (and PC TR1, which TRX plays) still have.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
 ### 474. A door standing in the next room flashes black
-*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on branch door-black; not on main*
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24)*
 
 - Seen 2026-12-23 checking 470: LEVEL2 item 27 (room 21), open, hanging into the flooded room 26, her swimming toward it: solid black for 18 of 169 pictures in three stretches, else its own teal.
 - **Cause:** ours. A room seen through windows of under 256 pixels alone fades to black (renderer/rooms.h ROOM_FADE_DARK), and what stands in it with it. The door is room 21's, but its leaf is in room 26, in plain sight. With the tiny window test poked off, the same 18 pictures change and no other.
