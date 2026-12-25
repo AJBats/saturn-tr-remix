@@ -17,6 +17,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import housekeep
 import trsat
 
 RAW = 2352
@@ -335,6 +336,7 @@ def main():
             unlit(f, exe_lba, text, a.number)
         if a.light is not None:
             one_light(f, exe_lba, text, a.light)
+    housekeep.record_disc(a.out)        # it goes an hour after its last use: this command makes it again
     print(f'{a.out}/tomb.cue: {a.level}, Lara room {room} at {x} {y} {z} heading {yaw:#06x}')
 
 

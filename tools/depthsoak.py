@@ -15,7 +15,9 @@ gone back to (`at`), by its game tick.
                                                             the screen in motion around ticks of one level, OUT/TICK.webp
     python -I tools/depthsoak.py frames build/ds_NAME build/bot/CHAIN.rpl NAME LEVEL OUT TICK [TICK ...]
                                                             frames at ticks of one level, with the camera, OUT/TICK.npz
-    python -I tools/depthsoak.py score NAME [--jobs 8]      each frame's scores beside it (may run while workers do)
+    python -I tools/depthsoak.py score NAME [--jobs 8]      each frame's scores beside it (may run while workers do);
+                                                            a frame with nothing wrong goes then: a set for
+                                                            depthcolumn.py or top20.py needs --keep-frames
     python -I tools/depthsoak.py rank NAME                  the worst pairs (what was painted over what), by level
 """
 import argparse
@@ -37,6 +39,7 @@ REC = struct.Struct('>IHHiiiHHHhII')    # tools/replaycheck.py's: tick, level, r
 RING = 64
 STEP = 240
 ROOMS_CONTEXT = 192     # sizeof(RoomsContext)
+LEAST = 20          # wrong pixels of one thing over another that make a frame worth keeping
 IDLE = 30000        # a worker with no frame drawn for this long ends (the longest video runs under 9000)
 
 
@@ -313,7 +316,7 @@ _vdp1 = None
 def score_one(job):
     """A frame's scores beside it (FRAME.json), unless they are there."""
     global _vdp1
-    npz, rel, absolute = job
+    npz, rel, absolute, clean_goes = job
     if os.path.exists(npz[:-4] + '.json'):
         return 0
     if _vdp1 is None:
@@ -326,12 +329,14 @@ def score_one(job):
     with open(npz[:-4] + '.json.tmp', 'w') as f:
         json.dump(result, f)
     os.replace(npz[:-4] + '.json.tmp', npz[:-4] + '.json')
+    if clean_goes and 'error' not in result and not any(n >= LEAST for _, _, n in result.get('pairs', [('', '', LEAST)])):
+        os.remove(npz)
     return 1
 
 
 def score(a):
     from multiprocessing import Pool
-    jobs = [(p, 0.01, 4) for p in sorted(glob.glob(f'{ds.OUT}/{a.name}_*/*.npz'))]
+    jobs = [(p, 0.01, 4, not a.keep_frames) for p in sorted(glob.glob(f'{ds.OUT}/{a.name}_*/*.npz'))]
     with Pool(a.jobs) as pool:
         done = sum(pool.imap_unordered(score_one, jobs, chunksize=4))
     print(f'{done} frames scored, {len(jobs)} in all', flush=True)
@@ -372,9 +377,10 @@ def main():
     p = sub.add_parser('score')
     p.add_argument('name')
     p.add_argument('--jobs', type=int, default=8)
+    p.add_argument('--keep-frames', action='store_true', help='the frames with nothing wrong stay as well')
     p = sub.add_parser('rank')
     p.add_argument('name')
-    p.add_argument('--least', type=int, default=20, help='wrong pixels of one thing over another, in a frame, to count')
+    p.add_argument('--least', type=int, default=LEAST, help='wrong pixels of one thing over another, in a frame, to count')
     p.add_argument('--top', type=int, default=40)
     for name in ('run', 'leader', 'worker', 'at', 'clip', 'frames'):
         p = sub.add_parser(name)

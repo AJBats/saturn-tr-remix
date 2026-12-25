@@ -2,9 +2,12 @@
 running: its own automation and home folders (build/view_NAME_ipc, _home; the
 home a copy of the main checkout's settings and firmware), sound on.
 
-    python -I tools/view.py NAME CUE [--shot FRAME FILE | --mute] [--home DIR]
+    python -I tools/view.py NAME CUE [--state FILE] [--shot FRAME FILE | --mute] [--home DIR]
 
 --home: the settings and firmware to copy instead (the PlayStation's: the main checkout's build/ps1/home).
+
+--state: starts from this save state instead of booting. Several places to play need one disc of a build and a state
+each, not a disc each: a disc built to start elsewhere differs in a few sectors, and its state plays on the first disc.
 
 --mute: a window without sound (a second one beside the first). With --shot, no window to play: runs to FRAME, saves a screenshot and quits.
 The window stays until the user closes it; this script returns once the game
@@ -17,6 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import medhome  # noqa: E402
 from maintree import MAIN  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,11 +46,7 @@ def main():
     except PermissionError:
         sys.exit(f'a Mednafen is already running on {home}')
     os.makedirs(ipc, exist_ok=True)
-    os.makedirs(os.path.join(home, 'firmware'), exist_ok=True)
-    shutil.copy(os.path.join(seed, 'mednafen.cfg'), home)
-    for f in os.listdir(os.path.join(seed, 'firmware')):
-        if not os.path.exists(os.path.join(home, 'firmware', f)):
-            shutil.copy(os.path.join(seed, 'firmware', f), os.path.join(home, 'firmware', f))
+    medhome.make(home, seed)
     action, ack_file = os.path.join(ipc, 'mednafen_action.txt'), os.path.join(ipc, 'mednafen_ack.txt')
     for f in (action, ack_file):
         if os.path.exists(f):
@@ -94,6 +94,9 @@ def main():
         if time.time() > deadline:
             sys.exit('Mednafen was not ready in 60 s')
         time.sleep(0.2)
+    if '--state' in sys.argv:
+        state = os.path.abspath(sys.argv[sys.argv.index('--state') + 1]).replace('\\', '/')
+        send(f'load_state {state}', 'ok load_state')
     if shot:
         send(f'run_to_frame {shot[0]}', 'done run_to_frame', 600)
         if os.path.exists(shot[1]):     # Mednafen leaves a file that is there as it is

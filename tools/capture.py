@@ -41,6 +41,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import maintree  # noqa: E402
 import medguard  # noqa: E402
+import medhome  # noqa: E402
 # (a worktree has no toolchain of its own: the main checkout's)
 TOOLS = ROOT if os.path.exists(os.path.join(ROOT, 'toolchain')) else maintree.MAIN
 NM = os.path.join(TOOLS, 'toolchain/gcc-14.2.0/sh2eb-elf/bin/sh2eb-elf-nm')
@@ -139,14 +140,16 @@ class Mednafen:
         self.ipc = os.path.join(ROOT, f'build/{name}_ipc')
         home = os.path.join(ROOT, f'build/{name}_home')
         os.makedirs(self.ipc, exist_ok=True)
+        self.home = None
         if not os.path.exists(os.path.join(home, 'mednafen.cfg')):
             # trace.py's home holds the calibrated settings and the firmware
             seed = os.path.join(ROOT, 'build/trace_home')
             if not os.path.exists(os.path.join(seed, 'mednafen.cfg')):
+                seed = os.path.join(maintree.MAIN, 'build/trace_home')
+            if not os.path.exists(os.path.join(seed, 'mednafen.cfg')):
                 sys.exit(f'{seed} needs a mednafen.cfg and firmware/ (see trace.py)')
-            os.makedirs(home, exist_ok=True)
-            shutil.copy(os.path.join(seed, 'mednafen.cfg'), home)
-            shutil.copytree(os.path.join(seed, 'firmware'), os.path.join(home, 'firmware'))
+            medhome.make(home, seed)
+            self.home = home if life is not None else None      # ours to clear once it has ended (quit)
         lock = os.path.join(home, 'mednafen.lck')
         try:
             if os.path.exists(lock):
@@ -261,6 +264,8 @@ class Mednafen:
                 # stuck: it would keep the lock on this name
                 self.proc.kill()
                 self.proc.wait()
+            if self.home:
+                medhome.clear(self.home)
 
 
 class Memory:
