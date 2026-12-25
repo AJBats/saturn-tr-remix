@@ -424,7 +424,8 @@ endif
 ifeq ($(HUE_ROWS)$(PS1_PALETTE)$(PS1_LIGHTING),111)
 GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,HUEDATA/$(l).$(e)=build/data_hue/$(l).$(e)))
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,HUEDATA/$(l).$(e)=build/data_hue/$(l).$(e)))
-GAME_DATA_SECTORS := 50000
+# the data track these four sets need, not mkdisc.py's own length: with the retail videos in it, or without
+GAME_DATA_SECTORS := $(if $(FMV_PS1),50000,125000)
 endif
 endif
 endif
