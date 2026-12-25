@@ -557,6 +557,16 @@ _facesShimmersDrawAsm:
     .align 4
 .Ldraw:
     PROJECT r14, .Lskip
+    ! its distance, about, as faces.h facesFan: z / 16 by its x's rate. Past 1024 on the frame it's some other x's.
+    mov     r4, r0
+    shlr2   r0
+    mov.l   .LfanRatesAt, r2
+    and     #0xFE, r0
+    mov.w   @(r0,r2), r0
+    mulu.w  r0, r8
+    sts     macl, r8
+    shll    r8
+    shlr16  r8
     mov.b   @(L_LEVEL,r14), r0
     shll2   r0
     mov     r0, r6
@@ -584,25 +594,8 @@ _facesShimmersDrawAsm:
     mov.l   r4, @(12,r12)
     mov.l   .Lw0Art, r4
 .Llink:
-    ! faces.cpp linked: r4 its first word, r8 z / 16. S_LIMIT keeps z / 16 and BUCKET_ON within the buckets.
-    ! ... by its distance about, as faces.h facesFan
-    mov.w   @(12,r12), r0
-    add     r0, r0
-    mov     #-88, r1
-    shll2   r1
-    add     r1, r0
-    muls.w  r0, r0
-    sts     macl, r0
-    shlr8   r0
-    mov     #105, r1
-    shll2   r1
-    shll2   r1
-    add     r1, r0
-    mulu.w  r0, r8
-    sts     macl, r8
-    shlr8   r8
-    shlr2   r8
-    shlr    r8
+    ! faces.cpp linked: r4 its first word, r8 its distance. S_LIMIT, and .LfanRates' last, keep it and BUCKET_ON within
+    ! the buckets.
     add     #BUCKET_ON, r8
     add     r8, r8
     mov     r8, r0
@@ -693,5 +686,18 @@ _facesShimmersDrawAsm:
     .align 2
 .Lw0Art:        .long 0x10000000    ! CMD_NORMAL_SPRITE | CMD_JUMP
 .Lw0Line:       .long 0x10060000    ! CMD_LINE | CMD_JUMP
+.LfanRatesAt:   .long .LfanRates
+
+    ! by x / 8 on the frame: 16 * (OT_FAN + ((2 * x - OT_CENTRE) ^ 2 >> 8)), past the frame's side as at it
+    .align 4
+.LfanRates:
+    .set    at, 8 - 352
+    .rept   128
+    .if at > 352
+    .set    at, 352
+    .endif
+    .short  16 * (1680 + ((at * at) >> 8))
+    .set    at, at + 16
+    .endr
 
     .endif
