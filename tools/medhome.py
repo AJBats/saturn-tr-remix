@@ -17,6 +17,7 @@ SHARED = ('sega_101.bin', 'mpr-17933.bin')      # not the PlayStation's: scripts
 SETTINGS = 'mednafen.cfg'
 LOCK = 'mednafen.lck'
 MAX_NAMES = 1000        # NTFS allows a file 1023
+AGE = 946684800         # the shared copies' date, 2000: a new link must not make a folder look worked in
 
 
 def read(path):
@@ -34,6 +35,7 @@ def shared_copy(name, data, main=None):
             temp = f'{path}.{os.getpid()}'
             with open(temp, 'wb') as f:
                 f.write(data)
+            os.utime(temp, (AGE, AGE))
             links.lock(temp)
             try:
                 os.rename(temp, path)
