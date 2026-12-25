@@ -2525,6 +2525,9 @@ enum StringID {
     , STR_OPT_DETAIL_FILTER
     , STR_OPT_DETAIL_LIGHTING
     , STR_OPT_DETAIL_ANTI_CRUNCH
+#ifdef HUE_ROWS
+    , STR_OPT_DETAIL_HUE
+#endif
     , STR_OPT_DETAIL_SHADOWS
     , STR_OPT_DETAIL_WATER
     , STR_OPT_DETAIL_VSYNC
@@ -2811,7 +2814,7 @@ struct Progress
     StartInfo starts[LVL_MAX];
     uint8 position;
     uint8 bonus;        // the game finished: the bonus game (retail's 0x06092491, saved with the rest)
-    uint8 ps1Colours;   // gPs1ColoursWanted (bit 0) and gAntiCrunchWanted (bit 1) as the game was saved
+    uint8 ps1Colours;   // gPs1ColoursWanted (bit 0), gAntiCrunchWanted (bit 1) and gHueWanted (bit 2) as the game was saved
     uint8 shadows;      // gShadowsOriginal (bit 0) and gResolutionTall (bit 1) as the game was saved
 };
 
@@ -2869,12 +2872,19 @@ extern uint8 gPs1Colours;
 // Anti-Crunch: the Remix levels with the crunch lab's room textures (tools/texart.py), where the disc has them
 // (osAntiCrunch): the Graphics item's choice, saved with the game, which the next Remix level loaded takes
 extern uint8 gAntiCrunchWanted;
+#ifdef HUE_ROWS
+// Multiply Light, an experiment: the Remix levels on hue rows (tools/huerows.py), whose light multiplies their
+// colours as the PlayStation's does, where the disc has them (osHueRows): the Graphics item's choice, saved with
+// the game, which the next Remix level loaded takes. A level has Anti-Crunch or this, so one turned on turns the
+// other off. Make's HUE_ROWS=0 leaves all of it out, code and levels.
+extern uint8 gHueWanted;
+#endif
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it
 extern uint8 gResolutionTall;       // the Graphics item's Resolution: 240 lines, not the original's 224
 // the Graphics items changed since power-on (GRAPHICS_LIGHTING, ...): a load keeps the player's choice for those
 // and takes the saved game's for the rest
 extern uint8 gGraphicsChanged;
-enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2, GRAPHICS_RESOLUTION = 4, GRAPHICS_ANTI_CRUNCH = 8 };
+enum { GRAPHICS_LIGHTING = 1, GRAPHICS_SHADOWS = 2, GRAPHICS_RESOLUTION = 4, GRAPHICS_ANTI_CRUNCH = 8, GRAPHICS_HUE = 16 };
 extern SaveFile gSaveFile;
 
 extern int32 gCurTrack;
@@ -3348,6 +3358,9 @@ void osDrawDebug(); // the platform's debug menu and lines, and the fps counter,
 void osSetGamma(int32 gamma);   // the screen's colour offsets on gGamma
 bool osPs1Colours();            // the disc has the levels in the PlayStation's colours
 bool osAntiCrunch();            // ... and those again with the crunch lab's room textures
+#ifdef HUE_ROWS
+bool osHueRows();               // ... and those again on hue rows
+#endif
 void osDimTitle(bool dim);      // the title's picture dimmed under the Controls page
 void osFadeOut();               // the frame shown to black, returning when it is
 bool osCheckSave();

@@ -86,7 +86,7 @@ LEFTOVER_MAX_MB = 10
 RESULTS = {'.py', '.sh', '.c', '.cpp', '.patch', '.diff', '.md', '.html', '.json', '.jsonl', '.csv', '.txt', '.log', '.rpl',
            '.route', '.mcs', '.bkr'} | {f'.mc{i}' for i in range(10)}     # under build/, what a build can't make again
 RESULT_MAX_MB = 2
-NOT_RESULTS = {'obj', 'gen', 'data', 'data_ps1', 'data_anti', 'planes', 'site-packages', '__pycache__'}
+NOT_RESULTS = {'obj', 'gen', 'data', 'data_ps1', 'data_anti', 'data_hue', 'planes', 'site-packages', '__pycache__'}
 DISC_FILES = {'.iso', '.bin', '.cue', '.elf', '.map'}
 RETAIL_CUE = ('external_resources', 'tomb_raider_usa', 'Tomb Raider (USA).cue')
 MAX_NAMES = 1023                # names NTFS allows one file

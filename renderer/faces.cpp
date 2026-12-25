@@ -270,6 +270,7 @@ void facesStepShades()
 #endif
 uint8_t gRebaseClassOf[REBASE_SLOTS];
 const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
+#ifdef HUE_ROWS
 
 // Hue rows (faces.h HueShading). A step code is 4 x the coarse entries a light lies below light 1.1^10
 // (in units of the light that leaves a colour table as it is, PS1_BASE 13): HUE_CODE0 the neutral
@@ -348,6 +349,7 @@ void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb, uint
     gHue.code = codes;
     gHue.byCode = codeRows;
 }
+#endif
 uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A room face's table past 16 steps of span, by its texture.
@@ -516,7 +518,11 @@ static inline const uint16_t* roomShades(uint32_t w1)
 // so distant things fade to teal (render.cpp waterGouraud).
 static inline uint32_t waterColour(const CommandList &list, const Vertex* v)
 {
+#ifdef HUE_ROWS
     int32_t c = (list.shadeLevel ? list.shadeLevel : gHue.levels)[v->g >> SHADE_FINE];
+#else
+    int32_t c = list.shadeLevel[v->g >> SHADE_FINE];
+#endif
     int32_t r = c;
     if (v->z > 1024)
     {
@@ -592,6 +598,7 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
 static inline void shade(CommandList &list, const Material &m, Shading shading,
                          const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
+#ifdef HUE_ROWS
     if (shading == SHADE_WATER && (m.flags & MAT_HUE_WET))
     {
         list.cmd[1] += m.flags >> 16;
@@ -605,6 +612,9 @@ static inline void shade(CommandList &list, const Material &m, Shading shading,
         return;
     }
     shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, gHue.byShade ? gHue.greys : list.shadeGouraud, a, b, c, d);
+#else
+    shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, list.shadeGouraud, a, b, c, d);
+#endif
 }
 
 // VDP1 draws a quad as lines from edge AD to edge BC, each ending at its
@@ -925,6 +935,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[6] = d->xy;
     // near and far alike: corners about a level take a shaded copy (facesroom.s NEAR_LEVELS, .LfarShade)
     Shading shading = flags & FACE_WATER ? SHADE_WATER : SHADE_FAR;
+#ifdef HUE_ROWS
     if (gHue.byShade && shading == SHADE_WATER && !(w[1] & (PMOD_LUT16 << 16))) {
         shading = SHADE_FAR;    // its mean colour alone, a palette number: as in the dry
     }
@@ -969,6 +980,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         linked(list, w[0], depth);
         return;
     }
+#endif
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
           flags & FACE_STEPS ? gStepShades :
@@ -1692,6 +1704,7 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     uint32_t w[3];
     roomMaterial(t, flags, w);
 #ifdef FINE_LIGHT
+#ifdef HUE_ROWS
     if (!(flags & FACE_WATER) && gHue.byShade)
     {
         // hue rows: their step codes, the light in entries
@@ -1702,6 +1715,9 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         flags |= FACE_STEPS;
     }
     else if (!(flags & FACE_WATER))
+#else
+    if (!(flags & FACE_WATER))
+#endif
     {
         const uint16_t* shades = roomShades(w[1]);
         a.v.g = stepCode(shades[a.v.g]);
@@ -2932,8 +2948,10 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
               offsetof(RoomRun, edgeLines) == 364 &&
+#ifdef HUE_ROWS
               offsetof(RoomRun, hue) == 368 && offsetof(RoomRun, water) == 372 &&
               offsetof(HueShading, greys) == 12 && offsetof(HueShading, levels) == 16 &&
+#endif
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -3049,7 +3067,9 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
 #endif
     run.shadeGouraud = (const uint16_t*)&gShadeRebase;
     run.shadeOf = gRebaseShadeOf;
+#ifdef HUE_ROWS
     run.hue = gHue.byShade ? &gHue : nullptr;
+#endif
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;
     run.list = &list;
@@ -3078,7 +3098,11 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
         rv.step = (DETAIL_SLOT_SIZE >> 2 * level) >> 3;
         rv.size = offsetof(RoomMaterial, sizes) + 2 * v;
         rv.turned = v & 1;
+#ifdef HUE_ROWS
         rv.shading = run.hue ? SHADING_HUE : level ? SHADING_FAR : SHADING_NEAR;
+#else
+        rv.shading = level ? SHADING_FAR : SHADING_NEAR;
+#endif
         rv.variant = kVariants[v];
         run.wet[v] = rv;
         run.wet[v].shading = SHADING_WATER;
@@ -3154,8 +3178,12 @@ void facesRoom(const FaceRoom &room, RoomRun &run)
 #endif
     bool water = room.flags & FACE_WATER;
     run.vertices = room.vertices;
+#ifdef HUE_ROWS
     run.plain = water ? SHADING_WATER : run.hue ? SHADING_HUE : SHADING_PLAIN;
     run.water = water ? -1 : 0;
+#else
+    run.plain = water ? SHADING_WATER : SHADING_PLAIN;
+#endif
     run.variants = water ? run.wet : run.dry;
     run.room = &room;
     run.wibble = room.ripple ? kWibble : nullptr;

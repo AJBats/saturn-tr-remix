@@ -19,6 +19,12 @@ EWRAM_DATA uint8 gPs1Colours;
 #define START_ANTI_CRUNCH 0     // Off; a test's build may start On (1)
 #endif
 EWRAM_DATA uint8 gAntiCrunchWanted = START_ANTI_CRUNCH;
+#ifdef HUE_ROWS
+#ifndef START_HUE
+#define START_HUE 0             // Off; a test's build may start On (1)
+#endif
+EWRAM_DATA uint8 gHueWanted = START_HUE;
+#endif
 EWRAM_DATA uint8 gShadowsOriginal;
 #ifndef START_TALL
 #define START_TALL 0        // the original's 224 lines; a test's build may start at 240 (1)

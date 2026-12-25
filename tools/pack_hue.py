@@ -1,5 +1,6 @@
-"""pack_level.py with the level's room textures on hue rows (tools/huerows.py, the two ladders): a
-trial, apart from pack_level.py so that the levels packed without it are the game's own.
+"""pack_level.py with the level on hue rows (tools/huerows.py, the two ladders): the levels of the game's Multiply
+Light choice (the Makefile's HUE_ROWS, build/data_hue). It changes pack_level.py's functions as it runs, so that the levels
+packed without it owe it nothing.
 
     HUE_CURVE=ps1 python -I tools/pack_hue.py DATA LEVEL OUT.PKD PSXDATA      (as pack_level.py)
 """

@@ -197,43 +197,21 @@ def load_game_art(data_dir, psx_dir, name):
     return lvl, table
 
 
-# --- in the game (tools/pack_level.py, tools/planepack.py, saturn/render.cpp) --------------------
-#
-# A level on hue rows (HUE_ROWS, a list of levels, with PS1_LIGHTING: the Remix set) has every room
-# texture's colour tables as palette numbers: sprite type 4, colour number (10 bits) row << 5 |
-# entry, from CRAM_FIRST (the sprite colour RAM offset, 3 x 256); priority bit 13 set (priority
-# register 1), the pixels VDP2 darkens. Row 0 is black throughout (black texels: red can't brighten
-# it); rows 1 .. HUES the level's hues. The rows go in the plane's colours (the .PLC), which load to
-# CRAM with the floor's, kept below CRAM_FIRST.
+# --- in the game (tools/pack_hue.py, saturn/render.cpp HueBlock, renderer/faces.h HueRow) --------
 #
 # The light the rows follow below the neutral light (PS1_BASE, a colour as it is) is the level's
-# curve: a factor of every colour at whole lights 0 .. PS1_BASE. With HUE_CURVE=ps1 the PlayStation's
-# own, light / PS1_BASE. Otherwise as bright as the level is today: the least concave curve never
-# darker than its rooms' mean brightness under gouraud's add (the level's hand curve, planepack's
-# LEVEL_CURVES, else each texture's rebase_curve), textures weighted by face area. Concave, as a
-# curve that held flat and then fell would keep bright texels up and drop them all at once; never
-# under the mean, so where texels going black pull today's mean down (the dark end) the curve keeps
-# on its line instead. Above the neutral light, the PlayStation's: light / PS1_BASE. The game reads
-# each room shade's step code (faces.cpp) from CODES_AT, a code a word after the rows: no pixel
-# reads them there.
-#
-# Brightening is gouraud's add, to white, as on a level not on hue rows (HUE_ADD=0: the rows'
-# multiply): a face whose darkest corner lies at or above the neutral light draws its texture's
-# colour tables as they were, RGB, a copy of them all after the rest of the textures; the game
-# moves such a face's colour table on by the copy's distance, which follows the codes (two words,
-# its 8-byte units' low then high 8 bits). The floor's palettes above the neutral light add too.
-HUES = 24
-CRAM_FIRST = 768
-PR_CALC = 0x2000
+# curve: a factor of every colour at whole lights 0 .. PS1_BASE. With HUE_CURVE=ps1, as make packs the
+# levels, the PlayStation's own, light / PS1_BASE. Otherwise as bright as the level is without hue rows: the
+# least concave curve never darker than its rooms' mean brightness under gouraud's add (the level's hand
+# curve, planepack's LEVEL_CURVES, else each texture's rebase_curve), textures weighted by face area. Concave,
+# as a curve that held flat and then fell would keep bright texels up and drop them all at once; never
+# under the mean, so where texels going black pull the mean down (the dark end) the curve keeps
+# on its line instead.
+PR_CALC = 0x2000                                # sprite type 4's priority bit 13: priority register 1, the pixels VDP2 darkens
 PS1_BASE = 13                                   # planepack.PS1_BASE
 HUE_CODE0 = 40                                  # renderer/faces.cpp: the neutral light's step code
 ROOM_SHADES = 128                               # a room shade a quarter of a light, distance darkness and all
-CODES_AT = CRAM_FIRST + (HUES + 1) * ENTRIES    # saturn/render.cpp HUE_CODES_AT
 LUMA = np.array([77, 150, 29]) / 256
-
-
-def enabled(level_name):
-    return os.environ.get("PS1_LIGHTING") == "1" and level_name in os.environ.get("HUE_ROWS", "").split(",")
 
 
 def face_areas(lvl):
@@ -293,56 +271,7 @@ def step_codes(curve):
     return out
 
 
-class LevelRows:
-    """A level's hue rows: hues, each colour's palette number (word), the CRAM they take, the
-    level's light curve (factors at whole lights 0 .. PS1_BASE) and its step codes."""
-
-    def __init__(self, hues, curve):
-        self.hues = hues
-        self.words = {}
-        self.curve = curve
-        self.codes = step_codes(curve)
-        self.rgb_delta = 0                      # the RGB copies' distance from the tables, in 8 bytes; 0: none
-
-    def factor(self, light):
-        """The factor of a colour at a light (0 .. 31, PS1_BASE neutral)."""
-        if light >= PS1_BASE:
-            return light / PS1_BASE
-        return float(np.interp(max(light, 0.0), range(PS1_BASE + 1), self.curve))
-
-    def channel(self, v, light):
-        """A channel of 31 at a light (0 .. 31, PS1_BASE neutral), unclamped: above the neutral light
-        gouraud's add when the level adds (a level a light, 15 at most), else the factor."""
-        if light > PS1_BASE and self.rgb_delta:
-            return v + min(light - PS1_BASE, 15)
-        return v * self.factor(light)
-
-    def word(self, colour):
-        """The palette number a colour (RGB 555, its top bit whatever) draws as at the neutral light."""
-        c = colour & 0x7FFF
-        if c not in self.words:
-            from texart import to_rgb
-            row, entry = place(to_rgb([c]), self.hues)
-            self.words[c] = PR_CALC | ((1 + int(row[0])) << 5 | int(entry[0]) if entry[0] else 0)
-        return self.words[c]
-
-    def cram(self):
-        """CRAM entry -> word: the rows' RGB 555 colours, the black row's included, then the step codes."""
-        import planepack
-        if CODES_AT + ROOM_SHADES + 2 > planepack.BLACK_PALETTE * 16:
-            raise ValueError("hue rows: no room for the step codes before the black palette")
-        out = {CRAM_FIRST + n: 0 for n in range(ENTRIES)}
-        for j, hue in enumerate(self.hues):
-            for n, v in enumerate(cram5(hue)):
-                out[CRAM_FIRST + (1 + j) * ENTRIES + n] = v
-        for s, code in enumerate(self.codes):
-            out[CODES_AT + s] = code
-        out[CODES_AT + ROOM_SHADES] = self.rgb_delta & 0xFF
-        out[CODES_AT + ROOM_SHADES + 1] = self.rgb_delta >> 8
-        return out
-
-
-# --- two ladders (the trial in the game: saturn/render.cpp HueBlock, renderer/faces.h HueRow) -------
+# --- two ladders (saturn/render.cpp HueBlock, renderer/faces.h HueRow) ----------------------------
 #
 # CRAM in its 1024-colour mode, 8 bits a channel: 32 rows of 32, row 0 black. FINE_ROWS of them step
 # by FINE_STEP, in tiers of brightness (each row reaches only so far down), and serve every face whose

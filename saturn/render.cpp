@@ -851,7 +851,9 @@ __attribute__((noinline, section(".itemsight"))) void render::poseUseDoors(const
 static uint8 gShadeLevel[32];
 static uint16 gShadeGouraud[SHADE_PLAIN + 32];  // the meshes' and sprites' entries by quarter levels, then the plain
                                                 // gouraud colours (faces.h CommandList.shadeGouraud)
+#ifdef HUE_ROWS
 static uint16* gHueMarks;       // on hue rows (faces.h HUE_MARK): the lists' in its place, its plain colours the same
+#endif
 static int32 gShadesFaded;      // the levels the ring's fade has them down (shadesFade)
 
 // With the PlayStation's colours (gPs1Colours) the level's colour tables hold their colours as light
@@ -921,6 +923,7 @@ static uint16 objectShadeFine(int32 q, int32 now)
     return objectShade(q >> 2, now);
 }
 
+#ifdef HUE_ROWS
 static void hueMarks()
 {
     if (!gHueMarks)
@@ -930,6 +933,7 @@ static void hueMarks()
     }
 }
 
+#endif
 // Every shade's level and gouraud colour, now levels up (the ring's fade).
 static void shadesBuild(int32 now)
 {
@@ -942,7 +946,9 @@ static void shadesBuild(int32 now)
     for (int32 q = 0; q < SHADE_PLAIN; q++) {
         gShadeGouraud[q] = objectShadeFine(q, now);
     }
+#ifdef HUE_ROWS
     hueMarks();
+#endif
 }
 
 static render::ShadeCache gShadeCaches[2] __attribute__((aligned(16)));    // the master's, the slave's
@@ -1360,7 +1366,9 @@ void renderHolesShown(bool shown)
 // A face no brighter than this of 31 at its brightest can't be seen: a plain black polygon
 // will do (faces.h RoomMaterial.skip), still hiding what it hides.
 #define DARK_LIMIT  3
+#ifdef HUE_ROWS
 #define HUE_DARK_LIMIT 4       // on hue rows, where a wall keeps its picture further into the dark: of 248
+#endif
 
 // From the colour tables as VDP1's memory has them, every mip level's: the shade from
 // which each room texture's faces are that dark. A half-transparent one darkens what's
@@ -1595,7 +1603,11 @@ static void rebaseInit(uint32 count)
 #ifdef NO_REBASE
     return;
 #endif
+#ifdef HUE_ROWS
     if (lo > hi || !gPs1Colours || !PS1_LIGHTING || render::gHue.byShade)
+#else
+    if (lo > hi || !gPs1Colours || !PS1_LIGHTING)
+#endif
     {
         REBASE_REPORT(off);
         return;
@@ -1725,6 +1737,7 @@ static void rebaseInit(uint32 count)
     r.slots = slots;
 }
 
+#ifdef HUE_ROWS
 // Hue rows (faces.h HueShading, tools/huerows.py): a level whose room colour tables hold palette
 // numbers. VDP2 reads them as sprite type 4 from colour RAM in its 1024-colour mode, 8 bits a channel,
 // and darkens those pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with
@@ -1818,6 +1831,7 @@ static void hueInit()
     crashLog("HUE", on);
 }
 
+#endif
 // The steps texture i's shade takes off, as the face stage will draw it.
 static int32 shadeDarkness(uint32 i, int32 shade)
 {
@@ -1829,6 +1843,7 @@ static int32 shadeDarkness(uint32 i, int32 shade)
     return (e & SHADE_DEEP) ? int32(e & 31) : 16 - int32(e & 31);
 }
 
+#ifdef HUE_ROWS
 // A colour's level at a shade on hue rows, in eighths, as the light multiplies: 1.1^(1/4) darker a step code
 // (renderer/faces.h).
 static int32 hueShaded(int32 level, int32 shade)
@@ -1840,19 +1855,26 @@ static int32 hueShaded(int32 level, int32 shade)
     return (v + 512) >> 10;
 }
 
+#endif
 static void roomsDarkInit(uint32 count)
 {
     for (uint32 i = 0; i < count; i++)
     {
         render::RoomMaterial &m = render::gRoomMaterials[i];
         int32 from = 63;
+#ifdef HUE_ROWS
         const uint32 rgb = render::gHue.byShade ? gHueLoaded.rgb : 0;      // hue rows: the colours are in their RGB copy
+#endif
         if (((m.w1 >> 16) & 3) != 3)
         {
             int32 brightest = 0;
             for (int32 level = 0; level <= m.mips; level++)
             {
+#ifdef HUE_ROWS
                 const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + ((m.w1 & 0xFFFF) + rgb + 4 * level) * 8);
+#else
+                const volatile uint16* table = (const volatile uint16*)(VDP1_VRAM + ((m.w1 & 0xFFFF) + 4 * level) * 8);
+#endif
                 for (int32 c = 0; c < 16; c++)
                 {
                     uint32 colour = table[c];
@@ -1866,7 +1888,11 @@ static void roomsDarkInit(uint32 count)
             }
             // each shade's level as the game draws it, 31 - shade: not gShadeLevel, which the
             // ring's fade darkens on plane levels (shadesFade) when a load from it gets here
+#ifdef HUE_ROWS
             for (int32 shade = 31; shade >= 0 && (rgb ? hueShaded(brightest, shade) <= HUE_DARK_LIMIT : brightest - shadeDarkness(i, shade) <= DARK_LIMIT); shade--) {
+#else
+            for (int32 shade = 31; shade >= 0 && brightest - shadeDarkness(i, shade) <= DARK_LIMIT; shade--) {
+#endif
                 from = shade;
             }
         }
@@ -2132,9 +2158,11 @@ void renderLevelInit()
     }
     crashLog("ROOMTEX", roomTextures);
 
+#ifdef HUE_ROWS
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
     hueInit();
 
+#endif
     render::FrameLevel &f = gFrameLevel;
     f.faceSets = storeBytes + store->faceSets;
     f.materials = (const render::Material*)(storeBytes + store->materials);
@@ -2142,8 +2170,13 @@ void renderLevelInit()
     f.textures = (const render::Texture*)level.textures;
     f.palette = level.palette;
     f.sprites = (const render::Sprite*)level.sprites;
+#ifdef HUE_ROWS
     f.shadeGouraud = gHueMarks ? gHueMarks : gShadeGouraud;
     f.shadeLevel = gHueMarks ? nullptr : gShadeLevel;
+#else
+    f.shadeGouraud = gShadeGouraud;
+    f.shadeLevel = gShadeLevel;
+#endif
     f.shade[0] = vram ? &gShadeCaches[0] : nullptr;     // none without VRAM for the copies
     f.shade[1] = vram ? &gShadeCaches[1] : nullptr;
     f.pmod = PMOD_LUT16 | PMOD_GOURAUD | PMOD_HSS;
@@ -2168,6 +2201,9 @@ void renderLevelInit()
     f.meshesByDepth = isCutsceneLevel();
     f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
+#ifndef HUE_ROWS
+    shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
+#endif
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
@@ -2184,7 +2220,9 @@ void renderLevelInit()
 void renderLevelFree()
 {
     gListPending = false;   // its textures are gone
+#ifdef HUE_ROWS
     gHueMarks = nullptr;
+#endif
     gRoomLevel = nullptr;
 }
 

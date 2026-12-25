@@ -66,10 +66,15 @@ static uint16_t offset(int32_t value)
     return uint16_t(value) & 0x1FF;
 }
 
+#ifdef HUE_ROWS
 // The registers the fog's DMA writes, as last written, by us or it: the plane's ratio, the line colour's,
 // CLOFEN, CLOFSL (colour offsets A and B on, and which), A's red, green and blue and B's red.
 static uint16_t gFogRegs[FOG_WORDS];
 static uint16_t* const gOffsets = gFogRegs + 4;
+#else
+// Colour offset A's red, green, blue and B's red as last written, by us or the fog's DMA.
+static uint16_t gOffsets[4];
+#endif
 
 // Held from the fog's DMA and interrupt (system.cpp fogTaken, screenPlaneFog), which write A too.
 static void fadeWrite()
@@ -90,6 +95,7 @@ static void fadeWrite()
     asm volatile("ldc %0, sr" : : "r"(sr));
 }
 
+#ifdef HUE_ROWS
 void screenPlaneFog(const LineFog &fog)
 {
     VDP2_CCRR = fog.ratio;
@@ -118,6 +124,37 @@ void screenFogWords(const LineFog* change, volatile uint16_t out[FOG_WORDS])
         out[4] = gPlaneOffsets[change->red];
         out[5] = out[6] = gPlaneOffsets[change->greenBlue];
     }
+#else
+void screenPlaneFog(uint32_t red, uint32_t greenBlue)
+{
+    VDP2_COAR = gPlaneOffsets[red];
+    VDP2_COAG = VDP2_COAB = gPlaneOffsets[greenBlue];
+    screenFogShown(red, greenBlue);
+}
+
+void screenFogShown(uint32_t red, uint32_t greenBlue)
+{
+    gOffsets[0] = gPlaneOffsets[red];
+    gOffsets[1] = gOffsets[2] = gPlaneOffsets[greenBlue];
+    gPlaneSteps[0] = uint8_t(red);
+    gPlaneSteps[1] = uint8_t(greenBlue);
+}
+
+void screenFogWords(const LineFog* change, volatile uint16_t out[4])
+{
+    if (change)
+    {
+        out[0] = gPlaneOffsets[change->red];
+        out[1] = out[2] = gPlaneOffsets[change->greenBlue];
+    }
+    else
+    {
+        out[0] = gOffsets[0];
+        out[1] = gOffsets[1];
+        out[2] = gOffsets[2];
+    }
+    out[3] = gOffsets[3];
+#endif
 }
 
 static void fadeVblank()
@@ -178,6 +215,7 @@ static void showLayers()
     // the offsets the layers take: A the bitmap, B the frames; on a plane
     // level A the plane, B the bitmap and, while no picture shows, the frames
     // (over a picture the ring fades by its shades, render.cpp shadesFade)
+#ifdef HUE_ROWS
     // held from the fog's DMA, which writes them again (gFogRegs)
     uint32_t sr;
     asm volatile("stc sr, %0" : "=r"(sr));
@@ -220,6 +258,23 @@ void screenSpriteCalc(bool on)
 void screenCaptureConvert(void (*convert)(uint16_t* pixels, uint32_t count))
 {
     gCaptureConvert = convert;
+#else
+    if (gPlaneLevel)
+    {
+        VDP2_CLOFSL = gPicture ? CLOF_N0 : CLOF_N0 | CLOF_SP;
+        VDP2_CLOFEN = gPicture ? CLOF_N0 | CLOF_R0 : CLOF_N0 | CLOF_R0 | CLOF_SP;
+    }
+    else
+    {
+        VDP2_CLOFSL = CLOF_SP;
+        VDP2_CLOFEN = CLOF_N0 | CLOF_SP;
+    }
+}
+
+static void showFrames()
+{
+    VDP2_PRISA = VDP2_PRISB = VDP2_PRISC = VDP2_PRISD = SPRITE_PRIORITY;
+#endif
 }
 
 static bool gFadeInDue;         // the next frames shown are a level's first
@@ -327,7 +382,11 @@ void screenVdp2()
     // A 15-bit bitmap needs four reads per bank it spans; the CPU has the rest.
     uint16_t bitmap = (CYCP_N0CG << 12) | (CYCP_N0CG << 8) | (CYCP_N0CG << 4) | CYCP_N0CG;
     uint16_t cpu = (CYCP_CPU << 12) | (CYCP_CPU << 8) | (CYCP_CPU << 4) | CYCP_CPU;
+#ifdef HUE_ROWS
     VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD | gColourRam;
+#else
+    VDP2_RAMCTL = RAMCTL_VRAMD | RAMCTL_VRBMD;
+#endif
     VDP2_CYCA0L = VDP2_CYCA1L = bitmap;
     VDP2_CYCA0U = VDP2_CYCA1U = cpu;
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = cpu;
@@ -506,11 +565,13 @@ void screenCapture(void* scratch, uint32_t scratchSize)
     {
         uint32_t size = (y + lines < height ? lines : height - y) * lineBytes;
         dmaCopy((const void*)(VDP1_FB + y * lineBytes), uint32_t(scratch), size);
+#ifdef HUE_ROWS
         if (gCaptureConvert)
         {
             dmaWait();
             gCaptureConvert((uint16_t*)scratch, size / 2);
         }
+#endif
         dmaCopy(scratch, VDP2_VRAM + y * lineBytes, size);
     }
     dmaWait();

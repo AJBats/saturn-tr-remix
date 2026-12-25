@@ -96,7 +96,11 @@ static volatile uint32_t gOnLineVblank;     // gVblankCount at onLine's last cal
 // The field's change due, the field's end (at it, onLine's call is next), T0C for onLine's call
 struct LineFogState { const LineFog* at; const LineFog* end; uint32_t onLineCompare; };
 static volatile LineFogState gLineFog;
+#ifdef HUE_ROWS
 static volatile uint16_t gFogNext[FOG_WORDS] __attribute__((aligned(4)));  // what the fog's DMA writes at timer 0's next match
+#else
+static volatile uint16_t gFogNext[4] __attribute__((aligned(4)));  // what the fog's DMA writes at timer 0's next match
+#endif
 static void (*volatile gOnVblank)();
 static uint32_t gSmpcCommands;
 static volatile bool gEraseFrames;  // vdp1EraseFrames
@@ -335,17 +339,28 @@ static void fogTaken()
         at = gLines;
         end = at + gLineCount;
         for (; at < end && !at->line; at++) {
+#ifdef HUE_ROWS
             screenPlaneFog(*at);
+#else
+            screenPlaneFog(at->red, at->greenBlue);
+#endif
         }
         gOnLineVblank = gVblankCount;
     }
     else
     {
         asm volatile("ldc %0, sr" : : "r"(sr | 0xF0));
+#ifdef HUE_ROWS
         screenFogShown(*at);
         at++;
         for (uint32_t v; at < end && (v = vdp2Line()) < uint32_t(SCREEN_HEIGHT) && at->line <= v + 1; at++) {
             screenPlaneFog(*at);     // its line come before its match could be set: at once, late
+#else
+        screenFogShown(at->red, at->greenBlue);
+        at++;
+        for (uint32_t v; at < end && (v = vdp2Line()) < uint32_t(SCREEN_HEIGHT) && at->line <= v + 1; at++) {
+            screenPlaneFog(at->red, at->greenBlue);     // its line come before its match could be set: at once, late
+#endif
         }
     }
     gLineFog.at = at;
@@ -617,7 +632,11 @@ void onLine(uint32_t line, void (*fn)())
     SCU_T1MD = T1MD_TENB;
     SCU_D2EN = 0;
     SCU_D2R = uint32_t(gFogNext);
+#ifdef HUE_ROWS
     SCU_D2W = uint32_t(&VDP2_CCRR);
+#else
+    SCU_D2W = uint32_t(&VDP2_COAR);
+#endif
     SCU_D2C = sizeof(gFogNext);
     SCU_D2AD = 0x101;           // read +4; write +2, the B-bus's 16-bit units
     SCU_D2MD = 0x03;            // direct, its addresses as set each time, started by timer 0
@@ -641,7 +660,11 @@ void atLines(const LineFog* fog, uint32_t count)
         const LineFog* at = fog;
         const LineFog* end = fog + count;
         for (; at < end && !at->line; at++) {
+#ifdef HUE_ROWS
             screenPlaneFog(*at);
+#else
+            screenPlaneFog(at->red, at->greenBlue);
+#endif
         }
         gLineFog.at = at;
         gLineFog.end = end;

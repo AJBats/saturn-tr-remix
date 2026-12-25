@@ -67,7 +67,9 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define CHCTLB_R0       0x0100      // RBG0: 16 colours, 2 x 2 cells
 #define PNCR_TWO_WORD   0x0000
 #define KTCTL_FIXED     0x1111      // coefficients, both sets: a line's, two words, kx = ky, the depth on top
+#ifdef HUE_ROWS
 #define KTCTL_HUE       0x0101      // ... no line colour of the table's: on hue rows it's black everywhere
+#endif
 #define RBG0_PRIORITY   1           // under the picture (2) and the frames (6)
 #define RPMD_A          0
 #define RPMD_B          1
@@ -90,7 +92,9 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define LINE_COLOURS    128         // ... the table's 7 bits of depth
 #define LCTAU_BY_LINE   0x8000      // a word for each line
 #define LNCLEN_R0       0x0010      // RBG0's colour calculation takes the line colour screen
+#ifdef HUE_ROWS
 #define RAMCTL_RBG0_HUE 0x23B0      // ... CRAM as 1024 colours of 8 bits a channel
+#endif
 #define CCCTL_ADD_R0    0x0110      // ... added, RBG0 alone
 
 #define CENTER_X        176
@@ -120,7 +124,9 @@ extern "C" int32_t gFocalScale, gFocalScaleY;
 #define FOG_CHANGES     48          // the most changes in the fog by depth: 31 dry, under water its red too
 #define FOG_LINES       64          // the most lines a frame's fog changes at: both sets'
 #define FOG_THIN        3           // the fewest lines between the line interrupt's changes of it
+#ifdef HUE_ROWS
 #define FOG_THIN_HUE    3           // ... on hue rows, whose fog has more steps
+#endif
 
 #define DVSR            REG32(0xFFFFFF00)
 #define DVDNTH          REG32(0xFFFFFF10)
@@ -140,6 +146,7 @@ struct Frame
 };
 
 // The fog by the table's entries, dry or wet: entries past each change's (nearer) take its fog,
+#ifdef HUE_ROWS
 // till the next; those before the first take the far one's: how much it takes (gInfo.fog) and, under water, the
 // steps more its red loses.
 struct Fog
@@ -147,13 +154,24 @@ struct Fog
     struct { int16_t entry; uint8_t amount, water; } changes[FOG_CHANGES];
     int32_t count;
     uint8_t farAmount, farWater;
+#else
+// till the next; those before the first take the far one's. Its levels and, under water, the
+// steps more its red loses.
+struct Fog
+{
+    struct { int16_t entry; uint8_t level, water; } changes[FOG_CHANGES];
+    int32_t count;
+    uint8_t farLevel, farWater;
+#endif
 };
 
 // Info.flags (tools/planepack.py FLOODS, UNION_CLIP): the flip map puts the floor under water; the level keeps the
 // union clip (planes.txt clips union).
 #define PLANE_FLOODS        1
 #define PLANE_UNION_CLIP    2
+#ifdef HUE_ROWS
 #define PLANE_HUE           4       // tools/planepack.py HUE: its colours after the hue rows', 8 bits a channel; its fog multiplies
+#endif
 
 // tools/planepack.py's, at the end of the .PLC.
 struct Info
@@ -176,7 +194,11 @@ static bool gWater;
 static Frame gMade;         // the last view's
 static Frame gPending;      // the list made's, till its plot
 static Frame gLists[4];     // the lists' by their plots
+#ifdef HUE_ROWS
 static Fog gFog[2][2];      // the floor's and the ceiling's, dry and wet
+#else
+static Fog gFog[2];         // dry, wet
+#endif
 static int32_t gFogScale;   // the camera's focal length the fog was made for
 static int32_t gWordsBelow; // the line colour screen's: where its words go from the ceiling's colours to the floor's,
 static uint8_t gColoursWet; // ... the wet its colours were written for (Frame wet),
@@ -280,11 +302,13 @@ bool planeLevel()
     return gLevel;
 }
 
+#ifdef HUE_ROWS
 bool planeHue()
 {
     return gLevel && (gInfo.flags & PLANE_HUE);
 }
 
+#endif
 bool planeUnionClip()
 {
     return gLevel && (gInfo.flags & PLANE_UNION_CLIP);
@@ -379,6 +403,7 @@ void planeFar(int32_t far)
 static void fogWrite(int32_t scale)
 {
     gFogScale = scale;
+#ifdef HUE_ROWS
     // on hue rows in half steps, the steps' own amounts between: a whole one is a fifth of the light where little is left
     const int32_t shift = gInfo.flags & PLANE_HUE ? DEPTH_STEP_SHIFT - 1 : DEPTH_STEP_SHIFT;
     const int32_t steps = DEPTH_STEPS << (DEPTH_STEP_SHIFT - shift);
@@ -396,12 +421,25 @@ static void fogWrite(int32_t scale)
             const int32_t most = ((FOG_LEVELS - 1) << DEPTH_STEP_SHIFT) >> shift;
             fog = fog < 0 ? 0 : fog > most ? most : fog;
             const int32_t amount = shift == DEPTH_STEP_SHIFT ? amounts[fog] : (amounts[fog >> 1] + amounts[(fog + 1) >> 1] + 1) >> 1;
+#else
+    for (int32_t wet = 0; wet < 2; wet++)
+    {
+        Fog &t = gFog[wet];
+        t.count = 0;
+        int32_t level = 0, water = 0;
+        for (int32_t i = DEPTH_STEPS - 1; i >= 0; i--)
+        {
+            const int32_t z = (i << DEPTH_STEP_SHIFT) * scale / DEPTH_SCALE;
+            int32_t fog = (z - FOG_MIN) >> DEPTH_STEP_SHIFT;
+            fog = fog < 0 ? 0 : fog > FOG_LEVELS - 1 ? FOG_LEVELS - 1 : fog;
+#endif
             int32_t w = 0;
             if (wet && z > 1024)
             {
                 w = ((z - 1024) >> 10) << 1;
                 w = w > FOG_STEPS ? FOG_STEPS : w;
             }
+#ifdef HUE_ROWS
             if (d == steps - 1)
             {
                 t.farAmount = uint8_t(amount);
@@ -416,6 +454,22 @@ static void fogWrite(int32_t scale)
                 t.count++;
             }
             last = amount;
+#else
+            if (i == DEPTH_STEPS - 1)
+            {
+                t.farLevel = uint8_t(fog);
+                t.farWater = uint8_t(w);
+            }
+            else if ((fog != level || w != water) && t.count < FOG_CHANGES)
+            {
+                // entries past this one's are at depth step i or nearer
+                t.changes[t.count].entry = int16_t(DEPTH_Z / ((i + 1) << DEPTH_STEP_SHIFT));
+                t.changes[t.count].level = uint8_t(fog);
+                t.changes[t.count].water = uint8_t(w);
+                t.count++;
+            }
+            level = fog;
+#endif
             water = w;
         }
     }
@@ -476,6 +530,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
         info[i] = from[i];
     }
 
+#ifdef HUE_ROWS
     if (gInfo.flags & PLANE_HUE)
     {
         // CRAM's the 1024 colours' way already, the hue rows' (render.cpp renderHueLoaded): the plane's after them
@@ -494,6 +549,14 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
         for (uint32_t i = 0; i < colourBytes / 2; i++) {
             cram[i] = colours[i];
         }
+#else
+    // CRAM's the 2048 colours' way before it's written
+    VDP2_RAMCTL = RAMCTL_TEXT | 0x1000;
+    volatile uint16_t* colours = (volatile uint16_t*)(VDP2_VRAM + CELLS_AT + cellsOnly);
+    volatile uint16_t* cram = (volatile uint16_t*)VDP2_CRAM;
+    for (uint32_t i = 0; i < colourBytes / 2; i++) {
+        cram[i] = colours[i];
+#endif
     }
 
     gCellsEnd = CELLS_AT + cellsOnly;
@@ -524,7 +587,11 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
         }
     }
     VDP2_RPRCTL = 0;
+#ifdef HUE_ROWS
     VDP2_KTCTL = gInfo.flags & PLANE_HUE ? KTCTL_HUE : KTCTL_FIXED;
+#else
+    VDP2_KTCTL = KTCTL_FIXED;
+#endif
     VDP2_KTAOF = (CELLS_AT >> 18) * 0x0101;
     VDP2_WPSX1 = 0;                     // lines 0 to the horizon, whole, in listChanging
     VDP2_WPSY1 = 0;
@@ -553,7 +620,11 @@ void planeReady()
     if (!gLevel)
         return;
     waitVblank();
+#ifdef HUE_ROWS
     VDP2_RAMCTL = planeHue() ? RAMCTL_RBG0_HUE : RAMCTL_RBG0;
+#else
+    VDP2_RAMCTL = RAMCTL_RBG0;
+#endif
     VDP2_CYCB0L = VDP2_CYCB0U = VDP2_CYCB1L = VDP2_CYCB1U = NO_ACCESS;
     gBankOurs = true;
     vdp1OnChange(listChanging);
@@ -603,6 +674,7 @@ static inline int32_t tableHeight(int32_t height, int32_t downMost, int32_t down
     return height > least ? height : least;
 }
 
+#ifdef HUE_ROWS
 // From line y on, the fog takes this much (gInfo.fog's), its red that much more under water: one more of the
 // frame's fog lines, unless it changes nothing.
 static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, uint32_t amount, uint32_t water)
@@ -614,13 +686,27 @@ static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, uin
     const uint32_t red = greenBlue + water > FOG_STEPS ? FOG_STEPS : greenBlue + water;
     int32_t n = f.fogCount;
     if (n && f.fog[n - 1].red == red && f.fog[n - 1].greenBlue == greenBlue && f.fog[n - 1].ratio == ratio)
+#else
+// From line y on, set s's fog is at this level, its red that much more under water: one more of the
+// frame's fog lines, unless it changes nothing.
+static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, int32_t s, uint32_t level, uint32_t water)
+{
+    const uint32_t greenBlue = gInfo.fog[s][level];
+    const uint32_t red = greenBlue + water > FOG_STEPS ? FOG_STEPS : greenBlue + water;
+    int32_t n = f.fogCount;
+    if (n && f.fog[n - 1].red == red && f.fog[n - 1].greenBlue == greenBlue)
+#endif
         return;
     if (n && f.fog[n - 1].line == y) {
         n--;
     } else if (n == FOG_LINES) {
         return;
     }
+#ifdef HUE_ROWS
     f.fog[n] = { uint8_t(y), uint8_t(red), uint8_t(greenBlue), uint8_t(ratio) };
+#else
+    f.fog[n] = { uint8_t(y), uint8_t(red), uint8_t(greenBlue) };
+#endif
     f.fogCount = uint8_t(n + 1);
 }
 
@@ -628,7 +714,11 @@ static inline __attribute__((always_inline)) void fogAt(Frame &f, int32_t y, uin
 // VDP2 does: 16.16, the table's place in the integer part): where each line's entry passes a change.
 // Going down the floor's lines its entries rise, nearer; the ceiling's fall, further. The lines from one
 // division, a step's reciprocal: a line off at most, as a step of 8 off on it.
+#ifdef HUE_ROWS
 static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32_t y0, int32_t y1)
+#else
+static void fogLines(Frame &f, const Fog &t, int32_t s, uint32_t read, uint32_t step, int32_t y0, int32_t y1)
+#endif
 {
     if (y0 >= y1 || !step)
         return;     // none of its lines, or no plane on them: the table's far end, transparent
@@ -639,7 +729,11 @@ static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32
     while (k < t.count && (int32_t(t.changes[k].entry) + 1) << 16 <= first) {
         k++;
     }
+#ifdef HUE_ROWS
     fogAt(f, y0, k ? t.changes[k - 1].amount : t.farAmount, k ? t.changes[k - 1].water : t.farWater);
+#else
+    fogAt(f, y0, s, k ? t.changes[k - 1].level : t.farLevel, k ? t.changes[k - 1].water : t.farWater);
+#endif
     if (by > 0)
     {
         for (; k < t.count; k++)
@@ -648,7 +742,11 @@ static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32
             const int32_t y = y0 + int32_t((uint64_t(gap) * per) >> 32) + 1;
             if (y >= y1)
                 break;
+#ifdef HUE_ROWS
             fogAt(f, y, t.changes[k].amount, t.changes[k].water);
+#else
+            fogAt(f, y, s, t.changes[k].level, t.changes[k].water);
+#endif
         }
     }
     else
@@ -659,7 +757,11 @@ static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32
             const int32_t y = y0 + int32_t((uint64_t(gap) * per) >> 32) + 1;
             if (y >= y1)
                 break;
+#ifdef HUE_ROWS
             fogAt(f, y, k ? t.changes[k - 1].amount : t.farAmount, k ? t.changes[k - 1].water : t.farWater);
+#else
+            fogAt(f, y, s, k ? t.changes[k - 1].level : t.farLevel, k ? t.changes[k - 1].water : t.farWater);
+#endif
         }
     }
 }
@@ -669,6 +771,7 @@ static void fogLines(Frame &f, const Fog &t, uint32_t read, uint32_t step, int32
 // at most on the others. A change on its own comes a line early.
 static void fogThin(Frame &f)
 {
+#ifdef HUE_ROWS
     const int32_t apart = gInfo.flags & PLANE_HUE ? FOG_THIN_HUE : FOG_THIN;
     const int32_t count = f.fogCount;
     int32_t n = 0, last = -apart, at = 0;
@@ -684,6 +787,21 @@ static void fogThin(Frame &f)
                                       thin[n - 1].ratio == f.fog[at].ratio))
             continue;
         thin[n] = { uint8_t(y), f.fog[at].red, f.fog[at].greenBlue, f.fog[at].ratio };
+#else
+    const int32_t count = f.fogCount;
+    int32_t n = 0, last = -FOG_THIN, at = 0;
+    LineFog thin[FOG_LINES];
+    for (int32_t i = 0; i < count; i++)
+    {
+        int32_t y = f.fog[i].line - FOG_THIN / 2;
+        y = y < last + FOG_THIN ? last + FOG_THIN : y < 0 ? 0 : y;
+        while (at + 1 < count && f.fog[at + 1].line <= y + FOG_THIN / 2) {    // the fog at y's middle line
+            at++;
+        }
+        if (y >= SCREEN_HEIGHT || (n && thin[n - 1].red == f.fog[at].red && thin[n - 1].greenBlue == f.fog[at].greenBlue))
+            continue;
+        thin[n] = { uint8_t(y), f.fog[at].red, f.fog[at].greenBlue };
+#endif
         n++;
         last = y;
     }
@@ -790,8 +908,13 @@ void planeView(const int32_t camera[3], const int32_t view[12], bool flipped)
     f.fogCount = 0;
     if (gInfo.lineSteps)
         return;
+#ifdef HUE_ROWS
     fogLines(f, gFog[1][gWater], f.reads[1][0], f.reads[1][1], 0, below);
     fogLines(f, gFog[0][floorWet], f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
+#else
+    fogLines(f, gFog[gWater], 1, f.reads[1][0], f.reads[1][1], 0, below);
+    fogLines(f, gFog[floorWet], 0, f.reads[0][0], f.reads[0][1], below, SCREEN_HEIGHT);
+#endif
     fogThin(f);
 }
 

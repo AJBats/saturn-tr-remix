@@ -33,8 +33,10 @@ struct Material
 };
 
 #define MAT_SHADEABLE   1   // a shaded copy of its colour table may stand in for gouraud
+#ifdef HUE_ROWS
 #define MAT_HUE         2   // its colour table on the hue rows, the coarse ones (HueShading): an object of the walls' stone
 #define MAT_HUE_WET     4   // ... and its colours themselves for under water: w1 and the flags' upper half
+#endif
 #define MAT_SHADOW      0   // the shadows' material
 
 // Room faces' shades by texture (OPEN_ISSUES 398, render.cpp rebaseInit): each texture's
@@ -97,6 +99,7 @@ extern const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
 #define REBASE_PICKS        15
 extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
+#ifdef HUE_ROWS
 // Hue rows (tools/huerows.py, render.cpp hueInit): a level whose room colour tables hold palette
 // numbers on rows of a hue each, brighter by a fixed ratio an entry, which VDP2 darkens again by one of
 // 8 strengths (its colour calculation, sprite type 4's ratio bits: the bottom of gouraud's blue field).
@@ -148,6 +151,7 @@ extern HueShading gHue asm("_gHue");
 // memory nullptr: off.
 void facesHueInit(uint8_t* memory, const uint8_t* codes, uint32_t rgb, uint32_t fine);
 
+#endif
 // A face whose corners' entries e (A B C D) take more than gouraud's 16 steps:
 // its colour table (cmd[1]) through a darkened copy in cache, its gouraud table (grd)
 // the rest (facesroom.s .LdeepStub).
@@ -555,7 +559,11 @@ void facesUnderFloor(const FaceRoom* rooms, uint32_t count, const RoomLevel* lev
                      const int32_t* unionClip);
 
 // A face's shading in facesroom.s.
+#ifdef HUE_ROWS
 enum RoomShading { SHADING_HUE = -2, SHADING_WATER, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };
+#else
+enum RoomShading { SHADING_WATER = -1, SHADING_NEAR, SHADING_FAR, SHADING_PLAIN };
+#endif
 
 // A variant of a room texture in the cache (a mip level, turned or not) as
 // facesroom.s draws it.
@@ -617,8 +625,10 @@ struct RoomRun
     uint32_t fullOut;           // +356 the frame the full-res pool last had no room
     const uint16_t* const* shadeOf;     // +360 gRebaseShadeOf
     int32_t edgeLines;          // +364 RoomTextures'
+#ifdef HUE_ROWS
     const HueShading* hue;      // +368 &gHue on a level on hue rows, else none
     int32_t water;              // +372 below 0 under water
+#endif
 #ifdef FINE_COMPACT
     const int8_t* compact;      // +376 gRebaseCompact: by class, the steps off for shades 128 .. 255
     const uint16_t* conv;       // +380 a gouraud entry by steps off (-18 .. 47), at 0

@@ -50,10 +50,12 @@
     .equ    FAR_BUCKET,     1280    ! faces.cpp's: behind everything
     .equ    VOIDS_NONE,     2       ! faces.h FaceVoidWay
     .equ    MAT_SHADEABLE,  1
+    .ifdef HUE_ROWS
     .equ    MAT_HUE,        2
     .equ    MAT_HUE_WET,    4
     .equ    WATER_BYTES,    206       ! WATER_SHADE's bytes as it was, up to its table
     .set    WATER_STUB, 0
+    .endif
     .equ    MESH_INSIDE,    1
     .equ    MESH_WATER,     2
     .equ    TRI_PARALLELOGRAM, 1
@@ -303,7 +305,11 @@ prof_shade_s\@:                 ! the profile's parts (tools/profile_regions.py)
     or      r7, r0
     cmp/pz  r0
     bt      5f
+    .ifdef HUE_ROWS
     bsr     .LdeepOrHue         ! past gouraud's 16 steps (SHADE_DEEP)
+    .else
+    bsr     .Ldeep              ! past gouraud's 16 steps (SHADE_DEEP)
+    .endif
     nop
     bra     4f
     nop
@@ -335,6 +341,7 @@ prof_shade_e\@:
 
 ! corner v's gouraud colour under water in place (render.cpp waterGouraud):
 ! its shade's level (its quarter levels' whole), red losing 2 for every 1024
+    .ifdef HUE_ROWS
 ! beyond the first 1024 of depth; r6 shadeLevel, r14 1024; then to 'out', if given; r0, r5
     .macro  WATER v, grey, out
     mov.b   @(6, \v), r0
@@ -361,9 +368,40 @@ prof_shade_e\@:
     .endif
     or      r0, \v              ! level << 10 | level << 5 | red
     .endm
+    .else
+! beyond the first 1024 of depth; r6 shadeLevel, r14 1024; r0, r5
+    .macro  WATER v
+    mov.b   @(6, \v), r0
+    extu.b  r0, r0
+    shlr2   r0
+    mov.b   @(r0, r6), r5       ! the level
+    mov.w   @(4, \v), r0
+    sub     r14, r0             ! z - 1024
+    cmp/pl  r0
+    bf/s    1f
+    mov     r5, \v              ! red
+    shlr8   r0
+    shlr2   r0
+    add     r0, r0
+    sub     r0, \v
+    cmp/pz  \v
+    bt      1f
+    mov     #0, \v
+1:  mov     r5, r0
+    shll2   r0
+    shll2   r0
+    shll    r0
+    or      r5, r0
+    shll2   r0
+    shll2   r0
+    shll    r0
+    or      r0, \v              ! level << 10 | level << 5 | red
+    .endm
+    .endif
 
 ! the gouraud table of corners r1, r2, r3, r7 under water; r0, r5, r6, r14
     .macro  WATER_SHADE
+    .ifdef HUE_ROWS
 8:  mov.l   @(40, r13), r6      ! shadeLevel
     tst     r6, r6
     bt      5f                  ! a level on hue rows
@@ -405,6 +443,16 @@ prof_shade_e\@:
 9:  .long   .LwaterObject
     .space  WATER_BYTES - (. - 8b)      ! (what follows stays where it was in the cache)
 3:  shll16  r1
+    .else
+    mov.l   @(40, r13), r6      ! shadeLevel
+    mov     #4, r14
+    shll8   r14                 ! 1024
+    WATER   r1
+    WATER   r2
+    WATER   r3
+    WATER   r7
+    shll16  r1
+    .endif
     or      r2, r1
     mov.l   r1, @r10
     shll16  r3
@@ -1832,6 +1880,7 @@ _facesMeshCardsAsm:
 .LfacingHalve:  .short  936
     .align  2
 .LfacingFocal:  .long   _gFocalScaleY  ! a facing card stands upright: its length goes up the screen
+    .ifdef HUE_ROWS
 
 ! --- on hue rows ------------------------------------------------------------------
 ! After all other code (saturn.ld .hue), so that it moves none of it.
@@ -1933,3 +1982,4 @@ _facesMeshCardsAsm:
     .align 2
 .LhueAt:        .long   _gHue
 .LdeepAt:       .long   _facesDeep
+    .endif

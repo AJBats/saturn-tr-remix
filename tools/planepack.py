@@ -46,7 +46,6 @@ import struct
 
 import numpy as np
 
-import planehue
 import trsat
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -955,6 +954,7 @@ def write_art(base, lvl, textures, tiled):
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
 
     if HUE:
+        import planehue
         # the inventory's meshes go past the names or the cells (saturn/plane.cpp planeRingAt): their room kept
         if NAMES_AT + page_count * PAGE_BYTES + items + RING_BYTES > B1_END and NAMES_AT + page_count * PAGE_BYTES + items <= B1_END:
             room -= RING_BYTES
