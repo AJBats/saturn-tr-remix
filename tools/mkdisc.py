@@ -7,6 +7,7 @@ usage: mkdisc.py --ip IP.BIN --cue ORIG.cue --out DIR --name NAME [--form2 FILE]
 The data track is written as 2048-byte sectors (MODE1/2048 in the cue), which
 Mednafen reads directly. IP.BIN fills the 16-sector system area; the BIOS
 boots the first file in the root directory, so name the program 0MAIN.BIN.
+It is marked for the USA and Europe both (ip_areas).
 Audio tracks are hard-linked next to the cue because Mednafen on Windows
 does not follow '..' in cue FILE paths, or copied where a link can't reach
 them (another drive).
@@ -220,6 +221,34 @@ def place_track(path, track, share):
     write_new(path, track)
 
 
+# The areas a disc of ours boots in, as IP.BIN names them: a symbol each at 0x40, and from 0xE00, in the symbols'
+# order, 32 bytes each: a branch past them and the text the BIOS compares.
+AREAS = {b"U": b"For USA and CANADA.", b"E": b"For EUROPE."}
+AREA_SYMBOLS, AREA_CODES, AREA_CODE, IP_SIZE = 0x40, 0xE00, 32, 0xE0
+
+
+def ip_areas(ip):
+    """IP.BIN for every area in AREAS, not only its own disc's: the retail disc's is for the USA alone, and a PAL
+    Saturn goes to its CD player with it. The boot code after the areas' codes only has addresses relative to
+    itself or absolute ones outside, so it moves with their number."""
+    ip = bytearray(ip)
+    symbols = bytes(ip[AREA_SYMBOLS:AREA_SYMBOLS + 16]).strip()
+    size = struct.unpack_from(">I", ip, IP_SIZE)[0]
+    boot = AREA_CODES + AREA_CODE * len(symbols)
+    codes = [bytes(ip[at:at + AREA_CODE]) for at in range(AREA_CODES, boot, AREA_CODE)]
+    if not codes or any(c[:4] != b"\xa0\x0e\x00\x09" for c in codes) or not boot < size <= len(ip):
+        sys.exit("error: IP.BIN's area codes aren't where they should be")
+    code = bytes(ip[boot:size])
+    ip[AREA_CODES:size] = bytes(size - AREA_CODES)
+    new = b"".join(b"\xa0\x0e\x00\x09" + text.ljust(28) for text in AREAS.values()) + code
+    if any(ip[AREA_CODES:AREA_CODES + len(new)]) or AREA_CODES + len(new) > len(ip):
+        sys.exit("error: IP.BIN has no room for the areas' codes")
+    ip[AREA_CODES:AREA_CODES + len(new)] = new
+    ip[AREA_SYMBOLS:AREA_SYMBOLS + 16] = b"".join(AREAS).ljust(16)
+    struct.pack_into(">I", ip, IP_SIZE, AREA_CODES + len(new))
+    return bytes(ip)
+
+
 def main():
     # @FILE: more entries, from a file, any number to a line (make's list is too long for a Windows command line)
     ap = argparse.ArgumentParser(fromfile_prefix_chars="@")
@@ -281,7 +310,7 @@ def main():
     ip = open(args.ip, "rb").read()
     if len(ip) > SYSTEM_AREA * SECTOR:
         sys.exit("error: IP.BIN is larger than the system area")
-    image[0:len(ip)] = ip
+    image[0:len(ip)] = ip_areas(ip)
 
     pvd = bytearray(SECTOR)
     pvd[0] = 1
