@@ -750,7 +750,7 @@
     sub     r0, r6
     bf      .Lculled
     ! a model of more than one node, not Lara's: seen through the portals
-    ! the walk saw its room by too (rooms.h roomsItemSeen)
+    ! the walk saw its room by too (rooms.h roomsModelSeen)
     mov.b   @(1,r9), r0
     cmp/eq  #1, r0
     bt      .Lshown
@@ -808,7 +808,7 @@
     .align  1
 .LshadowReach: .word 768
     .align  2
-.LitemSeen: .long   _roomsItemSeen
+.LitemSeen: .long   _roomsModelSeen
 .LsinCos:   .long   _gSinCosTable
 
     ! no room in the list for it: a pose, and a draw for each node and two
