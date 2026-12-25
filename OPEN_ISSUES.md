@@ -723,7 +723,7 @@ files (and PC TR1, which TRX plays) still have.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
 ### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
-*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on branch view-room, waiting for Alan's OK*
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stays is open*
 
 - Found 2026-12-24 following leads from the bot's pictures, not reported in play: LEVEL7B chain tick 663444 (camera room 92) and LEVEL7A 595499 (room 15). LEVEL10C 31908, the third lead, is fine.
 - **Cause:** the camera's room is looked up from the room it is heading for (moveRetail, line for line the original's), so for a few ticks the eye is still above or below the room it is filed under. The walk starts there: its opening faces away, and the room the eye is in isn't drawn.
