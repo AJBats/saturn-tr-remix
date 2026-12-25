@@ -1743,7 +1743,7 @@ static void rebaseInit(uint32 count)
 // and darkens those pixels (priority register 1, at priority 5) by their ratio bits' strength: a mix with
 // the line colour screen, black, inserted under the sprites. Other pixels, RGB ones among them, stay at
 // priority 6 and aren't mixed. The rows, step codes and copies' distances come in a block at the
-// end of the level's textures, which goes once read (os.cpp osLoadLevel). A trial.
+// end of the level's textures, which goes once read (os.cpp osLoadLevel).
 struct HueBlock                             // tools/huerows.py block
 {
     uint32 magic[4];

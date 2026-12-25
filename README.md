@@ -108,6 +108,13 @@ textures (`tools/texart.py`), for the row under Lighting: Anti-Crunch, Off (the 
 or On, taken and saved the same way; it is the Remix levels' alone, so at Original it is Off
 and stays so.
 
+An experimental row under that, Multiply Light, has the levels a fourth time: light multiplies
+their colours, as the PlayStation's does, where the Saturn's shading adds to them, which turns
+its walls yellower (`tools/huerows.py`). It is the Remix levels' alone too, Off at first, and
+On turns Anti-Crunch Off. It takes 5 KB of the program, 15 KB more of work RAM in the levels
+played with it, and two and a half minutes of the disc. `make disc HUE_ROWS=0` leaves out its
+code, its levels and its row.
+
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in
 both, as the PlayStation disc has none for them. A disc built without it has so far
 been tested only in Mednafen.
