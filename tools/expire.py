@@ -49,11 +49,11 @@ def held(folder, build, in_main, now):
     """Whether a KEEP in folder or above it, up to build/, still holds it."""
     while True:
         mark = os.path.join(folder, 'KEEP')
-        if os.path.exists(mark):
+        if os.path.isfile(mark):
             try:
                 with open(mark, encoding='utf-8', errors='replace') as f:
                     until = re.match(r'\s*until (\d{4})-(\d\d)-(\d\d)', f.readline(200))
-            except OSError:         # a folder of that name, or one that can't be read
+            except OSError:
                 return True
             if until:
                 try:

@@ -73,6 +73,8 @@ try:
     gone.append(write('trs_side/build/undated/a.npz'))
     write('trs_side/build/undated2/KEEP', '', OLD)
     stay.append(write('trs_side/build/undated2/a.npz'))
+    os.makedirs(os.path.join(root, 'trs_side/build/named/keep'))
+    gone.append(write('trs_side/build/named/a.npz'))
     stay.append(write('main/external_resources/a.npz'))
 
     # discs: the Saturn's, the PlayStation's and a retail copy; recorded or not; deep
@@ -146,7 +148,7 @@ try:
     seed, new = os.path.join(main, 'build', 'trace_home'), os.path.join(root, 'trs_side', 'build', 'new_home')
     medhome.make(new, seed)
     linked = os.path.join(new, 'firmware', 'mpr-17933.bin')
-    check('a new home is a copy of the seed with a linked BIOS', medhome.read(linked) == bios['mpr-17933.bin'] and os.stat(linked).st_nlink > 1
+    check('a new home is a copy of the seed with a linked BIOS', medhome.read(linked) == bios['mpr-17933.bin'] and os.stat(linked).st_nlink > 1 and os.path.getmtime(linked) == medhome.AGE
           and medhome.read(os.path.join(new, 'mednafen.cfg')) == medhome.read(os.path.join(seed, 'mednafen.cfg')))
     medhome.make(new, seed)
     write('trs_side/build/new_home/sav/tomb.bkr', 'save')

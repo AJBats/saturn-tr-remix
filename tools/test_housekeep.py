@@ -559,6 +559,11 @@ try:
     sized(os.path.join(wt9, 'build', 'big.bin'), 100)
     os.link(os.path.join(wt9, 'build', 'big.bin'), os.path.join(b, 'big_too.bin'))
     check('usage counts a file with two names once', total() == 0.1)
+    with open(os.path.join(b, 'bios.bin'), 'wb') as f:
+        f.write(os.urandom(512 * 1024))
+    for i in range(400):
+        os.link(os.path.join(b, 'bios.bin'), os.path.join(b, f'bios{i}.bin'))
+    check('and a BIOS with 400 names', total() == 0.1)
     full = run('check')
     check('check refuses at the limit and says what is largest', full.returncode == 1 and 'refused' in full.stderr and 'hkwt_nine' in full.stdout)
     disc(os.path.join(b, 'disc_again'))
