@@ -11,7 +11,7 @@ To hold something longer: a file KEEP in its folder or in one above it, its firs
 without a date holds for UNDATED_DAYS in a worktree, and until it is given a date in the main checkout.
 
 Never touched: anything last written before SINCE (the older references are Alan's to judge), what the notes name
-(OPEN_ISSUES.md, docs/ and the project's memory), files called user*, and the folders in LEAVE.
+(OPEN_ISSUES.md, docs/ and the project's memory), files and folders called user* or alan*, and the folders in LEAVE.
 """
 import datetime
 import glob
@@ -34,6 +34,7 @@ TEXT = {'.txt', '.log', '.csv', '.jsonl', '.json'}
 LEAVE = {'disc', 'data', 'data_ps1', 'data_anti', 'data_hue', 'gen', 'obj', 'planes', 'shared', 'fmv', 'video', 'satqueue', 'made_discs',
          'usage', 'worktree_leftovers', 'card_before_1221', 're_study', 'save_states', 'curves', 'release', 'builder_venv'}
 DATA_TRACK = re.compile(r'(_track0?1|\(track 0?1\))\.(iso|bin)$', re.I)
+THEIRS = re.compile(r'(^|/)(user|alan)', re.I)       # what Alan saved or a session put aside for him
 TRACK = re.compile(r'(_track\d+|\(track \d+\))\.(iso|bin)$', re.I)
 SEEDS = {'mednafen_home', 'trace_home', 'lab_home'}     # the homes others are copied from
 # what a run's own command line leaves in the settings
@@ -157,7 +158,7 @@ class Expiry:
         for name, st in files:
             ext = os.path.splitext(name)[1].lower()
             path = name if rel == '.' else f'{rel}/{name}'
-            if (st.st_mtime >= SINCE and (ext in RAW or ext in TEXT and st.st_size > BIG_TEXT) and not name.lower().startswith('user')
+            if (st.st_mtime >= SINCE and (ext in RAW or ext in TEXT and st.st_size > BIG_TEXT) and not THEIRS.search(path)
                     and not is_cited(path, self.cited)):
                 old.append((name, st.st_size))
         if not old or held(folder, build, in_main, self.now) or rel != '.' and self.named(folder):
