@@ -23,6 +23,18 @@ int32_t screenFramesFade();
 // The plane's fog from the next pixel drawn: its red and its green and blue darker by that many
 // steps of 8 (of 255) than the picture's fade. From the fog's interrupt (system.cpp atLines), when its DMA
 // couldn't.
+#ifdef HUE_ROWS
+struct LineFog;
+void screenPlaneFog(const LineFog &fog);
+
+// The fog's DMA (system.cpp fogTaken) has written those steps.
+void screenFogShown(const LineFog &fog);
+
+// What the fog's DMA writes at colour offset A's red on, four halfwords: A's red, green, blue and B's red,
+// for that change's steps, or (nullptr) the registers as they stand. Interrupts masked.
+#define FOG_WORDS   8
+void screenFogWords(const LineFog* change, volatile uint16_t out[FOG_WORDS]);
+#else
 void screenPlaneFog(uint32_t red, uint32_t greenBlue);
 
 // The fog's DMA (system.cpp fogTaken) has written those steps.
@@ -32,6 +44,7 @@ void screenFogShown(uint32_t red, uint32_t greenBlue);
 // for that change's steps, or (nullptr) the registers as they stand. Interrupts masked.
 struct LineFog;
 void screenFogWords(const LineFog* change, volatile uint16_t out[4]);
+#endif
 
 // The next level's first frames fade up from black; the frame shown fades
 // to black (the level's end), returning when it's black: retail's 30 vblanks.
@@ -94,4 +107,12 @@ uint32_t screenPictures();
 // overlay's text (the trace's playback page), and shown again.
 void screenFramesHidden(bool hidden);
 
+#ifdef HUE_ROWS
+// A level on hue rows (render.cpp hueInit): the frames' pixels VDP2 darkens at priority register 1
+// (priority 5, under the rest's 6), and the scene screenCapture takes turned to the colours shown by
+// convert (none: as they are).
+void screenSpriteCalc(bool on);
+void screenCaptureConvert(void (*convert)(uint16_t* pixels, uint32_t count));
+
+#endif
 #endif

@@ -256,6 +256,15 @@ if [ "${REMIX:-0}" = 1 ]; then
         ${ER:-external_resources}/disc/files/DATA $level build/data_anti/$level.PKD \
         ${ER:-external_resources}/ps1/files/files/PSXDATA
 fi
+# SPOT_HUE=1, with REMIX=1: the spot in the fourth set too, and the start on it (the game's Multiply Light choice)
+hue=
+if [ "${REMIX:-0}${SPOT_HUE:-0}" = 11 ]; then
+    hue="build/data_hue/$level.made"
+    make $hue
+    HUE_CURVE=ps1 FINE_LIGHT=$fine FINE_STEPS=$steps LARA_START=$start START_TRIGGER=${trigger:-} ITEMS_AT=${place:-} CREATURES_AS=${creatures:-} TRIGGER_AT=${wake:-} python -I tools/pack_hue.py \
+        ${ER:-external_resources}/disc/files/DATA $level build/data_hue/$level.PKD \
+        ${ER:-external_resources}/ps1/files/files/PSXDATA
+fi
 # RELEASE=1: the release's own program at the spot, no HW_LOG (no overlay, chords or boot log), for a level
 # a debug build can't load (Tomb of Tihocan: its high RAM)
 log=HW_LOG=1
@@ -266,13 +275,13 @@ if [ "${MEASURE:-0}" = 1 ]; then
     # the release's own layout, measuring (tools/relmeasure.py): no test code, the boot taken to the level, Lara
     # turned to the spot's heading; the release's lighting (Remix) only
     [ "${REMIX:-0}" = 1 ] || { echo "hwtest.sh: MEASURE=1 needs REMIX=1 (the release starts at Remix)"; exit 1; }
-    touch build/data_ps1/$level.made build/data_anti/$level.made
-    make disc MEASURE=1 MEASURE_LEVEL=$id MEASURE_YAW=$yaw OBJECT_ART=$art
-    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made
+    touch build/data_ps1/$level.made build/data_anti/$level.made $hue
+    make disc MEASURE=1 MEASURE_LEVEL=$id MEASURE_YAW=$yaw OBJECT_ART=$art ${hue:+START_HUE=1}
+    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made $hue
 elif [ "${REMIX:-0}" = 1 ]; then
-    touch build/data_ps1/$level.made build/data_anti/$level.made
-    make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=1
-    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made
+    touch build/data_ps1/$level.made build/data_anti/$level.made $hue
+    make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=1 ${hue:+START_HUE=1}
+    touch -d 2000-01-01 build/data_ps1/$level.made build/data_anti/$level.made $hue
 else
     make disc START_LEVEL=$id START_YAW=$yaw $log OBJECT_ART=$art START_LIGHTING=0
 fi

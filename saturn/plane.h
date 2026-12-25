@@ -21,6 +21,9 @@ bool planeLevel();
 
 // Whether the level keeps the union clip (renderer/frame.h frameUnionClip): planes.txt's clips union.
 bool planeUnionClip();
+#ifdef HUE_ROWS
+bool planeHue();            // its colours beside the hue rows' in CRAM (render.cpp hueInit)
+#endif
 
 // The steps of 8 (of 255) colour offset A holds off the plane, its line colour screen giving them back as the fog
 // leaves them; 0, the fog by line (atLines) or no plane.

@@ -90,6 +90,15 @@ endif
 ifdef START_ANTI_CRUNCH
 CFLAGS  += -DSTART_ANTI_CRUNCH=$(START_ANTI_CRUNCH)     # testing: the Anti-Crunch choice at the start, 0 Off, 1 On
 endif
+# HUE_ROWS=1: the experimental Multiply Light choice under Remix (openlara/common.h gHueWanted), its code and a
+# fourth set of levels (build/data_hue); 0 leaves out both, and the program is as if it had never been there
+HUE_ROWS ?= 1
+ifeq ($(HUE_ROWS),1)
+CFLAGS  += -DHUE_ROWS -Wa,--defsym,HUE_ROWS=1
+ifdef START_HUE
+CFLAGS  += -DSTART_HUE=$(START_HUE)       # testing: the Multiply Light choice at the start, 0 Off, 1 On
+endif
+endif
 ifdef START_TALL
 CFLAGS  += -DSTART_TALL=$(START_TALL)     # testing: the Resolution choice at the start, 1 the 240 lines
 endif
@@ -277,7 +286,7 @@ define DISC_RULE
 $(if $(strip $(2)),$$(shell mkdir -p $(1))$$(file >$(1)/disc_files.txt,$(2)))
 $(1)/disc/tomb.cue: $(1)/0MAIN.BIN $(wildcard disc/*) tools/mkdisc.py $(DISC)/filelist.txt $(call BY_MARKER,$(foreach e,$(2),$(lastword $(subst =, ,$(e)))) $(3))
 	@$$(PY) tools/housekeep.py check --over $(1)/disc
-	$$(PY) tools/mkdisc.py --ip $(DISC)/IP.BIN --cue "$(ORIGCUE)" --out $(1)/disc --name tomb \
+	$$(PY) tools/mkdisc.py $(if $(findstring HUEDATA/,$(2)),--data-sectors $(GAME_DATA_SECTORS)) --ip $(DISC)/IP.BIN --cue "$(ORIGCUE)" --out $(1)/disc --name tomb \
 		$(if $(3),--form2 $(3) $(if $(MAIN_BUILD),--share "$(MAIN_BUILD)/shared")) 0MAIN.BIN=$(1)/0MAIN.BIN $(DISC_TXT) $(if $(strip $(2)),@$(1)/disc_files.txt)
 	-@$$(PY) tools/housekeep.py --if-due
 endef
@@ -304,7 +313,7 @@ M68K_HEADERS := $(patsubst saturn/%.68k,$(BUILD)/gen/%_m68k.h,$(wildcard saturn/
 HEADERS := $(wildcard saturn/*.h openlara/*.h openlara/*/*.h renderer/*.h) $(DSP_HEADERS) $(M68K_HEADERS) \
 	$(BUILD)/gen/depth_hints.h $(BUILD)/gen/occluders.h $(FLAGS_FILE)
 
-.PHONY: all disc levels dspbench vdp1bench fogcard copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
+.PHONY: all disc levels dspbench vdp1bench fogcard huecard copybench fmvbench cpkbench cdbench lossbench playbench lab extract extract-ps1 ghidra check-toolchain check-python
 
 # keep intermediate files (0MAIN.BIN) produced through pattern rules
 .SECONDARY:
@@ -411,6 +420,12 @@ ifneq ($(CRUNCH_LAB),1)
 GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,ANTIDATA/$(l).$(e)=build/data_anti/$(l).$(e)))
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,ANTIDATA/$(l).$(e)=build/data_anti/$(l).$(e)))
 endif
+# and a fourth time on hue rows, for its Multiply Light choice under Remix (build/data_hue, below)
+ifeq ($(HUE_ROWS)$(PS1_PALETTE)$(PS1_LIGHTING),111)
+GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,HUEDATA/$(l).$(e)=build/data_hue/$(l).$(e)))
+GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,HUEDATA/$(l).$(e)=build/data_hue/$(l).$(e)))
+GAME_DATA_SECTORS := 50000
+endif
 endif
 endif
 # the title and loading pictures (saturn/screen.h)
@@ -440,6 +455,9 @@ $(shell mkdir -p build/data && (echo $(OBJECT_ART) | cmp -s - build/data/object_
 $(shell (echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data/switches || echo $(CRUNCH_LAB) $(FINE_LIGHT) $(FINE_STEPS) > build/data/switches))
 $(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_ps1/switches || echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_ps1/switches))
 $(shell mkdir -p build/data_anti && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_anti/switches || echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_anti/switches))
+ifeq ($(HUE_ROWS),1)
+$(shell mkdir -p build/data_hue && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_hue/switches || echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_hue/switches))
+endif
 # Each level keeps its own line of saturn/planes.txt (build/planes/<level>, empty if it has none) and is packed
 # again when that line changes, not another level's. A line seen for the first time takes the file's date.
 # Only the levels planes.txt names are packed again for a change to tools/planepack.py.
@@ -455,14 +473,15 @@ $(shell grep -hE '^#define +(DETAIL_SLOT_SIZE|DETAIL_MIN_FULL_SLOTS|DETAIL_MIP_S
 
 levels: $(foreach l,$(LEVELS),build/data/$(l).made)
 
-# $(call PACK,set): $* packed into build/SET, or linked to if any checkout has packed the same (tools/sharelevel.py)
-PACK = $(PY) $(if $(MAIN_BUILD),tools/sharelevel.py "$(MAIN_BUILD)/shared/levels" build/$(1)/$*.PKD $(DISC)/files/DATA $(PSXDATA) $(ER) \
-	$(filter-out FORCE,$^),tools/pack_level.py $(DISC)/files/DATA $* build/$(1)/$*.PKD $(PSXDATA) && touch $@)
+# $(call PACK,set[,tools/ program in pack_level.py's place]): $* packed into build/SET, or linked to if any checkout has packed the same (tools/sharelevel.py)
+PACK = $(PY) $(if $(MAIN_BUILD),tools/sharelevel.py $(if $(2),--packer $(2)) "$(MAIN_BUILD)/shared/levels" build/$(1)/$*.PKD $(DISC)/files/DATA $(PSXDATA) $(ER) \
+	$(filter-out FORCE,$^),tools/$(or $(2),pack_level.py) $(DISC)/files/DATA $* build/$(1)/$*.PKD $(PSXDATA) && touch $@)
 # a level's files gone, its marker left: packed again
 FORCE:
 build/data/%.PKD: | build/data/%.made ;
 build/data_ps1/%.PKD: | build/data_ps1/%.made ;
 build/data_anti/%.PKD: | build/data_anti/%.made ;
+build/data_hue/%.PKD: | build/data_hue/%.made ;
 
 # A level is packed again when one of its own mesh edits changes (tools/mesh_edits/<level>/, tools/trsat.py):
 # the level's name is known only as the rule is used, hence the second expansion.
@@ -499,6 +518,17 @@ build/data_anti/%.made: $$(if $$(wildcard build/data_anti/$$*.PKD),,FORCE) \
 		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_anti/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_anti)
+
+# The second set again on hue rows (tools/pack_hue.py, tools/huerows.py): its Multiply Light choice, under
+# Anti-Crunch. More of VDP1's memory and 15.4 KB of high work RAM than the second set, in every level.
+build/data_hue/%.made: $$(if $$(wildcard build/data_hue/$$*.PKD),,FORCE) \
+		tools/pack_hue.py tools/huerows.py tools/planehue.py tools/planepack.py tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
+		tools/facepack.py tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
+		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
+		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		build/data_hue/switches | check-python
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=0 HUE_CURVE=ps1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_hue,pack_hue.py)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the
@@ -610,6 +640,32 @@ $(FOGCARD)/0MAIN.elf: $(patsubst %,$(FOGCARD)/obj/%.o,$(FOGCARD_SRC)) saturn/sat
 
 fogcard: $(FOGCARD)/disc/tomb.cue
 $(eval $(call DISC_RULE,$(FOGCARD),))
+
+# The hue rows test card (fogcard/huecard.cpp, tools/huerows.py): room textures as today, as the
+# PlayStation, and under hue rows with CRAM at 5 and 8 bits a channel; floors at coarser light steps.
+# A program of its own, on a disc of its own: make huecard. tools/huecard.py packs its data.
+HUECARD := build/huecard
+HUECARD_SRC := fogcard/huecard.cpp dspbench/platform.cpp dspbench/crt0.s saturn/font.cpp
+HUECARD_FLAGS := -m2 -mb -O2 -Wall -Idspbench -Isaturn -I$(HUECARD)/gen -ffunction-sections
+
+$(HUECARD)/gen/huetex.h: tools/huecard.py tools/huerows.py tools/pack_level.py tools/planepack.py tools/trsat.py
+	$(PY) tools/huecard.py $(DISC)/files/DATA $(PSXDATA) $@
+
+$(HUECARD)/obj/fogcard/huecard.cpp.o: $(HUECARD)/gen/huetex.h
+
+$(HUECARD)/obj/%.cpp.o: %.cpp dspbench/platform.h saturn/hw.h saturn/font.h | check-toolchain
+	@mkdir -p $(@D)
+	$(CXX) $(HUECARD_FLAGS) -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit 		-fno-asynchronous-unwind-tables -c $< -o $@
+
+$(HUECARD)/obj/%.s.o: %.s | check-toolchain
+	@mkdir -p $(@D)
+	$(CC) $(HUECARD_FLAGS) -c $< -o $@
+
+$(HUECARD)/0MAIN.elf: $(patsubst %,$(HUECARD)/obj/%.o,$(HUECARD_SRC)) saturn/saturn.ld
+	$(CXX) $(HUECARD_FLAGS) $(LDFLAGS) -Wl,-Map=$(@D)/0MAIN.map -o $@ $(filter %.o,$^) -lc -lgcc
+
+huecard: $(HUECARD)/disc/tomb.cue
+$(eval $(call DISC_RULE,$(HUECARD),))
 
 # What a copy from low to high work RAM costs (copybench/bench.cpp): a program of its own, on a disc of
 # its own, on the DSP benchmark's start-up and its DMA loop: make copybench
