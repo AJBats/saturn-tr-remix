@@ -235,7 +235,7 @@ void drawRoomObjects(Room* room, bool items = true)
     for (int32 i = 0; i < info->spritesCount; i++)
     {
         const RoomSprite* sprite = data.sprites + i;
-        renderSprite(sprite->pos.x + rx, sprite->pos.y, sprite->pos.z + rz, sprite->g << 5, sprite->index, true);
+        renderRoomSprite(sprite->pos.x + rx, sprite->pos.y, sprite->pos.z + rz, sprite->g << 5, sprite->index, true);
     }
 
     rx -= gCameraViewPos.x;

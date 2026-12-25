@@ -1511,7 +1511,8 @@ struct Inventory
     // Lighting, where the disc has both sets of levels, is the Saturn's or
     // the PlayStation's: the next level loaded has it. Anti-Crunch, where
     // the disc has its levels, is the crunch lab's room textures or not, the
-    // same way: the Remix levels' alone, so Off and held there at Original. Shadows are retail's solid black or
+    // same way: the Remix levels' alone, so Off and held there at Original. Multiply Light (HUE_ROWS) is as
+    // Anti-Crunch, and one of the two on turns the other off. Shadows are retail's solid black or
     // every other pixel of it, at once. Resolution is the original's 224
     // lines or 240, the same view over them, from the next frame
     // (saturn/main.cpp).
@@ -1536,9 +1537,21 @@ struct Inventory
                 opt.value = gPs1ColoursWanted ^= 1;
                 gAntiCrunchWanted &= gPs1ColoursWanted;
                 gGraphicsChanged |= GRAPHICS_LIGHTING | GRAPHICS_ANTI_CRUNCH;
+#ifdef HUE_ROWS
+                gHueWanted &= gPs1ColoursWanted;
+                gGraphicsChanged |= GRAPHICS_HUE;
+#endif
             } else if (opt.str == STR_OPT_DETAIL_ANTI_CRUNCH) {
                 gAntiCrunchWanted = gPs1ColoursWanted && !gAntiCrunchWanted;
                 gGraphicsChanged |= GRAPHICS_ANTI_CRUNCH;
+#ifdef HUE_ROWS
+                gHueWanted &= !gAntiCrunchWanted;
+                gGraphicsChanged |= GRAPHICS_HUE;
+            } else if (opt.str == STR_OPT_DETAIL_HUE) {
+                gHueWanted = gPs1ColoursWanted && !gHueWanted;
+                gAntiCrunchWanted &= !gHueWanted;
+                gGraphicsChanged |= GRAPHICS_HUE | GRAPHICS_ANTI_CRUNCH;
+#endif
             } else if (opt.str == STR_OPT_RESOLUTION) {
                 opt.value = gResolutionTall ^= 1;
                 gGraphicsChanged |= GRAPHICS_RESOLUTION;
@@ -1912,6 +1925,9 @@ struct Inventory
             case SLOT_DETAIL:
             {
                 optionsWidth = 256;     // Resolution's values the widest
+#ifdef HUE_ROWS
+                optionsWidth += osHueRows() ? 16 : 0;   // and Multiply Light's name
+#endif
                 OPTION_BAR(STR_OPT_DETAIL_GAMMA, gGamma + 128);
                 if (osPs1Colours()) {
                     optionsHeight += 18;
@@ -1920,6 +1936,12 @@ struct Inventory
                         optionsHeight += 18;
                         OPTION(OPT_VALUE, STR_OPT_DETAIL_ANTI_CRUNCH, gAntiCrunchWanted);
                     }
+#ifdef HUE_ROWS
+                    if (osHueRows()) {
+                        optionsHeight += 18;
+                        OPTION(OPT_VALUE, STR_OPT_DETAIL_HUE, gHueWanted);
+                    }
+#endif
                 }
                 optionsHeight += 18;
                 OPTION(OPT_VALUE, STR_OPT_DETAIL_SHADOWS, gShadowsOriginal);
@@ -2034,6 +2056,9 @@ struct Inventory
                     drawText(60, y + 16, opt.str == STR_OPT_DETAIL_SHADOWS ? (opt.value ? "Original" : "Mesh")
                                        : opt.str == STR_OPT_RESOLUTION ? (opt.value ? "240p" : "Original 224p")
                                        : opt.str == STR_OPT_DETAIL_ANTI_CRUNCH ? STR[gAntiCrunchWanted ? STR_ON : STR_OFF]
+#ifdef HUE_ROWS
+                                       : opt.str == STR_OPT_DETAIL_HUE ? STR[gHueWanted ? STR_ON : STR_OFF]
+#endif
                                        : (opt.value ? "Remix" : "Original"), TEXT_ALIGN_CENTER);
                     break;
                 }
