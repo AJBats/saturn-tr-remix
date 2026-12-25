@@ -1631,6 +1631,11 @@ struct Inventory
         }
         else if (lara->isKeyHit(IN_JUMP) && (page != INV_PAGE_DEATH || slot != SLOT_PASSPORT))
         {
+#ifndef TRS_HOST
+            // two instructions that do nothing: the drawing code linked after this one keeps its place in the cache
+            // (4 bytes earlier it took 0.16 ms more of the master and 0.13 of the slave at the Caves ledge, issue 476)
+            __asm__ volatile ("nop\n\tnop");
+#endif
             frameTarget = (slot == SLOT_COMPASS || slot == SLOT_PASSPORT) ? animEnd() : 0;
             nextState = INV_STATE_READY;
         }
