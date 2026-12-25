@@ -145,6 +145,12 @@ struct UnderHint
     uint8 first, count;         // its ways in gUnderWays
     uint16 item;
 };
+struct UnderSprites             // a room whose sprites (retail's plants) lie under it: the same for each of them
+{
+    uint8 level;
+    uint8 room;
+    uint8 first, count;
+};
 static const UnderHint* gUnderThings[UNDER_THINGS];     // the level's
 static const UnderWay* gUnderWayTable;          // depth_hints.h's gUnderWays
 static uint32 gUnderThingCount, gUnderMask;     // the mask: a bit for each item's index & 31
@@ -170,23 +176,15 @@ static inline int32 underMulQ16(int32 a, int32 b)
     return low;
 }
 
-// Whether the floor hides a hinted item this frame.
-static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
+// Whether a box (from lo to hi, from the camera, which is over the floor) is seen through none of the count
+// ways from first: the floor hides what is in it.
+static inline __attribute__((always_inline)) bool underBox(const int32* lo, const int32* hi, uint32 first, uint32 count)
 {
     const vec3i &c = gCameraViewPos;
-    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
-        return false;
-    // its box in the world, as far round as it turns, from the camera
-    const AABBs &box = item->getBoundingBox(false);
-    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
-    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
-    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
-    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
-    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
     const int32 cam[3] = { c.x, c.y, c.z };
     static const uint8 kOther[3][2] = { { 1, 2 }, { 0, 2 }, { 0, 1 } };
     int32 planeAxis = -1, planeAt = 0, fNear = 0, fFar = 0;
-    for (uint32 k = t.first; k < uint32(t.first + t.count); k++)
+    for (uint32 k = first; k < first + count; k++)
     {
         const UnderWay &w = gUnderWayTable[k];
         const int32 a = w.axis, p = w.at - cam[a];
@@ -215,6 +213,22 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
             return false;   // seen through it
     }
     return true;
+}
+
+// Whether the floor hides a hinted item this frame.
+static __attribute__((noinline)) bool underThing(const ItemObj* item, const UnderHint &t)
+{
+    const vec3i &c = gCameraViewPos;
+    if (item->room - rooms != t.room || c.y >= gUnderY - 2)
+        return false;
+    // its box in the world, as far round as it turns, from the camera
+    const AABBs &box = item->getBoundingBox(false);
+    const int32 across = X_MAX(X_MAX(abs(box.minX), abs(box.maxX)), X_MAX(abs(box.minZ), abs(box.maxZ)));
+    const int32 up = item->angle.x || item->angle.z ? across + X_MAX(abs(box.minY), abs(box.maxY)) : 0;
+    const int32 x = item->pos.x - c.x, y = item->pos.y - c.y, z = item->pos.z - c.z;
+    const int32 lo[3] = { x - across - UNDER_SLACK, y + (up ? -up : box.minY) - UNDER_SLACK, z - across - UNDER_SLACK };
+    const int32 hi[3] = { x + across + UNDER_SLACK, y + (up ? up : box.maxY) + UNDER_SLACK, z + across + UNDER_SLACK };
+    return underBox(lo, hi, t.first, t.count);
 }
 
 void renderModel(const ItemObj* item)
@@ -734,6 +748,101 @@ Room** renderWalk(Room* cameraRoom)
     return visible;
 }
 
+// The room the view is drawn from: the camera's, or if the eye is above or below that one, the room through one of its
+// portals that holds the eye. The original looks the eye's room up from the one the camera makes for (moveRetail), so
+// for a few ticks the eye can still be short of the room it is filed under: that room's portal faces away, and the
+// room it is in wouldn't be drawn. The camera's own room stays the original's.
+__attribute__((noinline, section(".itemsight"))) static Room* roomSeenFrom(Room* room)
+{
+    const Camera &camera = playersExtra[0].camera;
+    const int32 x = camera.view.pos.x, y = camera.view.pos.y + camera.shift, z = camera.view.pos.z;
+    if (y >= room->info->yTop && y <= room->info->yBottom)
+        return room;
+    const Portal* p = room->data.portals;
+    for (const Portal* end = p + room->info->portalsCount; p < end; p++)
+    {
+        Room* next = rooms + p->roomIndex;
+        const RoomInfo &info = *next->info;
+        if (y < info.yTop || y > info.yBottom || uint32(x - (info.x << 8)) >= uint32(info.xSectors << 10) ||
+            uint32(z - (info.z << 8)) >= uint32(info.zSectors << 10))
+            continue;
+        const Sector* s = next->getSector(x, z);
+        if (s->floor != NO_FLOOR && y >= (s->ceiling << 8) && y <= (s->floor << 8))
+            return next;
+    }
+    return room;
+}
+
+// renderWalkAhead from the room the view will be drawn from.
+__attribute__((noinline, section(".itemsight"))) void renderWalkAheadSeen(Room* cameraRoom)
+{
+    renderWalkAhead(roomSeenFrom(cameraRoom));
+}
+
+// The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
+// their room (MeshStore.reach): models of one node, which roomsItemSeen isn't asked about. A room's window is empty
+// but between the walk and the draw of its things (Room::reset). No variable of its own: one would move the others.
+__attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* cameraRoom)
+{
+    Room** visible = renderWalk(roomSeenFrom(cameraRoom));
+    const uint8* store = (const uint8*)osMeshStore();
+    const uint32 reach = ((const render::MeshStore*)store)->reach;
+    if (!reach)
+        return visible;
+    const uint16* d = (const uint16*)(store + reach);
+    const uint32 count = d[1];
+    int32 drawn = -1;
+    d += 2 + 2 * d[0];
+    for (const uint16* end = d + 2 * count; d < end; d += 2)
+    {
+        const Room &beyond = rooms[d[1]];
+        ItemObj &item = items[d[0]];
+        if (!beyond.clip.x1 || item.room->clip.x1 || d[0] == drawn || (item.flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_INVISIBLE)
+            continue;
+        drawn = d[0];
+        setViewport(beyond.clip);
+        setPaletteIndex(ROOM_FLAG_WATER(item.room->info->flags) ? 1 : 0);
+        item.draw();
+    }
+    return visible;
+}
+
+// The frame's items to pose. A door that swings into a room (MeshStore.reach) stands there while its own room, seen
+// through a sliver of doorway, fades to black (rooms.h roomsFades): in view, the room beyond fades it if that is
+// lighter. Only frames with a room fading look.
+__attribute__((noinline, section(".itemsight"))) void render::poseUseDoors(const DrawList &list)
+{
+    poseUse(list);
+    const uint8_t* fades = roomsFades();
+    const uint8* store = (const uint8*)osMeshStore();
+    const uint32 reach = ((const MeshStore*)store)->reach;
+    if (!fades || !reach)
+        return;
+    const uint16* first = (const uint16*)(store + reach);
+    const uint16* doors = first + 2 + 2 * first[0];
+    const uint16* end = doors + 2 * first[1];
+    uint32_t listed;
+    const FaceRoom* jobs = roomsJobs(listed);
+    for (uint32 i = 0; i < list.itemCount; i++)
+    {
+        PoseLight &light = list.lights[i];
+        const uint32 own = fades[light.room];
+        for (const uint16* d = doors; own && d < end; d += 2)
+        {
+            if (d[0] != list.items[i].item || fades[d[1]] >= fades[light.room])
+                continue;
+            for (uint32 k = 0; k < listed; k++)
+            {
+                if (jobs[k].room == d[1])
+                {
+                    light.room = uint8(d[1]);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 // --- the shaded copies of colour tables ----------------------------------------
 
 // TR shade 0 (lit) .. 31 (dark) as a gouraud level (16 = colour unchanged:
@@ -971,6 +1080,28 @@ static uint32_t shadeTableMiss(render::ShadeCache* cache, uint32_t key, uint32_t
 typedef render::DepthHint DepthHint;
 enum DepthHintKind { DEPTH_HINT_ITEM, DEPTH_HINT_STATIC };
 #include "depth_hints.h"     // ... and its things under the floor on VDP2 (underThing)
+
+// A room's sprite (retail's plants), left out where the floor on VDP2 hides it (depth_hints.txt "sprites"). After
+// all the other code (saturn.ld), in renderSprite's place in drawRoomObjects: no code that runs each frame moved.
+__attribute__((noinline, section(".itemsight")))
+void renderRoomSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room)
+{
+    const vec3i &c = gCameraViewPos;
+    for (const UnderSprites* u = gUnderSprites; u < gUnderSprites + sizeof(gUnderSprites) / sizeof(gUnderSprites[0]); u++)
+    {
+        if (u->room != gObjectsRoom || u->level != gLevelID || gUnderY == 0x7FFFFFFF || c.y >= gUnderY - 2)
+            continue;
+        // it faces the camera, and leans as far as the camera looks up or down
+        const Sprite &s = level.sprites[index];
+        const int32 across = X_MAX(X_MAX(abs(s.l), abs(s.r)), X_MAX(abs(s.t), abs(s.b))) + UNDER_SLACK;
+        const int32 x = vx - c.x, y = vy - c.y, z = vz - c.z;
+        const int32 lo[3] = { x - across, y + X_MIN(s.t, 0) - UNDER_SLACK, z - across };
+        const int32 hi[3] = { x + across, y + X_MAX(s.b, 0) + UNDER_SLACK, z + across };
+        if (underBox(lo, hi, u->first, u->count))
+            return;     // the floor hides it
+    }
+    renderSprite(vx, vy, vz, vg, index, room);
+}
 
 #define MAX_LEVEL_HINTS 32
 static DepthHint gLevelHints[MAX_LEVEL_HINTS];

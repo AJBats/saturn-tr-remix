@@ -1090,6 +1090,59 @@ extern "C" int32_t roomsItemSeen(const ItemRecord* item, const int16_t* frameA, 
     return 0;
 }
 
+// The test above says yes to a model and its shadow as one: a crocodile's nose in a pool's opening brought its
+// shadow, metres off on the pool's bed, and VDP1's shadow lies over the floor on VDP2 that hides the bed. The
+// shadow is asked for itself here. After all the other code (saturn.ld).
+#define FACING_DOWN     0x84    // a portal's facing (roomsPortalsPrepare): its room lies under this one
+
+extern "C" __attribute__((noinline, section(".itemsight")))
+int32_t roomsModelSeen(const ItemRecord* item, const int16_t* frameA, const int16_t* frameB, CallRecord* call)
+{
+    if (!roomsItemSeen(item, frameA, frameB, call))
+        return 0;
+    const uint32_t room = item->room;
+    CallRecord* next = call + 1;
+    if (next->kind != CALL_SHADOW || next->index != call->index || next->args[0] == WALL)
+        return 1;
+    if (!gItemsTest || room == gCtx.cameraRoom || room >= MAX_LEVEL_ROOMS || gCtx.entryCount > ROOM_ENTRIES)
+        return 1;
+    // a floor in a room below this one is seen by other ways than this room's: kept
+    const RoomLevel &level = gCtx.level[room];
+    const uint8_t* portal = (const uint8_t*)gCtx.portals + level.first * 32;
+    for (int32_t i = 0; i < level.portals; i++, portal += 32)
+    {
+        if (portal[2] == FACING_DOWN)
+            return 1;
+    }
+    Box s;
+    const uint32_t sc = gSines[uint16_t(item->item.angle[1]) >> 4];
+    s.sin = int16_t(sc >> 16);
+    s.cos = int16_t(sc);
+    int32_t m[3];
+    for (int32_t k = 0; k < 3; k += 2)
+    {
+        const int32_t lo = frameA[2 * k] < frameB[2 * k] ? frameA[2 * k] : frameB[2 * k];
+        const int32_t hi = frameA[2 * k + 1] > frameB[2 * k + 1] ? frameA[2 * k + 1] : frameB[2 * k + 1];
+        m[k] = (lo + hi) >> 1;
+        s.h[k] = ((hi - lo + SEEN_MARGIN * 2) >> (BOX_SHIFT + 1)) + 2;
+    }
+    s.h[1] = (SEEN_MARGIN >> BOX_SHIFT) + 2;
+    const int32_t c[3] = {
+        item->item.pos[0] + ((m[0] * s.cos + m[2] * s.sin) >> 14) - gCtx.camera[0],
+        next->args[0] - gCtx.camera[1],
+        item->item.pos[2] + ((m[2] * s.cos - m[0] * s.sin) >> 14) - gCtx.camera[2],
+    };
+    for (int32_t k = 0; k < 3; k++)
+    {
+        if (c[k] >= BOX_FAR << BOX_SHIFT || c[k] <= -(BOX_FAR << BOX_SHIFT))
+            return 1;
+        s.c[k] = c[k] >> BOX_SHIFT;
+    }
+    if (!boxSeen(room, s))
+        next->args[0] = WALL;
+    return 1;
+}
+
 extern "C" void roomsMakeWay(RoomsContext* ctx, int32_t over)
 {
     RoomSeen* seen = ctx->seen;

@@ -65,6 +65,12 @@ void poseLabInit()
     poseLabUse(nullptr);
 }
 
+// The game's own is saturn/render.cpp's: the lab has no doors.
+void poseUseDoors(const DrawList &list)
+{
+    poseUse(list);
+}
+
 bool poseLabUse(const DrawList* list, int32_t fills)
 {
     if (list && list->itemCount > gSceneCount)

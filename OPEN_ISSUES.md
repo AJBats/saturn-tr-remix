@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466, 473 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -696,6 +696,22 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 470. A thing reaching out of its room goes with the room: doors and trap doors at the picture's edge
+*Severity: visible · Confidence: confirmed (Mednafen, and retail Saturn does the same) · Fix: on main (2026-12-23), a change from retail the user asked for*
+
+- Found by the bot's run, 2026-12-23: LEVEL8A, her at 31358 0 37321 in room 12, turning. The golden door beside her (item 70) isn't drawn for one picture (3 blanks) and the wall behind it shows.
+- **Cause:** an item is drawn with its own room only. The open door stands out into room 12 but is room 47's; the camera at z 37887, in the doorway's plane, sees that doorway edge-on, its window has no width, and room 47 isn't listed. The same when the doorway is off the frame and the leaf isn't. As with the Sphinx's beard, by a static's room; not issue 461, not a full table.
+- **Retail does it:** LEVEL8A's two trap doors (items 34, 35, room 26) hang open into room 24. Her at 44534 -5888 28097, yaw 7D5A, camera level: neither is drawn, in ours and in retail Saturn (Lara put there from a retail state); at 44533 -5888 27828, yaw 00E0, retail's camera still sees the edge of the hole and draws both. TR1X draws items by the same rule.
+- **Count:** `GONE=1` (host/gonetest.h) walks the rooms from the camera after each tick and tells the items on the frame, not behind a wall, whose room isn't listed but has a portal from one that is, with their boxes' corners on the frame. Over the bot's 15 levels, doors and trap doors with a third or more of the box showing within 6000: 81 times, 47 doors, 35 s in all; half under 0.2 s, 13 a second or more, the longest 4 s. LEVEL8A has 20 of them. 33 moments of LEVEL7A, 7B, 8A and 10A were looked at in pictures with the box drawn over: doors missing there, at the frame's edge mostly. The rest is the test's word. Left out as false or unsure: camera targets, a boulder in a room lying over another, crocodiles under a pool's floor, a cabin.
+- The user met it in play first, 2026-12-22: the trap doors in the ceiling of LEVEL8A's water room, flickering as the camera moves.
+- **Fix:** the packer lists each door and trap door whose leaf, open, shut or between, stands more than 128 past a portal of its room (`tools/pack_level.py` doors_reach_out): 139 in the game, 4 bytes each, after the statics' in MeshStore.reach. After the walk, one whose room isn't listed is drawn with the room it reaches into (`saturn/render.cpp` renderWalkDoors). All of them are models of one node, which roomsItemSeen isn't asked about; the packer refuses another. The list covers every door the test found.
+- Seen, Mednafen, one state run with the list off and on: the golden door's picture is whole and no other changes; the two trap doors come back in 211 of 400 pictures of a stretch.
+- Cost: 272 bytes of program after all other code, no variable, nothing that runs each frame moved. Saturn, release layout, Caves ledge, twice each: master 24.53 -> 24.56 ms, slave 18.43 -> 18.44, 29.97 fps both. Uncommitted builds read 24.60: their longer build name ("-dirty") moves the data by 16 bytes.
+- At the trap doors, slowed Mednafen, 292 frames with a door brought back: master +0.6 ms, VDP1's list +1.7, 30 fps held.
+- Long cases seen in Mednafen with the fix, in LEVEL2, 4, 7A, 7B, 8A, 10A and 10B: the doors stand in place. LEVEL2's door 27 and LEVEL4's door 86 with the list off and on from one state: off, 27 goes twice in the stretch and 86 once; on, neither does.
+- Left as it was: LEVEL2's door 27 (her swimming toward it, ticks 10,000 to 10,050 of the level) turned black for a few pictures and back to its own teal, the list off or on: issue 474.
+- **What it costs in sight:** an open door between the camera and her hides her, as it always has while its room is listed. `GONE=1`'s "hide" lines, four or more of six sight lines crossed, the bot's 15 levels: 83 times, 101 s, as it was; 31 more by the fix, 9 s, the longest 1.3 s (LEVEL10B's start). LEVEL7A item 70: 0.4 s.
+
 ### 469. Looking under a steep ceiling, the camera sticks at Lara's feet
 *Severity: visible · Confidence: confirmed (in play, and in retail to the unit) · Fix: on main (2026-12-23), a change from retail; the user is still trying it in play; not run on the Saturn*
 
@@ -706,15 +722,58 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
-### 466. Stretched walls in the Sanctuary's sphinx hall and secret water room
-*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these two rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
+### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stays is open*
+
+- Found 2026-12-24 following leads from the bot's pictures, not reported in play: LEVEL7B chain tick 663444 (camera room 92) and LEVEL7A 595499 (room 15). LEVEL10C 31908, the third lead, is fine.
+- **Cause:** the camera's room is looked up from the room it is heading for (moveRetail, line for line the original's), so for a few ticks the eye is still above or below the room it is filed under. The walk starts there: its opening faces away, and the room the eye is in isn't drawn.
+- **Not known:** whether the original's picture flashes too. Its routine does the same lookup; holding its camera at the spot gave black or frozen pictures even where they must be fine, so that test says nothing.
+- **How often:** 90 times in 14 of the bot's 15 levels (not 3B), 360 ticks, the camera filed so. An upper limit: it counts the state, not the black. Of five places pictured with the fix off and on (170 pictures each, one state), two show a difference.
+- **Fix:** the walk starts from the room the eye is in (`saturn/render.cpp` roomSeenFrom): the camera's, or if the eye is above or below it, the one through its openings that holds the eye. The camera's own room, which sound and logic read, stays the original's.
+- Seen: LEVEL7B 4 pictures change, the black gone. LEVEL7A 4 change, the room back; a black corner stays in 6 pictures (0.2 s) (up to 23% of the picture), the same off and on in the last three: the camera passes 2 to 60 units from room 15's wall (z 40960, side on), under VIEW_MIN's 64, where a near wall's pieces are dropped (read from the camera's log and the level's faces, not traced; with 251, 252 and 263). LEVEL1 20311, LEVEL8B 801459, LEVEL10A 998989: no picture changes.
+- Cost: 272 bytes of program after all other code, the same memory. Saturn, release layout, Caves ledge, twice: master 24.57 ms (24.56 before), slave 18.45 (18.45), 29.97 fps.
+
+### 474. A door standing in the next room flashes black
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24)*
+
+- Seen 2026-12-23 checking 470: LEVEL2 item 27 (room 21), open, hanging into the flooded room 26, her swimming toward it: solid black for 18 of 169 pictures in three stretches, else its own teal.
+- **Cause:** ours. A room seen through windows of under 256 pixels alone fades to black (renderer/rooms.h ROOM_FADE_DARK), and what stands in it with it. The door is room 21's, but its leaf is in room 26, in plain sight. With the tiny window test poked off, the same 18 pictures change and no other.
+- **Retail Saturn and the PlayStation don't:** her on the bot's line in both, the door's own colour in every picture till it goes with its room (470).
+- **Which doors:** `GONE=1`'s "dark" lines (host/gonetest.h), the bot's 15 levels, within 8192 and three points of 27 showing: 25 doors in 11 levels, 60 times, 16 s in all at the most: it counts a door that could be black, and the pictures show far less (LEVEL10C item 19: 87 ticks counted, 14 pictures black or darkened; LEVEL4 item 90: 57, 15; LEVEL8B item 75: 41, 16). LEVEL8A's trap doors 34 and 35 are among them. All are on 470's list.
+- **Fix:** a door on that list takes the fade of the room it swings into, if that one is in the frame's walk and fades less (`saturn/render.cpp` poseUseDoors, in place of the frame's call of poseUse). Only a frame with a room fading looks.
+- Seen, Mednafen, a state of each build: those 18 pictures change, in the door's own pixels alone.
+- The longest others, one build with the fix's branch poked off and on from one state: LEVEL10C 14 pictures of 240 change, LEVEL8A's trap doors 9 of 150, LEVEL8B 16 of 200, LEVEL8A items 57 and 58 30 of 170, LEVEL4 15 of 230; the door has its own colour in each. Plainest at the Obelisk (LEVEL8B), a whole leaf; in LEVEL10C and LEVEL4 a dark sliver.
+- Cost: 312 bytes of program after all other code, no variable, no code that runs each frame moved; the release's memory is the same (they fit before the data's 1 KB boundary). Saturn, release layout, Caves ledge, twice: master 24.56 ms, slave 18.45, 29.97 fps; main 24.56, 18.44, 29.97.
+
+### 472. The great Sphinx's beard vanishes while its tip still shows
+*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation do it too, checked in Mednafen) · Fix: on main (2026-12-23, Alan's OK after playing it in Mednafen); not run on the Saturn*
+
+- Reported in play, 2026-12-22, a recording: LEVEL8C room 13, 44032 -1280 38400, heading 0, looking down with Look and Up. The beard goes in one frame with some 30 lines of it still on the screen.
+- **Cause:** the head is one static of room 3, and its jaw and beard hang 4,600 units below that room, into rooms 1 and 0. A static is drawn only while its own room is listed, and room 3's opening leaves the frame first.
+- **Fix, in the level data:** `saturn/static_parts/LEVEL8C.txt` makes 29 of the head's 56 faces (jaw and beard) a static of room 1, at the same place. The packer (`part_statics`) refuses a static with a collision box or one placed twice.
+- Cost: 208 bytes in this level, no new faces, nothing in the program. Slowed Mednafen, 240p, four views: master within 0.3 ms, slave within 0.03, VDP1 the same.
+- 37 other statics reach past an opening; three of them, simulated from 400 views each, lost a visible part in at most 3. Left alone.
+
+### 473. The Obelisk's green pool flashes: its floors paint over its walls
+*Severity: visible · Confidence: confirmed · Fix: the walls cut, on main (2026-12-23); not run on the Saturn yet*
+
+- Reported in play, 2026-12-22, "really bad Z fighting in this spot": LEVEL8B rooms 70 and 72, the pool inside the big hall's walkway. Its walls stand 1792 to 3072 high, one quad each, so each sorted by its farthest corner, down on the pool's floor, before the floors of the pockets behind it.
+- **Fix, in the level data:** `saturn/wall_cuts/LEVEL8B.txt` cuts 12 of them, 20 faces more. Wrong pixels over 20 views from above the water and under it 28,046 -> 4,580; over 16 more 1,600 -> 281. No view worse by 30.
+- The heights meet the corners the neighbours have, where they can. A corner inside a neighbour's edge opens a slit as the water ripples: pixels with nothing drawn on them, the same 20 views, 482 before, 425 cut every 1024, 110 as it is.
+- Cost: 368 bytes of the Obelisk's data, nothing in the program. Mednafen at the Saturn's speed, cut every 1024: master +0.14 ms, slave +0.15, VDP1 +0.27, 30 fps.
+- **Left:** what still flashes there is ledges over the walls they stand on.
+
+### 466. Stretched walls in the Sanctuary: sphinx hall, secret water room, two-statue hall, room 52
+*Severity: visible · Confidence: confirmed (retail Saturn and the PlayStation have the same tall quads) · Fix: these rooms done, on main (2026-12-23, Alan's pick); the rest of the level open*
 
 - Reported in play, 2026-12-23: climbing the outer wall before the Sphinx's left paw (LEVEL8C), and behind the secret door to its right. One texture is pulled over a wall 1.45 to 4.25 times too tall.
 - **Fix, in the level data:** `saturn/wall_cuts/LEVEL8C.txt` cuts the walls into pieces, each with the whole texture. A line may now name its cut heights (`room quad at Y ...`), for walls with a sloped top or foot. Sphinx hall (rooms 0, 1, 3, 6 to 15): version A, 55 walls, 65 faces more, about half of the stretch seen; the walls chosen by picture gained a face. Secret room (33 to 37): 70 walls, 93 faces, 99%.
 - Cost: about 2.8 KB of low RAM in this level, nothing in the program. Saturn, 240p, the hall's heaviest view (room 13), master / slave / VDP1 ms: 21.3 / 26.3 / 23.2 before, 22.5 / 27.0 / 23.8 with A, 30.0 fps both. The secret room only in slowed Mednafen: 30 fps in all 9 views.
 - The hall's black ceiling (462) looks the same after it.
 - Fuller versions of the hall: 126 walls (about 85%; the rock repeats in rows from afar) and 235 (99%). Alan took A.
-- **Left:** the two-statue hall (4/51, 5/55, 21/53, 22/54) and room 52, versions on branch `sanctuary-walls`, for Alan to look at; and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62, not cut.
+- **Two-statue hall and room 52, on main too (Alan played both beside the old walls):** the hall full of water (4, 5, 21, 22) and drained (51, 55, 53, 54) has a list each, 110 faces more a state; room 52 with its passage (48, 49) 105 faces, every stretched wall. 5.9 KB of low RAM. Slowed Mednafen, 240p: no view slower than before; the slow ones were so already (drained, from the west ledge at 28160 12544 50688, heading 4000: 20 fps both). Not run on the Saturn.
+- **The carved wall left of the west ledge in the drained hall (54/18, 54/56, 22/18), on main too (Alan's OK by a picture):** 8 faces, 160 bytes, 30 fps there in slowed Mednafen; its rows of signs repeat well.
+- **Left as they are:** the other carved walls round the niche, and rooms 18, 19, 38, 39, 45/50, 46, 47, 56, 57, 61, 62. Other levels have such walls too (12,600 in all, 266 KB to cut); Alan calls them out while playtesting, and only those are cut.
 
 ### 467. The Obelisk's ledge with three pillars is slow looking down
 *Severity: speed · Confidence: measured on the Saturn · Fix: on main (2026-12-23); Alan played it on the Saturn*
@@ -842,6 +901,15 @@ issue says otherwise.
 - **Size**: what it is worth or costs, and whether that was measured or
   estimated.
 - **Fix**: small / medium / large.
+
+### 471. Looking down by the Sphinx's keyhole is slow
+*Kind: speed · Size: 20 fps in that look, 30 standing, in Mednafen · Fix: done, on main; not run on the Saturn*
+
+- Reported 2026-12-23, the user, on the 39 ms of issue 468. 460 of the look's 483 pieces of the room leave no pixel: they lie under the Sphinx's head, which its solid shapes didn't cover from above.
+- **Fix:** one more solid shape in `saturn/occluders.txt`, the top of the head from above. 40 bytes.
+- VDP1, Mednafen, release build, 240p: at the keyhole 35.9 -> 27.5 ms (20 -> 30 fps), on top of the head 39.4 -> 24.5 and 36.0 -> 23.9 (20 -> 30 fps), looking down and right at the keyhole 30.9 -> 25.0. Retail does 20 fps at the keyhole. The other looks of the 36 cost the same.
+- Checked: with issue 472's beard too, 48 views; no hole in 35,916 sight lines from the hall; 48 more places in the hall and the 36 looks round the Sphinx show the same picture with and without it, apart from the turning crystal, Lara's breathing and finer or coarser textures.
+- **Not checked:** the Saturn.
 
 ### 468. Looking down by the Sphinx's keyhole, black covers the view
 *Kind: picture · Size: up to the whole view, one spot measured · Fix: done, on main; not run on the Saturn*
@@ -1448,6 +1516,10 @@ over 14.6, at most 188 · Fix: medium, parked*
 - Built instead, the user's idea (2026-12-14: a hand hint, as the draw order hints; the plane levels are bespoke): `saturn/depth_hints.txt` names a thing `under` (`LVL_TR1_5 * item 28 under`). `tools/depth_hints.py` finds, from the level as it starts, the ways into the rooms wholly under the floor joined to its room (the portals from them to a room that isn't); render.cpp `underThing` projects the item's box from the camera onto each way's plane, and where it misses them all the floor hides it, so it isn't drawn at all: no pose, no projection, no faces. Anywhere else it is drawn whole; a part past the rim is left to the rims (`rims 2`), and keeping those parts to the openings changed no pixel at this spot (Mednafen, every second frame through both looks). The four spikes, items 28-31, are hinted.
 - Mednafen: at `colosseum-spikes`, looking down slowly, the spike by Lara's feet gone in every frame main shows it, nothing else changed; that spot, `colosseum-arena` and `colosseum-pits` played looking about: one frame differs from main in 570, main's spikes by Lara's feet. Saturn, master work, 7 frames each, look + UP held (HW_LOOK=IK_UP) then frozen: 15 ticks (the user's view, two spikes hidden) 11.27 -> 10.63 ms; 40 ticks (looking straight into the pit, all four seen) 11.13 -> 11.32 ms, the judging of four items. Shipping build +1,064 bytes code, +102 rodata, +48 data and bss: the level arena 1,184 bytes smaller.
 - Not covered: a thing not hinted, a thing in a dip, a thing poking above the floor, a hinted item that walks into another room (judged in the room it starts in), rooms a flip map changes (the ways are the level's as it starts), and the ceiling.
+- The Cistern's plants, seen again by the user 2026-12-24 (room 105, 48449, 0, 54547): never fixed till then, the hint took items only. On main (2026-12-24, Alan's OK): `sprites R under` in `saturn/depth_hints.txt` hints a room's sprites, each judged by its own box as the items are; room 0, its flip 134 and room 51 are hinted. Mednafen: the specks gone at the user's spot, 578 other views with the hint off and on, no plant wrongly hidden. Slowed Mednafen, the user's spot, release layout: master work 16.69 -> 16.59 ms, slave 13.82 -> 13.77. Not run on the Saturn.
+- The Cistern's crocodiles, 2026-12-24 (the user: never seen through the floor in play). Asleep they never show. Awake, a shadow could lie on the floor, 6 to 70 px: `roomsItemSeen` passed a model and its shadow as one, so a crocodile whose nose might show in the pool's opening brought its shadow, metres off. On main (2026-12-24, Alan's OK): `roomsModelSeen` asks for the shadow by itself (any creature's in another room; kept where the floor may be in a room below its own). Mednafen, cameras from play with crocodile places from play: shadow on the floor in 8 of 160 views, 0 after; the crocodile in the opening the same. Slowed Mednafen, release layout, master work: ledge 24.57 -> 24.69 ms, `cistern-look` 26.72 -> 26.73. Not run on the Saturn.
+- Left: a crocodile near the surface by the rim, its box partly in the opening, is drawn whole, so 60 to 100 px of its body can lie over the floor: 3 of those 160 views. A closer box round it, tilted with it, was tried and left all 3.
+- Both merged, on main with 475's fix: 1,104 bytes of program; the user's spot clear, no shadow on the floor in 198 replayed views, no plant wrongly hidden in 154 (at most 1 px). Slowed Mednafen, main before -> after, master work: ledge 24.59 -> 24.69 ms, `cistern-look` 26.75 -> 26.92, 30 fps in both. Not run on the Saturn.
 - Built on that rule with a table of the frame's columns in place of a rectangle cut per face (docs/vdp2-production.md, `Under floor` in the menu): hall 0.7 / 0 / 0, worst 260 px. Master 0.5 ms at room 103, 1.2 ms with the pool in front of Lara, in C.
 
 ### 284. On a plane level the trace holds about 8 frames

@@ -26,6 +26,7 @@ void renderNextWait();
 bool renderTickSlip();
 void renderTickCame();      // as the tick comes: notes whether VDP1 is still drawing the last list
 void renderWalkAhead(Room* cameraRoom);
+void renderWalkAheadSeen(Room* cameraRoom);   // from the room the eye is in, when that isn't the camera's
 // The frame's lines (224 or 240, the Graphics item's Resolution) from the next frame, between frames: the
 // renderer's code, VDP1's clips, VDP2's mode, the plane, the pads' read.
 void renderLines(int32 lines);
