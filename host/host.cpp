@@ -256,6 +256,18 @@ void hostAssert(const char* file, int line, const char* what)
     }
 }
 
+// CALLS=1: every sound the game asks for, heard or not, as tools/retailrun.py --sounds has retail's
+void hostSoundCall(int32 id, const vec3i* pos, int32 where, void* caller)
+{
+    static const bool on = getenv("CALLS");
+    const uint8* at = (const uint8*)pos;
+    if (at >= (const uint8*)level.soundSources && at < (const uint8*)(level.soundSources + level.soundSourcesCount))
+        return;     // the sound sources', every tick: retail's data lost their places
+    if (on) {
+        printf("call %d %d %d %d %d %d %d %p\n", gHostTick, id, where, pos != NULL, pos ? pos->x : 0, pos ? pos->y : 0, pos ? pos->z : 0, caller);
+    }
+}
+
 void sndInitSamples() {}
 void sndFreeSamples() {}
 // voices as the Saturn's: a play lasts its sample's length (a loop till

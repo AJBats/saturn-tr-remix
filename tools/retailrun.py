@@ -35,6 +35,9 @@ the host's for LOST ticks (a level it didn't finish), or with no game tick for s
 --save-every N saves a state every N game ticks (build/bot/rNAME_TICK.mcs), to resume from
 (a state holds the stub as the run assembled it: one from before a change to retailpad.s
 doesn't resume).
+--sounds FILE writes every call of retail's Sound_Effect, heard or not (tools/retailsound.s;
+tools/sounddiff.py compares them with the host's): not the sound sources', as retail's data
+lost their places (issue 380).
 --no-bubbles plays both with no bubbles (NO_BUBBLES): their count is retail's draw random
 numbers, which its drawing takes too, so where the effects fill to their 100 (Natla's Mines'
 lava room) retail's and the host's would part on it alone (issue 367). It also puts the
@@ -56,8 +59,8 @@ HERE = os.path.join(ROOT, 'tools')
 sys.path.insert(0, HERE)
 from capture import Mednafen  # noqa: E402
 
-CUE = ROOT + '/external_resources/tomb_raider_usa/Tomb Raider (USA).cue'
-BIN = ROOT + '/toolchain/gcc-14.2.0/sh2eb-elf/bin/'
+CUE = os.environ.get('ER', ROOT + '/external_resources') + '/tomb_raider_usa/Tomb Raider (USA).cue'
+BIN = os.environ.get('TOOLCHAIN', ROOT + '/toolchain/gcc-14.2.0') + '/sh2eb-elf/bin/'
 HOST = os.environ.get('HOST_LOGIC', 'build/host/logic')
 # Low work RAM retail leaves alone: its bottom. The inventory ring, opened in a
 # level, writes 0x00200000..0x00200100; a level's data fills it from higher up
@@ -81,11 +84,17 @@ LEVEL = 0x06060CB4
 ENTRY = 96
 NOTHING = 0xFFFF
 OPEN_WAIT, PRESS_GAP = 40, 30   # inventory frames before the first press, between presses
+SOUND_RING = 0x00200200     # --sounds: 256 entries of 12 bytes, then tools/retailsound.s
+SOUND_STUB = 0x00200E00     # to 0x00201000
+SOUND_EFFECT = 0x060236E0
+SOUND_SOURCES = 0x0601500A  # the return address of SoundEffects' call (06014fbc), every tick's
 LOST = 900              # game ticks in another level than the host's: retail is lost
 
 PAD = {'UP': 0x1000, 'DOWN': 0x2000, 'LEFT': 0x4000, 'RIGHT': 0x8000, 'START': 0x0800, 'A': 0x0400, 'C': 0x0200,
        'B': 0x0100, 'R': 0x0080, 'X': 0x0040, 'Y': 0x0020, 'Z': 0x0010, 'L': 0x0008}
-LEVELS = {'LEVEL1': 1, 'LEVEL2': 2, 'LEVEL3A': 3, 'LEVEL3B': 4}
+# the host's level numbers by name
+LEVELS = {'LEVEL1': 2, 'LEVEL2': 3, 'LEVEL3A': 4, 'LEVEL3B': 5, 'LEVEL4': 7, 'LEVEL5': 8, 'LEVEL6': 9, 'LEVEL7A': 10,
+          'LEVEL7B': 11, 'LEVEL8A': 13, 'LEVEL8B': 14, 'LEVEL8C': 15, 'LEVEL10A': 16, 'LEVEL10B': 18, 'LEVEL10C': 20}
 FILMS = (6, 12, 17, 19)     # the host's cutscene levels (LVL_TR1_CUT_1..4)
 # retail's level numbers (PC TR1's: the gym 0, the levels 1..15, the cutscenes 16..19) by the host's
 # (common.h LevelID: the title 0, the gym 1, the cutscenes among the levels)
@@ -127,6 +136,15 @@ SMOKE_LEVELS = (14,)                        # retail's Atlantis
 SMOKE_COUNT = struct.pack('>h', -7)
 TITLE_TO_NEW_GAME = ['2400', '+start', '2700', '+start', '3600', '+a', '4100', '+start', '4400', '+a', '4600', '+a',
                      '5000', '+start']
+# A replay that starts at a level (its carry line, host/host.cpp): a new game is made to start there, with what the run
+# had. StartGame keeps its level in r8 by "mov r4,r8", made "mov #level,r8"; what Lara starts each level with is
+# retail's START_INFO (16 bytes a level: health, magnum, Uzi and shotgun rounds, medis, big medis, scions, the gun's
+# status and type, flags), the host's StartInfo (18 bytes) told its way
+START_GAME = 0x06016214
+START_LEVEL = 0x0601621E
+START_INFO = 0x06092324
+BONUS = 0x06092491
+SEEDS = 0x06060D34      # the logic's, the drawing's
 ITEMS = 0x06072BDC     # the items' base (a pointer)
 FIELDS = ('room', 'x', 'y', 'z', 'yaw', 'anim', 'frame', 'health', 'seed')
 HOST_FIELDS = ('level', 'room', 'x', 'y', 'z', 'yaw', 'anim', 'frame', 'health', 'seed', 'items', 'inv', 'kills',
@@ -167,8 +185,9 @@ class Records:
 
 
 def read_replay(path):
+    """Its level, its keys a tick, and its carry line's (tick, seeds, progress) or None."""
     keys = []
-    level = None
+    level = carry = None
     for line in open(path):
         w = line.split('#')[0].split()
         if not w:
@@ -176,13 +195,44 @@ def read_replay(path):
         if w[0] == 'start':
             level = w[1]
             continue
+        if w[0] == 'carry':
+            carry = int(w[1]), int(w[2], 16), int(w[3], 16), bytes.fromhex(w[4])
+            continue
         ticks, names = int(w[0]), w[1]
         bits = 0
         if names != '-':
             for n in names.split('+'):
                 bits |= PAD[n]
         keys += [NOTHING ^ bits] * ticks
-    return level, keys
+    return level, keys, carry
+
+
+def start_info(progress):
+    """Retail's START_INFO for the host's Progress."""
+    out = bytearray(21 * 16)
+    for host, retail in RETAIL_LEVEL.items():
+        ammo = struct.unpack_from('>5h', progress, host * 18)
+        guns, gun, ready, medis, big, scions, reached = progress[host * 18 + 10:host * 18 + 17]
+        flags = sum(bit for i, bit in enumerate((0x40, 0x20, 0x10, 0x08)) if guns >> i & 1) | (0x80 if reached else 0)
+        struct.pack_into('>4h6B', out, retail * 16, 1000, *ammo[1:4], medis, big, scions, 4 if ready else 0,
+                         gun + 1 if gun < 4 else 0, flags)
+    return bytes(out)
+
+
+def host_run(replay, ticks, path):
+    """The keys, a tick each, and the host's records. A replay that starts at a level gets a tick before its first:
+    the level's load, which retail plays with the pad as it is and the host's replay leaves out."""
+    level, keys, carry = read_replay(replay)
+    if ticks:
+        keys = keys[:ticks]
+    host = host_records(replay, len(keys), path)
+    if carry:
+        shifted = Records(HOST_FIELDS)
+        shifted[0] = dict(host[0], level=0, inv=0)
+        for t in host:
+            shifted[t - carry[0] + 1] = host[t]
+        keys, host = [NOTHING] + keys, shifted
+    return level, keys, carry, host
 
 
 def host_records(replay, ticks, path):
@@ -194,7 +244,7 @@ def host_records(replay, ticks, path):
         env.update(NOBUBBLES='1', WSLENV='REPLAY:REC:NOBUBBLES')
     with open(path, 'w') as f:
         out = subprocess.run(['wsl.exe', '-d', 'Ubuntu-24.04', '--cd', ROOT.replace('\\', '/'), '--', 'qemu-ppc',
-                              HOST, 'build/data', '-', str(ticks)], env=env, stdout=f, stderr=subprocess.PIPE, text=True)
+                              HOST, os.environ.get('HOST_DATA', 'build/data'), '-', str(ticks)], env=env, stdout=f, stderr=subprocess.PIPE, text=True)
     if out.returncode:
         sys.exit(f'host: {out.stderr.strip()}')
     recs = Records(HOST_FIELDS)
@@ -256,16 +306,16 @@ def split_inventory(keys, host):
     return kept, script
 
 
-def assemble(name='retailrun'):
-    src = os.path.join(HERE, 'retailpad.s')
+def assemble(name='retailrun', source='retailpad', data='vars'):
+    src = os.path.join(HERE, source + '.s')
     folder = os.path.join(ROOT, 'build/retailpad', name)     # a run beside another assembles its own
     os.makedirs(folder, exist_ok=True)
-    obj = os.path.join(folder, 'retailpad.o')
-    out = os.path.join(folder, 'retailpad.bin')
+    obj = os.path.join(folder, source + '.o')
+    out = os.path.join(folder, source + '.bin')
     subprocess.run([BIN + 'sh2eb-elf-as', '-o', obj, src], check=True)
     subprocess.run([BIN + 'sh2eb-elf-objcopy', '-O', 'binary', obj, out], check=True)
     syms = subprocess.run([BIN + 'sh2eb-elf-nm', obj], capture_output=True, text=True, check=True).stdout
-    vars_off = next(int(l.split()[0], 16) for l in syms.splitlines() if l.split()[-1] == 'vars')
+    vars_off = next(int(l.split()[0], 16) for l in syms.splitlines() if l.split()[-1] == data)
     return open(out, 'rb').read(), vars_off
 
 
@@ -273,6 +323,36 @@ def poke(m, addr, data):
     for at in range(0, len(data), 2048):
         chunk = data[at:at + 2048]
         m.send(f'poke {addr + at:x} ' + ' '.join(f'{b:02x}' for b in chunk), 'ok poke', 30)
+
+
+class Sounds:
+    """Retail's Sound_Effect calls, told to a ring by tools/retailsound.s, written to a file:
+    game tick, sound, flags, x / 4, y / 4, z / 4 (their low halves), the call's return address."""
+
+    def __init__(self, m, path, name, index_at):
+        self.m, self.out = m, open(path, 'w')
+        code, off = assemble(name, 'retailsound', 'count')
+        code = bytearray(code[:off + 4])
+        struct.pack_into('>2I', code, off - 8, index_at | 0x20000000, SOUND_SOURCES)      # (the pad stub writes past the cache)
+        poke(m, SOUND_RING, bytes(256 * 12))
+        poke(m, SOUND_STUB, bytes(code))
+        self.count_at, self.done = SOUND_STUB + off, 0
+        # mov.l @(4,pc),r0 / jmp @r0 / nop / nop / the stub
+        poke(m, SOUND_EFFECT, struct.pack('>4HI', 0xD001, 0x402B, 9, 9, SOUND_STUB))
+
+    def read(self, index):
+        count = self.m.word(self.count_at)
+        if count - self.done > 256:
+            print(f'  {count - self.done - 256} sound calls lost before tick {index}', flush=True)
+            self.out.write(f'lost {index} {count - self.done - 256}\n')
+            self.done = count - 256
+        ring = self.m.read(SOUND_RING, 256 * 12) if count > self.done else b''
+        for i in range(self.done, count):
+            t, where, sound, x, z, y, pr = struct.unpack_from('>H2B4H', ring, i % 256 * 12)
+            tick = index - ((index - t) & 0xFFFF)
+            self.out.write(f'{tick} {sound} {where} {x} {y} {z} {0x06000000 + pr * 4:08x}\n')
+        self.done = count
+        self.out.flush()
 
 
 def tap(m, k):
@@ -346,11 +426,23 @@ class Script:
         return self.base + m.word(self.vars + 24)
 
 
-def arm(m, want, window, script, code, vars_off, stop, watch):
+def arm(m, want, carry, window, script, code, vars_off, stop, watch):
     """Retail run from its title to the level's first game tick, then the stub, its
     tables and the patches poked in and the pad scan pointed at the stub."""
-    for st in TITLE_TO_NEW_GAME:
-        if st.startswith('+'):
+    for n, st in enumerate(TITLE_TO_NEW_GAME):
+        if carry and n == len(TITLE_TO_NEW_GAME) - 3:
+            # the press that starts the game (the two steps after it skip the film before the Caves)
+            poke(m, START_LEVEL, bytes([0xE8, want]))
+            m.send(f'breakpoint {START_GAME:08X}', 'breakpoint', 10)
+            m.send('input a', 'ok input', 10)
+            m.send('run', 'break pc=', 1200)
+            m.send('input_release a', 'ok input_release', 10)
+            m.send('breakpoint_clear', 'breakpoint', 10)
+            poke(m, START_INFO, start_info(carry[3]))
+            poke(m, BONUS, carry[3][-3:-2])
+            poke(m, SEEDS, struct.pack('>2I', carry[1], carry[2]))
+            break
+        elif st.startswith('+'):
             tap(m, st[1:])
         else:
             m.send(f'run_to_frame {st}', 'done run_to_frame', 1200)
@@ -360,6 +452,10 @@ def arm(m, want, window, script, code, vars_off, stop, watch):
         if m.word(LEVEL) == want:
             break
     m.send('breakpoint_clear', 'breakpoint', 10)
+    if carry:
+        poke(m, START_LEVEL, bytes([0x68, 0x43]))       # the levels after it as they come
+        if want in SMOKE_LEVELS:
+            poke(m, SMOKE_OBJECT, SMOKE_COUNT)
     window.fill(m, 0)
     poke(m, RING, bytes(RING_SIZE * ENTRY))
     poke(m, STUB, code)
@@ -434,20 +530,18 @@ def main():
     ap.add_argument('--from', dest='start', help='a save state to start from while --save-at writes --state')
     ap.add_argument('--go-on', action='store_true', help='on past differences, till retail is lost')
     ap.add_argument('--save-every', type=int, default=0, help='a save state every N game ticks (build/bot/rNAME_TICK.mcs)')
+    ap.add_argument('--sounds', help="every call of retail's Sound_Effect written here")
     ap.add_argument('--no-bubbles', action='store_true',
                     help='no bubbles in retail or the host: the effects fill to their 100 alike (NO_BUBBLES); '
                          "and the earthquake's stomp on a control random number in both (QUAKE_LOGIC)")
     args = ap.parse_args()
     if args.no_bubbles:
         PATCHES.extend((NO_BUBBLES, QUAKE_LOGIC))
-    level, keys = read_replay(args.replay)
-    if args.ticks:
-        keys = keys[:args.ticks]
-    want = LEVELS[level]
-    if want != 1:
-        sys.exit('only a new game into the Caves so far')
     t0 = time.time()
-    host = host_records(args.replay, len(keys), os.path.splitext(args.out)[0] + '_hostrun.txt')
+    level, keys, carry, host = host_run(args.replay, args.ticks, os.path.splitext(args.out)[0] + '_hostrun.txt')
+    want = RETAIL_LEVEL[LEVELS[level]]
+    if want != 1 and not carry:
+        sys.exit("a level's replay needs its carry line (host/host.cpp, CARRY=1)")
     kept, script_entries = split_inventory(keys, host)
     print(f'host: {len(keys)} ticks in {time.time() - t0:.0f} s', flush=True)
     code, vars_off = assemble(args.name)
@@ -493,7 +587,7 @@ def main():
             poke(m, RING, bytes(RING_SIZE * ENTRY))
             print(f'resumed at game tick {m.word(STUB + vars_off + 4)}', flush=True)
         if not resume:
-            arm(m, want, window, script, code, vars_off, len(kept) if args.items else 0xFFFFFFFF, args.watch)
+            arm(m, want, carry, window, script, code, vars_off, len(kept) if args.items else 0xFFFFFFFF, args.watch)
         print(f'armed at vblank {m.send("status", "status", 10).split("frame=")[1].split()[0]}: {len(keys)} ticks, '
               f'{len(keys) - len(kept)} of them in the inventory ({script_entries.count(0)} stays)', flush=True)
         # (a resumed run's ring still holds the records from before the state:
@@ -504,6 +598,9 @@ def main():
         vblanks = 0
         # the game runs a tick in two vblanks at most: the ring holds 512 vblanks' worth
         step = STEP     # (with --items the game holds before the tick after the last: no overshoot)
+        sounds = Sounds(m, args.sounds, args.name, STUB + vars_off + 4) if args.sounds else None
+        if sounds:
+            step = STEP // 2
         last, still = -1, 0
         part = None     # the first record that differs: the run stops a few ticks on
         checked = since     # records before it compared
@@ -515,6 +612,8 @@ def main():
             index = m.word(STUB + vars_off + 4)
             window.fill(m, index)
             script.follow(m)
+            if sounds:
+                sounds.read(index)
             ring = m.read(RING, RING_SIZE * ENTRY)
             for e in range(RING_SIZE):
                 b = ring[e * ENTRY:(e + 1) * ENTRY]
