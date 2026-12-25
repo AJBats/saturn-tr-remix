@@ -366,6 +366,7 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size) {}
 void renderShadows() {}
 void renderStatic(const RoomMesh* mesh, int32 rx, int32 ry, int32 rz, int32 room, int32 index) {}
 void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
+void renderRoomSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
 void renderObjectsRoom(int32 room) {}
 bool renderItemUnseen(int32 item) { return false; }
 void renderLevelLow() {}

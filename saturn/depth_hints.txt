@@ -23,7 +23,9 @@
 #                               falls outside every way into the rooms under the
 #                               floor joined to its room (the pit's openings),
 #                               and is kept to the openings where it falls partly
-#                               in (render.cpp underThing)
+#                               in (render.cpp underThing). "sprites R under" is
+#                               the same for each sprite of room R itself
+#                               (retail's plants; render.cpp renderRoomSprite)
 #
 # The old renderer's polygon hunt (debug menu, before step 8) read these off:
 # Lara's room and block, the face drawn "over" and the one "under" it.
@@ -65,6 +67,12 @@ LVL_TR1_5     *              item 28        under
 LVL_TR1_5     *              item 29        under
 LVL_TR1_5     *              item 30        under
 LVL_TR1_5     *              item 31        under
+
+# The Cistern: the seaweed on the bottom of the hall's pool (room 0, and 134, its flooded state) and of the side
+# pool (room 51), seen through the floor on VDP2 from the hall (issue 283; the user's, from room 105).
+LVL_TR1_7A    *              sprites 0      under
+LVL_TR1_7A    *              sprites 134    under
+LVL_TR1_7A    *              sprites 51     under
 
 # Palace Midas: the two small trees (static 24) either side of the garden's doorway, room 69's 19 and 20, stand
 # beyond the passage's side walls at its last step (room 68's retail q30 and q38, as drawn q38 and q34), their
