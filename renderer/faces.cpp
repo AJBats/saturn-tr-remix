@@ -1359,8 +1359,10 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 // frame, four quadrants of its texture; a quadrant near the camera or far off
 // the frame, four tiles of it. A corner nearer than the plane is projected
 // held at the plane, and only a tile with a corner behind the camera, or that
-// comes out facing away, is left out. Each piece sorts by its own farthest
-// corner. Past NEAR_SPLIT a quad stays whole, the warp too small to see go.
+// comes out facing away, is left out; the hole that makes in the original's
+// picture is filled with the tile cut to its true place (nearCut). Each piece
+// sorts by its own farthest corner. Past NEAR_SPLIT a quad stays whole, the
+// warp too small to see go.
 // The pieces are drawn without Fast, as the original's, and so is a quad drawn
 // whole within NO_FAST_NEAR: the texels it reads are the pieces' (the original
 // splits to 4096; nearer, ours costs VDP1 and the slave less).
@@ -1381,8 +1383,9 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 #define CLIP_HELD       0x80    // over OFF_FRAME_MAX off the frame
 
 #define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
-#define BLACK_MARGIN    8       // the black pieces are cut this far off the frame (nearBlack)
-#define BLACK_NEAR      8       // and this near the camera
+#define CUT_MARGIN      8       // a cut piece's sides are this far off the frame (nearCut)
+#define CUT_NEAR        2       // and this near the camera
+#define CUT_BUCKET      (FAR_BUCKET - 1)    // over the fills behind everything, under all else
 
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
@@ -1523,6 +1526,13 @@ NEAR_CODE static void nearMids(const FaceRoom &room, const RoomSplit &split, con
     nearProject(room, split, m[4]);
 }
 
+// A corner nearer than the plane that shows where it's held: its own place is farther out, so what lies between would be
+// left bare.
+static inline bool nearShown(const Vertex &v)
+{
+    return (v.clip & (CLIP_NEAR | CLIP_FRAME)) == CLIP_NEAR;
+}
+
 // What's to be done with a piece (060408a4).
 NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Vertex &c, const Vertex &d)
 {
@@ -1536,9 +1546,9 @@ NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Verte
 }
 
 // A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on or a thin
-// strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out.
+// strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out. Its bucket: depth, or with 0 its corners'.
 NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
-                        const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d)
+                        const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d, int32_t depth = 0)
 {
     if (list.cmd == list.end)
         return;
@@ -1554,46 +1564,16 @@ NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
-    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, roomBucket(flags, &a.v, &b.v, &c.v, &d.v));
+    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, depth ? depth : roomBucket(flags, &a.v, &b.v, &c.v, &d.v));
 }
 
-// Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
-NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const RoomSplit &split, CommandList &list,
-                      const Texture &tex, const uint32_t* w, uint32_t flags, int32_t quarter, const NearPoint &a,
-                      const NearPoint &b, const NearPoint &c, const NearPoint &d)
-{
-    if (tex.size & TEX_NO_TILES)
-        return false;
-    int32_t slot = cachedSlot(t, tex, DETAIL_TILES);
-    if (slot < 0)
-        return false;
-    NearPoint m[5];
-    nearMids(room, split, a, b, c, d, m);
-    const uint32_t size = ((tex.size >> 9) << 8) | ((tex.size & 0xFF) >> 1);
-    const uint32_t bytes = (size >> 8) * 4 * (size & 0xFF);
-    uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE + quarter * 4 * bytes;
-    const NearPoint* tile[4][4] = { { &a, &m[0], &m[4], &m[3] }, { &m[0], &b, &m[1], &m[4] },
-                                    { &m[4], &m[1], &c, &m[2] }, { &m[3], &m[4], &m[2], &d } };
-    for (int32_t i = 0; i < 4; i++, srca += bytes)
-    {
-        const NearPoint* const* p = tile[i];
-        NearTest test = nearTest(p[0]->v, p[1]->v, p[2]->v, p[3]->v);
-        // a corner behind the camera or facing away: left out, as the original
-        // leaves it; held at the plane it would streak across the frame
-        if (test == NEAR_FLIPPED) {
-            faceVoid(list, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v);     // no old pixels where it was
-        } else if (test != NEAR_OFF) {
-            nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
-        }
-    }
-    return true;
-}
-
-// A quadrant of the black that closes a hole (pack_level.py black_texture), whose texture is too small for tiles, cut
-// at the frame's sides: its corners held near them would put it over what it doesn't cover. Drawn nearer than the
-// near plane too, as nothing else covers the hole there.
-NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, CommandList &list, int32_t edge,
-                                const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size, const NearPoint* const* corners)
+// A piece cut at the camera and the frame's sides, its texture laid over what's left of it: what fills in for a tile left
+// out or held at the plane, or a quadrant of the black that closes a hole (pack_level.py black_texture), whose texture is
+// too small for tiles and whose corners held near the frame's sides would put it over what it doesn't cover. Drawn
+// nearer than the near plane too, as nothing else covers its place there.
+NEAR_CODE static void nearCut(const FaceRoom &room, const RoomSplit &split, CommandList &list, int32_t edge,
+                              const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
+                              const NearPoint* const* corners, int32_t depth)
 {
     int32_t points[2][4 + 5][3];    // each plane adds a corner at most; quarters of a unit
     int32_t n = 4;
@@ -1612,8 +1592,8 @@ NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, Co
         for (int32_t i = 0; i < n; i++)
         {
             const int32_t across = from[i][plane >> 1 & 1] * 256;
-            in[i] = plane == 4 ? (from[i][2] - BLACK_NEAR * 4) * 256
-                : from[i][2] * ((plane & 2 ? FRAME_HEIGHT : FRAME_WIDTH) / 2 + BLACK_MARGIN) + (plane & 1 ? across : -across);
+            in[i] = plane == 4 ? (from[i][2] - CUT_NEAR * 4) * 256
+                : from[i][2] * ((plane & 2 ? FRAME_HEIGHT : FRAME_WIDTH) / 2 + CUT_MARGIN) + (plane & 1 ? across : -across);
         }
         int32_t count = 0;
         for (int32_t i = 0; i < n; i++)
@@ -1652,8 +1632,44 @@ NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, Co
         nearProject(room, split, p[i]);
     }
     for (int32_t i = 1; i + 1 < n; i += 2) {
-        nearCommand(list, edge, w, flags, srca, size, p[0], p[i], p[i + 1], p[i + 2 < n ? i + 2 : i + 1]);
+        nearCommand(list, edge, w, flags, srca, size, p[0], p[i], p[i + 1], p[i + 2 < n ? i + 2 : i + 1], depth);
     }
+}
+
+// Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
+NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const RoomSplit &split, CommandList &list,
+                      const Texture &tex, const uint32_t* w, uint32_t flags, int32_t quarter, const NearPoint &a,
+                      const NearPoint &b, const NearPoint &c, const NearPoint &d)
+{
+    if (tex.size & TEX_NO_TILES)
+        return false;
+    int32_t slot = cachedSlot(t, tex, DETAIL_TILES);
+    if (slot < 0)
+        return false;
+    NearPoint m[5];
+    nearMids(room, split, a, b, c, d, m);
+    const uint32_t size = ((tex.size >> 9) << 8) | ((tex.size & 0xFF) >> 1);
+    const uint32_t bytes = (size >> 8) * 4 * (size & 0xFF);
+    uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE + quarter * 4 * bytes;
+    const NearPoint* tile[4][4] = { { &a, &m[0], &m[4], &m[3] }, { &m[0], &b, &m[1], &m[4] },
+                                    { &m[4], &m[1], &c, &m[2] }, { &m[3], &m[4], &m[2], &d } };
+    for (int32_t i = 0; i < 4; i++, srca += bytes)
+    {
+        const NearPoint* const* p = tile[i];
+        NearTest test = nearTest(p[0]->v, p[1]->v, p[2]->v, p[3]->v);
+        if (test == NEAR_OFF)
+            continue;
+        // one with a corner behind the camera or facing away is left out, as the original leaves it: held at the plane
+        // it would streak across the frame. Its place, or the one beside a corner held in sight, is filled behind all
+        // else, where the original's is black (issue 475)
+        if (test == NEAR_FLIPPED || nearShown(p[0]->v) || nearShown(p[1]->v) || nearShown(p[2]->v) || nearShown(p[3]->v)) {
+            nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p, CUT_BUCKET);
+        }
+        if (test != NEAR_FLIPPED) {
+            nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
+        }
+    }
+    return true;
 }
 
 // Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
@@ -1756,7 +1772,7 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_OFF)
             continue;
         if (test != NEAR_CLEAN && (tex.size & TEX_NO_TILES)) {
-            nearBlack(room, split, list, t.edgeLines, w, flags, srca, tex.size, p);
+            nearCut(room, split, list, t.edgeLines, w, flags, srca, tex.size, p, 0);
         } else if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
             nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
         }

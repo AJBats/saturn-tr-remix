@@ -723,15 +723,18 @@ files (and PC TR1, which TRX plays) still have.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
 ### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
-*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stays is open*
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stayed: on main (2026-12-25, Alan's OK)*
 
 - Found 2026-12-24 following leads from the bot's pictures, not reported in play: LEVEL7B chain tick 663444 (camera room 92) and LEVEL7A 595499 (room 15). LEVEL10C 31908, the third lead, is fine.
 - **Cause:** the camera's room is looked up from the room it is heading for (moveRetail, line for line the original's), so for a few ticks the eye is still above or below the room it is filed under. The walk starts there: its opening faces away, and the room the eye is in isn't drawn.
-- **Not known:** whether the original's picture flashes too. Its routine does the same lookup; holding its camera at the spot gave black or frozen pictures even where they must be fine, so that test says nothing.
+- **The original does it too** (retail Saturn, 2026-12-24): put at LEVEL7A's tick 84490 with the bot's keys and our camera, its camera is ours to the unit; black for ticks 84516-84519, then the same black corner (build/cisret2.py).
 - **How often:** 90 times in 14 of the bot's 15 levels (not 3B), 360 ticks, the camera filed so. An upper limit: it counts the state, not the black. Of five places pictured with the fix off and on (170 pictures each, one state), two show a difference.
 - **Fix:** the walk starts from the room the eye is in (`saturn/render.cpp` roomSeenFrom): the camera's, or if the eye is above or below it, the one through its openings that holds the eye. The camera's own room, which sound and logic read, stays the original's.
 - Seen: LEVEL7B 4 pictures change, the black gone. LEVEL7A 4 change, the room back; a black corner stays in 6 pictures (0.2 s) (up to 23% of the picture), the same off and on in the last three: the camera passes 2 to 60 units from room 15's wall (z 40960, side on), under VIEW_MIN's 64, where a near wall's pieces are dropped (read from the camera's log and the level's faces, not traced; with 251, 252 and 263). LEVEL1 20311, LEVEL8B 801459, LEVEL10A 998989: no picture changes.
 - Cost: 272 bytes of program after all other code, the same memory. Saturn, release layout, Caves ledge, twice: master 24.57 ms (24.56 before), slave 18.45 (18.45), 29.97 fps.
+- **The corner that stayed:** that wall's tiles with a corner behind the camera are left out, as the original leaves them. `renderer/faces.cpp` nearCut, which cut the black hole-closing pieces at the camera and the frame's sides, now cuts such a tile too, and one with a corner held at the near plane in sight, and draws it behind everything else, so it shows only where the picture was bare. At its own depth it covered Lara in 3 pictures at Atlantis.
+- Seen, Mednafen, one state each, nearCut poked off and on, 170 pictures each: LEVEL7A 595370 8 change, no black corner left (the same with main a2176c9 in); LEVEL10B 1119050 2, old pixels gone from the left side of one; LEVEL7B 663310 3, small patches at the right edge. Multiply Light on, LEVEL7A: the same 8 pictures, the corner filled in that light's colours.
+- Cost: 16 bytes of program and of memory (before main's merge). Saturn, release layout, Caves ledge, twice: master 24.56 ms (24.57 before), slave 18.43 (18.45), VDP1 the same, 29.97 fps. The Cistern's jump itself not timed on the Saturn.
 
 ### 474. A door standing in the next room flashes black
 *Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24)*
