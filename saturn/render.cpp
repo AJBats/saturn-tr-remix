@@ -299,6 +299,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
         case ITEM_TRAP_SLAM:
             return FACE_GRID | MESH_SORTED_FAR;
     }
+    extern bool isCutsceneLevel();      // level.h
     return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots
 }
 
