@@ -265,15 +265,6 @@ static void updateInput()
 }
 #endif
 
-// Frames overlap on the two CPUs in play. Once frame N's draw list is made
-// (what N draws of the game is recorded by then), the slave runs frame N+1's
-// update and walks N+1's rooms (renderer/frame.h frameNextWork) while the
-// master finishes N; the master waits for it at N+1's top. The inventory, the
-// title, cutscenes and a level ending keep the update on the master at the
-// frame's top. What an update changes that the renderer reads waits for the
-// frame's top (level.h levelCommit). The pad is read just before the update,
-// about two thirds of a frame earlier than at the frame's top.
-
 // The game's ticks after this many pairs of fields. A frame is a pair at least: at 60 Hz the 30 Hz tick, at a PAL
 // Saturn's 50 Hz 25 a second, so every fifth pair counts two ticks and the game keeps its speed against the
 // clock and the CD's music. PAL_SPEED=slow leaves it a tick a pair, 17% slow and even.
@@ -286,6 +277,14 @@ static inline uint32 pairTicks(uint32 pairs)
 #endif
 }
 
+// Frames overlap on the two CPUs in play. Once frame N's draw list is made
+// (what N draws of the game is recorded by then), the slave runs frame N+1's
+// update and walks N+1's rooms (renderer/frame.h frameNextWork) while the
+// master finishes N; the master waits for it at N+1's top. The inventory, the
+// title, cutscenes and a level ending keep the update on the master at the
+// frame's top. What an update changes that the renderer reads waits for the
+// frame's top (level.h levelCommit). The pad is read just before the update,
+// about two thirds of a frame earlier than at the frame's top.
 static bool gNextHanded;        // the master's: the slave updates the next frame in this one's render
 static bool gNextDone;          // the master's: this frame's update is the slave's
 static uint32 gNextRan;         // uncached: the slave ran it
