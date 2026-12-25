@@ -229,7 +229,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--name", required=True)
     ap.add_argument("--volume", default="TOMBRAIDER")
-    ap.add_argument("--data-sectors", type=int, help="the data track's length with a Form 2 track, not DATA_SECTORS_FORM2")
+    ap.add_argument("--data-sectors", type=int, help="the data track's length, not DATA_SECTORS or DATA_SECTORS_FORM2")
     ap.add_argument("--form2", help="a last track of this file's bytes in Mode 2 Form 2 sectors")
     ap.add_argument("--share", help="the folder where discs keep that track once, linked to by each")
     ap.add_argument("entries", nargs="+")
@@ -272,10 +272,10 @@ def main():
             size = os.path.getsize(d.files[name])
             file_lba[(d, name)] = (lba, size)
             lba += max(1, sectors(size))
-    total = (args.data_sectors or DATA_SECTORS_FORM2) if args.form2 else DATA_SECTORS
+    total = args.data_sectors or (DATA_SECTORS_FORM2 if args.form2 else DATA_SECTORS)
     if lba > total:
         sys.exit(f"error: the files need {lba} sectors, more than the data track's {total} "
-                 f"(DATA_SECTORS{'_FORM2' if args.form2 else ''})")
+                 f"({'--data-sectors' if args.data_sectors else 'DATA_SECTORS_FORM2' if args.form2 else 'DATA_SECTORS'})")
 
     image = bytearray(total * SECTOR)
     ip = open(args.ip, "rb").read()
