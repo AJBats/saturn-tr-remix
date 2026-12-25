@@ -190,8 +190,7 @@
     .endm
 
 ! r6 = the bucket of the middle of A and C, doubled, by its distance about
-! (faces.h facesFan), and the command's last word: its gouraud table, and the sum's
-! low half, its place within the bucket (the join's order inside one); r0, r14
+! (faces.h facesFan), and the command's last word: its gouraud table; r0, r14
     .macro  DEPTH at
     .ifdef DEPTH_STUDY
     mov     #72, r0
@@ -210,16 +209,13 @@
     .endif
     mov.w   @r1, r6
     mov.w   @r3, r14
-    mov     #-88, r0
-    shll2   r0                  ! -FRAME_WIDTH
+    mov.w   .LfanCentre\at, r0
     add     r14, r6
     add     r0, r6
     muls.w  r6, r6
     sts     macl, r6
     shlr8   r6
-    mov     #105, r0
-    shll2   r0
-    shll2   r0                  ! OT_FAN
+    mov.w   .LfanRate\at, r0
     add     r0, r6
     mov.w   @(4, r1), r0
     mov     r0, r14
@@ -227,10 +223,8 @@
     add     r0, r14
     mulu.w  r14, r6
     mov.l   r12, @(28, r9)      ! w7
-    sts     macl, r6
-    mov     r6, r0
-    mov.w   r0, @(30, r9)       ! what's below the bucket: its place in it (facesjoin.s PLACE)
     mov.w   .LfanLimit\at, r0
+    sts     macl, r6
     shlr16  r6
     cmp/hi  r0, r6
     bf/s    1f
@@ -537,6 +531,10 @@ _facesMeshAsm:
     nop
 .LfanLimitQ\sfx:
     .short  1360                ! faces.h OT_FAN_LIMIT
+.LfanCentreQ\sfx:
+    .short  -352                ! ... -OT_CENTRE
+.LfanRateQ\sfx:
+    .short  1680                ! ... OT_FAN
     .short  0
 
 .LquadsDone\sfx:
@@ -599,7 +597,11 @@ _facesMeshAsm:
     bra     .Ldone
     nop
 .LfanLimitT\sfx:
-    .short  1360
+    .short  1360                ! faces.h OT_FAN_LIMIT
+.LfanCentreT\sfx:
+    .short  -352                ! ... -OT_CENTRE
+.LfanRateT\sfx:
+    .short  1680                ! ... OT_FAN
     .short  0
 
     ! v0 (r1), x (r2), y (r3): the parallelogram v0, x, x + y - v0, y, its v0
@@ -670,7 +672,11 @@ _facesMeshAsm:
     bra     .Ldone
     nop
 .LfanLimitP\sfx:
-    .short  1360
+    .short  1360                ! faces.h OT_FAN_LIMIT
+.LfanCentreP\sfx:
+    .short  -352                ! ... -OT_CENTRE
+.LfanRateP\sfx:
+    .short  1680                ! ... OT_FAN
     .short  0
 
 .LquadVoid\sfx:

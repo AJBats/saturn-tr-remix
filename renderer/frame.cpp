@@ -117,7 +117,7 @@ void frameLists()
     facesListInit(gMeshList, gFrameCmds, gFrameGrd, gMeshFirst, MAX_CMDS - 1, gHeads[1], gTails[1], gLevel.materials,
                   gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[0], gLevel.sprites, OT_MESH_LEAD);
     gRoomList.byDepth = 0;
-    gMeshList.byDepth = gLevel.meshesByDepth;
+    gMeshList.byDepth = 0;
 #ifdef RENDER_LAB
     gSplit.top = MAX_VERTICES;
     gSplit.bottom = roomsBottom();
