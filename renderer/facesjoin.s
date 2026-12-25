@@ -3,8 +3,8 @@
 ! bucket the rooms' chain goes first, as it stands: its faces in the order
 ! made (facesroom.s LINK). The meshes' chain follows as it stands, the last
 ! made first; or, where the meshes' list says so (CommandList.byDepth), its
-! commands by their places within the bucket, the low bits of their last
-! words (the depth below a bucket's 16 units, doubled: facesmesh.s DEPTH),
+! commands by their places within the bucket, the top bits of their last
+! words' low halves (what the distance has below a bucket: facesmesh.s DEPTH),
 ! the farthest first; of one place as made, the last on top.
 !
 ! uint16* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8* linkBase,
@@ -32,6 +32,14 @@
     shll2   \f
     shll    \f
     add     r12, \f
+    .endm
+
+! the place in its bucket, doubled, of a command whose last word's low half is r0: the top four bits
+    .macro  PLACE
+    shlr8   r0
+    shlr2   r0
+    shlr    r0
+    and     #(PLACES - 1) * 2, r0
     .endm
 
     .text
@@ -160,10 +168,10 @@ _facesJoinPairs:
     ! two: the first made first, unless the last made lies farther
     FIELD   r2, r3
     mov.w   @(28, r3), r0
-    and     #(PLACES - 1) * 2, r0
+    PLACE
     mov     r0, r5
     mov.w   @(28, r4), r0
-    and     #(PLACES - 1) * 2, r0
+    PLACE
     cmp/hi  r5, r0
     bt      2f
     mov.w   r2, @r13
@@ -189,7 +197,7 @@ _facesJoinPairs:
     FIELD   r1, r3
     mov.w   @(28, r3), r0
     mov.w   @r3, r4             ! the one made before it
-    and     #(PLACES - 1) * 2, r0
+    PLACE
     mov.w   @(r0, r15), r5
     tst     r5, r5
     bt/s    1f

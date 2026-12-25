@@ -190,7 +190,8 @@
     .endm
 
 ! r6 = the bucket of the middle of A and C, doubled, by its distance about
-! (faces.h facesFan), and the command's last word: its gouraud table; r0, r14
+! (faces.h facesFan), and the command's last word: its gouraud table, and the sum's
+! low half, its place within the bucket (the join's order inside one); r0, r14
     .macro  DEPTH at
     .ifdef DEPTH_STUDY
     mov     #72, r0
@@ -226,8 +227,10 @@
     add     r0, r14
     mulu.w  r14, r6
     mov.l   r12, @(28, r9)      ! w7
-    mov.w   .LfanLimit\at, r0
     sts     macl, r6
+    mov     r6, r0
+    mov.w   r0, @(30, r9)       ! what's below the bucket: its place in it (facesjoin.s PLACE)
+    mov.w   .LfanLimit\at, r0
     shlr16  r6
     cmp/hi  r0, r6
     bf/s    1f

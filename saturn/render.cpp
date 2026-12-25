@@ -299,7 +299,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
         case ITEM_TRAP_SLAM:
             return FACE_GRID | MESH_SORTED_FAR;
     }
-    return 0;
+    return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots
 }
 
 void renderModel(const ItemObj* item)
