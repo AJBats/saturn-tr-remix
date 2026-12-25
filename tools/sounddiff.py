@@ -45,6 +45,7 @@ def main():
     ap.add_argument('replay')
     ap.add_argument('retail')
     ap.add_argument('--from', dest='start', type=int, default=0, help="the host's tick to compare from")
+    ap.add_argument('--to', type=int, default=0, help='and the last (a run whose games parted there)')
     ap.add_argument('--list', type=int, default=6, help='ticks shown of each')
     args = ap.parse_args()
     _level, keys, carry, host = rr.host_run(args.replay, 0, os.path.splitext(args.retail)[0] + '_hostrun.txt')
@@ -65,7 +66,9 @@ def main():
     if not retail:
         sys.exit('no calls in ' + args.retail)
     first, last = max(args.start, min(r[0] for r in retail)), max(r[0] for r in retail)
-    retail = [r for r in retail if r[0] >= first]
+    if args.to:
+        last = min(last, args.to)
+    retail = [r for r in retail if first <= r[0] <= last]
     # a stay in the inventory is one moment to retail's counter, the next game tick's: so ours too
     after = [0] * (len(keys) + 1)
     for t in range(len(keys) - 1, -1, -1):
@@ -116,8 +119,14 @@ def main():
     told('retail alone', [(c, '') for c in r])
     told('ours alone', [(c, '') for c in o])
     told('at another tick', [(a, f'({b[0] - a[0]:+} ours)') for a, b in pairs[3, True]])
-    told('from another place', [(a, '' if a[1][1] == b[1][1] else f'(ours flags {b[1][1]})')
-                                for near in (0, 3) for a, b in pairs[near, False]])
+    placed = [(a, b) for near in (0, 3) for a, b in pairs[near, False]]
+    told('from another place', [(a, '' if a[1][1] == b[1][1] else f'(ours flags {b[1][1]})') for a, b in placed])
+    apart = collections.defaultdict(list)
+    for a, b in placed:     # (the places kept are quarter units)
+        apart[a[1][0], a[2]].append(4 * max(min((p - q) & 0xFFFF, (q - p) & 0xFFFF) for p, q in zip(a[1][2:], b[1][2:])))
+    for (s, caller), far in sorted(apart.items(), key=lambda g: -max(g[1])):
+        far.sort()
+        print(f'  sound {s:3} from {caller}: {len(far)} apart by {far[0]} to {far[-1]}, half within {far[len(far) // 2]}')
 
 
 if __name__ == '__main__':

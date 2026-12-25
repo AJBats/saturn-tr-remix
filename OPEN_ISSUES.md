@@ -722,6 +722,23 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 477. Tomb of Tihocan's centaurs burst without their death sound
+*Severity: audible - Confidence: confirmed (retail run in Mednafen; both levels' sound tables read) - Fix: on branch sound-calls (2026-12-25)*
+
+- Found 2026-12-25 by comparing every sound retail asks for with ours over the bot's run of all 15 levels (`tools/retailrun.py --sounds`, `tools/sounddiff.py`): at the level's two centaurs retail plays 172, ours 171.
+- **Cause:** the game asks for 171 (SND_MUTANT_DEATH) for every winged mutant, centaur and torso, retail for 172. Tihocan's data, the Saturn's and the PlayStation's, has 172 and no 171, so ours was silent. The other levels' data has 171 and no 172, so there ours is heard and retail isn't: kept.
+- **Fix, in the level data:** the packer (`burst_sound`) points 171 at 172's entry where only 172 is. Two bytes of LEVEL7B.PKD, nothing in the program.
+- Checked on the host: the sample plays at both deaths, where none did.
+- No other sound our game asks for in those runs is missing from its level's data, but for four retail asks for in vain too (61, 104, 150, and 173 in Tihocan).
+
+### 476. The inventory plays its "put away" sound once too often
+*Severity: audible - Confidence: confirmed (retail run in Mednafen) - Fix: on branch sound-calls (2026-12-25)*
+
+- Found the same way as 477. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
+- **Fix:** `openlara/inventory.h`: only as the item goes back to the ring.
+- Checked on the host with the same presses given to retail: 113, 112, and 112 as the ring shuts. The 15 levels play as before, 1,215,004 ticks, every record alike.
+- Cost: the program's size and memory the same; the code after the inventory moves by 4 bytes.
+
 ### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
 *Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stayed: on main (2026-12-25, Alan's OK)*
 

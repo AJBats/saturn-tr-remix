@@ -1620,7 +1620,7 @@ struct Inventory
 
         InvSlot slot = itemsList[itemIndex];
 
-        // back to the ring with SFX 112, the animation run back; the
+        // back to the ring, the animation run back; the
         // compass's and the passport's run on to their end (retail's
         // Option_Compass 060272ec, which takes no Action, and Option_Passport)
         if (listOpen)
@@ -1631,7 +1631,6 @@ struct Inventory
         }
         else if (lara->isKeyHit(IN_JUMP) && (page != INV_PAGE_DEATH || slot != SLOT_PASSPORT))
         {
-            soundPlay(SND_INV_HIDE, NULL);
             frameTarget = (slot == SLOT_COMPASS || slot == SLOT_PASSPORT) ? animEnd() : 0;
             nextState = INV_STATE_READY;
         }
@@ -1859,7 +1858,10 @@ struct Inventory
 
                 if (!onItem(frames) && (frameIndex == frameTarget))
                 {
-                    soundPlay(SND_INV_HIDE, NULL);  // retail's RNG_DESELECT (Display_Inventory, 06017420)
+                    // put back in the ring, not used: retail's RNG_DESELECT (Display_Inventory, 06018188)
+                    if (nextState == INV_STATE_READY) {
+                        soundPlay(SND_INV_HIDE, NULL);
+                    }
                     setState(INV_STATE_DESELECT, nextState, 8);
                     setSelection(false);
                     break;

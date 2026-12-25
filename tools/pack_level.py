@@ -3452,6 +3452,18 @@ def switch_sounds(lvl):
     print(f"{lvl.name}: the switch's own sounds {gone} dropped, Lara's play them")
 
 
+SND_MUTANT_DEATH = 171      # the game's for a winged mutant's, a centaur's and the torso's burst
+SND_CENTAUR_DEATH = 172
+
+
+def burst_sound(lvl):
+    """Tihocan's centaurs burst with sound 172, the only one of the two its data has; the other levels' data has
+    171 alone. The game asks for 171 everywhere, so where only 172 is, 171 is that one too (issue 477)."""
+    if len(lvl.sound_map) > SND_CENTAUR_DEATH and lvl.sound_map[SND_MUTANT_DEATH] < 0 <= lvl.sound_map[SND_CENTAUR_DEATH]:
+        lvl.sound_map[SND_MUTANT_DEATH] = lvl.sound_map[SND_CENTAUR_DEATH]
+        print(f"{lvl.name}: sound {SND_MUTANT_DEATH} is its {SND_CENTAUR_DEATH}")
+
+
 # Sounds that restart as they play again, the PlayStation's and the PC's setting where the Saturn's waits
 # for the last to play out (issue 411, the user's call): the Uzis' fire, whose shots come faster than its
 # sound ends, so that on the Saturn's a burst was heard as a shot now and then.
@@ -3716,6 +3728,7 @@ def main():
         ps1_sounds(lvl, ps1)
     switch_sounds(lvl)
     restart_sounds(lvl)
+    burst_sound(lvl)
     sounds = sfx.Sfx(lvl, ps1)
     ps1_art = None
     if os.environ.get("PS1_PALETTE") == "1":
