@@ -639,7 +639,7 @@ def measure(root, others):
                 if stat.S_ISDIR(st.st_mode):
                     if os.path.normcase(e.path) not in others:
                         folders.append(e.path)
-                elif st.st_size < MB:
+                elif st.st_size < MB and not (st.st_size > MB // 4 and e.name.lower().endswith('.bin')):   # (a BIOS has many names)
                     total += st.st_size
                 else:
                     total += stored_size(e.path, st.st_size) // max(1, os.lstat(e.path).st_nlink)
