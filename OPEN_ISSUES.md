@@ -737,7 +737,7 @@ files (and PC TR1, which TRX plays) still have.
 - Found the same way as 477. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
 - **Fix:** `openlara/inventory.h`: only as the item goes back to the ring.
 - Checked on the host with the same presses given to retail: 113, 112, and 112 as the ring shuts. The 15 levels play as before, 1,215,004 ticks, every record alike.
-- Cost: none in itself, but the code after the inventory came 4 bytes earlier, and that alone took 0.16 ms more of the master and 0.13 of the slave at the Caves ledge (Saturn, release layout, twice: 24.72 and 18.56, before 24.56 and 18.43). Two instructions that do nothing, in the menu's own code, keep it where it was.
+- Cost: none. Saturn, release layout, Caves ledge, twice: master 24.72 ms, slave 18.56, 29.97 fps; main b418d48 the same day 24.72, 18.56, 29.97. The program's size and memory are the same.
 
 ### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
 *Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stayed: on main (2026-12-25, Alan's OK)*
