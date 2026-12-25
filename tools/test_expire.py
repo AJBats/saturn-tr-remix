@@ -54,7 +54,7 @@ try:
     gone, stay = [], []
     for tree in ('main', 'trs_side'):
         gone += [write(f'{tree}/build/depth/run1/{n}') for n in ('a.npz', 'b.mcs', 'c.png', 'd.mc3')] + [write(f'{tree}/build/depth/run1/log.txt', big)]
-        stay += [write(f'{tree}/build/depth/run1/{n}') for n in ('table.txt', 'note.md', 'run.py', 'user.mc0', 'route.rpl')]
+        stay += [write(f'{tree}/build/depth/run1/{n}') for n in ('table.txt', 'note.md', 'run.py', 'user.mc0', 'alan_pit.mc0', 'route.rpl', '../alan_states/a.mc0')]
         stay += [write(f'{tree}/build/young/a.npz', age=YOUNG), write(f'{tree}/build/before/a.npz', age=BEFORE)]
         write(f'{tree}/build/mixed/new.png', age=YOUNG)
         stay.append(write(f'{tree}/build/mixed/old.png'))
