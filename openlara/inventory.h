@@ -1925,6 +1925,9 @@ struct Inventory
             case SLOT_DETAIL:
             {
                 optionsWidth = 256;     // Resolution's values the widest
+#ifdef HUE_ROWS
+                optionsWidth += osHueRows() ? 16 : 0;   // and Multiply Light's name
+#endif
                 OPTION_BAR(STR_OPT_DETAIL_GAMMA, gGamma + 128);
                 if (osPs1Colours()) {
                     optionsHeight += 18;
