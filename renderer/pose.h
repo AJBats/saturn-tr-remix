@@ -114,6 +114,8 @@ void poseFlash(DrawXform &out, const DrawXform &hand, const PoseFlash &flash);
 // its frames as places), or others with their frames in frames; and the
 // draws' transforms pose writes, by draw.
 void poseUse(const DrawList &list);
+// poseUse, and the doors that swing into a room fading less than their own fade as it does (saturn/render.cpp).
+void poseUseDoors(const DrawList &list);
 
 // The draw list's meshes drawn under a matrix given (render.cpp renderMesh):
 // each its matrix and light as the game gave them (poseMatrices).

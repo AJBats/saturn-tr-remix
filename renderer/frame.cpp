@@ -941,7 +941,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         draws(calls->calls, calls->count, calls->items, calls->base);
         int32_t bodyCount = bodiesFrame(calls->calls, calls->count, calls->items, list, gBodies);
         verticesDrawsSet(list.draws, list.drawCount, poseXforms(), gLevel.faceSets, gBodies, bodyCount);
-        poseUse(list);
+        poseUseDoors(list);
         shared->drawListDone = 1;
         stageEnd(STAGE_DRAW_LIST);
         stageBegin(STAGE_WALK_WAIT);

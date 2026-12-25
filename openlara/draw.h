@@ -235,7 +235,7 @@ void drawRoomObjects(Room* room, bool items = true)
     for (int32 i = 0; i < info->spritesCount; i++)
     {
         const RoomSprite* sprite = data.sprites + i;
-        renderSprite(sprite->pos.x + rx, sprite->pos.y, sprite->pos.z + rz, sprite->g << 5, sprite->index, true);
+        renderRoomSprite(sprite->pos.x + rx, sprite->pos.y, sprite->pos.z + rz, sprite->g << 5, sprite->index, true);
     }
 
     rx -= gCameraViewPos.x;
@@ -265,7 +265,7 @@ void drawRooms(Camera* camera)
     // would draw this frame
     setSceneClear(checkWall(camera->view.room, camera->view.pos.x, camera->view.pos.y + camera->shift, camera->view.pos.z));
 
-    Room** visRoom = renderWalk(camera->view.room);
+    Room** visRoom = renderWalkDoors(camera->view.room);
     traceEnd(TRACE_MASTER, TR_VIEW);
 
     // Lara before the rooms' objects and whether or not her room is seen, as
