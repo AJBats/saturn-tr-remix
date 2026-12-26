@@ -696,6 +696,14 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 481. Red shadows under water
+*On branch wet-red: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*
+
+- Alan, 2026-12-25, on the Saturn: the Sanctuary's flooded statues (rooms 4, 5, 22) have dark red shadows, Multiply Light on or off. The original Saturn game has them too, and so had ours on December 4; the PlayStation goes to black.
+- Cause: VDP1's gouraud takes at most 16 of 31 steps off a colour, so stone with more red than that stays red where water's fade is at its floor.
+- Not covered: objects and statics (a statue's near underside keeps a brownish red), animated textures, floors on VDP2, and Original lighting, which is left as the original game.
+- WET_RED=128 WET_CAP=31 instead is the PlayStation's own multiply: it turns stone near Lara green as well.
+
 ### 470. A thing reaching out of its room goes with the room: doors and trap doors at the picture's edge
 *Severity: visible · Confidence: confirmed (Mednafen, and retail Saturn does the same) · Fix: on main (2026-12-23), a change from retail the user asked for*
 
