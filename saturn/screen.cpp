@@ -11,8 +11,11 @@
 #include "screen.h"
 #include "cd.h"
 #include "crash.h"
+#include "faces.h"
+#include "frame.h"
 #include "hw.h"
 #include "plane.h"
+#include "platform.h"
 #include "system.h"
 
 #include <string.h>
@@ -550,6 +553,42 @@ static void showCapturedFrames()
     fadeBy(FADE_FRAMES, 0, 5, -PICTURE_DIM * 65536 / 5);
 }
 
+#ifdef HUE_ROWS
+// Colour RAM is copied in a vertical blank before the first lines: the CPU reading it while the screen is drawn
+// puts dots on the picture.
+__attribute__((section(".unpause"), optimize("O2"))) uint8_t screenHueLines(uint16_t* pixels, uint32_t count, uint8_t done)
+{
+    uint32_t* colours = (uint32_t*)(uint32_t(render::gFrameCmds) + SCREEN_HUE_SCRATCH);
+    if (!done)
+    {
+        waitVblank();
+        dmaCopy((const void*)VDP2_CRAM, uint32_t(colours), 1024 * 4);
+        dmaWait();
+    }
+    cachePurge();       // the DMA writes past the cache
+    const uint32_t lines = count / BITMAP_WIDTH;
+    uint32_t last = 0, out = 0;
+    for (uint32_t y = 0; y < lines; y++, pixels += BITMAP_WIDTH)
+    {
+        for (uint32_t x = 0; x < SCREEN_WIDTH; x++)
+        {
+            const uint32_t w = pixels[x];
+            if ((w & 0x8000) || !(w & 0x6000))
+                continue;           // RGB, or nothing drawn
+            if (w != last)
+            {
+                last = w;
+                const uint32_t c = colours[w & 0x3FF], k = (w & 0x4000) ? 32 : render::gHueStrengths[(w >> 10) & 7];
+                const uint32_t redBlue = (c & 0xFF00FF) * k, green = ((c >> 8) & 255) * k;
+                out = 0x8000 | ((redBlue >> 14) & 0x7C00) | ((green >> 3) & 0x3E0) | ((redBlue >> 8) & 0x1F);
+            }
+            pixels[x] = uint16_t(out);
+        }
+    }
+    return done + lines < uint32_t(SCREEN_HEIGHT) ? uint8_t(done + lines) : 0;
+}
+
+#endif
 void screenCapture(void* scratch, uint32_t scratchSize)
 {
     vdp1WaitDrawn();
