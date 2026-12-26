@@ -3792,6 +3792,19 @@ def wet_textures(lvl):
         print(f"{lvl.name}: {under} textures again for water's rooms, their red at {WET_RED} of 256, {WET_CAP} at most")
 
 
+# An item is drawn with its own room alone, as in the original. The hanging cabin of Natla's Mines is room 94's, a floor
+# under the open air of room 30 where it hangs and falls: it went from the picture whenever that floor did.
+ITEM_ROOMS = {"LEVEL10A": {84: ("CABIN", 94, 30)}}     # level: {item: (its type, its room, the room it stands in)}
+
+
+def items_rooms(lvl):
+    for i, (kind, room, stands) in ITEM_ROOMS.get(lvl.name, {}).items():
+        item = lvl.items[i]
+        if (item["type"], item["room"]) != (ITEM[kind], room):
+            sys.exit(f"{lvl.name}: item {i} is no {kind} of room {room}")
+        item["room"] = stands
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
@@ -3819,6 +3832,7 @@ def main():
             dim_sky_edges(lvl)
     fix_triggers(lvl)
     ps1_gaps(lvl, data_dir)
+    items_rooms(lvl)
     ps1_lara(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)
