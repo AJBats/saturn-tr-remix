@@ -68,7 +68,7 @@ root = tempfile.mkdtemp(prefix='hk')
 try:
     repo = os.path.join(root, 'repo')
     os.makedirs(os.path.join(repo, 'tools'))
-    for tool in ('housekeep.py', 'links.py'):
+    for tool in ('housekeep.py', 'links.py', 'expire.py', 'medhome.py', 'maintree.py'):
         shutil.copy(os.path.join(os.path.dirname(TOOL), tool), os.path.join(repo, 'tools', tool))
     write(os.path.join(repo, '.gitignore'), 'build/\nexternal_resources/\n', None)
     write(os.path.join(repo, 'code.txt'), 'one\n', None)
@@ -417,6 +417,34 @@ try:
         check('by itself: a tree with a file open stays', 'open' in there)
     check('drop has no dry run', run('drop', 'hka_busy', '--dry-run').returncode != 0 and os.path.isdir(trees['busy']))
 
+    # build/housekeep.lean: large results and discs nobody marked hold a merged tree for a day, a dated KEEP till its day.
+    lean = {n: trees[n] for n in ('shots', 'capture', 'nobranch', 'keep')}
+    lean['strange'], lean['marked'] = tree('strange'), tree('marked')
+    disc(os.path.join(lean['strange'], 'build', 'copied', 'disc'), recorded=False)
+    for n, day in (('keep', '2001-01-01'), ('marked', '2999-01-01')):
+        write(os.path.join(lean[n], 'build', 'disc_play', 'KEEP'), f'until {day}: to play')
+    write(os.path.join(b, 'housekeep.lean'))
+    for path in lean.values():
+        quiet_for(path, 80000)
+    young = run('--dry-run')
+    check('lean: a tree with something to lose has a day', all(f'would drop the merged worktree hka_{n}' not in young.stdout
+          for n in ('shots', 'capture', 'nobranch', 'strange')))
+    for path in lean.values():
+        quiet_for(path, 90000)
+    os.remove(os.path.join(b, 'housekeep.lean'))
+    off = run('--dry-run')
+    check('without the file such a tree stays, and the list says it would go', 'would drop the merged worktree hka_shots' not in off.stdout
+          and any('hka_shots' in line and 'would go with build/housekeep.lean' in line for line in off.stdout.splitlines()))
+    write(os.path.join(b, 'housekeep.lean'))
+    went = run()
+    os.remove(os.path.join(b, 'housekeep.lean'))
+    for n in ('shots', 'capture', 'nobranch', 'keep', 'strange'):
+        check(f'lean: {n} goes after it', not os.path.exists(lean[n]) or print(went.stdout[-3000:], went.stderr))
+    check('lean: one marked to a day to come stays', os.path.exists(lean['marked']))
+    note = os.path.join(b, 'worktree_leftovers', 'hka_shots', 'not_kept.txt')
+    check('what it did not keep is written down', os.path.exists(note) and 'hall.png' in open(note).read())
+    check('and its small results are kept', os.path.exists(os.path.join(b, 'worktree_leftovers', 'hka_capture', 'build', 'notes.txt')))
+
     # Files shared read-only: what's dropped or cleared leaves the other names as they are.
     entry = os.path.join(b, 'shared', 'levels', 'abc')
     unused = os.path.join(b, 'shared', 'levels', 'def')
@@ -531,6 +559,11 @@ try:
     sized(os.path.join(wt9, 'build', 'big.bin'), 100)
     os.link(os.path.join(wt9, 'build', 'big.bin'), os.path.join(b, 'big_too.bin'))
     check('usage counts a file with two names once', total() == 0.1)
+    with open(os.path.join(b, 'bios.bin'), 'wb') as f:
+        f.write(os.urandom(512 * 1024))
+    for i in range(400):
+        os.link(os.path.join(b, 'bios.bin'), os.path.join(b, f'bios{i}.bin'))
+    check('and a BIOS with 400 names', total() == 0.1)
     full = run('check')
     check('check refuses at the limit and says what is largest', full.returncode == 1 and 'refused' in full.stderr and 'hkwt_nine' in full.stdout)
     disc(os.path.join(b, 'disc_again'))
@@ -561,7 +594,8 @@ try:
     plain = os.path.join(root, 'plain', 'tools')
     os.makedirs(plain)
     shutil.copy(tool, plain)
-    shutil.copy(os.path.join(os.path.dirname(TOOL), 'links.py'), plain)
+    for tool_file in ('links.py', 'expire.py', 'medhome.py', 'maintree.py'):
+        shutil.copy(os.path.join(os.path.dirname(TOOL), tool_file), plain)
     alone = subprocess.run([sys.executable, '-I', os.path.join(plain, 'housekeep.py'), 'check'], capture_output=True, text=True)
     check('check passes outside a git checkout', alone.returncode == 0)
 

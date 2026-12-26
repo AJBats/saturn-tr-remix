@@ -723,7 +723,7 @@ files (and PC TR1, which TRX plays) still have.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
 ### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
-*Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on branch sound-calls (2026-12-25), not merged*
+*Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on main (2026-12-25, Alan's OK)*
 
 - Alan: the centaur's whinny isn't there at all. Its sound (144) was asked for and refused: the sound CPU decodes the PlayStation's ADPCM as it plays, about three voices of its costliest blocks (DECODE_BUDGET, saturn/sound.cpp), and an explosion with Lara's shots took that. Three of the 8 voices were in use.
 - Counted on the host with the same rule (`SHED=1`, host/host.cpp) over the bot's 15 levels: 54,512 sounds refused and 6,378 cut short, 40,056 of them in Atlantis (10B).
@@ -733,7 +733,7 @@ files (and PC TR1, which TRX plays) still have.
 - Price: noise. The coded samples are 19 dB or more under their sound's own power (the 8-bit ones 28 to 46). None in the program (the same byte for byte), in memory or on the SH-2s.
 
 ### 477. Tomb of Tihocan's centaurs burst without their death sound
-*Severity: audible - Confidence: confirmed (retail run in Mednafen; both levels' sound tables read) - Fix: on branch sound-calls (2026-12-25)*
+*Severity: audible - Confidence: confirmed (retail run in Mednafen; both levels' sound tables read) - Fix: on main (2026-12-25, Alan's OK)*
 
 - Found 2026-12-25 by comparing every sound retail asks for with ours over the bot's run of all 15 levels (`tools/retailrun.py --sounds`, `tools/sounddiff.py`): at the level's two centaurs retail plays 172, ours 171.
 - **Cause:** the game asks for 171 (SND_MUTANT_DEATH) for every winged mutant, centaur and torso, retail for 172. Tihocan's data, the Saturn's and the PlayStation's, has 172 and no 171, so ours was silent. The other levels' data has 171 and no 172, so there ours is heard and retail isn't: kept.
@@ -743,9 +743,9 @@ files (and PC TR1, which TRX plays) still have.
 - No other sound our game asks for in those runs is missing from its level's data, but for four retail asks for in vain too (61, 104, 150, and 173 in Tihocan).
 
 ### 476. The inventory plays its "put away" sound once too often
-*Severity: audible - Confidence: confirmed (retail run in Mednafen) - Fix: on branch sound-calls (2026-12-25)*
+*Severity: audible - Confidence: confirmed (retail run in Mednafen) - Fix: on main (2026-12-25, Alan's OK)*
 
-- Found the same way as 477. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
+- Found by comparing every sound retail asks for with ours over the bot's run of all 15 levels. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
 - **Fix:** `openlara/inventory.h`: only as the item goes back to the ring.
 - The PlayStation plays it as retail Saturn does (its code read: in the ring's deselect step, none on the way out after a use).
 - Checked on the host with the same presses given to retail: 113, 112, and 112 as the ring shuts. The 15 levels play as before, 1,215,004 ticks, every record alike.

@@ -31,6 +31,9 @@ The rules, over the main checkout and every worktree:
     after its merge and within the last day, or if it holds results that drop() wouldn't save (unsaved_results).
   - A trace dump goes after MAX_AGE_DAYS: a .txt of over BIG_TRACE_MB anywhere under build/.
   - A Saturn recording goes after MAX_AGE_DAYS: build/night/TAG.mkv, once TAG.json holds what was read from it.
+  - Raw captures, test discs anywhere under build/ and the settings of Mednafens that have ended: tools/expire.py has
+    these rules and what they leave alone. They and the worktrees' first two exceptions below need a file
+    build/housekeep.lean in the main checkout; without it a run lists what they would take.
   - A packed level in build/shared/levels (tools/sharelevel.py) goes after a day in which no checkout linked to it.
 
 At any age, a copy of one of the retail disc's audio tracks under build/ becomes a hard link to the retail track
@@ -69,6 +72,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import expire  # noqa: E402
 import links  # noqa: E402
 
 LIMIT_GB = 100                  # the whole project, in units of 10^9 bytes
@@ -94,6 +98,8 @@ MADE = 'made_discs'
 UNKNOWN = 'no build tool recorded it'
 DELETING = '.housekeep-del'
 LINKING = '.housekeep-link'
+LEAN = 'housekeep.lean'
+NOT_KEPT = 'not_kept.txt'
 WATCHERS = {'tail'}             # programs a session starts to follow a log as it grows
 HERE = os.path.dirname(os.path.abspath(__file__))
 GB = 1024 ** 3
@@ -197,6 +203,26 @@ def walk(path):
             yield from walk(e.path)
 
 
+def walk_quick(path):
+    """walk() of the files alone, some ten times as fast: a file's names and identity are read for a .bin only."""
+    try:
+        entries = list(os.scandir(path))
+    except OSError:
+        return
+    for e in entries:
+        try:
+            st = e.stat(follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode):
+                if not is_link(st):
+                    yield from walk_quick(e.path)
+                continue
+            if e.name.lower().endswith('.bin'):
+                st = os.lstat(e.path)
+        except OSError:
+            continue
+        yield e.path, st
+
+
 def remove_tree(path):
     """Removes a folder; a link inside it loses the link alone."""
     for e in list(os.scandir(path)):
@@ -253,7 +279,10 @@ def record_of(folder):
     """(where the record of a disc made in folder belongs, what it says of the data track there now), or None."""
     folder = os.path.abspath(folder)
     tree, build, name = folder.replace(os.sep, '/').rpartition('/build/')
-    tracks = glob.glob(os.path.join(glob.escape(folder), '*_track01.iso'))
+    try:
+        tracks = [os.path.join(folder, n) for n in os.listdir(folder) if expire.DATA_TRACK.search(n)]
+    except OSError:
+        return None
     if not build or len(tracks) != 1:
         return None
     st = os.stat(tracks[0])
@@ -417,11 +446,12 @@ def sweep(dry, quiet):
     cutoff = time.time() - MAX_AGE_DAYS * 86400
     log_path = os.path.join(main, 'build', 'housekeep.log')
     queued = queued_sources(main)
-    removed = []
+    removed, took = [], set()
     relinker = Relinker(main)
 
     def gone(path, size, why):
         removed.append(size)
+        took.add(path)
         if dry:
             print(f'  would remove {size / MB:6.0f} MB  {path}')
             return
@@ -457,7 +487,7 @@ def sweep(dry, quiet):
                 video = 'def place_track' in f.read()
         except OSError:
             video = False
-        for path, st in (walk(build) if walkable else ()):
+        for path, st in (walk_quick(build) if walkable else ()):
             if path.endswith(LINKING) and not dry:
                 os.remove(path)
                 continue
@@ -501,6 +531,31 @@ def sweep(dry, quiet):
             except OSError:
                 pass
 
+    lean = os.path.exists(os.path.join(main, 'build', LEAN))
+    act = lean and not dry
+    listed = []
+
+    def expired(path, size, why):
+        if path in took:                # the rule for discs above has it
+            return
+        if act:
+            gone(path, size, why)
+        else:
+            listed.append((size, why, path))
+
+    expiry = expire.Expiry(main, act, lambda f: named_by(commands, f) or queued is None or win_path(f) in queued,
+                           is_recorded, expired)
+    for tree, _, _ in trees:
+        expiry.tree(tree)
+    linked = expiry.link_bios(dry)
+    if linked:
+        print(f'housekeep: {"would make" if dry else "made"} {linked / GB:.1f} GB of BIOS copies links to one')
+    if listed and not quiet:
+        for size, why, path in sorted(listed, reverse=True):
+            print(f'  lean: {size / MB:6.0f} MB  {why}  {path}')
+        print(f'housekeep: {sum(x[0] for x in listed) / GB:.1f} GB in {len(listed)} items would go by the rules of tools/expire.py'
+              + ('' if lean else f' once the main checkout has build/{LEAN}'))
+
     if removed or not quiet:
         if dry:
             print(f'housekeep: would free {sum(removed) / GB:.1f} GB in {len(removed)} items no longer in use')
@@ -519,7 +574,9 @@ def sweep(dry, quiet):
         if not is_finished(tree, head, main):
             continue
         name = os.path.basename(tree)
-        hold = holds_tree(tree, head, branch, main, commands, queued)
+        hold = holds_tree(tree, head, branch, main, commands, queued, lean)
+        if hold and not lean and not quiet and not holds_tree(tree, head, branch, main, commands, queued, True):
+            hold += f' (would go with build/{LEAN})'
         if not hold and dry:
             print(f'  would drop the merged worktree {name}')
         elif not hold:
@@ -582,7 +639,7 @@ def measure(root, others):
                 if stat.S_ISDIR(st.st_mode):
                     if os.path.normcase(e.path) not in others:
                         folders.append(e.path)
-                elif st.st_size < MB:
+                elif st.st_size < MB and not (st.st_size > MB // 4 and e.name.lower().endswith('.bin')):   # (a BIOS has many names)
                     total += st.st_size
                 else:
                     total += stored_size(e.path, st.st_size) // max(1, os.lstat(e.path).st_nlink)
@@ -718,12 +775,13 @@ def unsaved_results(tree):
                 yield e.path, st.st_size
 
 
-def holds_tree(tree, head, branch, main, commands, queued):
+def holds_tree(tree, head, branch, main, commands, queued, lean):
     """Why a finished worktree is not to be dropped by itself, None if it may be. A tree just made from main looks the same
     as one whose work is merged, and a session leaves no trace of itself but what it writes: so a tree with a commit made
     in it goes QUIET_SECONDS after the last file written there, one without (made to compare with) after a day, and so
-    does one written to after its merge."""
-    if not branch:
+    does one written to after its merge. lean (Alan's rule, 2026-12-25): large results and discs nobody marked don't hold
+    a tree, nor does having no branch: drop() writes down what it didn't keep."""
+    if not branch and not lean:
         return 'no branch is checked out in it'
     if os.path.normcase(tree) in (os.path.normcase(os.path.dirname(HERE)), os.path.normcase(os.getcwd())):
         return 'this run is in it'
@@ -744,11 +802,11 @@ def holds_tree(tree, head, branch, main, commands, queued):
     if queued is None or any(q.startswith(here) for q in queued):
         return 'a run queued for the Saturn was made from it'
     strange = [f for f in disc_folders(tree) if not is_recorded(f)]
-    if strange:
+    if strange and not lean:
         return f'a disc in it that no build tool recorded: {os.path.relpath(strange[0], tree)}'
     newest = 0
     for path, st in walk(tree):
-        if os.path.basename(path) == 'KEEP':
+        if os.path.basename(path) == 'KEEP' and (not lean or expire.held(os.path.dirname(path), tree, False, time.time())):
             return f'{os.path.relpath(path, tree)}'
         if not stat.S_ISDIR(st.st_mode):
             newest = max(newest, st.st_mtime)
@@ -762,10 +820,11 @@ def holds_tree(tree, head, branch, main, commands, queued):
         pass
     merged = merged_at(head, main)
     after = merged is None or newest > merged + 60
-    if newest > time.time() - (QUIET_SECONDS if own and not after else 86400):
-        return f'{"worked in after its merge" if own and after else "written to"} at {time.strftime("%m-%d %H:%M", time.localtime(newest))}'
     left = sorted(unsaved_results(tree), key=lambda f: -f[1])
-    if left:
+    loses = lean and (left or strange or not branch)        # a day, then, for its session to mark what should stay
+    if newest > time.time() - (QUIET_SECONDS if own and not after and not loses else 86400):
+        return f'{"worked in after its merge" if own and after else "written to"} at {time.strftime("%m-%d %H:%M", time.localtime(newest))}'
+    if left and not lean:
         return (f'results saved nowhere else: {len(left)} files, {sum(s for _, s in left) / MB:.0f} MB, '
                 f'such as {os.path.relpath(left[0][0], tree)}')
     # Windows won't rename a folder in which a program works or has a file open
@@ -864,7 +923,13 @@ def drop(name, asked=False, branch_too=False, own_accord=False):
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(os.path.join(tree, u), target)
 
+    lost = [(size, os.path.relpath(path, tree)) for path, size in unsaved_results(tree)]
     kept = keep_results(tree, os.path.join(leftovers, name))
+    if lost:
+        os.makedirs(os.path.join(leftovers, name), exist_ok=True)
+        with open(os.path.join(leftovers, name, NOT_KEPT), 'w', encoding='utf-8') as f:
+            f.write(f'Files that went with this worktree at {head[:7]}, by size:\n')
+            f.writelines(f'{size:12}  {path}\n' for size, path in sorted(lost, reverse=True))
 
     ways_out = [path for path, st in items if is_link(st)]
     targets = {os.path.realpath(p) for p in ways_out}
