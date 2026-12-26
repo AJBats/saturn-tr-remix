@@ -319,6 +319,22 @@ static bool hostShed(int32 index, uint32 load, uint32 tl)
     return true;
 }
 
+// VOICES=1: the voices sounding as each play starts, the play's pitch first:
+//   voices TICK PITCH SAMPLE:TL ...
+static void hostVoicesPrint(int32 pitch)
+{
+    static const bool on = getenv("VOICES");
+    if (!on)
+        return;
+    printf("voices %d %d", gHostTick, pitch);
+    for (int32 v = 0; v < 8; v++) {
+        if (gHostVoices[v].ends > gHostTick) {
+            printf(" %d:%u%s", gHostVoices[v].sample, gHostVoices[v].tl, gHostVoices[v].from == gHostTick ? "*" : "");
+        }
+    }
+    printf("\n");
+}
+
 int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pan)
 {
     if (getenv("SOUNDS")) {
@@ -342,7 +358,8 @@ int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pa
         if (gHostVoices[v].ends <= gHostTick)
         {
             const uint32 bytes = size & 0x00FFFFFF;     // SOUND_LENGTH_MASK
-            const uint32 samples = adpcm ? bytes * 28 / 16 : bytes / 2;
+            const uint32 entry = uint32(level.soundOffsets[index * 2]);
+            const uint32 samples = (adpcm ? bytes * 28 / 16 : (entry >> 30) == 1 ? bytes : bytes / 2) << ((entry >> 22 & 3) == 3); // SOUND_FORMAT_PCM8, SOUND_RATE_HALF
             gHostVoices[v].from = gHostTick;
             gHostVoices[v].load = load;
             gHostVoices[v].tl = tl;
@@ -350,6 +367,7 @@ int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pa
             gHostVoices[v].loop = (mode == LOOP);
             gHostVoices[v].ends = (mode == LOOP) ? 0x7FFFFFFF : gHostTick + 1 + int32(samples / 368);    // 11025 Hz
             gHostVoices[v].gen = (gHostVoices[v].gen + 1) & 0xFF;
+            hostVoicesPrint(pitch);
             return v | (gHostVoices[v].gen << 8);
         }
     }
