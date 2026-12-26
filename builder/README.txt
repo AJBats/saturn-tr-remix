@@ -29,6 +29,9 @@ WHAT YOU NEED
   be a .cue file with one .bin file a track beside it, which is what redumper,
   DiscImageCreator and most rippers make. A .zip of the rip works too. The builder
   checks every file on the disc's data track, and refuses a rip that differs.
+  If you play on a PAL Saturn you need the USA release too: the disc made from it
+  starts on PAL and NTSC (USA) Saturns alike. The European release has an earlier
+  version of the game's levels, and the builder can't use it.
 - Optional: a rip of Tomb Raider for the PlayStation, the USA release (SLUS-00152),
   in the same form. The disc then takes its sound effects, recorded at a higher rate
   than the Saturn's, and its colours: the Graphics item in the game's options ring (the
@@ -110,12 +113,14 @@ NOTES
 
 [windows]
 - Tested on a real NTSC Saturn with a Satiator, and in Mednafen. Other ODEs, the
-  Saroo, burned discs and PAL Saturns haven't been tried.
+  Saroo and burned discs haven't been tried. PAL Saturns have been tried only in
+  Mednafen: there the game runs at its normal speed, at up to 25 frames a second.
 [linux]
 - The disc was tested on a real NTSC Saturn with a Satiator, and in Mednafen. Other
-  ODEs, the Saroo, burned discs and PAL Saturns haven't been tried. This Linux
-  builder was tested on Ubuntu 24.04 under WSL; it makes the same disc, byte for
-  byte, as the Windows one.
+  ODEs, the Saroo and burned discs haven't been tried. PAL Saturns have been tried
+  only in Mednafen: there the game runs at its normal speed, at up to 25 frames a
+  second. This Linux builder was tested on Ubuntu 24.04 under WSL; it makes the
+  same disc, byte for byte, as the Windows one.
 [both]
 - If something goes wrong, please open an issue, with the builder.log from the
   disc's folder if the builder stopped:
