@@ -285,18 +285,19 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
             return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR);
         case ITEM_TRAP_FLOOR:
         case ITEM_TRAP_FLOOR_LOD:
-            // down (object.h TrapFloor's STATE_DOWN, or landed): under what stands there, spikes
-            if (item->state == 3 || (item->state == 2 && !(item->flags & ITEM_FLAG_GRAVITY)))
-                return FACE_GRID | MESH_SORTED_FAR;
             // whole, from above: the floor round it hides its sides (object.h TrapFloor)
             return FACE_GRID | MESH_SORTED_NEAR |
                    (item->headOffset && item->animIndex == level.models[item->type].animIndex && gCameraViewPos.y < item->pos.y - 512 ? MESH_FLAT : 0);
         case ITEM_TRAP_SPIKES:
-            // under a crumbling floor still whole, from above: not drawn (renderModel's call is the last)
+            // under a crumbling floor still whole, from above: not drawn (renderModel's call is the last). Through one
+            // that lies there: before it, and it is sorted nearer than the floor
             for (const ItemObj* over = item->room->firstItem; over; over = over->nextItem)
             {
-                if (over->type == ITEM_TRAP_FLOOR && over->headOffset && over->state == 0 &&
-                    !((over->pos.x ^ item->pos.x) >> 10) && !((over->pos.z ^ item->pos.z) >> 10) && gCameraViewPos.y < over->pos.y - 512)
+                if (over->type != ITEM_TRAP_FLOOR || ((over->pos.x ^ item->pos.x) >> 10) || ((over->pos.z ^ item->pos.z) >> 10))
+                    continue;
+                if (over->state >= 2)
+                    return FACE_GRID | MESH_SORTED_NEAR | 2 * MESH_SORTED_BUCKETS << MESH_ON_FLOOR_SHIFT;
+                if (over->headOffset && over->state == 0 && gCameraViewPos.y < over->pos.y - 512)
                 {
                     gItemCount--;
                     gCallCount--;
