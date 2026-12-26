@@ -722,7 +722,6 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
-<<<<<<< HEAD
 ### 479. With Multiply Light, the far wall blurred for one frame on unpausing, and white dots as the menu opens
 *Severity: visible (short) - Confidence: the wall confirmed (the user's video of the Saturn, and Mednafen), the dots' cause read in the code - Fix: merged 2026-12-26 on Alan's OK, who checked the wall in Mednafen ("looks good"); not run on the Saturn. Open until a Saturn shows the menu open without the dots*
 
@@ -738,7 +737,7 @@ files (and PC TR1, which TRX plays) still have.
 - The patch at her feet that turns from green to purple is her shadow, drawn as black on every other pixel (Shadows: Mesh, the default). What the game draws there is the same before, on the first frames back and after (Mednafen, the black pixels on the same half of the checkerboard). In the video it turns once in three pauses, between two frames (79 and 80 of 255), about 6 before the still picture is taken down, and fine detail on the wall changes colour in the same frame: so the whole signal, not the shadow.
 - Read, not proven: composite video's false colour. At 352 pixels a line, one pixel on, one off is the colour carrier's own frequency (7.16 MHz / 2 = 3.58), so a decoder sees a colour. A field has 455 x 263 pixels, an odd number, so the colour should swap to its opposite every field; a phone at 30 frames a second sees every other field, and slips by one field about every 5.8 s. The video fits (purple for its last 175 frames, 5.8 s) but one swap doesn't prove it. RGB or S-Video would show plain grey.
 - Multiply Light on or off, the shadow is the same checkerboard (Mednafen). Retail's shadow is solid black (Shadows: Original in our Graphics menu), so it can't take a colour this way. Retail not run for this. No code changed.
-=======
+
 ### 480. The sound effects differ from the PlayStation's: noise, five other recordings, and the pitch
 *Severity: audible, in every level - Confidence: confirmed (every sound of all 15 levels compared with the PlayStation's data; its pitch heard in a recording of the PS1 game) - Fix: on main (2026-12-26, Alan's OK)*
 
@@ -754,7 +753,6 @@ files (and PC TR1, which TRX plays) still have.
 - **Not taken:** five of its seven loops (81, 118, 148, 154, 155) have no repeat mark, so by its code they play once each time their source comes into hearing; ours repeat. Its sound chip softens treble more than the SCSP (1.8 dB at 3 kHz, 5 at 5 kHz).
 - Heard in Mednafen, the PlayStation's own samples found in the recording at its pitch: bubbles 0.99, swimming 0.98, pistols 0.99, a half rate sound 0.97 (0.15 to 0.45 backwards).
 - Cost: 16 bytes of program, nothing on the SH-2s. The Saturn not run.
->>>>>>> main
 
 ### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
 *Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on main (2026-12-25, Alan's OK)*
