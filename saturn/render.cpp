@@ -492,7 +492,7 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
             // the shadow before the floor, her shins and feet before the shadow
             const uint32 by = shadowBuckets(item, floor);
             c->flags |= by;
-            if (gCameraViewPos.y < floor - 64) {     // from no higher than her feet the shadow can't cover them
+            if (gCameraViewPos.y < item->pos.y - 64) {     // from no higher than her feet the shadow can't cover them
                 const uint32 feet = (by ? by >> MESH_ON_FLOOR_SHIFT : MESH_SORTED_BUCKETS) + MESH_FEET_BUCKETS;
                 c[-1].flags |= MESH_FEET | feet << MESH_ON_FLOOR_SHIFT;
                 const uint16* mesh = gMeshIndex + level.models[ITEM_LARA].start;
