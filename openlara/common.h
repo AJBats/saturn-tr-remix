@@ -1255,6 +1255,8 @@ struct FixedCamera {
 #define ITEM_FLAG_MASK              (ITEM_FLAGS_MASK_ALL << ITEM_FLAGS_MASK_SHIFT)
 #define ITEM_FLAG_REVERSE           (1 << 14)
 
+#define MUTANT_EGG_WHOLE            0xFF0001FF  // the visibleMask of an egg till it hatches: the pieces its shell breaks into left out
+
 struct ItemObjInfo {
     uint8 type;
     uint8 roomIndex;
@@ -1453,7 +1455,7 @@ struct Lara;
     E( MUTANT_EGG_BIG        ) \
     E( BOAT                  ) \
     E( EARTHQUAKE            ) \
-    E( UNUSED_18             ) \
+    E( MUTANT_EGG_STILL      ) /* a small egg that waits, whole in one mesh: the packer's (tools/diet.py egg_still) */ \
     E( UNUSED_19             ) \
     E( UNUSED_20             ) \
     E( UNUSED_21             ) \

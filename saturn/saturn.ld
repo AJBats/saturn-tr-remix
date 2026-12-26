@@ -77,6 +77,7 @@ SECTIONS
         *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
                                             code every frame runs, which they don't move */
         *(.slivers)                      /* room faces seen at a low angle, as two triangles (renderer/facesroom.s) */
+        *(.eggstill)                     /* a waiting mutant egg's one mesh (saturn/render.cpp itemDrawn) */
         *(.unpause)                      /* the inventory's opening and closing (saturn/render.cpp): moves nothing */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;

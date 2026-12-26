@@ -231,6 +231,23 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
     return underBox(lo, hi, t.first, t.count);
 }
 
+// The item as the renderer draws it. A mutant egg that waits holds its first frame: it is drawn whole in one mesh
+// (tools/diet.py egg_still), where its own model takes ten.
+static __attribute__((noinline, section(".eggstill"))) void itemDrawn(render::GameItem* to, const ItemObj* item)
+{
+    memcpy(to, item, sizeof(*to));
+    if (item->type != ITEM_MUTANT_EGG_SMALL || item->visibleMask != MUTANT_EGG_WHOLE)
+        return;
+    const Model &still = level.models[ITEM_MUTANT_EGG_STILL];
+    if (still.count > 0 && item->animIndex == level.models[ITEM_MUTANT_EGG_SMALL].animIndex &&
+        item->frameIndex == level.anims[item->animIndex].frameBegin)
+    {
+        to->type = ITEM_MUTANT_EGG_STILL;
+        to->animIndex = still.animIndex;
+        to->visibleMask = 1;
+    }
+}
+
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
@@ -245,7 +262,7 @@ void renderModel(const ItemObj* item)
     if (!c)
         return;
     render::ItemRecord &r = gItems[gItemCount++];
-    memcpy(&r.item, item, sizeof(r.item));
+    itemDrawn(&r.item, item);
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;

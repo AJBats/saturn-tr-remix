@@ -1108,6 +1108,9 @@ def level_diet(lvl, meshes, model_name):
             out[st["mesh"]] = tree_diet(meshes[st["mesh"]], st["mesh"], atlas, *trees[st["id"]])
     if getattr(lvl, "vine_merges", None):
         out.update(vine_merge_meshes(lvl.vine_merges, meshes, atlas))
+    if getattr(lvl, "egg_still", None):
+        index, egg = lvl.egg_still
+        out[index] = egg_mesh(lvl, meshes, egg)
     # a seam's corners lie in the job its model's draws put before the mesh's:
     # nothing else may draw it
     seams = {i for i, dm in out.items() if dm.back}
@@ -1484,6 +1487,40 @@ def vine_merge_meshes(merges, meshes, atlas):
     """The meshes of the placements that lose strips (vine_merge_plan), {new mesh index: DietMesh}."""
     return {index: vine_diet(meshes[base], index, atlas, skips=lost)
             for base, index, lost in merges.values() if index is not None}
+
+
+EGG_WHOLE = [*range(9), 24]     # what a mutant egg draws till it hatches (object.h MutantEgg): its bowl, arms and shell
+
+
+def egg_still(lvl, meshes, egg, still):
+    """A model of its own for an egg that waits, its first frame held: all it draws in one mesh, where it takes ten
+    (lvl.models, lvl.anims, lvl.mesh_offsets and meshes grow; saturn/render.cpp renderModel draws it while the egg
+    keeps to that frame). Two joints, the second never drawn: the renderer tests a model of more than one against the
+    portals. Kept as lvl.egg_still: (its mesh, the egg's model)."""
+    model = next((m for m in lvl.models if m["type"] == egg), None)
+    if model is None:
+        return
+    first = lvl.anims[model["anim"]]
+    index = len(meshes)
+    lvl.models.append(dict(model, type=still, count=2, start=index, anim=len(lvl.anims)))
+    lvl.anims.append(dict(first, frame_end=first["frame_begin"], next_anim=len(lvl.anims),
+                          next_frame=first["frame_begin"], states_count=0, commands_count=0))
+    base = model["start"]
+    for mesh in (base, base + 1):
+        meshes.append(meshes[mesh])
+        lvl.mesh_offsets.append(lvl.mesh_offsets[mesh])
+    lvl.egg_still = index, model
+
+
+def egg_mesh(lvl, meshes, model):
+    """The egg's parts in one mesh (egg_still), in its root joint's space, in the order they are drawn."""
+    parents, offsets = skeleton(lvl, model)
+    pose = keyframes(lvl, model, model["anim"])[0]["r"]
+    out = DietMesh(meshes[model["start"]])
+    for j in EGG_WHOLE:
+        out.add_mesh(meshes[model["start"] + j], model["start"] + j, held(parents, offsets, pose, j, 0) if j else None)
+    out.center = [(min(v[k] for v in out.vertices) + max(v[k] for v in out.vertices)) // 2 for k in range(3)]
+    return out
 
 
 def rope_diet(mesh, index, atlas):

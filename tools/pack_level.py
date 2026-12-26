@@ -2335,6 +2335,8 @@ class Packer:
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
             diet.vine_merge_plan(lvl, self.meshes)
+        if os.environ.get("DIET") != "0":
+            diet.egg_still(lvl, self.meshes, ITEM["MUTANT_EGG_SMALL"], ITEM["MUTANT_EGG_STILL"])
         self.palette = []           # RGB555 colours of coloured faces
         self.textures = TextureTable(lvl)
         self.no_fast = no_fast(lvl.name)
