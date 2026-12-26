@@ -101,7 +101,7 @@ def main():
     if a.only:
         states = [s for s in states if re.search(r'_(\d+)\.mcs$', s).group(1) in a.only.split(',')]
     # the states are named by retail's game ticks; the replay has the inventory's between them
-    _, keys = retailrun.read_replay(a.replay)
+    _, keys, _ = retailrun.read_replay(a.replay)
     kept, _ = retailrun.split_inventory(keys, retailrun.host_records(a.replay, len(keys), f'{OUT}/hostrun.txt'))
     a.host_tick = lambda t: kept[min(t, len(kept) - 1)]
     jobs = [(s, a.first_seed + k) for k in range(a.seeds) for s in states]
