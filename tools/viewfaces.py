@@ -16,6 +16,8 @@ The file, in world units, a box's sides multiples of 1024 and its heights of 256
                                     leaves it, not drawn from the sectors where nothing within STILL of it can show
     most N                          at most so many rectangles of sectors (below): those that bring the views too heavy
                                     for 30 fps nearest to it. Without it, all that take anything off a view
+    full MS                         a hall whose objects or fogged walls are dear themselves: the ms of rooms' faces that
+                                    still leave its frame room for them, in place of FULL (and LIGHT, one more)
 and what make wrote: "at" and the six sides, a line a box; and a line a room, its faces' checksum (the packer
 stops if they have changed since: make it again), and its faces, q its quads and t its triangles in the room's
 order; and a line a still item, its place's checksum and its rectangles. A face alone can't show from any of the boxes; one with rectangles of sectors from the boxes that lie in
@@ -119,7 +121,7 @@ def read(name):
             rooms = [int(w) for w in words[1:]]
         elif words[0] == "most":
             most = int(words[1])
-        elif words[0] in ("stands", "still"):
+        elif words[0] in ("stands", "still", "full"):
             pass
         else:
             raise ValueError(f"{path(name)}: {line.strip()}")
@@ -354,8 +356,8 @@ def looks(job):
     return out
 
 
-def choose(views, hidden, boxes, most):
-    """{face: rectangles}, those that bring the views nearest to FULL, the best first: hidden(face, box) tells what a
+def choose(views, hidden, boxes, most, full=FULL):
+    """{face: rectangles}, those that bring the views nearest to full, the best first: hidden(face, box) tells what a
     rectangle may hold, and sectors in no box are free, the camera never taken for one of them."""
     import heapq
     import numpy as np
@@ -389,7 +391,7 @@ def choose(views, hidden, boxes, most):
         n, ms, at = (np.array(v) for v in zip(*some))
         faces[f] = n, ms, at, allowed, np.zeros(len(n), bool)
     total = np.array([sum(ms for _, ms in some) for _, some in views])
-    now, over = total.copy(), np.maximum(0, total - FULL)
+    now, over = total.copy(), np.maximum(0, total - full)
 
     def best(f):
         n, ms, at, allowed, done = faces[f]
@@ -417,8 +419,8 @@ def choose(views, hidden, boxes, most):
         out.setdefault(f, []).append(i)
         count += 1
         heapq.heappush(queue, (-best(f)[0], f))
-    print(f"{len(faces)} faces can't show from some box; of {len(views)} views {(total > FULL).sum()} have more than "
-          f"{FULL} ms of rooms' faces, {(now > FULL).sum()} with {len(out)} faces left out by {count} rectangles; the "
+    print(f"{len(faces)} faces can't show from some box; of {len(views)} views {(total > full).sum()} have more than "
+          f"{full} ms of rooms' faces, {(now > full).sum()} with {len(out)} faces left out by {count} rectangles; the "
           f"heaviest hundredth {np.percentile(total, 99):.2f} ms and {np.percentile(now, 99):.2f}", flush=True)
     return {f: [] if whole in some else
             [int(a[i] << 12 | 15 - b[i] << 8 | c[i] << 4 | 15 - d[i]) for i in some] for f, some in out.items()}
@@ -557,12 +559,14 @@ def make(name):
     os.chdir(here)
 
     # the boxes with a view heavy enough, all of them if none has, and the faces worth leaving out there
-    heavy = {k for k, some in views if sum(ms for _, ms in some) > LIGHT} or set(range(len(boxes)))
+    full = next((float(line.split()[1]) for line in own if line.startswith("full")), FULL)
+    light = full + LIGHT - FULL
+    heavy = {k for k, some in views if sum(ms for _, ms in some) > light} or set(range(len(boxes)))
     views = [v for v in views if v[0] in heavy]
-    print(f"{len(heavy)} boxes have a view of more than {LIGHT} ms")
+    print(f"{len(heavy)} boxes have a view of more than {light:g} ms")
     left = sorted(heavy)
     boxes, views = [boxes[k] for k in left], [(left.index(k), some) for k, some in views]
-    kept = choose(views, lambda face, k: face in shown and shown[face][left[k]] == 0, boxes, limit)
+    kept = choose(views, lambda face, k: face in shown and shown[face][left[k]] == 0, boxes, limit, full)
     with open(path(name), "w", encoding="utf-8", newline="\n") as f:
         f.writelines(own)
         for b in boxes:
