@@ -2254,10 +2254,11 @@ void renderLevelInit()
     // Palace Midas's garden (OPEN_ISSUES 437). Tihocan leaves out the faces edge on alone: a thin strip there is the
     // statues' platform's top. Every other level draws every face, and the test costs it nothing.
     // Tihocan's slivers are drawn as two triangles: the fight at its end, seen from the water
+    // Atlantis as Tihocan: its first hall, the six eggs in view
 #if defined(SLIVERS) && SLIVERS > 0
     f.edges = SLIVERS >> gLevelID & 1;      // testing
 #else
-    f.edges = gLevelID == LVL_TR1_6 ? 2 : gLevelID == LVL_TR1_7B;
+    f.edges = gLevelID == LVL_TR1_6 ? 2 : gLevelID == LVL_TR1_7B || gLevelID == LVL_TR1_10B;
 #endif
     for (int32 l = 0; l < 3; l++) {
         f.pools[l] = gDetailPoolVram[l];
