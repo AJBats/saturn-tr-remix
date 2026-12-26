@@ -188,6 +188,7 @@ struct FaceSet
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 #define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 #define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
+#define QUAD_THIN           0x2000  // a quad that is no card, one of its edges under 200 long: a door's edge, not its panel
 #define QUAD_END(half, corner)  (((half) >> (5 + 2 * (corner))) & 3)    // ... and whether a corner is on the side's upright
                                     // edge at the low (1) or high (2) end of the mesh's bounds along the side
 
@@ -335,9 +336,11 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_SORTED_NEAR    (1u << 25)
 #define MESH_SORTED_FAR     (1u << 26)
 #define MESH_SORTED_BUCKETS 5
-#define MESH_FAR_BUCKETS    7       // ... a thing sorted farther: a door
 #define MESH_BEHIND         2u      // ... with MESH_SORTED_FAR: MESH_BEHIND_BUCKETS farther in its place (Lara, a push block before her)
 #define MESH_BEHIND_BUCKETS 12
+#define MESH_EDGES          4u      // ... with MESH_SORTED_FAR: only its thin quads, by MESH_EDGE_BUCKETS (a door, which
+                                    // hangs in the thickness of its wall)
+#define MESH_EDGE_BUCKETS   14
 #define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
 #define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
 #define BEHIND_FOOT         1

@@ -301,6 +301,54 @@ static void facesMeshFlat(const FaceSet* set, const Vertex* vertices, uint32_t m
     facesMeshAsm(&kept.set, vertices, mode, list);
 }
 
+// A mesh's thin quads sorted MESH_EDGE_BUCKETS farther, the rest in their place: two sets in one array, the thin
+// quads' from its end down. One too big for it all in its place.
+BLOCK_CODE
+static void facesMeshEdges(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list)
+{
+    enum { FACES = 32, HEADER = sizeof(FaceSet) / 4 };
+    typedef uint32_t __attribute__((may_alias)) Longword;
+    Longword kept[HEADER + 3 * FACES + HEADER];
+    const uint32_t count = uint32_t(set->quads) + set->triangles;
+    if (count > FACES)
+    {
+        facesMeshAsm(set, vertices, mode, list);
+        return;
+    }
+    const FaceQuad* const quads = faceQuads(set);
+    const Longword* from = (const Longword*)quads;
+    Longword* rest = kept + HEADER;
+    Longword* edge = kept + HEADER + 3 * FACES + HEADER;
+    uint32_t edges = 0;
+    for (uint32_t i = 0; i < count; i++, from += 3)
+    {
+        Longword* to = rest;
+        if (i < set->quads && (quads[i].half & QUAD_THIN))
+        {
+            to = edge -= 3;
+            edges++;
+        }
+        else {
+            rest += 3;
+        }
+        to[0] = from[0];
+        to[1] = from[1];
+        to[2] = from[2];
+    }
+    FaceSet* const first = (FaceSet*)kept;
+    *first = { uint16_t(set->quads - edges), set->triangles, 0, 0 };
+    facesMeshAsm(first, vertices, mode, list);
+    if (!edges)
+        return;
+    FaceSet* const second = (FaceSet*)(edge - HEADER);
+    *second = { uint16_t(edges), 0, 0, 0 };
+    list->heads += MESH_EDGE_BUCKETS;
+    list->tails += MESH_EDGE_BUCKETS;
+    facesMeshAsm(second, vertices, mode, list);
+    list->heads -= MESH_EDGE_BUCKETS;
+    list->tails -= MESH_EDGE_BUCKETS;
+}
+
 // Lara's parts come here each frame, so apart from the block's work and its stack.
 BLOCK_CODE
 void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
@@ -310,7 +358,12 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         facesMeshBlock(set, vertices, mode, list, flags);
         return;
     }
-    int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_FAR_BUCKETS;
+    if (flags & MESH_EDGES)
+    {
+        facesMeshEdges(set, vertices, mode, list);
+        return;
+    }
+    int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
     if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF)
     {
         // as far as the lists reach: a shadow's eight corners' nearest bucket on from their start

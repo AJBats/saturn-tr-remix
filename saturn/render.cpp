@@ -331,7 +331,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
         case ITEM_DOOR_7:
         case ITEM_DOOR_8:
             // open, its far edge stands behind the corner of the wall it hangs on
-            return FACE_GRID | MESH_SORTED_FAR;
+            return FACE_GRID | MESH_SORTED_FAR | MESH_EDGES;
     }
     extern bool isCutsceneLevel();      // level.h
     return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots

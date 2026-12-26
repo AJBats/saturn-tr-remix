@@ -43,6 +43,8 @@ QUAD = struct.Struct('>4H2H')           # faces.h FaceQuad
 QUAD_UPRIGHT = 1        # ... its half, of a quad that is no card: its plane stands upright in the mesh
 QUAD_SIDE_SHIFT = 1     # ... and, << this, the side of the mesh's bounds it lies on: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 QUAD_LOW = 16           # ... such a quad wholly in the lower half of the mesh's height
+QUAD_THIN = 0x2000      # ... a quad with an edge shorter than THIN_EDGE: a door's edge, not its panel (blocks.cpp)
+THIN_EDGE = 200
 QUAD_ENDS_SHIFT = 5     # ... and, from this bit, two bits a corner: the corner is on the side's upright edge at the
                         # low (1) or the high (2) end of the mesh's bounds along the side
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
@@ -152,11 +154,19 @@ def mesh_faces(mesh, materials):
             for k, i in enumerate((a, b, c, d)):
                 ends |= (1 if own[i][along] == lo else 2 if own[i][along] == hi else 0) << (QUAD_ENDS_SHIFT + 2 * k)
         return QUAD_UPRIGHT | side << QUAD_SIDE_SHIFT | low | ends
+
+    def thin(*corners):
+        if max(corners) >= vcount:
+            return 0
+        p = [own[i] for i in corners]
+        shortest = min(sum((p[k][n] - p[k - 1][n]) ** 2 for n in range(3)) for k in range(4))
+        return QUAD_THIN if shortest < THIN_EDGE * THIN_EDGE else 0
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)
         at += 6
-        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), upright(a, b, c, d))
+        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False),
+                         upright(a, b, c, d) | thin(a, b, c, d))
     card_at = at + 6 * triangles
     first = vcount - 4 * cards
     for k in range(cards):
