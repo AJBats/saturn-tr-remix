@@ -429,7 +429,10 @@ void renderMeshSwap(int32 a, int32 b)
 static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(const ItemObj* item, int32 floor)
 {
     enum { REACH = 170, STEP = 128, SLOPE = 512 };
-    const int32 px = item->pos.x, pz = item->pos.z;
+    int32 px = item->pos.x, pz = item->pos.z;
+    if (item->type == ITEM_LARA && uint32(item->state - 36) < 2) {     // lara.h STATE_BLOCK_PUSH, STATE_BLOCK_PULL: her body's away from her place
+        blockMiddle(item, item->getBoundingBox(false), px, pz);
+    }
     const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
     const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
     if (!length)
@@ -483,7 +486,16 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         // sorted as what casts it
         c->flags |= c[-1].flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR) ? c[-1].flags & (FACE_GRID | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_BEHIND) : 0;
         if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
-            c->flags |= shadowBuckets(item, floor);
+            // the shadow before the floor, her shins and feet before the shadow
+            const uint32 by = shadowBuckets(item, floor);
+            c->flags |= by;
+            const uint32 feet = (by ? by >> MESH_ON_FLOOR_SHIFT : MESH_SORTED_BUCKETS) + MESH_FEET_BUCKETS;
+            c[-1].flags |= MESH_FEET | feet << MESH_ON_FLOOR_SHIFT;
+            const uint16* mesh = gMeshIndex + level.models[ITEM_LARA].start;
+            render::gFeetMeshes[0] = mesh[2];
+            render::gFeetMeshes[1] = mesh[3];
+            render::gFeetMeshes[2] = mesh[5];
+            render::gFeetMeshes[3] = mesh[6];
         }
         c->args[0] = floor;
         c->args[1] = size;

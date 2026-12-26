@@ -432,9 +432,19 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
-__attribute__((section(".blockflags"))) uint32_t verticesFlagsOf(uint32_t draw)     // a push block's asks
+uint16_t gFeetMeshes[4];
+
+__attribute__((section(".blockdraw"))) uint32_t verticesFlagsOf(uint32_t draw)      // what a push block, a door or Lara asks
 {
-    return gDraws[draw].flags;
+    const uint32_t flags = gDraws[draw].flags;
+    if ((flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_FEET)) != (MESH_SORTED_NEAR | MESH_FEET))
+        return flags;
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        if (gDraws[draw].mesh == gFeetMeshes[i])
+            return flags;
+    }
+    return flags & ~(0xFFu << MESH_ON_FLOOR_SHIFT);
 }
 
 int32_t verticesCountOf(uint32_t draw)
