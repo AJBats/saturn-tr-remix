@@ -1275,9 +1275,41 @@ static render::ViewFaces* viewFaces()
     return store->index < sizeof(render::MeshStore) || !store->view ? NULL : (render::ViewFaces*)((uint8*)store + store->view);
 }
 
-// The rooms' tables from rooms[] as they stand (again after a flip map).
+// Which room has the geometry of each room whose hidden faces are listed.
+static void viewRooms()
+{
+    render::ViewFaces* v = viewFaces();
+    for (uint32 k = 0; v && k < v->rooms; k++)
+    {
+        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
+        r.room = NO_VIEW_ROOM;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            if (rooms[i].info == level.roomsInfo + r.data) {
+                r.room = i;
+            }
+        }
+    }
+}
+
+// Whether the rooms stand swapped with their alternates: the file has a room's own geometry before the one it
+// swaps with or after, so a pair's order says so.
+static bool roomsSwapped()
+{
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        if (rooms[i].alternateRoom != NO_ROOM)
+            return rooms[i].info > rooms[rooms[i].alternateRoom].info;
+    }
+    return false;
+}
+
+static bool gTablesSwapped;     // as the rooms stood when the tables were made
+
+// The rooms' tables from rooms[] as they stand.
 static void roomTables()
 {
+    gTablesSwapped = roomsSwapped();
     uint32 portals = 0, lights = 0;
     for (int32 i = 0; i < level.roomsCount; i++)
     {
@@ -1318,18 +1350,7 @@ static void roomTables()
     }
     render::roomsPortalsPrepare(gPortals, portals);
 
-    render::ViewFaces* v = viewFaces();
-    for (uint32 k = 0; v && k < v->rooms; k++)
-    {
-        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
-        r.room = NO_VIEW_ROOM;
-        for (int32 i = 0; i < level.roomsCount; i++)
-        {
-            if (rooms[i].info == level.roomsInfo + r.data) {
-                r.room = i;
-            }
-        }
-    }
+    viewRooms();
 }
 
 // A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
@@ -1363,12 +1384,34 @@ void renderStreamStats(uint32 out[6])
 }
 #endif
 
+static void __attribute__((noinline)) swapBytes(void* a, void* b, int32 bytes)
+{
+    uint8* p = (uint8*)a;
+    uint8* q = (uint8*)b;
+    while (bytes-- > 0) {
+        X_SWAP(*p++, *q++);
+    }
+}
+
+// What the tables hold of a room goes with its geometry, so two rooms that swapped swap theirs: making them
+// again goes over every face of the level, seven vertical blanks in Natla's Mines (issue 485).
 // (before the level's tables are made, they are made flipped)
 void renderRoomsFlipped()
 {
-    if (gRoomLevel)
+    if (gRoomLevel && gTablesSwapped != roomsSwapped())
     {
-        roomTables();
+        gTablesSwapped = !gTablesSwapped;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            const int32 alt = rooms[i].alternateRoom;
+            if (alt == NO_ROOM)
+                continue;
+            swapBytes(&gRoomLevel[i], &gRoomLevel[alt], sizeof(render::RoomLevel));
+            swapBytes(&gRoomLights[i], &gRoomLights[alt], sizeof(render::RoomLights));
+            swapBytes(&gGeometry[i], &gGeometry[alt], sizeof(render::RoomGeometry));
+            swapBytes(render::gRoomReach[i], render::gRoomReach[alt], 3);
+        }
+        viewRooms();
         render::streamChanged();
     }
 }
