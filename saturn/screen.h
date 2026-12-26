@@ -114,5 +114,11 @@ void screenFramesHidden(bool hidden);
 void screenSpriteCalc(bool on);
 void screenCaptureConvert(void (*convert)(uint16_t* pixels, uint32_t count));
 
+// The pixels, whole lines of 512, turned so: done: the picture's lines before them, back with these (0: the
+// picture's last). screenCapture's scratch is the frame's commands but their end, which holds colour RAM's
+// colours meanwhile: SCREEN_HUE_SCRATCH bytes.
+#define SCREEN_HUE_SCRATCH  (sizeof(render::gFrameCmds) - 1024 * 4)
+uint8_t screenHueLines(uint16_t* pixels, uint32_t count, uint8_t done);
+
 #endif
 #endif

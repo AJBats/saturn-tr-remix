@@ -722,6 +722,20 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 479. With Multiply Light, the far wall blurred for one frame on unpausing, and white dots as the menu opens
+*Severity: visible (short) - Confidence: the wall confirmed (the user's video of the Saturn, and Mednafen), the dots' cause read in the code - Fix: on branch unpause-wall (2026-12-26), not merged, not run on the Saturn*
+
+- Reported in play on main caf412e, LEVEL8C, the ankh's pedestal in room 40 (28160 -2560 31232), Multiply Light on. The video has both at all three pauses in it.
+- **The wall:** the inventory's item textures take the first slots of the room texture cache. They were given back only as the first frame back went to VDP1, after its faces had chosen their textures, so that frame had those slots missing and drew walls from the half-size pictures. So since 370b554 (2026-10-25); Multiply Light (5753a18) made it show here: its colours leave 50 full-size slots in this level, 64 without.
+- **Fix:** they are given back before that frame's rooms are walked (`saturn/render.cpp` roomSeenNext). Its uploads wait for VDP1 to have drawn the inventory's last list, as before.
+- Mednafen, release build, that place, every field compared: blurred at both unpauses before, sharp at every one after; with Multiply Light off, sharp before and after. The scene behind the menu is the same to the pixel but for the turning compass.
+- **The dots:** seen in the video for the third of a second before the menu opens, which is when the picture behind it is turned to plain colours (hueCapture). That read VDP2's colour RAM for each pixel while the screen was drawn, which Sega's documentation says not to do. Mednafen doesn't show such dots, so only a Saturn can confirm it.
+- **Fix:** the 1,024 colours are copied once in a vertical blank (2,176 cycles in Mednafen, 1.2 lines), and the picture made from the copy (`saturn/screen.cpp` screenHueLines).
+- The menu now opens 10 fields sooner with Multiply Light on: 15 from the press where it took 25; 7 with it off, unchanged.
+- Also looked at: the Cistern (a level with planes), and the resolution changed with the menu open.
+- Cost: 388 bytes after all other code; no existing code moved. The data after it moves by 1 KB.
+- Not a fault: the patch at her feet that turns from green to purple is her shadow, a checkerboard of black pixels.
+
 ### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
 *Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on main (2026-12-25, Alan's OK)*
 
