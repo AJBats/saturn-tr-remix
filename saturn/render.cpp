@@ -759,22 +759,27 @@ Room** renderWalk(Room* cameraRoom)
 // portals that holds the eye. The original looks the eye's room up from the one the camera makes for (moveRetail), so
 // for a few ticks the eye can still be short of the room it is filed under: that room's portal faces away, and the
 // room it is in wouldn't be drawn. The camera's own room stays the original's.
+// A room's yTop and yBottom are its faces' (the packer's): one with a floor and no walls has no height by them, so
+// what a room holds goes by its sectors. A sector of its border leads on to the room beyond, and holds nothing.
 __attribute__((noinline, section(".itemsight"))) static Room* roomSeenFrom(Room* room)
 {
     const Camera &camera = playersExtra[0].camera;
     const int32 x = camera.view.pos.x, y = camera.view.pos.y + camera.shift, z = camera.view.pos.z;
     if (y >= room->info->yTop && y <= room->info->yBottom)
         return room;
+    const Sector* own = room->getSector(x, z);
+    if (own->floor != NO_FLOOR && y >= (own->ceiling << 8) && y <= (own->floor << 8))
+        return room;
     const Portal* p = room->data.portals;
     for (const Portal* end = p + room->info->portalsCount; p < end; p++)
     {
         Room* next = rooms + p->roomIndex;
         const RoomInfo &info = *next->info;
-        if (y < info.yTop || y > info.yBottom || uint32(x - (info.x << 8)) >= uint32(info.xSectors << 10) ||
+        if (uint32(x - (info.x << 8)) >= uint32(info.xSectors << 10) ||
             uint32(z - (info.z << 8)) >= uint32(info.zSectors << 10))
             continue;
         const Sector* s = next->getSector(x, z);
-        if (s->floor != NO_FLOOR && y >= (s->ceiling << 8) && y <= (s->floor << 8))
+        if (s->floor != NO_FLOOR && y >= (s->ceiling << 8) && y <= (s->floor << 8) && !s->getNextRoom())
             return next;
     }
     return room;
