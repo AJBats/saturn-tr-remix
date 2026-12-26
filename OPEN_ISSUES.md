@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 484. The hanging cabin of Natla's Mines pops in and out
-*Severity: visible - Confidence: confirmed (Mednafen, and retail Saturn does it in part) - Fix: on branch cabin-room, not on main; a change from retail the user asked for*
+*Severity: visible - Confidence: confirmed (Mednafen, and retail Saturn does it in part) - Fix: on main; a change from retail the user asked for; not run on the Saturn*
 
 - Reported in play on the Saturn, 2026-12-26, with a video, by the medipack of LEVEL10A room 94. Not from 483's fix or the distance order: the build used here has main's order and does it.
 - **Cause:** as 470, an item is drawn with its own room alone. The cabin (item 84) is filed in room 94, the floor under it, but hangs wholly in room 30 over it, 1,400 above their portal. Two ways to lose it: 94 isn't listed (its floor out of the picture as the view goes up), as in retail; or 94 is listed, but the cabin can't show through the portals 94 was seen by (`roomsItemSeen`), a test of ours that retail doesn't have.
