@@ -730,6 +730,22 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 479. With Multiply Light, the far wall blurred for one frame on unpausing, and white dots as the menu opens
+*Severity: visible (short) - Confidence: the wall confirmed (the user's video of the Saturn, and Mednafen), the dots' cause read in the code - Fix: merged 2026-12-26 on Alan's OK, who checked the wall in Mednafen ("looks good"); not run on the Saturn. Open until a Saturn shows the menu open without the dots*
+
+- Reported in play on main caf412e, LEVEL8C, the ankh's pedestal in room 40 (28160 -2560 31232), Multiply Light on. The video has both at all three pauses in it.
+- **The wall:** the inventory's item textures take the first slots of the room texture cache. They were given back only as the first frame back went to VDP1, after its faces had chosen their textures, so that frame had those slots missing and drew walls from the half-size pictures. So since 370b554 (2026-10-25); Multiply Light (5753a18) made it show here: its colours leave 50 full-size slots in this level, 64 without.
+- **Fix:** they are given back before that frame's rooms are walked (`saturn/render.cpp` roomSeenNext). Its uploads wait for VDP1 to have drawn the inventory's last list, as before.
+- Mednafen, release build, that place, every field compared: blurred at both unpauses before, sharp at every one after; with Multiply Light off, sharp before and after. The scene behind the menu is the same to the pixel but for the turning compass.
+- **The dots:** seen in the video for the third of a second before the menu opens, which is when the picture behind it is turned to plain colours (hueCapture). That read VDP2's colour RAM for each pixel while the screen was drawn, which Sega's documentation says not to do. Mednafen doesn't show such dots, so only a Saturn can confirm it.
+- **Fix:** the 1,024 colours are copied once in a vertical blank (2,176 cycles in Mednafen, 1.2 lines), and the picture made from the copy (`saturn/screen.cpp` screenHueLines).
+- The menu now opens 10 fields sooner with Multiply Light on: 15 from the press where it took 25; 7 with it off, unchanged.
+- Also looked at: the Cistern (a level with planes), and the resolution changed with the menu open.
+- Cost: 388 bytes after all other code; no existing code moved. The data after it moves by 1 KB.
+- The patch at her feet that turns from green to purple is her shadow, drawn as black on every other pixel (Shadows: Mesh, the default). What the game draws there is the same before, on the first frames back and after (Mednafen, the black pixels on the same half of the checkerboard). In the video it turns once in three pauses, between two frames (79 and 80 of 255), about 6 before the still picture is taken down, and fine detail on the wall changes colour in the same frame: so the whole signal, not the shadow.
+- Read, not proven: composite video's false colour. At 352 pixels a line, one pixel on, one off is the colour carrier's own frequency (7.16 MHz / 2 = 3.58), so a decoder sees a colour. A field has 455 x 263 pixels, an odd number, so the colour should swap to its opposite every field; a phone at 30 frames a second sees every other field, and slips by one field about every 5.8 s. The video fits (purple for its last 175 frames, 5.8 s) but one swap doesn't prove it. RGB or S-Video would show plain grey.
+- Multiply Light on or off, the shadow is the same checkerboard (Mednafen). Retail's shadow is solid black (Shadows: Original in our Graphics menu), so it can't take a colour this way. Retail not run for this. No code changed.
+
 ### 480. The sound effects differ from the PlayStation's: noise, five other recordings, and the pitch
 *Severity: audible, in every level - Confidence: confirmed (every sound of all 15 levels compared with the PlayStation's data; its pitch heard in a recording of the PS1 game) - Fix: on main (2026-12-26, Alan's OK)*
 
