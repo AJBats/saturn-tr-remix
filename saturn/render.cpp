@@ -1618,7 +1618,7 @@ static void rebaseInit(uint32 count)
         if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
             continue;
         lo = X_MIN(lo, m.w1 & 0xFFFF);
-        hi = X_MAX(hi, m.w1 & 0xFFFF);
+        hi = X_MAX(hi, X_MAX(m.w1 & 0xFFFF, uint32(textures[i].pad)));
     }
 #ifdef FINE_LIGHT
     render::facesStepShades();     // near pieces' shades, whichever lighting: rebased or not
@@ -1764,6 +1764,17 @@ static void rebaseInit(uint32 count)
     render::facesCompactInit(rebaseClasses);
 #endif
     crashLog("REBASE", (rebaseClasses << 16) | slots);
+    // a table only the camera under water takes (texturesWater) goes by its texture's class: no more RAM for it
+    for (uint32 i = 0; i < count; i++)
+    {
+        const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - lo) / 4, under = (textures[i].pad - lo) / 4;
+        for (uint32 level = 0; textures[i].pad && level < 3 && under + level < slots; level++)
+        {
+            if (!render::gRebaseClassOf[under + level]) {
+                render::gRebaseClassOf[under + level] = render::gRebaseClassOf[slot + level];
+            }
+        }
+    }
     // each texture's shades by its material, as its colour table's slot gives them (facesroom.s)
     for (uint32 i = 0; i < count; i++)
     {
@@ -2192,14 +2203,6 @@ void renderLevelInit()
         }
         for (int32 k = 0; k < room.info->trianglesCount; k++) {
             roomTextures = X_MAX(roomTextures, (room.data.triangles[k].flags & 0x3FFF) + 1);
-        }
-    }
-    // and the copies no face names, for the camera under water (texturesWater): a texture's three tables lie by index
-    for (uint32 i = 0, named = roomTextures; i < named; i++)
-    {
-        const Texture &t = level.textures[i];
-        if (t.pad) {
-            roomTextures = X_MAX(roomTextures, i + (t.pad - t.colr) / 12 + 1);
         }
     }
     crashLog("ROOMTEX", roomTextures);
