@@ -3240,7 +3240,8 @@ static_assert(offsetof(CommandList, sprites) == 44 && offsetof(Face, indices) ==
 
 void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandList* list)
 {
-    if (depth < OT_SIZE - 1) {
+    // (the menus' layers, 0 to 2, as they are: a layer's step is less than a bucket's)
+    if (uint32_t(depth - 3) < OT_SIZE - 1 - 3) {
         depth = facesFanPoint(((const Vertex*)((const uint8_t*)half + face->indices[0]))->x, depth);
     }
     facesOtherAsm(face, half, depth, list);
