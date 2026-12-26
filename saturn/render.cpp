@@ -397,7 +397,7 @@ void renderMeshSwap(int32 a, int32 b)
     gMeshIndex[b] = t;
 }
 
-// How many buckets nearer than a thing's Lara's shadow is sorted (faces.h MESH_ON_FLOOR_SHIFT): before the middle of the
+// How many buckets nearer than a thing's Lara's shadow, or a pickup, is sorted (faces.h MESH_ON_FLOOR_SHIFT): before the middle of the
 // nearest of the floor's squares it lies on, which it would be cut off by, whole or in the four pieces a near one is
 // drawn in (faces.h NEAR_SPLIT).
 static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(const ItemObj* item, int32 floor)
@@ -436,6 +436,15 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(con
     // 19.5 units a bucket; 5 for its own faces' middles, past the head start every thing has
     const int32 buckets = (nearest / length * 105 >> 11) + 5 - (OT_LEAD - OT_MESH_LEAD);
     return buckets > MESH_SORTED_BUCKETS ? buckets << MESH_ON_FLOOR_SHIFT : 0;
+}
+
+// A pickup's sprite, the last call made: before the middle of its square of the floor as Lara's shadow is, or the
+// near half of the square covers what of it hangs below its place.
+__attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const ItemObj* item)
+{
+    if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
+        return;
+    gCalls[gCallCount - 1].args[5] = -20 * int32(shadowBuckets(item, item->pos.y) >> MESH_ON_FLOOR_SHIFT);    // 19.5 units a bucket
 }
 
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size)

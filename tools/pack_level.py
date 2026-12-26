@@ -114,6 +114,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FACE_TYPE_F, FACE_TYPE_FT, FACE_TYPE_FTA = 1, 2, 3
 FACE_TYPE_SHIFT = 14
 FACE_UNDER_KEPT = 1 << 23       # a wall under a floor, sorted farther (renderer/faces.cpp)
+FACE_LID = 1 << 20              # ... such a one that is the lid over a hall open to the sky (sky_lid)
 TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
@@ -492,6 +493,11 @@ def sky_lid(room, y, x0, x1, z0, z1, size=4096):
             for x in range(x0, x1, size) for z in range(z0, z1, size)]
 
 
+# The lids over halls open to the sky: faces so wide that by their middles they'd cover the tops of the walls under them.
+# Nothing lies behind them.
+SKY_LIDS = {"LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
+                        *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048)]}
+
 # LEVEL8C rooms 21 and 53 (the same room, dry and flooded): the sectors its ceiling leaves open, x and z.
 SANCTUARY_CEILING = [((26624, 27648), (44032, 45056)), ((28672, 29696), (47104, 48128)), ((29696, 30720), (46080, 47104)),
                      ((32768, 33792), (43008, 44032)), ((33792, 34816), (44032, 45056)), ((34816, 35840), (45056, 47104)),
@@ -517,8 +523,7 @@ BLACK_GAPS = {
                 *((9, gap_face("x", 19456, (-512, 1280), (z, z + 1024), 1)) for z in (20480, 21504)),     # a doorway
                 *((8, gap_face("x", 44032, (-3584, -3072), (z, z + 1024), -1)) for z in (15360, 19456, 25600)),
                 *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28))],
-    "LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
-                *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048),
+    "LEVEL8C": [*SKY_LIDS["LEVEL8C"],
                 *((15, gap_face("z", 39936, x, (-13312, -13056), -1)) for x in ((43008, 47104), (47104, 51200), (51200, 53248))),
                 (15, gap_face("x", 53248, (-13312, -12544), (35840, 39936), -1)),
                 (11, ((52224, -12544, 58368), (53248, -12544, 58368), (53248, -12032, 59392), (52224, -12032, 59392))),
@@ -1386,6 +1391,8 @@ def close_black_gaps(lvl):
         room.vertices += [(x - room.x, y, z - room.z, BLACK_CORNER) for x, y, z in corners]
         if len(corners) == 4:
             room.quads.append((*at, black, False))
+            if (index, corners) in SKY_LIDS.get(lvl.name, ()):
+                room.lids = getattr(room, "lids", set()) | {tuple(at)}
         else:
             room.triangles.append((*at, black))
 
@@ -2343,7 +2350,8 @@ class Packer:
             masks = getattr(room, "masks", 0)
             dip_quads = getattr(room, "dip_quads", [])
             dip_triangles = getattr(room, "dip_triangles", [])
-            under = under_floors(lvl, room)
+            lids = getattr(room, "lids", set())
+            under = under_floors(lvl, room) | lids
             room_quads, facing = sort_room_quads(packed, [q for q in room.quads[:len(room.quads) - masks] if q not in dip_quads], under)
             room_quads = room_quads + list(dip_quads) + room.quads[len(room.quads) - masks:]
 
@@ -2357,7 +2365,7 @@ class Packer:
                 ftype = FACE_TYPE_FTA if transp else FACE_TYPE_FT
                 flags = (ftype << FACE_TYPE_SHIFT) | self.textures.room(tex, transp)
                 if i in rest and (v0, v1, v2, v3) in under:
-                    flags |= FACE_UNDER_KEPT
+                    flags |= FACE_UNDER_KEPT | (FACE_LID if (v0, v1, v2, v3) in lids else 0)
                 out.pack("I4H", flags, v0 * VERTEX_SIZE, v1 * VERTEX_SIZE, v2 * VERTEX_SIZE, v3 * VERTEX_SIZE)
 
             triangles = out.align4()

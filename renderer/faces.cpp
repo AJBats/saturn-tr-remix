@@ -829,10 +829,13 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_UNDER_KEPT   (1u << 23)  // in its record: a wall under a floor (facesroom.s FACE_UNDER_BYTE)
 #define FACE_UNDER        (1u << 28)  // ... the same in the flags it's drawn with
 
-// The flags a room face is drawn with from its record's: its texture and kind, FACE_UNDER.
+#define FACE_LID          (1u << 20)  // in both: such a one that is a hall's lid (OT_LID). Its texture is too small for the
+                                      // cache, whose flags (FACE_DETAIL) have the bit for the slot
+
+// The flags a room face is drawn with from its record's: its texture and kind, FACE_UNDER, FACE_LID.
 static inline uint32_t roomFlags(const RoomQuad &q)
 {
-    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_UNDER_KEPT) ? FACE_UNDER : 0);
+    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_UNDER_KEPT) ? FACE_UNDER | (q.flags & FACE_LID) : 0);
 }
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
@@ -1047,10 +1050,14 @@ static inline int32_t zMin(const Vertex* a, const Vertex* b, const Vertex* c, co
     return min(min(a->z, b->z), min(c->z, d->z));
 }
 
-// A room face's bucket: its middle's by distance, a wall under a floor (FACE_UNDER) farther by OT_UNDER.
+// A room face's bucket: its middle's by distance, a wall under a floor (FACE_UNDER) farther by OT_UNDER, a hall's lid
+// by OT_LID.
 static inline int32_t roomBucket(uint32_t flags, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
-    return facesFan(a, c) + (flags & FACE_UNDER ? OT_UNDER : 0);
+    const int32_t bucket = facesFan(a, c);
+    if (!(flags & FACE_UNDER))
+        return bucket;
+    return (flags & (FACE_LID | FACE_DETAIL)) == FACE_LID ? min(bucket + OT_LID, OT_FAN_LIMIT) : bucket + OT_UNDER;
 }
 
 static inline int32_t span(const Vertex* a, const Vertex* b)
@@ -3240,6 +3247,12 @@ static_assert(offsetof(CommandList, sprites) == 44 && offsetof(Face, indices) ==
 
 void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandList* list)
 {
+#ifdef DEPTH_STUDY
+    const Vertex* v = (const Vertex*)((const uint8_t*)half + face->indices[0]);
+    if (face->flags >> FACE_TYPE_SHIFT == 6 && depth > 2 && list->cmd != list->end) {
+        depthStudy(*list, v, v, v, v);
+    }
+#endif
     // (the menus' layers, 0 to 2, as they are: a layer's step is less than a bucket's)
     if (uint32_t(depth - 3) < OT_SIZE - 1 - 3) {
         depth = facesFanPoint(((const Vertex*)((const uint8_t*)half + face->indices[0]))->x, depth);

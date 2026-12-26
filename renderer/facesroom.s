@@ -116,6 +116,8 @@
     .equ    FACE_UNSEEN_BYTE, 0x40  ! ... can't show from the camera's box (types.h FACE_UNSEEN)
     .equ    FACE_UNDER_BYTE, 0x80 ! a face's flags' byte 1 (bits 16-23): a wall under a floor (faces.cpp)
     .equ    OT_UNDER,       13      ! faces.h's
+    .equ    FACE_LID_BYTE,  0x10    ! ... such a one that is the lid over a hall open to the sky
+    .equ    OT_LID,         105     ! faces.h's, OT_UNDER in it
 
 ! the face at r4's corners: A B C to r1 r2 r3, D to r7 (a triangle's C); r0
     .macro  CORNERS tri
@@ -2960,6 +2962,16 @@ _facesRoomNear:
     bra     42f
     nop
 41: BUCKET_UNDER 1
+    mov.b   @(1, r4), r0
+    tst     #FACE_LID_BYTE, r0
+    bt      42f
+    add     #OT_LID - OT_UNDER, r6      ! a hall's lid (the bucket is doubled)
+    add     #OT_LID - OT_UNDER, r6
+    mov.w   @(RUN_LIMIT, gbr), r0       ! within the table
+    add     r0, r0
+    cmp/hi  r0, r6
+    bf      42f
+    mov     r0, r6
 42: LINK
     QUAD_CORNERS
     mov     #-64, r0
