@@ -722,16 +722,48 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
+*Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on main (2026-12-25, Alan's OK)*
+
+- Alan: the centaur's whinny isn't there at all. Its sound (144) was asked for and refused: the sound CPU decodes the PlayStation's ADPCM as it plays, about three voices of its costliest blocks (DECODE_BUDGET, saturn/sound.cpp), and an explosion with Lara's shots took that. Three of the 8 voices were in use.
+- Counted on the host with the same rule (`SHED=1`, host/host.cpp) over the bot's 15 levels: 54,512 sounds refused and 6,378 cut short, 40,056 of them in Atlantis (10B).
+- **Fix:** tools/sfx.py only. The ADPCM is coded again with filter 0 alone, 2.2 times cheaper to decode, and the room left takes 8-bit samples in place of 16-bit ones, 4 to 65 a level: the lasting ones, the explosion, then the noisiest coded. The same count then: 140 refused, 82 cut, and 694 with all 8 voices taken, mostly by explosions.
+- Retail plays the whinny there: recorded at the same death (bot replay, game tick 52549), its own sample found in the sound with the explosions taken off (match 0.68, 0.17 for the sample backwards). Ours: 0.03 before, 0.46 with the fix (0.15 backwards).
+- On the Saturn (0451, SOUND_BENCH's sndCrowd: the driver decoding for a second, the fewest samples any voice was ahead): filter 0, 7 voices 203, 7 and an 8-bit one 203, 8 voices 183; filter 3, the costliest, 2 voices 203, 3 voices fall behind.
+- Price: noise. The coded samples are 19 dB or more under their sound's own power (the 8-bit ones 28 to 46). None in the program (the same byte for byte), in memory or on the SH-2s.
+
+### 477. Tomb of Tihocan's centaurs burst without their death sound
+*Severity: audible - Confidence: confirmed (retail run in Mednafen; both levels' sound tables read) - Fix: on main (2026-12-25, Alan's OK)*
+
+- Found 2026-12-25 by comparing every sound retail asks for with ours over the bot's run of all 15 levels (`tools/retailrun.py --sounds`, `tools/sounddiff.py`): at the level's two centaurs retail plays 172, ours 171.
+- **Cause:** the game asks for 171 (SND_MUTANT_DEATH) for every winged mutant, centaur and torso, retail for 172. Tihocan's data, the Saturn's and the PlayStation's, has 172 and no 171, so ours was silent. The other levels' data has 171 and no 172, so there ours is heard and retail isn't: kept.
+- **Fix, in the level data:** the packer (`burst_sound`) points 171 at 172's entry where only 172 is. Two bytes of LEVEL7B.PKD, nothing in the program.
+- The PlayStation asks for 171 (its centaur's code by 8004b4fc) and its Tihocan has only 172, so it should be silent there (code and data read, not run). The fix is the Saturn's way.
+- Checked on the host: the sample plays at both deaths, where none did.
+- No other sound our game asks for in those runs is missing from its level's data, but for four retail asks for in vain too (61, 104, 150, and 173 in Tihocan).
+
+### 476. The inventory plays its "put away" sound once too often
+*Severity: audible - Confidence: confirmed (retail run in Mednafen) - Fix: on main (2026-12-25, Alan's OK)*
+
+- Found by comparing every sound retail asks for with ours over the bot's run of all 15 levels. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
+- **Fix:** `openlara/inventory.h`: only as the item goes back to the ring.
+- The PlayStation plays it as retail Saturn does (its code read: in the ring's deselect step, none on the way out after a use).
+- Checked on the host with the same presses given to retail: 113, 112, and 112 as the ring shuts. The 15 levels play as before, 1,215,004 ticks, every record alike.
+- Cost: none. Saturn, release layout, Caves ledge, twice: master 24.72 ms, slave 18.56, 29.97 fps; main b418d48 the same day 24.72, 18.56, 29.97. The program's size and memory are the same.
+
 ### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
-*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stays is open*
+*Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stayed: on main (2026-12-25, Alan's OK)*
 
 - Found 2026-12-24 following leads from the bot's pictures, not reported in play: LEVEL7B chain tick 663444 (camera room 92) and LEVEL7A 595499 (room 15). LEVEL10C 31908, the third lead, is fine.
 - **Cause:** the camera's room is looked up from the room it is heading for (moveRetail, line for line the original's), so for a few ticks the eye is still above or below the room it is filed under. The walk starts there: its opening faces away, and the room the eye is in isn't drawn.
-- **Not known:** whether the original's picture flashes too. Its routine does the same lookup; holding its camera at the spot gave black or frozen pictures even where they must be fine, so that test says nothing.
+- **The original does it too** (retail Saturn, 2026-12-24): put at LEVEL7A's tick 84490 with the bot's keys and our camera, its camera is ours to the unit; black for ticks 84516-84519, then the same black corner (build/cisret2.py).
 - **How often:** 90 times in 14 of the bot's 15 levels (not 3B), 360 ticks, the camera filed so. An upper limit: it counts the state, not the black. Of five places pictured with the fix off and on (170 pictures each, one state), two show a difference.
 - **Fix:** the walk starts from the room the eye is in (`saturn/render.cpp` roomSeenFrom): the camera's, or if the eye is above or below it, the one through its openings that holds the eye. The camera's own room, which sound and logic read, stays the original's.
 - Seen: LEVEL7B 4 pictures change, the black gone. LEVEL7A 4 change, the room back; a black corner stays in 6 pictures (0.2 s) (up to 23% of the picture), the same off and on in the last three: the camera passes 2 to 60 units from room 15's wall (z 40960, side on), under VIEW_MIN's 64, where a near wall's pieces are dropped (read from the camera's log and the level's faces, not traced; with 251, 252 and 263). LEVEL1 20311, LEVEL8B 801459, LEVEL10A 998989: no picture changes.
 - Cost: 272 bytes of program after all other code, the same memory. Saturn, release layout, Caves ledge, twice: master 24.57 ms (24.56 before), slave 18.45 (18.45), 29.97 fps.
+- **The corner that stayed:** that wall's tiles with a corner behind the camera are left out, as the original leaves them. `renderer/faces.cpp` nearCut, which cut the black hole-closing pieces at the camera and the frame's sides, now cuts such a tile too, and one with a corner held at the near plane in sight, and draws it behind everything else, so it shows only where the picture was bare. At its own depth it covered Lara in 3 pictures at Atlantis.
+- Seen, Mednafen, one state each, nearCut poked off and on, 170 pictures each: LEVEL7A 595370 8 change, no black corner left (the same with main a2176c9 in); LEVEL10B 1119050 2, old pixels gone from the left side of one; LEVEL7B 663310 3, small patches at the right edge. Multiply Light on, LEVEL7A: the same 8 pictures, the corner filled in that light's colours.
+- Cost: 16 bytes of program and of memory (before main's merge). Saturn, release layout, Caves ledge, twice: master 24.56 ms (24.57 before), slave 18.43 (18.45), VDP1 the same, 29.97 fps. The Cistern's jump itself not timed on the Saturn.
 
 ### 474. A door standing in the next room flashes black
 *Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24)*

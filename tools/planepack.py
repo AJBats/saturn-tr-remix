@@ -748,11 +748,11 @@ def painted(rows, group_of, tile):
     return out, lows
 
 
-def cells_of(rows):
-    """A 64 x 64 picture as 2 x 2 characters of 8 x 8 16-colour cells, tile by tile."""
+def cells_of(rows, tiles=TILES_A_SECTOR):
+    """A picture tiles x tiles as 2 x 2 characters of 8 x 8 16-colour cells, tile by tile."""
     out = bytearray()
-    for tile_row in range(TILES_A_SECTOR):
-        for tile_col in range(TILES_A_SECTOR):
+    for tile_row in range(tiles):
+        for tile_col in range(tiles):
             for cell in range(4):
                 x0 = tile_col * 16 + (cell & 1) * 8
                 y0 = tile_row * 16 + (cell >> 1) * 8
@@ -791,6 +791,15 @@ def line_fog(chosen, fog, cells, names, cram, maps, name):
         print(f'{name}: the {SETS[s]}\'s fog by line colours, {steps} steps: {100 * over / max(texels, 1):.2f}% of its '
               f'texels cut at {31 - steps} of 31 (its own fog {fog[s][-1]} steps deep)')
     return steps
+
+
+# On hue rows (tools/pack_hue.py): the plane's colours are 8 bits a channel, HUE['palettes'] palettes of 16 from CRAM
+# colour 16 * HUE['first'] on, the hue rows before them; its light multiplies, as the PlayStation's, and its fog
+# is a ratio with black at each line (saturn/plane.cpp PLANE_HUE).
+HUE = None
+PLANE_HUE = 4
+RING_BYTES = 30 * 1024      # the most the inventory's own meshes take
+HUE_BASE = 13               # the light that leaves a colour as it is
 
 
 def write_art(base, lvl, textures, tiled):
@@ -866,7 +875,7 @@ def write_art(base, lvl, textures, tiled):
 
     # the light's steps: as fine as the palettes allow with every sector plain
     for step in range(1, LEVELS):
-        used = {level_of(key, step) for key in lit}
+        used = {level_of(key, step) for key in lit} if not HUE else set()
         if len(used) <= BLACK_PALETTE:
             break
     else:
@@ -884,7 +893,7 @@ def write_art(base, lvl, textures, tiled):
     steep = {}
     for s, kind in enumerate(SETS):
         for spot, tile in tiled[kind].items():
-            if 'paint' in mode and max(tile.levels) - min(tile.levels) >= STEEP:
+            if 'paint' in mode and not HUE and max(tile.levels) - min(tile.levels) >= STEEP:
                 steep.setdefault(key_of(tile), []).append((s, spot))
     order = sorted(steep, key=lambda k: (-(max(k[4]) - min(k[4])), -len(steep[k]), k))
 
@@ -905,7 +914,7 @@ def write_art(base, lvl, textures, tiled):
         for tile in tiled[kind].values():
             if key_of(tile) not in painting_set:
                 images.setdefault((tile.tex, tile.turned), len(images))
-    used = {level_of(key, step) for key in lit if sector_of[key] not in painting_set}
+    used = {level_of(key, step) for key in lit if sector_of[key] not in painting_set} if not HUE else set()
     palette_of = {key: i for i, key in enumerate(sorted(used))}
     rung_of = {key: len(palette_of) + i for i, key in enumerate(sorted(rungs))}
 
@@ -944,9 +953,40 @@ def write_art(base, lvl, textures, tiled):
     for (tex, low), p in rung_of.items():
         cram[p * 16:p * 16 + 16] = painted_palette(textures.sources[tex][1], groups_of[tex][1], low, adds(tex))
 
+    if HUE:
+        import planehue
+        # the inventory's meshes go past the names or the cells (saturn/plane.cpp planeRingAt): their room kept
+        if NAMES_AT + page_count * PAGE_BYTES + items + RING_BYTES > B1_END and NAMES_AT + page_count * PAGE_BYTES + items <= B1_END:
+            room -= RING_BYTES
+        first = first_palette = HUE['first']
+        art = planehue.build({
+            (s, spot, ti, tj): (tile.tex, tile.turned, TILES_A_SECTOR - 1 - ti if tile.flip_h else ti,
+                                TILES_A_SECTOR - 1 - tj if tile.flip_v else tj, tile.flip_h, tile.flip_v,
+                                tuple(level_at(tile.levels, x / TILES_A_SECTOR, y / TILES_A_SECTOR)
+                                      for x, y in ((ti, tj), (ti + 1, tj), (ti + 1, tj + 1), (ti, tj + 1))))
+            for s, kind in enumerate(SETS) for spot, tile in tiled[kind].items()
+            for tj in range(TILES_A_SECTOR) for ti in range(TILES_A_SECTOR)},
+            {image: np.array(turned_picture(*image)) for image in images}, {t[0]: textures.sources[t[0]][1] for t in images},
+            HUE['palettes'] - 1, room // TILE_BYTES - 1)
+        print(f"{lvl.name}: the plane on hue rows: {art.report}")
+        longs = [v for p in art.palettes for v in p] + [0] * 16
+        longs = [first * 16, len(longs)] + longs
+        cram = [h for v in longs for h in (v >> 16, v & 0xFFFF)]
+        cram += [0] * (PALETTES * 16 - len(cram))
+        fog = []
+        for s in range(len(SETS)):
+            v = np.array([lit[k] for k in lit if k[0] == s] or [HUE_BASE], float)
+            kept = [32 * float((np.maximum(v - f, 0) / np.maximum(v, 0.5)).mean()) for f in range(FOG_LEVELS)]
+            fog.append([min(31, round(32 - x)) for x in kept])
+        print(f"{lvl.name}: the plane's fog on hue rows, ratios by level: {fog}")
+        black = first + HUE['palettes'] - 1
+
     # the cells: a blank tile first
     cells = bytearray(TILE_BYTES)
     image_at = {}
+    if HUE:
+        cells += b''.join(cells_of(c.tolist(), 1) for c in art.cells)
+        images = {}
     for (tex, turned), _ in sorted(images.items(), key=lambda kv: kv[1]):
         image_at[(tex, turned)] = len(cells) // 0x20
         cells += cells_of(turned_picture(tex, turned))
@@ -959,7 +999,7 @@ def write_art(base, lvl, textures, tiled):
 
     # the pages: page 0 all blank
     first = CELLS_AT // 0x20
-    blank_name = struct.pack('>HH', BLACK_PALETTE, first)
+    blank_name = struct.pack('>HH', black if HUE else BLACK_PALETTE, first)
     names = bytearray(blank_name * (PAGE_TILES * PAGE_TILES))
     maps = bytearray()
     pages = 1
@@ -991,6 +1031,11 @@ def write_art(base, lvl, textures, tiled):
                             names += struct.pack('>HH', at[1][tj * TILES_A_SECTOR + ti],
                                                  first + at[0] + (tj * TILES_A_SECTOR + ti) * TILE_UNITS)
                             continue
+                        if HUE:
+                            palette, cell = art.of[s, spot, ti, tj]
+                            names += struct.pack('>HH', first_palette + palette | (FLIP_H if tile.flip_h else 0) |
+                                                 (FLIP_V if tile.flip_v else 0), first + (1 + cell) * TILE_UNITS)
+                            continue
                         col = TILES_A_SECTOR - 1 - ti if tile.flip_h else ti
                         row = TILES_A_SECTOR - 1 - tj if tile.flip_v else tj
                         word0 = palette_of[level_of((s, spot, ti, tj), step)] | \
@@ -1004,8 +1049,8 @@ def write_art(base, lvl, textures, tiled):
     if len(cells) > room:
         raise ValueError(f'{len(cells)} bytes of cells, room for {room}')
 
-    line_steps = line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
-    flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0)
+    line_steps = 0 if HUE else line_fog(tiled.get('fog'), fog, cells, names, cram, maps, lvl.name)
+    flags = (FLOODS if tiled['floods'] else 0) | (UNION_CLIP if tiled.get('clips') == 'union' else 0) | (PLANE_HUE if HUE else 0)
     info = struct.pack('>iiii', *(tiled['heights'].get(kind, NO_PLANE) for kind in SETS), flags, line_steps)
     origins = [v for kind in SETS for v in tiled['origin'].get(kind, (NO_ORIGIN, NO_ORIGIN))]
     with trsat.write_new(base + '.PLC') as f:

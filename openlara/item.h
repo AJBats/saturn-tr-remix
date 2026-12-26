@@ -188,6 +188,9 @@ void soundSlotsUpdate()
 // sound (there's no muffling).
 void soundPlay(int16 id, const vec3i* pos, int32 where)
 {
+#ifdef TRS_HOST
+    hostSoundCall(id, pos, where, __builtin_return_address(0));
+#endif
     if (id < 0)
         return;
 

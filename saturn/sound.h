@@ -48,6 +48,9 @@ void sndBench();
 // octave -2, FNS 0 (16384 if the clock and the phase step are as
 // sound.68k takes them) and FNS 0x200 (10923).
 void sndCalibrate();
+
+// Voices decoded at once by the driver itself, how far ahead it kept (sound.cpp), in the boot log.
+void sndCrowd();
 #endif
 
 #ifdef TICK_REPLAY

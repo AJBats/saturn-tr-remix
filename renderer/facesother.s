@@ -20,6 +20,9 @@
     .include "renderer/resfix.inc"
 
     .equ    FACE_TYPE_SPRITE, 6
+    .ifdef HUE_ROWS
+    .equ    TEX_ATTR_HUE,   0x40        ! a sprite's alone: its colour table on hue rows (tools/pack_hue.py)
+    .endif
     .equ    FACE_TYPE_FILL_S, 7
     .equ    FACE_TYPE_LINE_V, 9
     .equ    FACE_TYPE_QUAD, 12
@@ -180,6 +183,12 @@ _facesOtherAsm:
     mov.l   r0, @(12, r1)       ! w3: corner A
     mov.l   @(8, r3), r0
     mov.l   r0, @(20, r1)       ! w5: corner C
+    .ifdef HUE_ROWS
+    mov.l   .LspriteShade, r0
+    jmp     @r0
+    nop
+    .space  68                  ! (what follows stays where it was in the cache)
+    .else
     mov.b   @(6, r3), r0        ! the shade
     extu.b  r0, r0
     add     r0, r0
@@ -218,6 +227,7 @@ _facesOtherAsm:
     mov.l   r2, @(4, r0)
     bra     .Llink
     nop
+    .endif
 
     ! a void: the corners' box on the frame, transparent; skipped when the
     ! box lies off the frame
@@ -320,7 +330,11 @@ _facesOtherAsm:
 .LlastX:        .short  FRAME_WIDTH - 1
     .align 2
 .LpolygonW0:    .long   0x10040000      ! (CMD_POLYGON | CMD_JUMP) << 16
+    .ifdef HUE_ROWS
+.LspriteShade:  .long   _spriteShade
+    .else
 .LrebaseDeep:   .long   _rebaseDeep
+    .endif
 .LskipW0:       .long   0x40000000      ! CMD_SKIP << 16
 .LquadColour:   .long   _quadColour
     nop                         ! (what follows stays where it was in the cache)
@@ -388,3 +402,70 @@ kGlow:
     .short  0xA110, 0x8000, 0x8000, 0x8000,  0x8000, 0xA110, 0x8000, 0x8000
     .short  0xB18C, 0xC210, 0x9084, 0x8000, 0x8000, 0x9084, 0xA108, 0xA108, 0xB18C  ! the panel's outline (060614a0)
     .short  0x8000, 0xFFFF, 0x8000, 0xF8F0, 0x8000, 0xFFFF, 0x8000, 0xF8F0, 0x8000  ! the chosen row's (06061504)
+    .ifdef HUE_ROWS
+
+    ! A sprite's gouraud table, by its shade: its Sprite r2, its corners r3, its command r1
+    .section .hue, "ax"         ! after all other code (saturn.ld)
+    .align 2
+_spriteShade:
+    mov.b   @(6, r3), r0        ! the shade
+    extu.b  r0, r9
+    mov.w   @(6, r2), r0
+    mov.l   .LhueAt, r10
+    tst     #TEX_ATTR_HUE, r0
+    mov.l   @r10, r0            ! byShade, or 0
+    bf      4f
+    tst     r0, r0
+    bt/s    1f
+    mov.l   @(32, r7), r2       ! the objects' gouraud colours
+    bra     1f
+    mov.l   @(12, r10), r2      ! ... on a level on hue rows (faces.h HueShading.greys)
+4:
+    ! on hue rows (faces.h HueShading): the coarse row of its strength
+    mov.l   .LhueAt, r2
+    mov.l   @r2, r2             ! byShade
+    mov     r9, r0
+    shll2   r0
+    mov.l   @(r0, r2), r2
+    add     #16, r2             ! past the HueRow's head
+1:  mov     r9, r0
+    add     r0, r0
+    mov.w   @(r0, r2), r0       ! its gouraud colour
+    cmp/pz  r0
+    bt      2f
+    ! past gouraud's 16 steps: faces.cpp rebaseDeep
+    sts.l   pr, @-r15
+    mov.l   r1, @-r15
+    mov.l   r6, @-r15
+    mov.l   r7, @-r15
+    mov.l   r0, @-r15
+    mov.l   r0, @-r15
+    mov.l   r0, @-r15
+    mov.l   r0, @-r15
+    mov     r1, r4
+    mov.l   @(8, r7), r5
+    mov     r15, r6
+    mov.l   .LrebaseDeep, r0
+    jsr     @r0
+    mov.l   @(36, r7), r7
+    add     #16, r15
+    mov.l   @r15+, r7
+    mov.l   @r15+, r6
+    mov.l   @r15+, r1
+    bra     3f
+    lds.l   @r15+, pr
+2:  extu.w  r0, r0
+    mov     r0, r2
+    shll16  r2
+    or      r0, r2
+    mov.l   @(8, r7), r0
+    mov.l   r2, @r0             ! the gouraud table, all four corners
+    mov.l   r2, @(4, r0)
+3:  mov.l   .LspriteBack, r0
+    jmp     @r0
+    nop
+    .align 2
+.LhueAt:        .long   _gHue
+.LrebaseDeep:   .long   _rebaseDeep
+.LspriteBack:   .long   .Llink
+    .endif

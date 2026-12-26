@@ -72,6 +72,7 @@ SECTIONS
         *gamexform.s.o(.text)
         __hot_end = .;
         *(.text .text.*)
+        *(.hue)                 /* what only hue rows take (faces.h HueShading), moving nothing */
         *(.itemsight)                    /* openlara/item.h floorHides: no code that runs each frame moved */
         *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
                                             code every frame runs, which they don't move */

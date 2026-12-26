@@ -144,6 +144,9 @@ typedef struct {
 #define VDP2_PRIR   REG16(0x25F800FC)
 #define VDP2_CLOFEN REG16(0x25F80110)
 #define VDP2_CLOFSL REG16(0x25F80112)
+#ifdef HUE_ROWS
+#define VDP2_CCRR   REG16(0x25F8010C)  /* RBG0's colour calculation ratio; CCRLB, CLOFEN, CLOFSL, COAR .. COBR follow it */
+#endif
 #define VDP2_COAR   REG16(0x25F80114)
 #define VDP2_COAG   REG16(0x25F80116)
 #define VDP2_COAB   REG16(0x25F80118)
@@ -155,6 +158,7 @@ typedef struct {
 #define TVMD_VRES_240   0x0010
 #define TVMD_HRES_352   0x0001
 #define TVSTAT_VBLANK   0x0008
+#define TVSTAT_PAL      0x0001
 #define RAMCTL_VRAMD    0x0100  /* VRAM A as banks A0 and A1 */
 #define RAMCTL_VRBMD    0x0200  /* VRAM B as banks B0 and B1 */
 #define CYCP_N0CG       0x4     /* cycle pattern slots: NBG0 character/bitmap read */

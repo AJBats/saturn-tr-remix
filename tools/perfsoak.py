@@ -69,6 +69,7 @@ from maintree import MAIN  # noqa: E402
 import depthsoak  # noqa: E402
 import depthstudy as ds  # noqa: E402
 import medguard  # noqa: E402
+import medhome  # noqa: E402
 import replay as replay_mod  # noqa: E402
 
 # (a worktree has no toolchain of its own: the main checkout's beside it, as capture.py finds it)
@@ -126,8 +127,7 @@ def timed_home(name, untimed=False):
     home = os.path.join(ROOT, 'build', f'{name}_home')
     seed = os.path.join(ROOT, 'build', 'trace_home')
     os.makedirs(home, exist_ok=True)
-    if not os.path.exists(os.path.join(home, 'firmware')):
-        shutil.copytree(os.path.join(seed, 'firmware'), os.path.join(home, 'firmware'))
+    medhome.firmware(home, seed)
     cfg = open(os.path.join(seed, 'mednafen.cfg'), encoding='utf-8', errors='replace').read()
     if not untimed:
         cfg = cfg.replace('ss.dbg_cem auto', 'ss.dbg_cem full')

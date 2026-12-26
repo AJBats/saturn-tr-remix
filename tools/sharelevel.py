@@ -1,6 +1,6 @@
 """A packed level, kept once for every worktree: linked to if some checkout has packed the same already, packed here if not.
 
-    sharelevel.py SHARED OUT.PKD DATA_DIR PSXDATA_DIR ROOT_OF_BOTH INPUT [INPUT ...]     run by make, the switches in the
+    sharelevel.py [--packer pack_hue.py] SHARED OUT.PKD DATA_DIR PSXDATA_DIR ROOT_OF_BOTH INPUT [INPUT ...]     run by make, the switches in the
                                                                                          environment
 
 SHARED/KEY (build/shared/levels of the main checkout) holds a level's files as tools/pack_level.py wrote them. KEY is a
@@ -77,7 +77,7 @@ def dated(path):
         return None
 
 
-def fingerprint(name, inputs, game):
+def fingerprint(name, inputs, game, packer):
     import numpy
     import PIL
     parts, switches = [name, sys.version, numpy.__version__, PIL.__version__], set()
@@ -96,10 +96,12 @@ def fingerprint(name, inputs, game):
             with open(path, encoding='utf-8') as f:
                 switches |= set(re.findall(r'''environ(?:\.get\(|\[)\s*["'](\w+)''', f.read()))
     parts.append([[s, os.environ.get(s)] for s in sorted(switches)])
+    if packer != 'pack_level.py':
+        parts.append(packer)
     return hashlib.sha1(json.dumps(parts).encode()).hexdigest()
 
 
-def watched(record, args):
+def watched(record, packer, args):
     """Runs the packer, and writes down the files it opened to read and those it looked for in vain."""
     opened, missing = set(), set()
 
@@ -114,7 +116,7 @@ def watched(record, args):
                 missing.add(os.path.abspath(path))
             return there
         setattr(os.path, test, looked)
-    sys.argv = [os.path.join(ROOT, 'tools', 'pack_level.py')] + args
+    sys.argv = [os.path.join(ROOT, 'tools', packer)] + args
     try:
         runpy.run_path(sys.argv[0], run_name='__main__')
     finally:
@@ -184,6 +186,10 @@ def link(entry, manifest, base):
 
 
 def main():
+    packer = 'pack_level.py'
+    if sys.argv[1] == '--packer':
+        packer = sys.argv[2]
+        del sys.argv[1:3]
     shared, out, data_dir, psx_dir, game = sys.argv[1:6]
     base, name = os.path.splitext(out)[0], os.path.splitext(os.path.basename(out))[0]
     inputs = sys.argv[6:]
@@ -193,7 +199,7 @@ def main():
         if os.path.exists(path):
             inputs.append(path)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    key = fingerprint(name, inputs, game)
+    key = fingerprint(name, inputs, game, packer)
     entry = os.path.join(shared, key)
     manifest = manifest_of(entry)
     appeared = [p for p in manifest['missing'] if os.path.exists(os.path.join(ROOT, p))] if manifest else []
@@ -205,7 +211,7 @@ def main():
         work = tempfile.mkdtemp(prefix='packing_', dir=shared)
         try:
             record = os.path.join(work, 'record.json')
-            done = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--pack', record, data_dir, name,
+            done = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--pack', record, packer, data_dir, name,
                                    os.path.join(work, name + '.PKD'), psx_dir])
             if done.returncode:
                 return done.returncode
@@ -223,7 +229,7 @@ def main():
                 files[ext] = sha(os.path.join(work, 'LEVEL' + ext))
             manifest = {'level': name, 'files': files, 'game': {os.path.relpath(p, game): dated(p) for p in others}, 'missing': sorted(
                 {os.path.relpath(p, ROOT).replace(os.sep, '/') for p in missing if under(p, ROOT) and not under(p, work)})}
-            if stray or appeared or fingerprint(name, inputs, game) != key:
+            if stray or appeared or fingerprint(name, inputs, game, packer) != key:
                 why = [os.path.relpath(p, ROOT) if under(p, ROOT) else p for p in stray] or appeared
                 print(f'{base}: packed, not shared: ' + (f'it is made from {", ".join(why)} too, which the Makefile '
                                                          'should name' if why else 'its files changed meanwhile'))
@@ -252,6 +258,6 @@ def main():
 
 if __name__ == '__main__':
     if sys.argv[1] == '--pack':
-        watched(sys.argv[2], sys.argv[3:])
+        watched(sys.argv[2], sys.argv[3], sys.argv[4:])
     else:
         sys.exit(main())

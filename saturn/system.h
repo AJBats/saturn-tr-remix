@@ -15,6 +15,9 @@ extern "C" int32_t gFrameHeight;    // the lines shown: 224 or 240
 // Counts vblank-ins once systemInit has installed the interrupt.
 extern volatile uint32_t gVblankCount;
 
+// A PAL Saturn: 50 fields a second, not 60 (systemInit).
+extern bool gPal;
+
 // Per-frame performance counters, readable from the debugger (gStats).
 struct FrameStats
 {
@@ -83,7 +86,12 @@ void onLine(uint32_t line, void (*fn)());
 
 // A change of the VDP2 plane's fog (plane.cpp): from line on, colour offset A as screen.cpp's
 // screenPlaneFog sets it for these steps.
+#ifdef HUE_ROWS
+// ratio: the plane's ratio register (colours by multiplication, plane.cpp planeHue), 0 elsewhere.
+struct LineFog { uint8_t line, red, greenBlue, ratio; };
+#else
 struct LineFog { uint8_t line, red, greenBlue; };
+#endif
 
 // Before onLine's, each field: each change written in the hblank before its line by the SCU's DMA, which
 // the same timer's match starts (system.cpp fogTaken), the lines ascending and above onLine's (line 0's from

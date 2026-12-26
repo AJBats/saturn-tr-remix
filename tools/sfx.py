@@ -1,9 +1,9 @@
 """The level's sound effects, as the game loads them into sound RAM (the .SFX
 file) and the offsets table that describes them (saturn/sound.h).
 
-Every sample a sound plays is the PlayStation's, as the PlayStation keeps
-it: SPU ADPCM at 11025 Hz, whole, at its own level, which the sound CPU
-decodes as it plays (saturn/sound.68k). A Saturn sample's is the one the
+Every sample a sound plays is the PlayStation's, whole, at 11025 Hz and at
+its own level: 8-bit PCM, which a slot plays straight, or SPU ADPCM, which
+the sound CPU decodes as it plays (saturn/sound.68k). A Saturn sample's is the one the
 PlayStation level gives the same sound's same variant (its sound map and
 sound infos). A sample the PlayStation has none for (the cutscenes have no
 PlayStation level) keeps the original's: 16-bit PCM at 5512.5 Hz, or for
@@ -12,13 +12,15 @@ original played them 1.19 times as fast), and for FAST_SOUNDS, 11025 Hz.
 Samples no sound plays take no room.
 
 Decoding takes the sound CPU 100 to 330 cycles a sample by the block's
-filter (FILTER_CYCLES), so it keeps up with only about three voices of the
-costliest; each ADPCM sample's mean goes in its entry, for the game to
-keep the voices decoding at once within what it can (saturn/sound.cpp).
-Sound RAM left over takes samples decoded here instead, as 16-bit PCM at
-11025 Hz (the same samples, which the slot plays straight): first those
+filter (FILTER_CYCLES): it keeps up with about three voices of the
+PlayStation's own blocks, and the game drops a sound past that
+(saturn/sound.cpp). So the ADPCM is coded again with filter 0 alone
+(encode), about seven voices' worth, and the room it leaves takes the
+samples that coding is worst for as 8-bit PCM, no work at all: first those
 that play on and on (the camera's underwater sound, the sound sources',
-looped ones), then the costliest to decode, while they fit.
+looped ones), then those played over one another (PILING_SOUNDS), then
+the noisiest coded, while they fit. An 8-bit sample is
+raised to full scale and its entry's attenuation brings it back.
 
 The original's aliases (ALIASES) give a sound's variant another's sample
 when the level has both sounds (its own is a placeholder). Samples played
@@ -42,6 +44,7 @@ ADPCM_BLOCK = 16            # bytes, 28 samples
 # its voice's turn)
 FILTER_CYCLES = (100, 252, 324, 328, 324)
 BLOCK_CYCLES = 500
+PILING_SOUNDS = (104,)      # the explosion: a mutant's or a centaur's burst plays one for each part of it
 SND_UNDERWATER = 60         # openlara common.h: the camera plays it under water all along
 
 # The original's lists (0MAIN 0606324a, 06063246): the sounds whose variant 0
@@ -108,9 +111,41 @@ def decode_cycles(data):
     return total // max(1, 28 * blocks)
 
 
-def pcm16(data):
-    """ADPCM data decoded to 16-bit PCM (big-endian), as the sound CPU would."""
-    return adpcm_decode(data).astype(">i2").tobytes()
+def encode(data):
+    """ADPCM data coded again with filter 0 alone, the cheapest to decode: each
+    block at the shift with the least error, its flags kept."""
+    x = adpcm_decode(data).reshape(-1, 28)
+    least = np.full(len(x), np.inf)
+    shifts = np.zeros(len(x), int)
+    nibbles = np.zeros(x.shape, int)
+    for shift in range(13):
+        step = 1 << (12 - shift)
+        n = np.clip(np.rint(x / step), -8, 7).astype(int)
+        error = ((n * step - x) ** 2).sum(1)
+        better = error < least
+        least[better], shifts[better], nibbles[better] = error[better], shift, n[better]
+    nibbles &= 15
+    out = np.zeros((len(x), ADPCM_BLOCK), np.uint8)
+    out[:, 0] = shifts
+    out[:, 1] = np.frombuffer(data, np.uint8).reshape(-1, ADPCM_BLOCK)[:, 1]
+    out[:, 2:] = nibbles[:, 0::2] | nibbles[:, 1::2] << 4
+    return out.tobytes()
+
+
+def noise(data):
+    """The error encode makes, as a share of the sound's own power."""
+    x = adpcm_decode(data)
+    return float(((adpcm_decode(encode(data)) - x) ** 2).sum() / max(1.0, (x ** 2).sum()))
+
+
+def pcm8(data, atten_max):
+    """(ADPCM data decoded to 8-bit PCM raised to full scale, the SCSP level
+    steps of 0.375 dB that bring it back)"""
+    x = adpcm_decode(data)
+    peak = max(1.0, np.abs(x).max())
+    atten = int(np.clip(np.floor(20 * np.log10(32512 / peak) / 0.375), 0, atten_max))
+    y = np.rint(x * 10 ** (atten * 0.375 / 20) / 256)
+    return np.clip(y, -128, 127).astype(np.int8).tobytes(), atten
 
 
 class Sfx:
@@ -176,9 +211,11 @@ class Sfx:
         if k in self.ps1_of:
             j = self.ps1_of[k]
             if j in decoded:
-                return pcm16(self.adpcm(j)), ("decoded", j), (d["SOUND_FORMAT_PCM16"] << d["SOUND_FORMAT_SHIFT"] |
-                                                            d["SOUND_RATE_FAST"] << d["SOUND_RATE_SHIFT"]), 0
-            data = self.adpcm(j)
+                data, atten = pcm8(self.adpcm(j), d["SOUND_ATTEN_MASK"])
+                return data, ("decoded", j), (d["SOUND_FORMAT_PCM8"] << d["SOUND_FORMAT_SHIFT"] |
+                                              atten << d["SOUND_ATTEN_SHIFT"] |
+                                              d["SOUND_RATE_FAST"] << d["SOUND_RATE_SHIFT"]), 0
+            data = encode(self.adpcm(j))
             return data, ("ps1", j), (d["SOUND_FORMAT_ADPCM"] << d["SOUND_FORMAT_SHIFT"] |
                                       d["SOUND_RATE_FAST"] << d["SOUND_RATE_SHIFT"]), decode_cycles(data)
         data = bytes(self.saturn[k])[:2 * LENGTH_MAX]
@@ -211,17 +248,19 @@ class Sfx:
                          if self.aliases.get(i, i) in self.ps1_of})
         lasting = {self.ps1_of[k] for k, uses in self.ids.items() if k in self.ps1_of and
                    any(sid in self.lasting for sid, _ in uses)}
+        piling = {self.ps1_of[k] for k, uses in self.ids.items() if k in self.ps1_of and
+                  any(sid in PILING_SOUNDS for sid, _ in uses)}
         # decoded here while room lasts, those a slot can play straight
         # (LENGTH_MAX samples at most)
         def samples(j):
             return len(self.adpcm(j)) // ADPCM_BLOCK * 28
         order = sorted((j for j in played if samples(j) <= LENGTH_MAX),
-                       key=lambda j: (j not in lasting, -decode_cycles(self.adpcm(j)), samples(j)))
+                       key=lambda j: (j not in lasting, j not in piling, -noise(self.adpcm(j)), samples(j)))
         decoded = set()
         data, entries = self.layout(decoded)
         size = len(data)
         for j in order:
-            extra = ((2 * samples(j) + 3) & ~3) - ((len(self.adpcm(j)) + 3) & ~3)
+            extra = ((samples(j) + 3) & ~3) - ((len(self.adpcm(j)) + 3) & ~3)
             if size + extra <= self.budget:
                 decoded.add(j)
                 size += extra

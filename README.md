@@ -80,8 +80,9 @@ external_resources/
 Only the PlayStation disc's first track is read. If yours has another name, use
 `make extract-ps1 PS1TRACK="path/to/track01.bin"`.
 
-The build has been tested with discs whose data tracks have these checksums; other
-regions and revisions haven't been tried.
+The build has been tested with discs whose data tracks have these checksums. The
+European Saturn disc won't do: it holds an earlier version of the levels. The disc made
+from the USA one starts on PAL Saturns too (tried in Mednafen only).
 
 | Track 01 | SHA-1 |
 |---|---|
@@ -107,6 +108,13 @@ saved with the game. The Remix levels are there a third time with the crunch lab
 textures (`tools/texart.py`), for the row under Lighting: Anti-Crunch, Off (the first choice)
 or On, taken and saved the same way; it is the Remix levels' alone, so at Original it is Off
 and stays so.
+
+An experimental row under that, Multiply Light, has the levels a fourth time: light multiplies
+their colours, as the PlayStation's does, where the Saturn's shading adds to them, which turns
+its walls yellower (`tools/huerows.py`). It is the Remix levels' alone too, Off at first, and
+On turns Anti-Crunch Off. It takes 5 KB of the program, 15 KB more of work RAM in the levels
+played with it, and two and a half minutes of the disc. `make disc HUE_ROWS=0` leaves out its
+code, its levels and its row.
 
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in
 both, as the PlayStation disc has none for them. A disc built without it has so far

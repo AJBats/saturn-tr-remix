@@ -194,7 +194,7 @@ class App:
         tk.Label(body, text="This builds the disc from your own copies of the game. No game data comes with it.",
                  bg=c["bg"], fg=c["muted"], font=(FONT, 10), anchor="w").pack(fill="x", pady=(0, 12))
 
-        self.saturn = Slot(self, body, "Saturn disc", f"{self.known['saturn']['name']}: required",
+        self.saturn = Slot(self, body, "Saturn disc", f"{self.known['saturn']['name']}: required, for PAL Saturns too",
                            (48, 44, 40), c["gold"], discbuild.check_saturn, False)
         self.saturn.frame.pack(fill="x")
         self.ps1 = Slot(self, body, "PlayStation disc",

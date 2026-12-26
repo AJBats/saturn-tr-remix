@@ -270,6 +270,86 @@ void facesStepShades()
 #endif
 uint8_t gRebaseClassOf[REBASE_SLOTS];
 const uint16_t* gRebaseShadeOf[REBASE_TEXTURES];
+#ifdef HUE_ROWS
+
+// Hue rows (faces.h HueShading). A step code is 4 x the coarse entries a light lies below light 1.1^10
+// (in units of the light that leaves a colour table as it is, PS1_BASE 13): HUE_CODE0 the neutral
+// light, 255 black. Each shade's is the level's (tools/huerows.py step_codes, its light curve).
+const uint8_t gHueStrengths[HUE_STRENGTHS] = { 32, 22, 15, 10, 7, 5, 3, 2 };
+#define HUE_CODE0   40
+#define HUE_WHOLE   8           // strength 0's blue: priority register 2 for 1, not mixed
+#define HUE_FINE    456         // a quarter coarse entry in fine ones, of 1024: log 1.1 / log 1.055 / 4
+static const int16_t kHueStrengthCodes[HUE_STRENGTHS] = { 0, -16, -32, -49, -64, -78, -99, -116 };     // 4 log1.1(s / 32)
+static_assert(ROOM_SHADES == 128, "tools/huerows.py ROOM_SHADES: a shade a quarter of a level");
+HueShading gHue asm("_gHue");
+
+// A row's words for the n shades or codes whose step codes code gives.
+template <class CodeOf> static void hueRow(HueRow* row, int32_t r, int32_t n, uint32_t fine, CodeOf code)
+{
+    const int32_t b = r ? r - 1 : 0;
+    uint16_t* words = (uint16_t*)(row + 1);
+    row->delta = fine;
+    row->limit = -1;
+    row->fine = uint32_t(sizeof(HueRow) + n * 2);
+    row->flat = 2;
+    for (int32_t i = 0; i < n; i++)
+    {
+        // the entries from the strength's light to the code's, rounded; black stays black
+        const int32_t c = code(i), q = HUE_CODE0 - c - kHueStrengthCodes[b];
+        const uint32_t rest = uint32_t(16 + (b ? b : HUE_WHOLE)) << 10 | 16 << 5;
+        const int32_t steps = ((q * HUE_FINE + 512 + (1024 << 10)) >> 10) - 1024;
+        words[i] = uint16_t(rest | (c == HUE_CODES - 1 ? 0 : max(0, min(31, 16 + ((q + 2 + 1024) >> 2) - 256))));
+        words[n + i] = uint16_t(rest | max(0, min(31, 16 + steps)));
+        if (fine && c != HUE_CODES - 1 && steps >= -16) {
+            row->limit = i;
+        }
+    }
+}
+
+void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb, uint32_t fine)
+{
+    if (!memory)
+    {
+        gHue = HueShading{};
+        return;
+    }
+    uint8_t* byCode = memory;
+    uint8_t* byShade = byCode + HUE_ROWS_EACH * HUE_ROW_BYTES(HUE_CODES);
+    uint32_t* codeHeader = (uint32_t*)(byShade + HUE_ROWS_EACH * HUE_ROW_BYTES(ROOM_SHADES));
+    const HueRow** codeRows = (const HueRow**)(codeHeader + HUE_HEADER);
+    uint32_t* shadeHeader = (uint32_t*)(codeRows + HUE_CODES);
+    const HueRow** shadeRows = (const HueRow**)(shadeHeader + HUE_HEADER);
+    uint8_t* codes = (uint8_t*)(shadeRows + ROOM_SHADES);
+    for (int32_t s = 0; s < ROOM_SHADES; s++) {
+        codes[s] = levelCodes[s];
+    }
+    for (int32_t r = 0; r < HUE_ROWS_EACH; r++)
+    {
+        hueRow((HueRow*)(byCode + r * HUE_ROW_BYTES(HUE_CODES)), r, HUE_CODES, fine, [](int32_t c) { return c; });
+        hueRow((HueRow*)(byShade + r * HUE_ROW_BYTES(ROOM_SHADES)), r, ROOM_SHADES, fine,
+               [codes](int32_t s) { return int32_t(codes[s]); });
+    }
+    // the weakest strength no darker than the code's light (the brightest: the first)
+    const auto rowOf = [](int32_t c)
+    {
+        int32_t b = 0;
+        while (b + 1 < HUE_STRENGTHS && kHueStrengthCodes[b + 1] >= HUE_CODE0 - c) {
+            b++;
+        }
+        return c < HUE_CODE0 ? 0 : b + 1;
+    };
+    for (int32_t c = 0; c < HUE_CODES; c++) {
+        codeRows[c] = (const HueRow*)(byCode + rowOf(c) * HUE_ROW_BYTES(HUE_CODES));
+    }
+    for (int32_t s = 0; s < ROOM_SHADES; s++) {
+        shadeRows[s] = (const HueRow*)(byShade + rowOf(codes[s]) * HUE_ROW_BYTES(ROOM_SHADES));
+    }
+    codeHeader[0] = shadeHeader[0] = rgb;
+    gHue.byShade = shadeRows;
+    gHue.code = codes;
+    gHue.byCode = codeRows;
+}
+#endif
 uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 
 // A room face's table past 16 steps of span, by its texture.
@@ -438,7 +518,11 @@ static inline const uint16_t* roomShades(uint32_t w1)
 // so distant things fade to teal (render.cpp waterGouraud).
 static inline uint32_t waterColour(const CommandList &list, const Vertex* v)
 {
+#ifdef HUE_ROWS
+    int32_t c = (list.shadeLevel ? list.shadeLevel : gHue.levels)[v->g >> SHADE_FINE];
+#else
     int32_t c = list.shadeLevel[v->g >> SHADE_FINE];
+#endif
     int32_t r = c;
     if (v->z > 1024)
     {
@@ -514,7 +598,23 @@ static void shade(CommandList &list, uint32_t w1, bool shadeable, Shading shadin
 static inline void shade(CommandList &list, const Material &m, Shading shading,
                          const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
+#ifdef HUE_ROWS
+    if (shading == SHADE_WATER && (m.flags & MAT_HUE_WET))
+    {
+        list.cmd[1] += m.flags >> 16;
+    }
+    else if ((m.flags & MAT_HUE) && gHue.byShade)
+    {
+        // facesmesh.s .LhueWords
+        const uint16_t* row = (const uint16_t*)(gHue.byShade[min(min(a->g, b->g), min(c->g, d->g))] + 1);
+        list.grd[0] = uint32_t(row[a->g]) << 16 | row[b->g];
+        list.grd[1] = uint32_t(row[c->g]) << 16 | row[d->g];
+        return;
+    }
+    shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, gHue.byShade ? gHue.greys : list.shadeGouraud, a, b, c, d);
+#else
     shade(list, m.w1, m.flags & MAT_SHADEABLE, shading, list.shadeGouraud, a, b, c, d);
+#endif
 }
 
 // VDP1 draws a quad as lines from edge AD to edge BC, each ending at its
@@ -835,6 +935,52 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     w[6] = d->xy;
     // near and far alike: corners about a level take a shaded copy (facesroom.s NEAR_LEVELS, .LfarShade)
     Shading shading = flags & FACE_WATER ? SHADE_WATER : SHADE_FAR;
+#ifdef HUE_ROWS
+    if (gHue.byShade && shading == SHADE_WATER && !(w[1] & (PMOD_LUT16 << 16))) {
+        shading = SHADE_FAR;    // its mean colour alone, a palette number: as in the dry
+    }
+    if (gHue.byShade && shading == SHADE_WATER) {
+        w[1] += ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
+    }
+    if (gHue.byShade && shading != SHADE_WATER)
+    {
+        // hue rows: the strength the brightest corner takes, each corner's red (facesroom.s .LhueRow)
+#ifdef FINE_LIGHT
+        const HueRow* const* rows = flags & FACE_STEPS ? gHue.byCode : gHue.byShade;
+#else
+        const HueRow* const* rows = gHue.byShade;
+#endif
+        const int32_t darkest = max(max(a->g, b->g), max(c->g, d->g));
+        const HueRow* of = rows[min(min(a->g, b->g), min(c->g, d->g))];
+        const uint16_t* row = (const uint16_t*)(of + 1);
+        const bool textured = w[1] & (PMOD_LUT16 << 16);    // else its mean colour alone, on the coarse rows
+        int32_t flat = textured ? 1 : -1;
+        if (textured && darkest <= of->limit)
+        {
+            w[1] += of->delta;
+            row = (const uint16_t*)((const uint8_t*)of + of->fine);
+            flat = of->flat;
+        }
+        uint32_t e[4] = { row[a->g], row[b->g], row[c->g], row[d->g] };
+        if (list.shade && int32_t(max(max(e[0], e[1]), max(e[2], e[3])) - min(min(e[0], e[1]), min(e[2], e[3]))) <= flat)
+        {
+            // about one light: its mean, through a copy of the colour table (facesroom.s .LhueRow)
+            const uint32_t mean = (e[0] + e[1] + e[2] + e[3] + 2) >> 2;
+            const uint32_t copy = shadedCopy(list.shade, w[1], mean);
+            if (copy) {
+                w[1] = (w[1] & (0xFFFFFFFF << 19)) | copy;
+            }
+            e[0] = e[1] = e[2] = e[3] = mean;
+        }
+        list.grd[0] = e[0] << 16 | e[1];
+        list.grd[1] = e[2] << 16 | e[3];
+#ifdef DEPTH_STUDY
+        depthStudy(list, a, b, c, d);
+#endif
+        linked(list, w[0], depth);
+        return;
+    }
+#endif
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
           flags & FACE_STEPS ? gStepShades :
@@ -1213,8 +1359,10 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 // frame, four quadrants of its texture; a quadrant near the camera or far off
 // the frame, four tiles of it. A corner nearer than the plane is projected
 // held at the plane, and only a tile with a corner behind the camera, or that
-// comes out facing away, is left out. Each piece sorts by its own farthest
-// corner. Past NEAR_SPLIT a quad stays whole, the warp too small to see go.
+// comes out facing away, is left out; the hole that makes in the original's
+// picture is filled with the tile cut to its true place (nearCut). Each piece
+// sorts by its own farthest corner. Past NEAR_SPLIT a quad stays whole, the
+// warp too small to see go.
 // The pieces are drawn without Fast, as the original's, and so is a quad drawn
 // whole within NO_FAST_NEAR: the texels it reads are the pieces' (the original
 // splits to 4096; nearer, ours costs VDP1 and the slave less).
@@ -1235,8 +1383,9 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 #define CLIP_HELD       0x80    // over OFF_FRAME_MAX off the frame
 
 #define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
-#define BLACK_MARGIN    8       // the black pieces are cut this far off the frame (nearBlack)
-#define BLACK_NEAR      8       // and this near the camera
+#define CUT_MARGIN      8       // a cut piece's sides are this far off the frame (nearCut)
+#define CUT_NEAR        2       // and this near the camera
+#define CUT_BUCKET      (FAR_BUCKET - 1)    // over the fills behind everything, under all else
 
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
@@ -1377,6 +1526,13 @@ NEAR_CODE static void nearMids(const FaceRoom &room, const RoomSplit &split, con
     nearProject(room, split, m[4]);
 }
 
+// A corner nearer than the plane that shows where it's held: its own place is farther out, so what lies between would be
+// left bare.
+static inline bool nearShown(const Vertex &v)
+{
+    return (v.clip & (CLIP_NEAR | CLIP_FRAME)) == CLIP_NEAR;
+}
+
 // What's to be done with a piece (060408a4).
 NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Vertex &c, const Vertex &d)
 {
@@ -1390,9 +1546,9 @@ NEAR_CODE static NearTest nearTest(const Vertex &a, const Vertex &b, const Verte
 }
 
 // A piece's command (06040a60, 060409a6): its material w, its texture at srca, this size. Seen edge on or a thin
-// strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out.
+// strip VDP1 walks dear, as a whole face (roomQuadNear), it's left out. Its bucket: depth, or with 0 its corners'.
 NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
-                        const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d)
+                        const NearPoint &a, const NearPoint &b, const NearPoint &c, const NearPoint &d, int32_t depth = 0)
 {
     if (list.cmd == list.end)
         return;
@@ -1408,46 +1564,16 @@ NEAR_CODE static void nearCommand(CommandList &list, int32_t edge, const uint32_
     list.cmd[0] = w[0];
     list.cmd[1] = w[1];
     list.cmd[2] = pair(srca >> 3, size);
-    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, roomBucket(flags, &a.v, &b.v, &c.v, &d.v));
+    roomCorners(list, flags, &a.v, &b.v, &c.v, &d.v, depth ? depth : roomBucket(flags, &a.v, &b.v, &c.v, &d.v));
 }
 
-// Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
-NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const RoomSplit &split, CommandList &list,
-                      const Texture &tex, const uint32_t* w, uint32_t flags, int32_t quarter, const NearPoint &a,
-                      const NearPoint &b, const NearPoint &c, const NearPoint &d)
-{
-    if (tex.size & TEX_NO_TILES)
-        return false;
-    int32_t slot = cachedSlot(t, tex, DETAIL_TILES);
-    if (slot < 0)
-        return false;
-    NearPoint m[5];
-    nearMids(room, split, a, b, c, d, m);
-    const uint32_t size = ((tex.size >> 9) << 8) | ((tex.size & 0xFF) >> 1);
-    const uint32_t bytes = (size >> 8) * 4 * (size & 0xFF);
-    uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE + quarter * 4 * bytes;
-    const NearPoint* tile[4][4] = { { &a, &m[0], &m[4], &m[3] }, { &m[0], &b, &m[1], &m[4] },
-                                    { &m[4], &m[1], &c, &m[2] }, { &m[3], &m[4], &m[2], &d } };
-    for (int32_t i = 0; i < 4; i++, srca += bytes)
-    {
-        const NearPoint* const* p = tile[i];
-        NearTest test = nearTest(p[0]->v, p[1]->v, p[2]->v, p[3]->v);
-        // a corner behind the camera or facing away: left out, as the original
-        // leaves it; held at the plane it would streak across the frame
-        if (test == NEAR_FLIPPED) {
-            faceVoid(list, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v);     // no old pixels where it was
-        } else if (test != NEAR_OFF) {
-            nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
-        }
-    }
-    return true;
-}
-
-// A quadrant of the black that closes a hole (pack_level.py black_texture), whose texture is too small for tiles, cut
-// at the frame's sides: its corners held near them would put it over what it doesn't cover. Drawn nearer than the
-// near plane too, as nothing else covers the hole there.
-NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, CommandList &list, int32_t edge,
-                                const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size, const NearPoint* const* corners)
+// A piece cut at the camera and the frame's sides, its texture laid over what's left of it: what fills in for a tile left
+// out or held at the plane, or a quadrant of the black that closes a hole (pack_level.py black_texture), whose texture is
+// too small for tiles and whose corners held near the frame's sides would put it over what it doesn't cover. Drawn
+// nearer than the near plane too, as nothing else covers its place there.
+NEAR_CODE static void nearCut(const FaceRoom &room, const RoomSplit &split, CommandList &list, int32_t edge,
+                              const uint32_t* w, uint32_t flags, uint32_t srca, uint32_t size,
+                              const NearPoint* const* corners, int32_t depth)
 {
     int32_t points[2][4 + 5][3];    // each plane adds a corner at most; quarters of a unit
     int32_t n = 4;
@@ -1466,8 +1592,8 @@ NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, Co
         for (int32_t i = 0; i < n; i++)
         {
             const int32_t across = from[i][plane >> 1 & 1] * 256;
-            in[i] = plane == 4 ? (from[i][2] - BLACK_NEAR * 4) * 256
-                : from[i][2] * ((plane & 2 ? FRAME_HEIGHT : FRAME_WIDTH) / 2 + BLACK_MARGIN) + (plane & 1 ? across : -across);
+            in[i] = plane == 4 ? (from[i][2] - CUT_NEAR * 4) * 256
+                : from[i][2] * ((plane & 2 ? FRAME_HEIGHT : FRAME_WIDTH) / 2 + CUT_MARGIN) + (plane & 1 ? across : -across);
         }
         int32_t count = 0;
         for (int32_t i = 0; i < n; i++)
@@ -1506,8 +1632,44 @@ NEAR_CODE static void nearBlack(const FaceRoom &room, const RoomSplit &split, Co
         nearProject(room, split, p[i]);
     }
     for (int32_t i = 1; i + 1 < n; i += 2) {
-        nearCommand(list, edge, w, flags, srca, size, p[0], p[i], p[i + 1], p[i + 2 < n ? i + 2 : i + 1]);
+        nearCommand(list, edge, w, flags, srca, size, p[0], p[i], p[i + 1], p[i + 2 < n ? i + 2 : i + 1], depth);
     }
+}
+
+// Quadrant 'quarter' in tiles (0604011c); false when there's no having them.
+NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const RoomSplit &split, CommandList &list,
+                      const Texture &tex, const uint32_t* w, uint32_t flags, int32_t quarter, const NearPoint &a,
+                      const NearPoint &b, const NearPoint &c, const NearPoint &d)
+{
+    if (tex.size & TEX_NO_TILES)
+        return false;
+    int32_t slot = cachedSlot(t, tex, DETAIL_TILES);
+    if (slot < 0)
+        return false;
+    NearPoint m[5];
+    nearMids(room, split, a, b, c, d, m);
+    const uint32_t size = ((tex.size >> 9) << 8) | ((tex.size & 0xFF) >> 1);
+    const uint32_t bytes = (size >> 8) * 4 * (size & 0xFF);
+    uint32_t srca = t.pools[0] + slot * DETAIL_SLOT_SIZE + quarter * 4 * bytes;
+    const NearPoint* tile[4][4] = { { &a, &m[0], &m[4], &m[3] }, { &m[0], &b, &m[1], &m[4] },
+                                    { &m[4], &m[1], &c, &m[2] }, { &m[3], &m[4], &m[2], &d } };
+    for (int32_t i = 0; i < 4; i++, srca += bytes)
+    {
+        const NearPoint* const* p = tile[i];
+        NearTest test = nearTest(p[0]->v, p[1]->v, p[2]->v, p[3]->v);
+        if (test == NEAR_OFF)
+            continue;
+        // one with a corner behind the camera or facing away is left out, as the original leaves it: held at the plane
+        // it would streak across the frame. Its place, or the one beside a corner held in sight, is filled behind all
+        // else, where the original's is black (issue 475)
+        if (test == NEAR_FLIPPED || nearShown(p[0]->v) || nearShown(p[1]->v) || nearShown(p[2]->v) || nearShown(p[3]->v)) {
+            nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p, CUT_BUCKET);
+        }
+        if (test != NEAR_FLIPPED) {
+            nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
+        }
+    }
+    return true;
 }
 
 // Whether a quad split in quadrants is drawn along its other side (corners A D C B, through the transposed texture's
@@ -1558,7 +1720,20 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
     uint32_t w[3];
     roomMaterial(t, flags, w);
 #ifdef FINE_LIGHT
+#ifdef HUE_ROWS
+    if (!(flags & FACE_WATER) && gHue.byShade)
+    {
+        // hue rows: their step codes, the light in entries
+        a.v.g = gHue.code[a.v.g];
+        b.v.g = gHue.code[b.v.g];
+        c.v.g = gHue.code[c.v.g];
+        d.v.g = gHue.code[d.v.g];
+        flags |= FACE_STEPS;
+    }
+    else if (!(flags & FACE_WATER))
+#else
     if (!(flags & FACE_WATER))
+#endif
     {
         const uint16_t* shades = roomShades(w[1]);
         a.v.g = stepCode(shades[a.v.g]);
@@ -1597,7 +1772,7 @@ NEAR_CODE static bool nearSplit(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_OFF)
             continue;
         if (test != NEAR_CLEAN && (tex.size & TEX_NO_TILES)) {
-            nearBlack(room, split, list, t.edgeLines, w, flags, srca, tex.size, p);
+            nearCut(room, split, list, t.edgeLines, w, flags, srca, tex.size, p, 0);
         } else if (test == NEAR_CLEAN || !nearTiles(room, t, split, list, tex, w, flags, i, *p[0], *p[1], *p[2], *p[3])) {
             nearCommand(list, t.edgeLines, w, flags, srca, tex.size, *p[0], *p[1], *p[2], *p[3]);
         }
@@ -2788,7 +2963,14 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
               offsetof(RoomRun, boxNear) == 340 && offsetof(RoomRun, boxCount) == 344 &&
               offsetof(RoomRun, boxes) == 348 && offsetof(RoomRun, points) == 352 &&
               offsetof(RoomRun, fullOut) == 356 && offsetof(RoomRun, shadeOf) == 360 &&
-              offsetof(RoomRun, edgeLines) == 364 && offsetof(RoomRun, centre) == 368 && offsetof(RoomRun, fan) == 370 && offsetof(RoomRun, fanLimit) == 372 &&
+              offsetof(RoomRun, edgeLines) == 364 &&
+#ifdef HUE_ROWS
+              offsetof(RoomRun, hue) == 368 && offsetof(RoomRun, water) == 372 &&
+              offsetof(HueShading, greys) == 12 && offsetof(HueShading, levels) == 16 &&
+              offsetof(RoomRun, centre) == 376 && offsetof(RoomRun, fan) == 378 && offsetof(RoomRun, fanLimit) == 380 &&
+#else
+              offsetof(RoomRun, centre) == 368 && offsetof(RoomRun, fan) == 370 && offsetof(RoomRun, fanLimit) == 372 &&
+#endif
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
               offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
@@ -2907,6 +3089,9 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
 #endif
     run.shadeGouraud = (const uint16_t*)&gShadeRebase;
     run.shadeOf = gRebaseShadeOf;
+#ifdef HUE_ROWS
+    run.hue = gHue.byShade ? &gHue : nullptr;
+#endif
     run.shade = list.shade;
     run.shadeLevel = list.shadeLevel;
     run.list = &list;
@@ -2935,7 +3120,11 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
         rv.step = (DETAIL_SLOT_SIZE >> 2 * level) >> 3;
         rv.size = offsetof(RoomMaterial, sizes) + 2 * v;
         rv.turned = v & 1;
+#ifdef HUE_ROWS
+        rv.shading = run.hue ? SHADING_HUE : level ? SHADING_FAR : SHADING_NEAR;
+#else
         rv.shading = level ? SHADING_FAR : SHADING_NEAR;
+#endif
         rv.variant = kVariants[v];
         run.wet[v] = rv;
         run.wet[v].shading = SHADING_WATER;
@@ -3011,7 +3200,12 @@ void facesRoom(const FaceRoom &room, RoomRun &run)
 #endif
     bool water = room.flags & FACE_WATER;
     run.vertices = room.vertices;
+#ifdef HUE_ROWS
+    run.plain = water ? SHADING_WATER : run.hue ? SHADING_HUE : SHADING_PLAIN;
+    run.water = water ? -1 : 0;
+#else
     run.plain = water ? SHADING_WATER : SHADING_PLAIN;
+#endif
     run.variants = water ? run.wet : run.dry;
     run.room = &room;
     run.wibble = room.ripple ? kWibble : nullptr;

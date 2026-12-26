@@ -154,7 +154,13 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     open(os.path.join(out_dir, tracks[0]), "wb").write(track)
     for t in tracks[1:]:
-        shutil.copyfile(os.path.join(src_dir, t), os.path.join(out_dir, t))
+        out = os.path.join(out_dir, t)
+        if os.path.exists(out):
+            os.remove(out)
+        try:
+            os.link(os.path.join(src_dir, t), out)
+        except OSError:
+            shutil.copyfile(os.path.join(src_dir, t), out)
     shutil.copyfile(cue, os.path.join(out_dir, os.path.basename(cue)))
     print(f"{level}: Lara to room {room} sector {sx}:{sz} ({lara['x']}, {lara['y']}, {lara['z']}), "
           f"{changed} sector(s) changed -> {out_dir}")

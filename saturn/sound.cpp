@@ -411,6 +411,60 @@ void sndStats(int32 &low, uint32 &blocks)
 }
 #endif
 
+#if defined(SOUND_BENCH) && defined(HW_LOG)
+// Voices of one filter's ADPCM decoded at once by the driver itself, a second each: the fewest samples any was
+// found decoded ahead (its ring 1024; 0 or less: it fell behind). Then the log held on screen.
+void sndCrowd()
+{
+    static const struct { const char* label; uint8 filter, voices, pcm; } kRuns[] = {
+        { "F0 X7", 0, 7, 0 }, { "F0 X7 P1", 0, 7, 1 }, { "F0 X8", 0, 8, 0 }, { "F3 X2", 3, 2, 0 }, { "F3 X3", 3, 3, 0 }, { "F3 X4", 3, 4, 0 },
+    };
+    const uint32 blocks = 256;
+    volatile uint16* ram = (volatile uint16*)(SOUND_RAM + SOUND_SAMPLES_ADDR);
+    for (uint32 n = 0; n < sizeof(kRuns) / sizeof(kRuns[0]); n++)
+    {
+        uint32 seed = 1;
+        for (uint32 i = 0; i < blocks * 8; i++) {
+            seed = seed * 1103515245 + 12345;
+            ram[i] = (i & 7) ? uint16(seed >> 16) : uint16(((kRuns[n].filter << 4) | 8) << 8);
+        }
+        Command c = {};
+        c.op = OP_PLAY;
+        c.gen = uint8(n + 1);
+        c.addr = SOUND_SAMPLES_ADDR;
+        c.pitch = pitchOctFns(gRates[SOUND_RATE_FAST], 128);
+        c.tl = 60;
+        const uint32 all = kRuns[n].voices + kRuns[n].pcm;
+        for (uint32 v = 0; v < all; v++)
+        {
+            const bool pcm = v >= kRuns[n].voices;
+            c.voice = uint8(v);
+            c.flags = uint8(FLAG_LOOP | ((pcm ? SOUND_FORMAT_PCM8 : SOUND_FORMAT_ADPCM) << 1));
+            c.length = blocks * 16;
+            post(c);
+        }
+        uint32 v0 = gVblankCount;
+        while (gVblankCount - v0 < 30);
+        int32 low;
+        uint32 b0, b1;
+        sndStats(low, b0);
+        v0 = gVblankCount;
+        while (gVblankCount - v0 < 60);
+        sndStats(low, b1);
+        crashLog(kRuns[n].label, (uint32(low & 0xFFFF) << 16) | ((b1 - b0) & 0xFFFF));
+        c.op = OP_STOP;
+        for (uint32 v = 0; v < all; v++) {
+            c.voice = uint8(v);
+            post(c);
+        }
+        v0 = gVblankCount;
+        while (gVblankCount - v0 < 10);
+    }
+    const uint32 v0 = gVblankCount;
+    while (gVblankCount - v0 < 60 * 30);
+}
+#endif
+
 void sndInitSamples()
 {
 }

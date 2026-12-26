@@ -233,17 +233,21 @@ def iso_files(data):
 
 # --- checking a disc --------------------------------------------------------
 
+USA_ONLY = "A PAL Saturn needs the USA disc too: the disc made from it starts on both."
+
+
 def check_saturn(path):
     """The Saturn rip opened and its data track's files checked: (rip, files)."""
     rip = Rip(path)
     known = manifest()["saturn"]
     if len(rip.tracks) != known["tracks"]:
-        raise Failed(f"This rip has {len(rip.tracks)} tracks; {known['name']} for the Saturn has {known['tracks']}.")
+        raise Failed(f"This rip has {len(rip.tracks)} tracks; {known['name']} for the Saturn has {known['tracks']}. "
+                     f"{USA_ONLY}")
     files = iso_files(rip.data_track())
     wrong = [p for p, h in known["files"].items() if p not in files or sha1(files[p]) != h]
     if wrong:
         raise Failed(f"This isn't {known['name']} for the Saturn, or the rip is damaged: {len(wrong)} of its "
-                     f"{len(known['files'])} files differ ({', '.join(wrong[:3])}).")
+                     f"{len(known['files'])} files differ ({', '.join(wrong[:3])}). {USA_ONLY}")
     return rip, files
 
 
