@@ -722,6 +722,15 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 476. The inventory plays its "put away" sound once too often
+*Severity: audible - Confidence: confirmed (retail run in Mednafen) - Fix: on main (2026-12-25, Alan's OK)*
+
+- Found by comparing every sound retail asks for with ours over the bot's run of all 15 levels. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
+- **Fix:** `openlara/inventory.h`: only as the item goes back to the ring.
+- The PlayStation plays it as retail Saturn does (its code read: in the ring's deselect step, none on the way out after a use).
+- Checked on the host with the same presses given to retail: 113, 112, and 112 as the ring shuts. The 15 levels play as before, 1,215,004 ticks, every record alike.
+- Cost: none. Saturn, release layout, Caves ledge, twice: master 24.72 ms, slave 18.56, 29.97 fps; main b418d48 the same day 24.72, 18.56, 29.97. The program's size and memory are the same.
+
 ### 475. The picture goes mostly black for a few frames as the camera swings up or down through an opening
 *Severity: visible (short) - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-24, Alan's OK); the black corner that stayed: on main (2026-12-25, Alan's OK)*
 
