@@ -90,6 +90,15 @@ endif
 ifdef START_ANTI_CRUNCH
 CFLAGS  += -DSTART_ANTI_CRUNCH=$(START_ANTI_CRUNCH)     # testing: the Anti-Crunch choice at the start, 0 Off, 1 On
 endif
+# PAL_SPEED: the game on a PAL Saturn (50 Hz): full, its own speed at 25 frames a second, every fifth of them two
+# ticks on; slow, a tick a frame, 17% slow and even (saturn/main.cpp pairTicks). Nothing to a 60 Hz Saturn.
+PAL_SPEED ?= full
+ifeq ($(PAL_SPEED),slow)
+CFLAGS  += -DPAL_SLOW
+else ifneq ($(PAL_SPEED),full)
+$(error PAL_SPEED is full or slow, not $(PAL_SPEED))
+endif
+
 # HUE_ROWS=1: the experimental Multiply Light choice under Remix (openlara/common.h gHueWanted), its code and a
 # fourth set of levels (build/data_hue); 0 leaves out both, and the program is as if it had never been there
 HUE_ROWS ?= 1

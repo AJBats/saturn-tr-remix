@@ -113,6 +113,7 @@ static volatile EraseCounts gEraseCounts;
 #endif
 
 volatile uint32_t gVblankCount;
+bool gPal;
 FrameStats gStats;
 int32_t gFrameHeight = SCREEN_LINES_LOW;
 
@@ -773,6 +774,7 @@ void systemInit()
 
     vdp2Init();
     vdp1Init();
+    gPal = VDP2_TVSTAT & TVSTAT_PAL;
 
     FRT_TCR = 2;            // Pphi / 128
 

@@ -80,8 +80,9 @@ external_resources/
 Only the PlayStation disc's first track is read. If yours has another name, use
 `make extract-ps1 PS1TRACK="path/to/track01.bin"`.
 
-The build has been tested with discs whose data tracks have these checksums; other
-regions and revisions haven't been tried.
+The build has been tested with discs whose data tracks have these checksums. The
+European Saturn disc won't do: it holds an earlier version of the levels. The disc made
+from the USA one starts on PAL Saturns too (tried in Mednafen only).
 
 | Track 01 | SHA-1 |
 |---|---|
