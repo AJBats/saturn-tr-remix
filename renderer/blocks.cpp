@@ -229,8 +229,9 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
 #endif
             int32_t to = pieces ? max(max(facesFan(v, v), facesFan(v + 1, v + 1)), max(facesFan(v + 2, v + 2), facesFan(v + 3, v + 3))) : bucket;
             to = to + OT_LEAD - OT_MESH_LEAD + 1;
-            // the depth that facesFan makes that bucket of, at the quad's place on the frame
-            const int32_t x = int16_t(v[0].x + v[2].x - OT_CENTRE);
+            // the depth that facesFanMesh makes that bucket of, at the quad's place on the frame
+            int32_t x = max(-OT_CENTRE, int32_t(v[0].x + v[2].x - OT_CENTRE));
+            x = x > OT_CENTRE ? OT_CENTRE : x;
             const uint32_t fan = uint16_t(OT_FAN + (uint32_t(x * x) >> 8));
             const int32_t z = int32_t(((uint32_t(to < OT_FAN_LIMIT ? to : OT_FAN_LIMIT) << 16) / fan >> 1) + 1);
             for (uint32_t c = 0; c < 4 && !isCut; c++) {
@@ -250,7 +251,7 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
             uint32_t* const at = (uint32_t*)(list->study + (uintptr_t(before.cmd) >> 1));
             memcpy(own, at, sizeof(own));
             const Vertex* v = corners + 4 * i;
-            if (drawn && !facesUnlink(*list, before.link, facesFan(v, v + 2)))
+            if (drawn && !facesUnlink(*list, before.link, facesFanMesh(v, v + 2)))
                 continue;       // a plane's fill: left as it is
             *list = before;
             push(corners + 4 * i);

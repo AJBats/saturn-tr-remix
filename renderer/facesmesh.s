@@ -847,8 +847,69 @@ _facesMeshAsm:
     mov     r0, r7
     mov     #16, r5
     shll16  r5                  ! CMD_FLIP_H << 16
-1:  rts
+1:
+    ! ... and DEPTH's work, past which this returns: the middle no farther to the side than the frame's edge
+    ! (faces.h facesFanMesh). A face wholly on the frame has it there anyway, and never comes here
+    .ifdef DEPTH_STUDY
+    mov     #72, r0
+    mov.l   @(r0, r13), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(4, r1), r0
+    mov.l   r0, @r14
+    mov.l   @(4, r2), r0
+    mov.l   r0, @(4, r14)
+    mov.l   @(4, r3), r0
+    mov.l   r0, @(8, r14)
+    mov.l   @(4, r7), r0
+    mov.l   r0, @(12, r14)
+    .endif
+    mov.w   @r1, r6
+    mov.w   @r3, r14
+    mov.w   .LfanCentreM, r0
+    add     r14, r6
+    sub     r0, r6              ! twice the middle's x from the frame's
+    cmp/pz  r6
+    bt      2f
+    neg     r6, r6
+2:  cmp/gt  r0, r6
+    bf      3f
+    mov     r0, r6
+3:  mulu.w  r6, r6
+    mov.w   @(4, r1), r0
+    mov     r0, r14
+    mov.w   @(4, r3), r0
+    add     r0, r14
+    sts     macl, r6
+    shlr8   r6
+    mov.w   .LfanRateM, r0
+    add     r0, r6
+    mulu.w  r14, r6
+    mov.l   r12, @(28, r9)      ! w7
+    mov.w   .LfanLimitM, r0
+    sts     macl, r6
+    shlr16  r6
+    cmp/hi  r0, r6
+    bf      4f
+    extu.w  r14, r6             ! a long face close by, out of the sum's reach
+    shlr2   r6
+    shlr2   r6
+    shlr    r6
+4:  add     r6, r6
+    mov.w   .LdepthBytes, r0
+    sts     pr, r14
+    add     r14, r0
+    jmp     @r0
     nop
+.LfanCentreM:
+    .short  352                 ! OT_CENTRE
+.LfanRateM:
+    .short  1680                ! OT_FAN
+.LfanLimitM:
+    .short  1360                ! OT_FAN_LIMIT
+.LdepthBytes:                   ! DEPTH's, which MIRROR's return stands before (the triangles' is as long)
+    .short  .LQuadLink - .LQuadDepth
 
 ! shade entry v (faces.cpp rebaseDeep) to the steps it takes off; r0
     .macro  STEPS_OFF v

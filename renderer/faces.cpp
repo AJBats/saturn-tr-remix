@@ -745,7 +745,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         bool fill = fate == MESH_FACE_VOID;
         if (fill && !fills)
             continue;
-        made[n] = { first + n * step, fill ? FAR_BUCKET : facesFan(a, c), uint32_t(i), fill, fill ? FAR_BUCKET : facesFan(b, d) };
+        made[n] = { first + n * step, fill ? FAR_BUCKET : facesFanMesh(a, c), uint32_t(i), fill, fill ? FAR_BUCKET : facesFanMesh(b, d) };
         n++;
     }
     const FaceTriangle* t = faceTriangles(set);
@@ -760,8 +760,10 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         bool fill = fate == MESH_FACE_VOID;
         if (fill && !fills)
             continue;
-        int32_t depth = fill ? FAR_BUCKET : facesFan(a, c);
-        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill, fill ? FAR_BUCKET : facesFan(b, c) };
+        // (a parallelogram's isn't held to the frame's edge: facesmesh.s .Lparallelogram)
+        const bool whole = t->flags & TRI_PARALLELOGRAM;
+        int32_t depth = fill ? FAR_BUCKET : whole ? facesFan(a, c) : facesFanMesh(a, c);
+        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill, fill ? FAR_BUCKET : whole ? facesFan(b, c) : facesFanMesh(b, c) };
         n++;
     }
 

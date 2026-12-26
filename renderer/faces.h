@@ -476,6 +476,16 @@ inline int32_t facesFan(const Vertex* a, const Vertex* c)
     const uint32_t z = uint16_t(a->z + c->z), bucket = z * uint16_t(OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
     return bucket > OT_FAN_LIMIT ? z >> 5 : bucket;
 }
+// ... a mesh's face's: no farther to the side than the frame's edge (facesmesh.s .Lmirror). A door or Lara right beside
+// the camera reaches so far past the edge that its distance would put it behind what stands past it.
+inline int32_t facesFanMesh(const Vertex* a, const Vertex* c)
+{
+    int32_t x = a->x + c->x - OT_CENTRE;
+    x = x < 0 ? -x : x;
+    x = x > OT_CENTRE ? OT_CENTRE : x;
+    const uint32_t z = uint16_t(a->z + c->z), bucket = z * uint16_t(OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
+    return bucket > OT_FAN_LIMIT ? z >> 5 : bucket;
+}
 // ... a point's, x on the frame, its depth in 16ths
 inline int32_t facesFanPoint(int32_t x, int32_t depth)
 {
