@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 483. Hall of mirrors by the medipack in Natla's Mines, and black in the Cistern's main hall
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch eye-room (3d65629, 7d9957c), not on main*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-26, 3d65629 and 7d9957c, Alan's OK)*
 
 - Reported in play on the Saturn, 2026-12-26, with a video: LEVEL10A room 94, by the medipack at the foot of the building.
 - **Cause:** ours, from 475's fix. `roomSeenFrom` (`saturn/render.cpp`) asked whether the eye is inside its room by the room's yTop and yBottom, which the packer takes from the room's faces. Room 94 has a floor and no walls, so its height was nothing; the walk started in a neighbour (87 or 92) and much of what the camera's room sees wasn't drawn.
