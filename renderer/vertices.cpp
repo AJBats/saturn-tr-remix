@@ -138,7 +138,7 @@ static uint32_t gMeshCount;         // ... its records
 static RoomRotated gRoomRotated[MAX_ROOM_VERTICES] __attribute__((aligned(16)));
 static int32_t gRotatedAt[MAX_ROOMS];
 static uint8_t gRoomSafe[MAX_ROOMS];        // RoomSafe
-static uint8_t gRoomReach[MAX_LEVEL_ROOMS][3];  // the largest x y z byte among a level room's vertices
+uint8_t gRoomReach[MAX_LEVEL_ROOMS][3];  // the largest x y z byte among a level room's vertices
 uint16_t* gDivNear;
 int16_t* gDivScaled;
 static int16_t* gDivFar;                    // RoomProject's farTable

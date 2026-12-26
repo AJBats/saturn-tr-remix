@@ -696,6 +696,19 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 485. The game stands still for a moment when a flip map swaps rooms: past the mine car in Natla's Mines, both ways
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch flip-hitch, waits for Alan; not run on the Saturn*
+
+- Alan, 2026-12-26, in play on the Saturn: about half a second's freeze walking past the machine that backs up to show a push block, and another walking back out.
+- **Cause:** ours. The floor there (LEVEL10A room 13) turns flip map 2 on one way and off the other, once room 44's switch has filled it. At each flip `renderRoomsFlipped` (`saturn/render.cpp`) made every room's tables again from every face of the level. In one frame, Mednafen: 137.5 ms, with Multiply Light 236.6; LEVEL10B 191 ms. Three quarters of it is `seenAtFloor`, which came on November 5 (cbf3339, 153b7d9).
+- Not a disc read, and not the day's drawing changes: the same frames are in the bot's recordings of December 16 and 22. The original Saturn game wasn't timed; its flip (060112a8) only swaps the rooms' data.
+- **Where else:** 12 of the 15 levels flip on the bot's route, longest frames 68 to 219 ms without Multiply Light: LEVEL3A 146, 3B 88, 4 68, 6 122, 7A 101, 7B 90, 8A 93, 8B 102, 8C 83, 10A 143, 10B 219, 10C 130. LEVEL10C's lightning flips the map there and back at each strike, about 650 flips on the route.
+- **Fix:** the two rooms of a pair swap their entries in the tables. 137.46 -> 1.20 ms, the same tick.
+- Walking past the mine car and back three times at 30 fps with Multiply Light (Mednafen, a disc starting there): without the fix each crossing holds one picture 16 vertical blanks, 0.27 s; with it none is over 3.
+- The bot's play from room 44's switch past the car, 1,050 ticks, pictures every 30 ticks with and without the fix: 36 of 36 the same to the pixel.
+- The tables after a flip, all 108 rooms, against those made again: portals, lights, faces and reach are equal. `RoomLevel.black` isn't in 36 rooms, by the fault below.
+- **Found on the way, not fixed:** at a level's load the tables are made before `rebaseInit` and `roomsDarkInit`, so the distance from which a whole room is at the fog's floor comes out from materials not yet set. Up to now the first flip put it right; with the fix it stays as at the load, as in all play before a flip.
+
 ### 483. Hall of mirrors by the medipack in Natla's Mines, and black in the Cistern's main hall
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-26, 3d65629 and 7d9957c, Alan's OK)*
 
