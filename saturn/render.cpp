@@ -120,6 +120,7 @@ void setSceneClear(bool clear)
 }
 
 uint32 blockFaces(const ItemObj* item);     // blocks.cpp
+void blockMiddle(const ItemObj* item, const AABBs &box, int32 &x, int32 &z);
 
 // --- things under the floor on VDP2, named by hand ------------------------------
 
@@ -234,23 +235,30 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
 // Whether a push block stands between the camera and Lara, by her: her head start would draw her over it.
 static __attribute__((section(".blockdraw"), noinline)) bool behindBlock(const ItemObj* lara)
 {
-    const int32 cx = gCameraViewPos.x - lara->pos.x, cz = gCameraViewPos.z - lara->pos.z;
+    int32 lx = lara->pos.x, lz = lara->pos.z;
+    if (uint32(lara->state - 36) < 2) {     // lara.h STATE_BLOCK_PUSH, STATE_BLOCK_PULL
+        blockMiddle(lara, lara->getBoundingBox(false), lx, lz);
+    }
+    const int32 cx = gCameraViewPos.x - lx, cz = gCameraViewPos.z - lz;
     for (const ItemObj* item = lara->room->firstItem; item; item = item->nextItem)
     {
         if (uint32(item->type - ITEM_BLOCK_1) > ITEM_BLOCK_4 - ITEM_BLOCK_1)
             continue;
         // from her: the block, near enough for the head start to matter
-        const int32 x = item->pos.x - lara->pos.x, z = item->pos.z - lara->pos.z;
+        int32 x, z;
+        blockMiddle(item, item->getBoundingBox(false), x, z);
+        x -= lx;
+        z -= lz;
         if (uint32(x + 1400) > 2800 || uint32(z + 1400) > 2800)
             continue;
-        // no side of it that shows has her before it (one seen edge on doesn't count: its corner hides half of her),
-        // nor its top her on it
-        if ((cx > x + 768 && x + 512 < 0) || (cx < x - 768 && x - 512 > 0) || (cz > z + 768 && z + 512 < 0) ||
-            (cz < z - 768 && z - 512 > 0) || lara->pos.y <= item->pos.y - 1024 + 16)
+        // no side of it that shows has her before it (one seen edge on doesn't count), nor its top her on it. Her hands
+        // are in the side she pushes
+        if ((cx > x + 640 && x + 384 < 0) || (cx < x - 640 && x - 384 > 0) || (cz > z + 640 && z + 384 < 0) ||
+            (cz < z - 640 && z - 384 > 0) || lara->pos.y <= item->pos.y - 1024 + 16)
             continue;
-        // and it is as near the line of sight as half its width across its corners and half hers
-        const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) >> 1);
-        if (abs(cx * (z >> 4) - cz * (x >> 4)) < length * (900 >> 4))
+        // and it is as near the line of sight as half its width from there and half hers
+        const int32 across = (abs(cx) + abs(cz)) * ((512 + 112) >> 4);
+        if (abs(cx * (z >> 4) - cz * (x >> 4)) < across)
             return true;
     }
     return false;

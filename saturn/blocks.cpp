@@ -68,6 +68,16 @@ __attribute__((section(".blockfaces"), noinline)) static uint32 blockSlope(const
     return FD_FLOOR_TYPE(*fd) == type ? uint16(fd[1]) : 0;
 }
 
+// The middle of a thing's frame in the level: a push and a pull carry Lara and the block along the way they are
+// turned, and their places follow once the animation ends.
+BLOCK_CODE void blockMiddle(const ItemObj* item, const AABBs &box, int32 &x, int32 &z)
+{
+    const int32 bx = (box.minX + box.maxX) >> 1, bz = (box.minZ + box.maxZ) >> 1;
+    const int8* m = kBlockAcross[uint16(item->angle.y + 0x2000) >> 14];
+    x = item->pos.x + m[0] * bx + m[1] * bz;
+    z = item->pos.z + m[2] * bx + m[3] * bz;
+}
+
 BLOCK_CODE static void blockRead(const ItemObj* item, BlockKept &b)
 {
     b.item = item;
@@ -79,9 +89,9 @@ BLOCK_CODE static void blockRead(const ItemObj* item, BlockKept &b)
     b.flipped = gSaveGame.flipped;
     b.walled = 0;
     const AABBs &box = item->getBoundingBox(true);
-    const int32 bx = (box.minX + box.maxX) >> 1, bz = (box.minZ + box.maxZ) >> 1;
     const int8* m = kBlockAcross[uint16(item->angle.y + 0x2000) >> 14];
-    const int32 x = item->pos.x + m[0] * bx + m[1] * bz, z = item->pos.z + m[2] * bx + m[3] * bz;
+    int32 x, z;
+    blockMiddle(item, box, x, z);
     const int32 floor = item->pos.y + box.maxY, top = floor - 1024 + 16, half = floor - 512;
     b.x = x;
     b.z = z;
