@@ -392,9 +392,10 @@ def colours_off(ladder, weights):
     return 8 * float(np.average(off, weights=[weights[c] for c in held]))
 
 
-def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None, objects=None):
+def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None, objects=None, wet=lambda c: c):
     """The level's room colour tables on the two ladders, their copies and block added; the coarse one. objects:
-    {colour: weight}, OBJECT_ROWS more coarse rows for them, and the objects' ladder instead."""
+    {colour: weight}, OBJECT_ROWS more coarse rows for them, and the objects' ladder instead. wet: a colour as the
+    copy for faces under water holds it."""
     from texart import to_rgb
     rooms, _ = level_colours(lvl, table)
     share = float(os.environ.get("HUE_SHARE", "0.15")) * sum(rooms.values()) / max(len(others) * 16, 1)
@@ -425,7 +426,7 @@ def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None, ob
                 struct.pack_into(">16H", table.blob, at + off,
                                  *[ladder.word(c) for c in struct.unpack_from(">16H", was, off)])
     fine_at = table.add_segment(was)
-    rgb_at = table.add_segment(was)
+    rgb_at = table.add_segment(struct.pack(f">{len(was) // 2}H", *(wet(c) for c in struct.unpack(f">{len(was) // 2}H", was))))
     put(lo, coarse)
     put(fine_at, fine)
     cram = np.concatenate([np.zeros((1, ENTRIES, 3)), fine.rows, coarse.rows] + more) * 8
