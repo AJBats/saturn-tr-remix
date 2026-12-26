@@ -154,7 +154,10 @@ static void dma(uint32_t src, uint32_t dst, uint32_t bytes, bool fixedSource)
 #define CRING_SIZE      0x40000
 #define SLOT            24          // as saturn/fmv.cpp
 #define PITCH_22265     ((0xF << 11) | 10)
-#define SAMPLES_PER_100_VBL 37146   // the slots' samples in 100 vertical blanks
+// the slots' samples in 100 vertical blanks; a PAL Saturn's come at 49.92 Hz (313 lines of 1,820 cycles at 28.4375 MHz)
+#define SAMPLES_NTSC    37146
+#define SAMPLES_PAL     44602
+static uint32_t gSamplesPer100;
 #define STREAM_RATE     22254
 
 static volatile uint16_t* soundWord(uint32_t at) { return (volatile uint16_t*)(SOUND_RAM + at); }
@@ -657,7 +660,7 @@ static void onVblank()
         gSounding = true;
     }
     if (gSounding) {
-        *(volatile uint32_t*)(SOUND_RAM + SHARED + S_PLAY) = (v - gKeyon) * SAMPLES_PER_100_VBL / 100;
+        *(volatile uint32_t*)(SOUND_RAM + SHARED + S_PLAY) = (v - gKeyon) * gSamplesPer100 / 100;
     }
     // the one-buffer picture shows a frame once its top half went in during the field before
     if (gFlipAt >= 0 && int32_t(v - uint32_t(gFlipAt)) >= 0 && (!gRace || gTopCopied))
@@ -716,10 +719,10 @@ static void onLine()
     }
 }
 
-// the vertical blank frame k is due in: the slots have played k * 22254 / 15 samples, at 371.46 a blank
+// the vertical blank frame k is due in: the slots have played k * 22254 / 15 samples
 static uint32_t due(uint32_t k)
 {
-    return gKeyon + (k * 222540 + 55718) / 55719;
+    return gKeyon + (k * (STREAM_RATE * 100 / 15) + gSamplesPer100 - 1) / gSamplesPer100;
 }
 
 // --- playing ----------------------------------------------------------------------------------------------
@@ -799,6 +802,7 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
     gSounding = false;
     gTopCopied = false;
 
+    gSamplesPer100 = VDP2_TVSTAT & TVSTAT_PAL ? SAMPLES_PAL : SAMPLES_NTSC;
     mode(int32_t(lines), tall);
     soundStart();
     if (cdSectorBytes(CD_SECTOR_MODE2) != 0 || cdStreamStartFad(fad + first, sectors) != 0)
@@ -873,7 +877,7 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
             }
         }
 
-        if (gSounding && gShown == int32_t(frames) - 1 && (v - gKeyon) * SAMPLES_PER_100_VBL / 100 >= samples)
+        if (gSounding && gShown == int32_t(frames) - 1 && (v - gKeyon) * gSamplesPer100 / 100 >= samples)
             break;
     }
 

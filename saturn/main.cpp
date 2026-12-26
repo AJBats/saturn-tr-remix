@@ -265,6 +265,18 @@ static void updateInput()
 }
 #endif
 
+// The game's ticks after this many pairs of fields. A frame is a pair at least: at 60 Hz the 30 Hz tick, at a PAL
+// Saturn's 50 Hz 25 a second, so every fifth pair counts two ticks and the game keeps its speed against the
+// clock and the CD's music. PAL_SPEED=slow leaves it a tick a pair, 17% slow and even.
+static inline uint32 pairTicks(uint32 pairs)
+{
+#ifdef PAL_SLOW
+    return pairs;
+#else
+    return gPal ? pairs + pairs / 5 : pairs;
+#endif
+}
+
 // Frames overlap on the two CPUs in play. Once frame N's draw list is made
 // (what N draws of the game is recorded by then), the slave runs frame N+1's
 // update and walks N+1's rooms (renderer/frame.h frameNextWork) while the
@@ -301,7 +313,7 @@ static void nextFrame()
         // The clock is read partway through a frame, so two frames can read the
         // same tick, or skip one. Each still runs a tick at least; one run ahead
         // of the clock is taken off the next frame's.
-        const uint32 tick = gVblankCount >> 1;
+        const uint32 tick = pairTicks(gVblankCount >> 1);
         delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
         gNextTick += delta;
         if (int32(tick - gNextTick) > 0) {
@@ -689,7 +701,7 @@ static void frameUpdate(int32 delta, uint32 tick)
         // a load took seconds: the clock starts again from now, one tick to
         // the next frame (retail's GameLoop starts with one, and its level
         // start zeroes the vblank count)
-        tick = gVblankCount >> 1;
+        tick = pairTicks(gVblankCount >> 1);
     }
     renderPoll();
     if (!done) {
@@ -792,7 +804,8 @@ int main()
 #endif
     while (1)
     {
-        // Game logic runs in 30 Hz ticks: wait for the next one. The pads
+        // Game logic runs in 30 Hz ticks, and tick here counts pairs of fields
+        // (pairTicks): wait for the next one. The pads
         // are read from an interrupt, so a slow frame doesn't wait for theirs.
         uint32 tick;
 #ifdef REPLAY_SAMPLES
@@ -824,11 +837,11 @@ int main()
         int32 delta = 1;
 #ifdef REPLAY_TAKEOVER
         if (gReplayLive) {
-            delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
+            delta = X_MIN(int32(pairTicks(tick) - pairTicks(lastTick)), MAX_UPDATE_FRAMES);
         }
 #endif
 #else
-        int32 delta = X_MIN(int32(tick - lastTick), MAX_UPDATE_FRAMES);
+        int32 delta = X_MIN(int32(pairTicks(tick) - pairTicks(lastTick)), MAX_UPDATE_FRAMES);
 #endif
 #ifdef PERF_SOAK
         {
@@ -861,7 +874,7 @@ int main()
         }
 #endif
         lastTick = tick;
-        const uint32 clock = gVblankCount >> 1;     // the slave's, which takes no slips off
+        const uint32 clock = pairTicks(gVblankCount >> 1);     // the slave's, which takes no slips off
 
         uint32 t0 = timerTicks();
         traceEndAt(TRACE_MASTER, t0, TR_TICK_WAIT);
@@ -970,11 +983,11 @@ int main()
         }
 
         fpsFrames++;
-        if (gVblankCount - fpsStart >= 60)
+        if (gVblankCount - fpsStart >= (gPal ? 50 : 60))
         {
             fps = gStats.fps = fpsFrames;
             fpsFrames = 0;
-            fpsStart += 60;
+            fpsStart += gPal ? 50 : 60;
         }
     }
 

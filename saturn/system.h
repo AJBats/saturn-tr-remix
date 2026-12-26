@@ -15,6 +15,9 @@ extern "C" int32_t gFrameHeight;    // the lines shown: 224 or 240
 // Counts vblank-ins once systemInit has installed the interrupt.
 extern volatile uint32_t gVblankCount;
 
+// A PAL Saturn: 50 fields a second, not 60 (systemInit).
+extern bool gPal;
+
 // Per-frame performance counters, readable from the debugger (gStats).
 struct FrameStats
 {
