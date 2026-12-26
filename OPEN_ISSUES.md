@@ -703,7 +703,7 @@ files (and PC TR1, which TRX plays) still have.
 - Cause: VDP1's gouraud takes at most 16 of 31 steps off a colour, so stone with more red than that stays red where water's fade is at its floor.
 - Not covered: objects and statics (a statue's near underside keeps a brownish red), animated textures, floors on VDP2, and Original lighting, which is left as the original game.
 - WET_RED=128 WET_CAP=31 instead is the PlayStation's own multiply: it turns stone near Lara green as well.
-- 2026-12-26, on branch surface-edge, not merged: from under water, the dry rooms a doorway from it take the same tables (Texture.pad, saturn/render.cpp texturesWater), so stone going on above the surface keeps one colour. Swapped only as the camera goes under or comes up, both ways exact (City of Khamoon, St. Francis' Folly). Up to 6 KB of the texture cache, 0.4 KB of code. Left out: Multiply Light, most of Tihocan and some of the gym (288 textures at most), animated textures, push blocks. Mednafen only.
+- 2026-12-26, merged with Alan's OK (surface-edge): from under water, the dry rooms a doorway from it take the same tables (Texture.pad, saturn/render.cpp texturesWater), so stone going on above the surface keeps one colour. Swapped only as the camera goes under or comes up, both ways exact (City of Khamoon, St. Francis' Folly). Up to 6 KB of the texture cache, 0.4 KB of code. Left out: Multiply Light, most of Tihocan and some of the gym (288 textures at most), animated textures, push blocks. Mednafen only.
 
 ### 470. A thing reaching out of its room goes with the room: doors and trap doors at the picture's edge
 *Severity: visible · Confidence: confirmed (Mednafen, and retail Saturn does the same) · Fix: on main (2026-12-23), a change from retail the user asked for*
