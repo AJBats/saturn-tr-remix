@@ -729,6 +729,7 @@ int main()
     crashLog("CD", cdInit());
     sndInit();
 #if defined(HW_LOG) && defined(SOUND_BENCH)
+    sndCrowd();
     sndBench();
     sndCalibrate();
 #endif
