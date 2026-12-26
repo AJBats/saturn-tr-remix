@@ -703,7 +703,7 @@ files (and PC TR1, which TRX plays) still have.
 - **Cause:** as 470, an item is drawn with its own room alone. The cabin (item 84) is filed in room 94, the floor under it, but hangs wholly in room 30 over it, 1,400 above their portal. Two ways to lose it: 94 isn't listed (its floor out of the picture as the view goes up), as in retail; or 94 is listed, but the cabin can't show through the portals 94 was seen by (`roomsItemSeen`), a test of ours that retail doesn't have.
 - **Retail:** her at 69120 -7168 26500, heading 0: the cabin is missing, and there as the look moves. At 71500 -7168 29184, heading C000, retail draws it and ours didn't.
 - **Fix:** the packer files it in room 30 (`tools/pack_level.py` ITEM_ROOMS): 3 bytes of LEVEL10A, no program byte.
-- Seen, Mednafen, 32 places and headings round the medipack, 4 pictures each, before and after: it is missing in none after. At four stages of its fall from three places it stands as before where it was drawn.
+- Seen, Mednafen, 32 places and headings round the medipack, 4 pictures each, before and after: it comes back in both views above and in others, and goes from none. At four stages of its fall from three places it stands as before where it was drawn.
 - The bot's run of the level, 101,400 ticks on the host: she and the cabin are alike at every 30th tick but for its room's number; it falls and goes as before.
 - **Its light changes:** it takes room 30's lights in place of 94's: about 4 to 12 of 255 lighter where it hangs, a little darker near the ground.
 - Others: of the items the bot's run ever finds beside their room (`GONE=1`), and of every item's box at rest, no other model hangs wholly in the open air of a neighbouring room. Doors are 470's.
