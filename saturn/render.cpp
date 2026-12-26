@@ -760,7 +760,7 @@ Room** renderWalk(Room* cameraRoom)
 // for a few ticks the eye can still be short of the room it is filed under: that room's portal faces away, and the
 // room it is in wouldn't be drawn. The camera's own room stays the original's.
 // A room's yTop and yBottom are its faces' (the packer's): one with a floor and no walls has no height by them, so
-// what a room holds goes by its sectors. A sector of its border leads on to the room beyond, and holds nothing.
+// what a room holds goes by its sectors.
 __attribute__((noinline, section(".itemsight"))) static Room* roomSeenFrom(Room* room)
 {
     const Camera &camera = playersExtra[0].camera;
@@ -779,7 +779,7 @@ __attribute__((noinline, section(".itemsight"))) static Room* roomSeenFrom(Room*
             uint32(z - (info.z << 8)) >= uint32(info.zSectors << 10))
             continue;
         const Sector* s = next->getSector(x, z);
-        if (s->floor != NO_FLOOR && y >= (s->ceiling << 8) && y <= (s->floor << 8) && !s->getNextRoom())
+        if (s->floor != NO_FLOOR && y >= (s->ceiling << 8) && y <= (s->floor << 8))
             return next;
     }
     return room;
