@@ -3660,15 +3660,16 @@ def dim_sky_edges(lvl):
         print(f"{lvl.name}: {dimmed} corners of the sky's rock edge held at the base light")
 
 
-# Under water the PlayStation multiplies red by WET_RED of 256. The game's gouraud takes at most 16 of 31 steps off a
-# colour, so stone with more red than that stayed red where it should be black: in water's rooms its colours are held
-# with the red already down.
-WET_RED = int(os.environ.get("WET_RED", "128"))
+# Gouraud takes at most 16 of 31 steps off a colour, so stone with more red than that stays red where water's fade
+# should have it black: water's rooms draw it with its red held to WET_CAP. WET_RED 128 (of 256) is the PlayStation's
+# own multiply, which turns near stone green too.
+WET_RED = int(os.environ.get("WET_RED", "256"))
+WET_CAP = int(os.environ.get("WET_CAP", "16"))
 WET_TABLES = True       # a colour table of its own for each texture water's rooms draw; not on hue rows, which have a copy for water
 
 
 def wet(c):
-    return c & 0xFFE0 | (c & 31) * WET_RED + 128 >> 8
+    return c & 0xFFE0 | min((c & 31) * WET_RED + 128 >> 8, WET_CAP)
 
 
 def wet_textures(lvl):
@@ -3689,7 +3690,7 @@ def wet_textures(lvl):
             room.quads = [(*q[:4], own(q[4]), *q[5:]) for q in room.quads]
             room.triangles = [(*t[:3], own(t[3]), *t[4:]) for t in room.triangles]
     if of:
-        print(f"{lvl.name}: {len(of)} textures again for water's rooms, their red at {WET_RED} of 256")
+        print(f"{lvl.name}: {len(of)} textures again for water's rooms, their red at {WET_RED} of 256, {WET_CAP} at most")
 
 
 def main():
@@ -3767,7 +3768,7 @@ def main():
     if plan and os.environ.get("PLANES") != "0":
         take_floor_rooms(lvl, plan.heights)
         take_masks(lvl, plan.heights, plan.rims)
-    if BASE_LIGHT is not None and WET_TABLES and WET_RED < 256:
+    if BASE_LIGHT is not None and WET_TABLES and (WET_RED < 256 or WET_CAP < 31):
         wet_textures(lvl)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
