@@ -728,6 +728,7 @@ files (and PC TR1, which TRX plays) still have.
 - Found 2026-12-25 by comparing every sound retail asks for with ours over the bot's run of all 15 levels (`tools/retailrun.py --sounds`, `tools/sounddiff.py`): at the level's two centaurs retail plays 172, ours 171.
 - **Cause:** the game asks for 171 (SND_MUTANT_DEATH) for every winged mutant, centaur and torso, retail for 172. Tihocan's data, the Saturn's and the PlayStation's, has 172 and no 171, so ours was silent. The other levels' data has 171 and no 172, so there ours is heard and retail isn't: kept.
 - **Fix, in the level data:** the packer (`burst_sound`) points 171 at 172's entry where only 172 is. Two bytes of LEVEL7B.PKD, nothing in the program.
+- The PlayStation asks for 171 (its centaur's code by 8004b4fc) and its Tihocan has only 172, so it should be silent there (code and data read, not run). The fix is the Saturn's way.
 - Checked on the host: the sample plays at both deaths, where none did.
 - No other sound our game asks for in those runs is missing from its level's data, but for four retail asks for in vain too (61, 104, 150, and 173 in Tihocan).
 
@@ -736,6 +737,7 @@ files (and PC TR1, which TRX plays) still have.
 
 - Found the same way as 477. Backing out of an item played 112 twice (as B is pressed, and as the item goes back), using one played it once. Retail plays it once as the item goes back (RNG_DESELECT, 06018188) and never on use.
 - **Fix:** `openlara/inventory.h`: only as the item goes back to the ring.
+- The PlayStation plays it as retail Saturn does (its code read: in the ring's deselect step, none on the way out after a use).
 - Checked on the host with the same presses given to retail: 113, 112, and 112 as the ring shuts. The 15 levels play as before, 1,215,004 ticks, every record alike.
 - Cost: none. Saturn, release layout, Caves ledge, twice: master 24.72 ms, slave 18.56, 29.97 fps; main b418d48 the same day 24.72, 18.56, 29.97. The program's size and memory are the same.
 
