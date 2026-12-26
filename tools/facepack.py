@@ -45,6 +45,7 @@ QUAD_SIDE_SHIFT = 1     # ... and, << this, the side of the mesh's bounds it lie
 QUAD_LOW = 16           # ... such a quad wholly in the lower half of the mesh's height
 QUAD_THIN = 0x2000      # ... a quad with an edge shorter than THIN_EDGE: a door's edge, not its panel (blocks.cpp)
 THIN_EDGE = 200
+QUAD_ON_TOP = 0x4000    # ... a quad of what stands on a flat part of the mesh: a mine cart's tub (blocks.cpp)
 QUAD_ENDS_SHIFT = 5     # ... and, from this bit, two bits a corner: the corner is on the side's upright edge at the
                         # low (1) or the high (2) end of the mesh's bounds along the side
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
@@ -161,12 +162,23 @@ def mesh_faces(mesh, materials):
         p = [own[i] for i in corners]
         shortest = min(sum((p[k][n] - p[k - 1][n]) ** 2 for n in range(3)) for k in range(4))
         return QUAD_THIN if shortest < THIN_EDGE * THIN_EDGE else 0
+
+    # the height of a flat part of the mesh with quads under it and others standing on it (y runs down)
+    heights = [{own[i][1] for i in q} for q in (struct.unpack_from('>4B', mesh, at + 6 * k + 2) for k in range(quads))
+               if max(q) < vcount]
+    shelf = next((h for flat in heights if len(flat) == 1 for h in flat
+                  if any(max(q) > h and min(q) >= h for q in heights) and any(min(q) < h and max(q) <= h for q in heights)
+                  and not any(min(q) < h < max(q) for q in heights)), None)
+
+    def on_top(*corners):
+        at = {own[i][1] for i in corners} if max(corners) < vcount else {0}
+        return QUAD_ON_TOP if shelf is not None and max(at) <= shelf and min(at) < shelf else 0
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)
         at += 6
         out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False),
-                         upright(a, b, c, d) | thin(a, b, c, d))
+                         upright(a, b, c, d) | thin(a, b, c, d) | on_top(a, b, c, d))
     card_at = at + 6 * triangles
     first = vcount - 4 * cards
     for k in range(cards):
