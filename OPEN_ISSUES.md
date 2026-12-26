@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 485. The game stands still for a moment when a flip map swaps rooms: past the mine car in Natla's Mines, both ways
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch flip-hitch, waits for Alan; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (flip-hitch, 2026-12-26) with Alan's OK; not run on the Saturn*
 
 - Alan, 2026-12-26, in play on the Saturn: about half a second's freeze walking past the machine that backs up to show a push block, and another walking back out.
 - **Cause:** ours. The floor there (LEVEL10A room 13) turns flip map 2 on one way and off the other, once room 44's switch has filled it. At each flip `renderRoomsFlipped` (`saturn/render.cpp`) made every room's tables again from every face of the level. In one frame, Mednafen: 137.5 ms, with Multiply Light 236.6; LEVEL10B 191 ms. Three quarters of it is `seenAtFloor`, which came on November 5 (cbf3339, 153b7d9).
