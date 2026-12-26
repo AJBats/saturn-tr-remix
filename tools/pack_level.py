@@ -550,7 +550,7 @@ def wall_cuts(name):
 def even_cuts(name):
     out = []
     for words in level_lines("wall_cuts", name):
-        if len(words) == 2 or words[2] == "at":
+        if len(words) == 2 or words[2] in ("at", "slope"):
             continue
         quads, parts, textures = [int(q) for q in words[1].split(",")], int(words[2]), [int(t) for t in words[3:]]
         if parts < len(quads) or textures and len(textures) != parts:
@@ -628,6 +628,86 @@ def cut_walls_evenly(lvl):
         made += parts - len(numbers)
     if made:
         print(f"{lvl.name}: walls cut evenly, {made} quads more")
+
+
+# A line "room quad slope N" of the same file cuts a long face that leans (the Sanctuary statues' chests) in N down its
+# length, each piece with the whole texture. A new corner goes on the packed room's 256 grid, at the edge or beside it on
+# the side that opens no slit against the straight edge of the face that meets it there: behind the face, or before it
+# where the other face stands out from it. Neighbours cut alike share the corner.
+def slope_cuts(name):
+    return [(int(words[0]), int(words[1]), int(words[3])) for words in level_lines("wall_cuts", name)
+            if len(words) == 4 and words[2] == "slope"]
+
+
+def cut_slopes(lvl):
+    """The level's slope cuts made: the quad keeps its number as the first piece, the others go after the room's last."""
+    made = 0
+    cuts = slope_cuts(lvl.name)
+    before = {r.index: [[r.vertices[i][:3] for i in q[:4]] for q in r.quads] for r in lvl.rooms
+              if any(c[0] == r.index for c in cuts)}
+    for index, number, parts in cuts:
+        room = next(r for r in lvl.rooms if r.index == index)
+        fine = getattr(room, "fine", None)
+        where = f"{lvl.name} room {index} quad {number}"
+        quad = room.quads[number]
+        v = [room.vertices[i] for i in quad[:4]]
+
+        def length(a, b):
+            return sum((v[a][k] - v[b][k]) ** 2 for k in range(3))
+
+        along_u = length(0, 1) + length(3, 2) > length(0, 3) + length(1, 2)
+        edges = ((0, 1), (3, 2)) if along_u else ((0, 3), (1, 2))
+        a, b = ([v[0][k] - v[c][k] for k in range(3)] for c in (1, 2))
+        if a[0] * b[2] - a[2] * b[0] == 0 or parts < 2:
+            raise ValueError(f"{where}: not a face that leans, cut in two or more")
+        if (v[edges[0][0]][1] < v[edges[0][1]][1]) != (v[edges[1][0]][1] < v[edges[1][1]][1]):
+            raise ValueError(f"{where}: its long edges don't both run down")
+
+        # out from the face's drawn side (a face is wound against the side it is seen from)
+        out = [a[(k + 1) % 3] * b[(k + 2) % 3] - a[(k + 2) % 3] * b[(k + 1) % 3] for k in range(3)]
+        out = [-c for c in out]
+
+        def stands_out(i, j):
+            """Whether the faces that share the edge from corner i to j stand out from this one."""
+            ends, mine = {v[i][:3], v[j][:3]}, {c[:3] for c in v}
+            sides = set()
+            for q in before[index]:
+                if ends <= set(q) and set(q) != mine:
+                    d = sum(sum((c[k] - v[0][k]) * out[k] for k in range(3)) for c in q)
+                    sides.add(d > 0)
+            if len(sides) > 1:
+                raise ValueError(f"{where}: faces both before and behind it on one edge")
+            return True in sides
+
+        def corner(i, j, k):
+            """The room's vertex k parts of N along the edge from corner i to j."""
+            p, q = v[i], v[j]
+            if any((q[c] - p[c]) * k % (parts * 256) for c in (0, 2)):
+                raise ValueError(f"{where}: a cut corner off the 256 grid")
+            x, z = (p[c] + (q[c] - p[c]) * k // parts for c in (0, 2))
+            y = p[1] * parts + (q[1] - p[1]) * k
+            up = stands_out(i, j) == (out[1] < 0)       # y grows downwards
+            y = (y // (parts * 256) if up else -(-y // (parts * 256))) * 256
+            light = round((p[3] & 31) + ((q[3] & 31) - (p[3] & 31)) * k / parts)
+            for n, c in enumerate(room.vertices):
+                if c[:3] == (x, y, z) and abs((c[3] & 31) - light) <= 1:
+                    return n
+            room.vertices.append((x, y, z, (p[3] & 0x8000) | light << 10 | light << 5 | light))
+            if fine is not None:
+                la, lb = (fine.get(c, 31 - shade_from_color16(c[3])) for c in (p, q))
+                fine[room.vertices[-1]] = la + (lb - la) * k / parts
+            return len(room.vertices) - 1
+
+        rows = [[quad[i] if k == 0 else quad[j] if k == parts else corner(i, j, k) for i, j in edges]
+                for k in range(parts + 1)]
+        pieces = []
+        for (a0, a1), (b0, b1) in zip(rows, rows[1:]):
+            pieces.append((a0, b0, b1, a1, *quad[4:]) if along_u else (a0, a1, b1, b0, *quad[4:]))
+        room.quads[number] = pieces[0]
+        room.quads.extend(pieces[1:])
+        made += parts - 1
+    if made:
+        print(f"{lvl.name}: leaning faces cut, {made} quads more")
 
 
 # Object textures drawn without the fast shrink: saturn/no_fast/<level>.txt, object texture numbers as the level
@@ -3758,6 +3838,7 @@ def main():
     close_gaps(lvl)
     fix_walls(lvl)
     cut_walls(lvl)
+    cut_slopes(lvl)
     cut_walls_evenly(lvl)
     split_faces(lvl)
     close_black_gaps(lvl)
