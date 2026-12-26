@@ -705,6 +705,7 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** the packer files it in room 30 (`tools/pack_level.py` ITEM_ROOMS): 3 bytes of LEVEL10A, no program byte.
 - Seen, Mednafen, 32 places and headings round the medipack, 4 pictures each, before and after: it comes back in both views above and in others, and goes from none. At four stages of its fall from three places it stands as before where it was drawn.
 - The bot's run of the level, 101,400 ticks on the host: she and the cabin are alike at every 30th tick but for its room's number; it falls and goes as before.
+- **Games saved before the fix** hold the cabin's room and put it back in 94: it pops in and out as before, and still falls (a save of the old level loaded with the fix in, Mednafen; its fall on the host). The level started again has it in 30. Left so: no code for old saves.
 - **Its light changes:** it takes room 30's lights in place of 94's: about 4 to 12 of 255 lighter where it hangs, a little darker near the ground.
 - Others: of the items the bot's run ever finds beside their room (`GONE=1`), and of every item's box at rest, no other model hangs wholly in the open air of a neighbouring room. Doors are 470's.
 - Cost, slowed Mednafen, four views: 30 fps before and after; master up to +1.2 ms and VDP1 up to +4.8 ms where it is now drawn. Not run on the Saturn.
