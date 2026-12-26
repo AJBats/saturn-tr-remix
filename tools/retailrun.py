@@ -531,6 +531,8 @@ def main():
     ap.add_argument('--go-on', action='store_true', help='on past differences, till retail is lost')
     ap.add_argument('--save-every', type=int, default=0, help='a save state every N game ticks (build/bot/rNAME_TICK.mcs)')
     ap.add_argument('--sounds', help="every call of retail's Sound_Effect written here")
+    ap.add_argument('--wav', help="retail's sound recorded to this new file, in real time (from the start: use it with --state)")
+    ap.add_argument('--shots', help='with --wav: a picture every other vblank into this new folder')
     ap.add_argument('--no-bubbles', action='store_true',
                     help='no bubbles in retail or the host: the effects fill to their 100 alike (NO_BUBBLES); '
                          "and the earthquake's stomp on a control random number in both (QUAKE_LOGIC)")
@@ -555,7 +557,7 @@ def main():
         os.makedirs(sav, exist_ok=True)
         for f in os.listdir(clean):
             shutil.copyfile(os.path.join(clean, f), os.path.join(sav, f))
-    m = Mednafen(CUE, args.name, fast=True, life=24 * 3600)     # the whole game
+    m = Mednafen(CUE, args.name, sound=args.wav, fast=not args.wav, life=24 * 3600)     # the whole game
     recs = Records(RETAIL_FIELDS + (WATCH_FIELDS if args.watch else ()))
     window = Window(keys, kept)
     load = args.start or (args.state if not args.save_at else None)
@@ -597,7 +599,7 @@ def main():
         next_save = (since // args.save_every + 1) * args.save_every if args.save_every else 0
         vblanks = 0
         # the game runs a tick in two vblanks at most: the ring holds 512 vblanks' worth
-        step = STEP     # (with --items the game holds before the tick after the last: no overshoot)
+        step = STEP if not args.shots else 2     # (with --items the game holds before the tick after the last: no overshoot)
         sounds = Sounds(m, args.sounds, args.name, STUB + vars_off + 4) if args.sounds else None
         if sounds:
             step = STEP // 2
@@ -609,6 +611,9 @@ def main():
         while vblanks < args.max_vblanks:
             m.send(f'frame_advance {step}', 'done frame_advance', 600)
             vblanks += step
+            if args.shots:
+                os.makedirs(args.shots, exist_ok=True)
+                m.send(f'screenshot {os.path.abspath(args.shots).replace(os.sep, "/")}/{vblanks:06}.png', 'screenshot', 30)
             index = m.word(STUB + vars_off + 4)
             window.fill(m, index)
             script.follow(m)

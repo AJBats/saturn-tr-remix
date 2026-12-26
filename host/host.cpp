@@ -272,7 +272,52 @@ void sndInitSamples() {}
 void sndFreeSamples() {}
 // voices as the Saturn's: a play lasts its sample's length (a loop till
 // stopped), its handle stale once it ends
-static struct { int32 sample, ends, gen; bool loop; } gHostVoices[8];
+static struct { int32 sample, ends, gen; bool loop; int32 from; uint32 load, tl; } gHostVoices[8];
+
+// SHED=1: the voices given up as saturn/sound.cpp's sndPlaySample does, past what the sound CPU can decode
+// (SHED=N: N cycles a second for it in place of DECODE_BUDGET), and each sound lost printed:
+//   shed TICK refused|cut|novoice SAMPLE TL LOAD TOTAL | left of TICKS    (cut: ticks it still had to play)
+static uint32 hostTL(int32 index, int32 volume)
+{
+    static uint8 table[65];
+    if (!table[0]) {
+        table[0] = 255;
+        for (int32 i = 1; i <= 64; i++) {
+            table[i] = uint8(X_MIN(int32(20.0 * log10(64.0 / i) / 0.375 + 0.5), 255));
+        }
+    }
+    const uint32 atten = (uint32(level.soundOffsets[index * 2]) >> 24) & 0x3F;
+    return X_MIN(table[X_CLAMP(volume, 0, 64)] + atten, 255u);
+}
+
+static bool hostShed(int32 index, uint32 load, uint32 tl)
+{
+    static const uint32 limit = !getenv("SHED") ? 0 : (atoi(getenv("SHED")) > 1 ? atoi(getenv("SHED")) : 9000000);
+    if (!limit || !load)
+        return true;
+    uint32 total = 0;
+    for (int32 k = 0; k < 8; k++) {
+        total += (gHostVoices[k].ends > gHostTick) ? gHostVoices[k].load : 0;
+    }
+    while (total + load > limit)
+    {
+        int32 q = -1;
+        for (int32 k = 0; k < 8; k++) {
+            if (gHostVoices[k].ends > gHostTick && gHostVoices[k].load && (q < 0 || gHostVoices[k].tl > gHostVoices[q].tl)) {
+                q = k;
+            }
+        }
+        if (q < 0 || gHostVoices[q].tl <= tl) {
+            printf("shed %d refused %d %u %u %u\n", gHostTick, index, tl, load, total);
+            return false;
+        }
+        printf("shed %d cut %d %u %u %u | %d of %d\n", gHostTick, gHostVoices[q].sample, gHostVoices[q].tl, gHostVoices[q].load, total,
+               gHostVoices[q].loop ? -1 : gHostVoices[q].ends - gHostTick, gHostVoices[q].ends - gHostVoices[q].from);
+        total -= gHostVoices[q].load;
+        gHostVoices[q].ends = 0;
+    }
+    return true;
+}
 
 int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pan)
 {
@@ -286,17 +331,30 @@ int32 sndPlaySample(int32 index, int32 volume, int32 pitch, int32 mode, int32 pa
         if (mode == LOOP && gHostVoices[v].loop && gHostVoices[v].sample == index && gHostVoices[v].ends > gHostTick)
             return v | (gHostVoices[v].gen << 8);
     }
+    const uint32 size = uint32(level.soundOffsets[index * 2 + 1]);
+    const bool adpcm = (uint32(level.soundOffsets[index * 2]) >> 30) == 2;      // SOUND_FORMAT_ADPCM (saturn/sound.h)
+    const uint32 load = adpcm ? (size >> 24) * 2 * 11025 * uint32(X_MAX(pitch, 1)) / 128 : 0;
+    const uint32 tl = hostTL(index, volume);
+    if (!hostShed(index, load, tl))
+        return -1;
     for (int32 v = 0; v < 8; v++)
     {
         if (gHostVoices[v].ends <= gHostTick)
         {
-            uint32 bytes = uint32(level.soundOffsets[index * 2 + 1]) & 0x00FFFFFF;     // SOUND_LENGTH_MASK (saturn/sound.h)
+            const uint32 bytes = size & 0x00FFFFFF;     // SOUND_LENGTH_MASK
+            const uint32 samples = adpcm ? bytes * 28 / 16 : bytes / 2;
+            gHostVoices[v].from = gHostTick;
+            gHostVoices[v].load = load;
+            gHostVoices[v].tl = tl;
             gHostVoices[v].sample = index;
             gHostVoices[v].loop = (mode == LOOP);
-            gHostVoices[v].ends = (mode == LOOP) ? 0x7FFFFFFF : gHostTick + 1 + int32(bytes * 28 / 16 / 368);    // ADPCM at 11025 Hz
+            gHostVoices[v].ends = (mode == LOOP) ? 0x7FFFFFFF : gHostTick + 1 + int32(samples / 368);    // 11025 Hz
             gHostVoices[v].gen = (gHostVoices[v].gen + 1) & 0xFF;
             return v | (gHostVoices[v].gen << 8);
         }
+    }
+    if (getenv("SHED")) {
+        printf("shed %d novoice %d %u %u 0\n", gHostTick, index, tl, load);
     }
     return -1;
 }
@@ -312,6 +370,9 @@ void sndSetSample(int32 handle, int32 volume, int32 pan)
     int32 v = hostVoice(handle);
     if (v >= 0 && getenv("SOUNDS")) {
         printf("tick %4d: sample %3d set level %2d pan %02x\n", gHostTick, gHostVoices[v].sample, volume, pan);
+    }
+    if (v >= 0) {
+        gHostVoices[v].tl = hostTL(gHostVoices[v].sample, volume);
     }
 }
 

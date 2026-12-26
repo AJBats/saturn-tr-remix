@@ -722,6 +722,15 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
+*Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on branch sound-calls (2026-12-25), not merged*
+
+- Alan: the centaur's whinny isn't there at all. Its sound (144) was asked for and refused: the sound CPU decodes the PlayStation's ADPCM as it plays, about three voices of its costliest blocks (DECODE_BUDGET, saturn/sound.cpp), and an explosion with Lara's shots took that. Three of the 8 voices were in use.
+- Counted on the host with the same rule (`SHED=1`, host/host.cpp) over the bot's 15 levels: 54,512 sounds refused and 6,378 cut short, 40,056 of them in Atlantis (10B).
+- **Fix:** tools/sfx.py only. The ADPCM is coded again with filter 0 alone, 2.2 times cheaper to decode, and the room left takes 8-bit samples in place of 16-bit ones, 4 to 65 a level: the lasting ones, the explosion, then the noisiest coded. The same count then: 140 refused, 82 cut, and 694 with all 8 voices taken, mostly by explosions.
+- Retail plays the whinny there: recorded at the same death (bot replay, game tick 52549), its own sample found in the sound with the explosions taken off (match 0.68, 0.17 for the sample backwards). Ours: 0.03 before, 0.46 with the fix (0.15 backwards).
+- Price: noise. The coded samples are 19 dB or more under their sound's own power (the 8-bit ones 28 to 46). None in the program (the same byte for byte), in memory or on the SH-2s.
+
 ### 477. Tomb of Tihocan's centaurs burst without their death sound
 *Severity: audible - Confidence: confirmed (retail run in Mednafen; both levels' sound tables read) - Fix: on branch sound-calls (2026-12-25)*
 
