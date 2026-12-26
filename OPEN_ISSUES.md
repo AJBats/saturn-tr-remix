@@ -722,6 +722,21 @@ files (and PC TR1, which TRX plays) still have.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
+### 480. The sound effects differ from the PlayStation's: noise, five other recordings, and the pitch
+*Severity: audible, in every level - Confidence: confirmed (every sound of all 15 levels compared with the PlayStation's data; its pitch heard in a recording of the PS1 game) - Fix: on branch sound-quality (2026-12-26), not merged*
+
+- Alan: swimming, the bubbles and the push block sound worse. The coding of issue 478 added noise, which a smooth sound doesn't hide: the check then took the noise's whole power, where what counts is how far it stands out of the sound in each band (tools/sfx.py `audible`; those three are near the top of it).
+- Alan: the PS1 is the reference, not the Saturn's original.
+- **Recordings:** 14, 64, 99, 117 and 136 (the bear, doors, a rock, raising blocks) played another sound's sample, retail Saturn's aliases (issue 176), where the PlayStation has a recording of its own for each: its own now.
+- **Pitch:** the PlayStation's bank tunes every sound to key 84, and its game plays key 59, fine 100: 10,864 Hz (its table; the PS1 demo's recording fits best at 10,820 to 10,860), where ours played 11,025. saturn/sound.cpp gRates. Its wobble of a sixteenth of a semitone isn't taken.
+- **Noise:** the sounds playing most when the sound CPU can't keep up (sfx.py LOAD, measured) are PCM, the others keep the PlayStation's own blocks, and four with no treble (70, 136, 147, 148) are 8-bit at half the rate where room is short, which costs the sound CPU nothing (SOUND_RATE_HALF). Only the Great Pyramid needs the coding of 478, for 46 or so of its sounds.
+- Of 1,409 sounds, a level's each counted: the PlayStation's exactly 856 (20 before), noise under the sound in every band 522 (1,023), over it 30 (344), 25 of them in the Great Pyramid; another recording 0 (21).
+- Dropped sounds over the bot's 15 levels: 205 refused or cut (222 before).
+- **Settings:** volume, chance and mode are the PlayStation's in 1,165 of 1,200; the rest are issue 411's, kept as Alan chose. Every tone of its bank is at full level with a flat envelope.
+- **Not taken:** five of its seven loops (81, 118, 148, 154, 155) have no repeat mark, so by its code they play once each time their source comes into hearing; ours repeat. Its sound chip softens treble more than the SCSP (1.8 dB at 3 kHz, 5 at 5 kHz).
+- Heard in Mednafen, the PlayStation's own samples found in the recording at its pitch: bubbles 0.99, swimming 0.98, pistols 0.99, a half rate sound 0.97 (0.15 to 0.45 backwards).
+- Cost: 16 bytes of program, nothing on the SH-2s. The Saturn not run.
+
 ### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
 *Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on main (2026-12-25, Alan's OK)*
 

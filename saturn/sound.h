@@ -19,7 +19,8 @@
 #define SOUND_RATE_MASK     3
 #define SOUND_RATE_NORMAL   0           // 5512.5 Hz
 #define SOUND_RATE_SLOW     1           // 2500 Hz (the rate the original made its slow sounds at)
-#define SOUND_RATE_FAST     2           // 11025 Hz: the PlayStation's
+#define SOUND_RATE_FAST     2           // 10864 Hz: the PlayStation's
+#define SOUND_RATE_HALF     3           // 5432 Hz: half the PlayStation's
 #define SOUND_ATTEN_SHIFT   24          // bits 29-24: SCSP total level steps (0.375 dB)
 #define SOUND_ATTEN_MASK    0x3F
 #define SOUND_FORMAT_SHIFT  30          // bits 31-30
