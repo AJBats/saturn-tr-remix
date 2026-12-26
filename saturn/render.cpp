@@ -283,6 +283,20 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
             break;
         case ITEM_LARA:
             return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR);
+        case ITEM_KEYHOLE_1:
+        case ITEM_KEYHOLE_2:
+        case ITEM_KEYHOLE_3:
+        case ITEM_KEYHOLE_4:
+        case ITEM_PUZZLEHOLE_1:
+        case ITEM_PUZZLEHOLE_2:
+        case ITEM_PUZZLEHOLE_3:
+        case ITEM_PUZZLEHOLE_4:
+        case ITEM_PUZZLEHOLE_DONE_1:
+        case ITEM_PUZZLEHOLE_DONE_2:
+        case ITEM_PUZZLEHOLE_DONE_3:
+        case ITEM_PUZZLEHOLE_DONE_4:
+            // on its wall, as near as she stands to it: as Lara, or she shows over it from behind
+            return FACE_GRID | MESH_SORTED_NEAR;
         case ITEM_TRAP_FLOOR:
         case ITEM_TRAP_FLOOR_LOD:
             // whole, from above: the floor round it hides its sides (object.h TrapFloor)
