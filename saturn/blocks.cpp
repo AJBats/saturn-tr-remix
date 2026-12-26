@@ -147,6 +147,10 @@ BLOCK_CODE static void blockRead(const ItemObj* item, BlockKept &b)
             bits |= (crest == ledge && uint32(over - 256 + 16) < 32 ? BEHIND_CUT : BEHIND_FOOT) << (MESH_HIDDEN_BITS + 3 * s);
             continue;       // behind the walls at its ends too, which are no farther
         }
+        // on its way between two squares it stands on the floor out from the side, which is sorted by its middle: a side as
+        // far as the wall at its end would go under that floor
+        if ((item->flags & ITEM_FLAG_STATUS) == ITEM_FLAG_STATUS_ACTIVE)
+            continue;
         const int32 ox = x + nx * 1024, oz = z + nz * 1024;
         const Sector* out = blockSector(item, ox, half, oz);
         if (out->floor == NO_FLOOR)
