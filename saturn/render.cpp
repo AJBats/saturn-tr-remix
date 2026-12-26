@@ -786,6 +786,8 @@ __attribute__((noinline, section(".itemsight"))) void renderWalkAheadSeen(Room* 
     renderWalkAhead(roomSeenFrom(cameraRoom));
 }
 
+__attribute__((noinline, section(".unpause"))) static Room* roomSeenNext(Room* room);
+
 // The walk, then the doors that swing into a room it lists while their own isn't, which would leave the picture with
 // their room (MeshStore.reach): models of one node, which roomsItemSeen isn't asked about. A room's window is empty
 // but between the walk and the draw of its things (Room::reset). No variable of its own: one would move the others.
@@ -794,7 +796,7 @@ __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* ca
     if (gCameraWater != gTexturesWet) {
         texturesWater();
     }
-    Room** visible = renderWalk(roomSeenFrom(cameraRoom));
+    Room** visible = renderWalk(roomSeenNext(cameraRoom));
     const uint8* store = (const uint8*)osMeshStore();
     const uint32 reach = ((const render::MeshStore*)store)->reach;
     if (!reach)
@@ -1809,7 +1811,7 @@ struct HueBlock                             // tools/huerows.py block
 #define LINE_COLOUR_ADDR    0x7FFFC     // its table, a word: CRAM 0, black; before the back screen's colour
 #define VDP2_CCRS(n)        REG16(0x25F80100 + 2 * (n))
 
-static struct { bool on; uint32 rgb, fine; uint8 codes[ROOM_SHADES]; } gHueLoaded;   // the loaded level's, its colours in CRAM
+static struct { bool on; uint8 captured; uint32 rgb, fine; uint8 codes[ROOM_SHADES]; } gHueLoaded;   // the loaded level's, its colours in CRAM
 
 uint32 renderHueLoaded(uint32 texSize)
 {
@@ -1833,20 +1835,15 @@ uint32 renderHueLoaded(uint32 texSize)
 }
 
 // The scene behind the inventory (screen.cpp screenCapture) is the frame buffer's words in VDP2's
-// RGB bitmap: its pixels on hue rows to the colours VDP2 shows for them.
+// RGB bitmap: its pixels on hue rows to the colours VDP2 shows for them (screen.cpp screenHueLines). Kept to its
+// size of 168 bytes by what it steps over, so the code after it stays where the release measured it.
+#define HUE_CAPTURE_PAD     132
 static void hueCapture(uint16_t* pixels, uint32_t count)
 {
-    volatile uint16* p = uncached(pixels);
-    const volatile uint32* cram = (const volatile uint32*)VDP2_CRAM;
-    for (uint32 i = 0; i < count; i++)
-    {
-        const uint32 w = p[i];
-        if ((w & 0x8000) || !(w & 0x6000))
-            continue;           // RGB, or nothing drawn
-        const uint32 c = cram[w & 0x3FF], k = (w & 0x4000) ? 32 : render::gHueStrengths[(w >> 10) & 7];
-        p[i] = uint16(0x8000 | ((((c >> 16) & 255) * k) >> 8) << 10 | ((((c >> 8) & 255) * k) >> 8) << 5 |
-                      (((c & 255) * k) >> 8));
-    }
+    uint8_t (*lines)(uint16_t*, uint32_t, uint8_t) = screenHueLines;
+    asm("" : "+r"(lines));     // a call the compiler doesn't see, which would put this function elsewhere
+    gHueLoaded.captured = lines(pixels, count, gHueLoaded.captured);
+    asm volatile("bra 1f\n\tnop\n\t.space %O0\n1:" : : "n"(HUE_CAPTURE_PAD));
 }
 
 static void hueInit()
@@ -2287,6 +2284,17 @@ static uint8 gSceneBackground;
 static bool gCapture;           // this frame's scene goes behind the inventory
 static bool gInventoryFrame;    // the inventory's frame
 static bool gItemTextures;      // item textures are in VRAM
+
+// roomSeenFrom for the frame to draw. The first since the inventory's takes the room textures' slots back from the
+// items' now: its uploads wait for VDP1 to have drawn the inventory's last list (flush_c). Given back only as they
+// went up, that frame had too few, and drew walls from smaller pictures.
+__attribute__((noinline, section(".unpause"))) static Room* roomSeenNext(Room* room)
+{
+    if (gItemTextures) {
+        detailResume();
+    }
+    return roomSeenFrom(room);
+}
 
 bool gListPending;
 static bool gListResume;        // and the item textures leave the cache with it
@@ -2962,7 +2970,11 @@ void flush_c()
     }
     if (gCapture)
     {
+#ifdef HUE_ROWS
+        screenCapture(renderScratch(SCREEN_HUE_SCRATCH), SCREEN_HUE_SCRATCH);
+#else
         screenCapture(renderScratch(sizeof(render::gFrameCmds)), sizeof(render::gFrameCmds));
+#endif
         gCapture = false;
     }
     gInventoryFrame = false;
