@@ -709,6 +709,22 @@ files (and PC TR1, which TRX plays) still have.
 - The tables after a flip, all 108 rooms, against those made again: portals, lights, faces and reach are equal. `RoomLevel.black` isn't in 36 rooms, by the fault below.
 - **Found on the way, not fixed:** at a level's load the tables are made before `rebaseInit` and `roomsDarkInit`, so the distance from which a whole room is at the fog's floor comes out from materials not yet set. Up to now the first flip put it right; with the fix it stays as at the load, as in all play before a flip.
 
+### 484. The hanging cabin of Natla's Mines pops in and out
+*Severity: visible - Confidence: confirmed (Mednafen, and retail Saturn does it in part) - Fix: on main; a change from retail the user asked for; not run on the Saturn*
+
+- Reported in play on the Saturn, 2026-12-26, with a video, by the medipack of LEVEL10A room 94. Not from 483's fix or the distance order: the build used here has main's order and does it.
+- **Cause:** as 470, an item is drawn with its own room alone. The cabin (item 84) is filed in room 94, the floor under it, but hangs wholly in room 30 over it, 1,400 above their portal. Two ways to lose it: 94 isn't listed (its floor out of the picture as the view goes up), as in retail; or 94 is listed, but the cabin can't show through the portals 94 was seen by (`roomsItemSeen`), a test of ours that retail doesn't have.
+- **Retail:** her at 69120 -7168 26500, heading 0: the cabin is missing, and there as the look moves. At 71500 -7168 29184, heading C000, retail draws it and ours didn't.
+- **Fix:** the packer files it in room 30 (`tools/pack_level.py` ITEM_ROOMS): 3 bytes of LEVEL10A, no program byte.
+- Seen, Mednafen, 32 places and headings round the medipack, 4 pictures each, before and after: it comes back in both views above and in others, and goes from none. At four stages of its fall from three places it stands as before where it was drawn.
+- The bot's run of the level, 101,400 ticks on the host: she and the cabin are alike at every 30th tick but for its room's number; it falls and goes as before.
+- **Games saved before the fix** hold the cabin's room and put it back in 94: it pops in and out as before, and still falls (a save of the old level loaded with the fix in, Mednafen; its fall on the host). The level started again has it in 30. Left so: no code for old saves.
+- **The fuses' shakes** (reported in play too: it flickers in and out at each fuse): in the fuse camera's 3 seconds without the fix it is missing in 64 of 90 frames after the first, coming and going three times, in the first 7 after the second, in none after the third. With the fix it is there in every frame of the three, and of the shakes, the fall and the landing from four places round it (it is out of the top of the picture for some at one). Its room stays 30 throughout. Mednafen, every frame.
+- **Not this, still open:** as it lands the level's rooms flip, and most of the rock round it is black for one or two frames, seen only by someone in sight of it then; the same without the fix. The fuse camera has cut back to her by then.
+- **Its light changes:** it takes room 30's lights in place of 94's: about 4 to 12 of 255 lighter where it hangs, a little darker near the ground.
+- Others: of the items the bot's run ever finds beside their room (`GONE=1`), and of every item's box at rest, no other model hangs wholly in the open air of a neighbouring room. Doors are 470's.
+- Cost, slowed Mednafen, four views: 30 fps before and after; master up to +1.2 ms and VDP1 up to +4.8 ms where it is now drawn. Not run on the Saturn.
+
 ### 483. Hall of mirrors by the medipack in Natla's Mines, and black in the Cistern's main hall
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-26, 3d65629 and 7d9957c, Alan's OK)*
 
@@ -717,7 +733,7 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** if the faces' height says no, the camera's own sector is asked, and a neighbour is asked by its sector alone.
 - **Where else:** the bot's 1,125,191 camera positions start in another room than before in 651 at LEVEL10A room 94 and 88 at LEVEL7A room 101. Asked at each sector's centre in every level, the other rooms it can touch are LEVEL7A 93 and 126 (101's alternate), and LEVEL1 27, LEVEL3A 10, 46, 72, LEVEL4 20, LEVEL6 50, 76, LEVEL8B 52, LEVEL8C 1 and LEVEL10A 72. Of this last group only LEVEL6's were pictured: nothing missing before or after.
 - Seen, Mednafen: of 96 views round the medipack 45 had undrawn pixels, most of them tens of thousands; now 15, 8 to 147 pixels each, the same size without the fix where compared. Main has the hole too: 44,371 to 51,772 pixels in three of four views, none in any with the fix on today's main (6dde2c7). LEVEL7A at the bot's ticks 554696 and 554740: 55,221 and 3,712 undrawn pixels, now 1,329 and 26. 475's fix still holds at 14 of its places in LEVEL10A, 3A and 7B.
-- The original Saturn and the PlayStation at 67900, -7168, 31000 in room 93, heading 0: the wall and ground are whole, as with the fix.
+- The original Saturn at 68096, -7168, 31232 and the PlayStation at 67900, -7168, 31000 in room 93, heading 0: the wall and ground are whole, as with the fix.
 - Cost: 32 bytes of program after all other code; where the eye is within its room's faces, the same first test answers. Slowed Mednafen, five views by the medipack: 30 fps before and after. Where the picture was nearly whole before, master 13.02 -> 13.21 ms; where much was missing, up to +2.5 ms for what is now drawn. Not run on the Saturn.
 
 ### 482. Save crystals nearly black, hard to spot in dark places
