@@ -704,6 +704,13 @@ void renderWalkAhead(Room* cameraRoom)
     gAheadWalked = true;
 }
 
+// While the camera is under water the dry rooms' faces take the colour tables of water's rooms, so that a wall
+// going on above the surface keeps one colour (tools/pack_level.py wet_textures). A level texture's two tables
+// trade places as the camera goes under or comes up, no list being made meanwhile.
+static bool gTexturesWet;
+
+static void texturesWater();
+
 Room** renderWalk(Room* cameraRoom)
 {
     static Room* visible[ROOMS_LISTED + 1];
@@ -786,6 +793,9 @@ __attribute__((noinline, section(".unpause"))) static Room* roomSeenNext(Room* r
 // but between the walk and the draw of its things (Room::reset). No variable of its own: one would move the others.
 __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* cameraRoom)
 {
+    if (gCameraWater != gTexturesWet) {
+        texturesWater();
+    }
     Room** visible = renderWalk(roomSeenNext(cameraRoom));
     const uint8* store = (const uint8*)osMeshStore();
     const uint32 reach = ((const render::MeshStore*)store)->reach;
@@ -1149,6 +1159,34 @@ int32 gStreamPastCount;
 #define ROOM_STREAM_BYTES   (48 * 1024)
 #endif
 static render::FrameLevel gFrameLevel;
+
+static __attribute__((noinline, section(".itemsight"))) void texturesWater()
+{
+    gTexturesWet = gCameraWater;
+#ifdef HUE_ROWS
+    if (render::gHue.byShade)
+        return;     // dry rooms' tables hold palette numbers there, water's colours
+#endif
+    render::frameNextDrop();
+    slaveWait();
+    gAheadWalked = false;
+    const render::ShadeRebase &r = render::gShadeRebase;
+    for (int32 i = 0; i < X_MIN(int32(gFrameLevel.roomTextures), MAX_ROOM_TEXTURES); i++)
+    {
+        Texture &t = level.textures[i];
+        if (!t.pad)
+            continue;
+        const uint16 table = t.pad;
+        t.pad = t.colr;
+        t.colr = table;
+        render::RoomMaterial &m = render::gRoomMaterials[i];
+        m.w1 = (m.w1 & 0xFFFF0000) | table;
+        const uint32 slot = (table - r.base8) / 4;
+        if (slot < r.slots) {
+            render::gRebaseShadeOf[i] = r.classes + r.classOf[slot] * ROOM_SHADES;
+        }
+    }
+}
 
 // The shadows' material in the level's mesh store (tools/facepack.py packs it a black polygon drawn
 // every other pixel, VDP1's mesh): retail's is the polygon whole.
@@ -1582,7 +1620,7 @@ static void rebaseInit(uint32 count)
         if (((m.w1 >> 16) & 0x3F) != (PMOD_LUT16 | PMOD_GOURAUD))
             continue;
         lo = X_MIN(lo, m.w1 & 0xFFFF);
-        hi = X_MAX(hi, m.w1 & 0xFFFF);
+        hi = X_MAX(hi, X_MAX(m.w1 & 0xFFFF, uint32(textures[i].pad)));
     }
 #ifdef FINE_LIGHT
     render::facesStepShades();     // near pieces' shades, whichever lighting: rebased or not
@@ -1728,6 +1766,17 @@ static void rebaseInit(uint32 count)
     render::facesCompactInit(rebaseClasses);
 #endif
     crashLog("REBASE", (rebaseClasses << 16) | slots);
+    // a table only the camera under water takes (texturesWater) goes by its texture's class: no more RAM for it
+    for (uint32 i = 0; i < count; i++)
+    {
+        const uint32 slot = ((render::gRoomMaterials[i].w1 & 0xFFFF) - lo) / 4, under = (textures[i].pad - lo) / 4;
+        for (uint32 level = 0; textures[i].pad && level < 3 && under + level < slots; level++)
+        {
+            if (!render::gRebaseClassOf[under + level]) {
+                render::gRebaseClassOf[under + level] = render::gRebaseClassOf[slot + level];
+            }
+        }
+    }
     // each texture's shades by its material, as its colour table's slot gives them (facesroom.s)
     for (uint32 i = 0; i < count; i++)
     {
@@ -2154,6 +2203,7 @@ void renderLevelInit()
         }
     }
     crashLog("ROOMTEX", roomTextures);
+    gTexturesWet = false;
 
 #ifdef HUE_ROWS
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's

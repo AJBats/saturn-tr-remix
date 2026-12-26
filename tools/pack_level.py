@@ -2165,15 +2165,17 @@ class TextureTable:
         self.cache_off -= shift
 
     def pack(self):
-        """Each entry: srca, colr, size, attr, mean colour, full-res key, 0
-        (Texture.pad), and 0 for the game to fill (Texture.contrast)."""
+        """Each entry: srca, colr, size, attr, mean colour, full-res key, the
+        colour table with the camera under water or 0 (Texture.pad), and 0 for the game to fill (Texture.contrast)."""
         out = []
         for e, (pixels, colors, lut, end_codes) in zip(self.entries, self.sources):
             mean = texture_average(pixels, colors, e[3] & TEX_ATTR_AKILL, end_codes)
             attr = e[3]
             if attr & TEX_ATTR_AKILL and pixels is not None and empty_share(pixels) >= SPARSE_EMPTY:
                 attr |= TEX_ATTR_SPARSE
-            out.append(struct.pack(">8H", *e[:3], attr, mean, e[4], 0, 0))
+            twin = self.lvl.room_textures[len(out)].get("twin") if len(out) < len(self.lvl.room_textures) else None
+            under = self.entries[twin][1] if twin is not None else 0
+            out.append(struct.pack(">8H", *e[:3], attr, mean, e[4], under, 0))
         return b"".join(out)
 
     def detail_set(self):
@@ -3748,13 +3750,18 @@ WET_CAP = int(os.environ.get("WET_CAP", "16"))
 WET_TABLES = True       # a colour table of its own for each texture water's rooms draw; not on hue rows, which have a copy for water
 
 
+WET_SIGHT = int(os.environ.get("WET_SIGHT", 1))     # doorways from water to the dry rooms seen in its colours from under it
+WET_TEXTURES = 288      # renderer/frame.h MAX_ROOM_TEXTURES
+
+
 def wet(c):
     return c & 0xFFE0 | min((c & 31) * WET_RED + 128 >> 8, WET_CAP)
 
 
 def wet_textures(lvl):
     """The faces of water's rooms on textures of their own: the same texels, a colour table more (wet_red). An animated
-    texture stays, its range counts on it."""
+    texture stays, its range counts on it. So for the textures of the dry rooms up to WET_SIGHT doorways from water: their
+    faces keep them, and are drawn in the copy's colour table while the camera is under water (Texture.pad)."""
     animated = {t for first, last in lvl.anim_ranges for t in range(first, last + 1)}
     of = {}
 
@@ -3764,13 +3771,25 @@ def wet_textures(lvl):
         if tex not in of:
             of[tex] = len(lvl.room_textures)
             lvl.room_textures.append(dict(lvl.room_textures[tex], wet=True))
+            lvl.room_textures[tex]["twin"] = of[tex]
         return of[tex]
     for room in lvl.rooms:
         if room.flags & 1:
             room.quads = [(*q[:4], own(q[4]), *q[5:]) for q in room.quads]
             room.triangles = [(*t[:3], own(t[3]), *t[4:]) for t in room.triangles]
+    under = len(of)
+    seen = {i for i, room in enumerate(lvl.rooms) if room.flags & 1}
+    for _ in range(WET_SIGHT):
+        near = sorted({p[0] for i in seen for p in lvl.rooms[i].portals} - seen)
+        for tex in sorted({q[4] for i in near for q in lvl.rooms[i].quads} |
+                          {t[3] for i in near for t in lvl.rooms[i].triangles}):
+            if tex in of or len(lvl.room_textures) < WET_TEXTURES:
+                own(tex)
+        seen |= set(near)
+    if len(of) > under:
+        print(f"{lvl.name}: {len(of) - under} textures again for the rooms seen from water, {len(lvl.room_textures)} in all")
     if of:
-        print(f"{lvl.name}: {len(of)} textures again for water's rooms, their red at {WET_RED} of 256, {WET_CAP} at most")
+        print(f"{lvl.name}: {under} textures again for water's rooms, their red at {WET_RED} of 256, {WET_CAP} at most")
 
 
 def main():
