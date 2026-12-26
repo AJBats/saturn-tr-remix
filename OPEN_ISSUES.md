@@ -723,12 +723,13 @@ files (and PC TR1, which TRX plays) still have.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
 
 ### 480. The sound effects differ from the PlayStation's: noise, five other recordings, and the pitch
-*Severity: audible, in every level - Confidence: confirmed (every sound of all 15 levels compared with the PlayStation's data; its pitch heard in a recording of the PS1 game) - Fix: on branch sound-quality (2026-12-26), not merged*
+*Severity: audible, in every level - Confidence: confirmed (every sound of all 15 levels compared with the PlayStation's data; its pitch heard in a recording of the PS1 game) - Fix: on main (2026-12-26, Alan's OK)*
 
 - Alan: swimming, the bubbles and the push block sound worse. The coding of issue 478 added noise, which a smooth sound doesn't hide: the check then took the noise's whole power, where what counts is how far it stands out of the sound in each band (tools/sfx.py `audible`; those three are near the top of it).
 - Alan: the PS1 is the reference, not the Saturn's original.
 - **Recordings:** 14, 64, 99, 117 and 136 (the bear, doors, a rock, raising blocks) played another sound's sample, retail Saturn's aliases (issue 176), where the PlayStation has a recording of its own for each: its own now.
 - **Pitch:** the PlayStation's bank tunes every sound to key 84, and its game plays key 59, fine 100: 10,864 Hz (its table; the PS1 demo's recording fits best at 10,820 to 10,860), where ours played 11,025. saturn/sound.cpp gRates. Its wobble of a sixteenth of a semitone isn't taken.
+- The pitch goes with the choice of 2026-10-31 (the PC's and the PlayStation's pitch, not retail Saturn's). Issue 411's calls of 2026-12-15 are about volume, which is as it was: the mix (openlara/item.h soundMix, gVolumeTL) and each sound's settings aren't touched.
 - **Noise:** the sounds playing most when the sound CPU can't keep up (sfx.py LOAD, measured) are PCM, the others keep the PlayStation's own blocks, and four with no treble (70, 136, 147, 148) are 8-bit at half the rate where room is short, which costs the sound CPU nothing (SOUND_RATE_HALF). Only the Great Pyramid needs the coding of 478, for 46 or so of its sounds.
 - Of 1,409 sounds, a level's each counted: the PlayStation's exactly 856 (20 before), noise under the sound in every band 522 (1,023), over it 30 (344), 25 of them in the Great Pyramid; another recording 0 (21).
 - Dropped sounds over the bot's 15 levels: 205 refused or cut (222 before).
