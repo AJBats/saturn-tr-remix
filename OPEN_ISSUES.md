@@ -729,6 +729,7 @@ files (and PC TR1, which TRX plays) still have.
 - Counted on the host with the same rule (`SHED=1`, host/host.cpp) over the bot's 15 levels: 54,512 sounds refused and 6,378 cut short, 40,056 of them in Atlantis (10B).
 - **Fix:** tools/sfx.py only. The ADPCM is coded again with filter 0 alone, 2.2 times cheaper to decode, and the room left takes 8-bit samples in place of 16-bit ones, 4 to 65 a level: the lasting ones, the explosion, then the noisiest coded. The same count then: 140 refused, 82 cut, and 694 with all 8 voices taken, mostly by explosions.
 - Retail plays the whinny there: recorded at the same death (bot replay, game tick 52549), its own sample found in the sound with the explosions taken off (match 0.68, 0.17 for the sample backwards). Ours: 0.03 before, 0.46 with the fix (0.15 backwards).
+- On the Saturn (0451, SOUND_BENCH's sndCrowd: the driver decoding for a second, the fewest samples any voice was ahead): filter 0, 7 voices 203, 7 and an 8-bit one 203, 8 voices 183; filter 3, the costliest, 2 voices 203, 3 voices fall behind.
 - Price: noise. The coded samples are 19 dB or more under their sound's own power (the 8-bit ones 28 to 46). None in the program (the same byte for byte), in memory or on the SH-2s.
 
 ### 477. Tomb of Tihocan's centaurs burst without their death sound
