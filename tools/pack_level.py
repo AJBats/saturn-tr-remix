@@ -2018,6 +2018,17 @@ class TextureTable:
                     struct.pack_into(">16H", self.blob, colr + level * TABLE_BYTES, *table)
         self.derived_follow()
 
+    def wet_red(self):
+        """The colour tables of the textures only water's rooms draw (wet_textures) with their red as the PlayStation
+        has it there. Call once the tables are done."""
+        for i, t in enumerate(self.lvl.room_textures):
+            if "wet" not in t:
+                continue
+            pixels, colors, colr, ends = self.sources[i]
+            self.sources[i] = (pixels, tuple(wet(c) for c in colors), colr, ends)
+            words = struct.unpack_from(f">{16 * ROOM_TABLES}H", self.blob, colr)
+            struct.pack_into(f">{16 * ROOM_TABLES}H", self.blob, colr, *(wet(c) for c in words))
+
     def derived_follow(self):
         """Each derived room texture (split_faces) as its parent now stands: its texels cut from the parent's, its
         colour tables (every level's) the parent's, its mip levels cut from the parent's where room_art made them."""
@@ -3061,6 +3072,7 @@ class Packer:
             self.textures.ps1_art(self.ps1_art)
         if crunch_lab():
             self.textures.room_art()
+        self.textures.wet_red()
         if self.object_art:
             self.textures.object_art()
         self.textures.drop_unread()
@@ -3728,6 +3740,39 @@ def dim_sky_edges(lvl):
         print(f"{lvl.name}: {dimmed} corners of the sky's rock edge held at the base light")
 
 
+# Gouraud takes at most 16 of 31 steps off a colour, so stone with more red than that stays red where water's fade
+# should have it black: water's rooms draw it with its red held to WET_CAP. WET_RED 128 (of 256) is the PlayStation's
+# own multiply, which turns near stone green too.
+WET_RED = int(os.environ.get("WET_RED", "256"))
+WET_CAP = int(os.environ.get("WET_CAP", "16"))
+WET_TABLES = True       # a colour table of its own for each texture water's rooms draw; not on hue rows, which have a copy for water
+
+
+def wet(c):
+    return c & 0xFFE0 | min((c & 31) * WET_RED + 128 >> 8, WET_CAP)
+
+
+def wet_textures(lvl):
+    """The faces of water's rooms on textures of their own: the same texels, a colour table more (wet_red). An animated
+    texture stays, its range counts on it."""
+    animated = {t for first, last in lvl.anim_ranges for t in range(first, last + 1)}
+    of = {}
+
+    def own(tex):
+        if tex in animated:
+            return tex
+        if tex not in of:
+            of[tex] = len(lvl.room_textures)
+            lvl.room_textures.append(dict(lvl.room_textures[tex], wet=True))
+        return of[tex]
+    for room in lvl.rooms:
+        if room.flags & 1:
+            room.quads = [(*q[:4], own(q[4]), *q[5:]) for q in room.quads]
+            room.triangles = [(*t[:3], own(t[3]), *t[4:]) for t in room.triangles]
+    if of:
+        print(f"{lvl.name}: {len(of)} textures again for water's rooms, their red at {WET_RED} of 256, {WET_CAP} at most")
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
@@ -3804,6 +3849,8 @@ def main():
     if plan and os.environ.get("PLANES") != "0":
         take_floor_rooms(lvl, plan.heights)
         take_masks(lvl, plan.heights, plan.rims)
+    if BASE_LIGHT is not None and WET_TABLES and (WET_RED < 256 or WET_CAP < 31):
+        wet_textures(lvl)
     ps1 = load_ps1(sys.argv[4] if len(sys.argv) > 4 else None, name)
     if ps1:
         ps1_sounds(lvl, ps1)

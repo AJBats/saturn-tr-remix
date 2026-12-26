@@ -696,6 +696,14 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 481. Red shadows under water
+*On branch wet-red: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*
+
+- Alan, 2026-12-25, on the Saturn: the Sanctuary's flooded statues (rooms 4, 5, 22) have dark red shadows, Multiply Light on or off. The original Saturn game has them too, and so had ours on December 4; the PlayStation goes to black.
+- Cause: VDP1's gouraud takes at most 16 of 31 steps off a colour, so stone with more red than that stays red where water's fade is at its floor.
+- Not covered: objects and statics (a statue's near underside keeps a brownish red), animated textures, floors on VDP2, and Original lighting, which is left as the original game.
+- WET_RED=128 WET_CAP=31 instead is the PlayStation's own multiply: it turns stone near Lara green as well.
+
 ### 470. A thing reaching out of its room goes with the room: doors and trap doors at the picture's edge
 *Severity: visible · Confidence: confirmed (Mednafen, and retail Saturn does the same) · Fix: on main (2026-12-23), a change from retail the user asked for*
 
@@ -721,6 +729,38 @@ files (and PC TR1, which TRX plays) still have.
 - Against retail's way, `LOOKCOMPARE=1` (host/looktest.h), 2,078,064 looks at 57,724 places in all 15 levels: 99.2% settle in the same place; at her feet 14,400 -> 0; no change away from steep slopes. Worse where retail was fine: 447 looks. The worst of the Caves: room 3 @ 71168, 0, 44144, heading 0, look and down, the camera right behind her head.
 - Dropped: slopes as they are in every look (`LOOK_SLOPES` 1): 9% of the looks changed, 48 still at her feet.
 - The bot's runs of the last five levels are alike tick for tick, but none presses look. Not tried: doors, moving blocks, flipped rooms, speed. 116 bytes of the program.
+
+### 479. With Multiply Light, the far wall blurred for one frame on unpausing, and white dots as the menu opens
+*Severity: visible (short) - Confidence: the wall confirmed (the user's video of the Saturn, and Mednafen), the dots' cause read in the code - Fix: merged 2026-12-26 on Alan's OK, who checked the wall in Mednafen ("looks good"); not run on the Saturn. Open until a Saturn shows the menu open without the dots*
+
+- Reported in play on main caf412e, LEVEL8C, the ankh's pedestal in room 40 (28160 -2560 31232), Multiply Light on. The video has both at all three pauses in it.
+- **The wall:** the inventory's item textures take the first slots of the room texture cache. They were given back only as the first frame back went to VDP1, after its faces had chosen their textures, so that frame had those slots missing and drew walls from the half-size pictures. So since 370b554 (2026-10-25); Multiply Light (5753a18) made it show here: its colours leave 50 full-size slots in this level, 64 without.
+- **Fix:** they are given back before that frame's rooms are walked (`saturn/render.cpp` roomSeenNext). Its uploads wait for VDP1 to have drawn the inventory's last list, as before.
+- Mednafen, release build, that place, every field compared: blurred at both unpauses before, sharp at every one after; with Multiply Light off, sharp before and after. The scene behind the menu is the same to the pixel but for the turning compass.
+- **The dots:** seen in the video for the third of a second before the menu opens, which is when the picture behind it is turned to plain colours (hueCapture). That read VDP2's colour RAM for each pixel while the screen was drawn, which Sega's documentation says not to do. Mednafen doesn't show such dots, so only a Saturn can confirm it.
+- **Fix:** the 1,024 colours are copied once in a vertical blank (2,176 cycles in Mednafen, 1.2 lines), and the picture made from the copy (`saturn/screen.cpp` screenHueLines).
+- The menu now opens 10 fields sooner with Multiply Light on: 15 from the press where it took 25; 7 with it off, unchanged.
+- Also looked at: the Cistern (a level with planes), and the resolution changed with the menu open.
+- Cost: 388 bytes after all other code; no existing code moved. The data after it moves by 1 KB.
+- The patch at her feet that turns from green to purple is her shadow, drawn as black on every other pixel (Shadows: Mesh, the default). What the game draws there is the same before, on the first frames back and after (Mednafen, the black pixels on the same half of the checkerboard). In the video it turns once in three pauses, between two frames (79 and 80 of 255), about 6 before the still picture is taken down, and fine detail on the wall changes colour in the same frame: so the whole signal, not the shadow.
+- Read, not proven: composite video's false colour. At 352 pixels a line, one pixel on, one off is the colour carrier's own frequency (7.16 MHz / 2 = 3.58), so a decoder sees a colour. A field has 455 x 263 pixels, an odd number, so the colour should swap to its opposite every field; a phone at 30 frames a second sees every other field, and slips by one field about every 5.8 s. The video fits (purple for its last 175 frames, 5.8 s) but one swap doesn't prove it. RGB or S-Video would show plain grey.
+- Multiply Light on or off, the shadow is the same checkerboard (Mednafen). Retail's shadow is solid black (Shadows: Original in our Graphics menu), so it can't take a colour this way. Retail not run for this. No code changed.
+
+### 480. The sound effects differ from the PlayStation's: noise, five other recordings, and the pitch
+*Severity: audible, in every level - Confidence: confirmed (every sound of all 15 levels compared with the PlayStation's data; its pitch heard in a recording of the PS1 game) - Fix: on main (2026-12-26, Alan's OK)*
+
+- Alan: swimming, the bubbles and the push block sound worse. The coding of issue 478 added noise, which a smooth sound doesn't hide: the check then took the noise's whole power, where what counts is how far it stands out of the sound in each band (tools/sfx.py `audible`; those three are near the top of it).
+- Alan: the PS1 is the reference, not the Saturn's original.
+- **Recordings:** 14, 64, 99, 117 and 136 (the bear, doors, a rock, raising blocks) played another sound's sample, retail Saturn's aliases (issue 176), where the PlayStation has a recording of its own for each: its own now.
+- **Pitch:** the PlayStation's bank tunes every sound to key 84, and its game plays key 59, fine 100: 10,864 Hz (its table; the PS1 demo's recording fits best at 10,820 to 10,860), where ours played 11,025. saturn/sound.cpp gRates. Its wobble of a sixteenth of a semitone isn't taken.
+- The pitch goes with the choice of 2026-10-31 (the PC's and the PlayStation's pitch, not retail Saturn's). Issue 411's calls of 2026-12-15 are about volume, which is as it was: the mix (openlara/item.h soundMix, gVolumeTL) and each sound's settings aren't touched.
+- **Noise:** the sounds playing most when the sound CPU can't keep up (sfx.py LOAD, measured) are PCM, the others keep the PlayStation's own blocks, and four with no treble (70, 136, 147, 148) are 8-bit at half the rate where room is short, which costs the sound CPU nothing (SOUND_RATE_HALF). Only the Great Pyramid needs the coding of 478, for 46 or so of its sounds.
+- Of 1,409 sounds, a level's each counted: the PlayStation's exactly 856 (20 before), noise under the sound in every band 522 (1,023), over it 30 (344), 25 of them in the Great Pyramid; another recording 0 (21).
+- Dropped sounds over the bot's 15 levels: 205 refused or cut (222 before).
+- **Settings:** volume, chance and mode are the PlayStation's in 1,165 of 1,200; the rest are issue 411's, kept as Alan chose. Every tone of its bank is at full level with a flat envelope.
+- **Not taken:** five of its seven loops (81, 118, 148, 154, 155) have no repeat mark, so by its code they play once each time their source comes into hearing; ours repeat. Its sound chip softens treble more than the SCSP (1.8 dB at 3 kHz, 5 at 5 kHz).
+- Heard in Mednafen, the PlayStation's own samples found in the recording at its pitch: bubbles 0.99, swimming 0.98, pistols 0.99, a half rate sound 0.97 (0.15 to 0.45 backwards).
+- Cost: 16 bytes of program, nothing on the SH-2s. The Saturn not run.
 
 ### 478. Sounds dropped or cut short when several play: the whinny of a dying centaur among them
 *Severity: audible, in every level - Confidence: confirmed (Mednafen: the voices read every other vblank; the bot's run of all 15 levels counted) - Fix: on main (2026-12-25, Alan's OK)*

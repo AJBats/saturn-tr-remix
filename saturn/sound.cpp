@@ -58,7 +58,7 @@
 // RAM (sndBench on the Saturn: 0.5% a slot) and room to spare. A voice
 // decoding takes its sample's cycles a sample (tools/sfx.py) at its rate.
 #define DECODE_BUDGET   9000000
-#define DECODE_RATE     11025
+#define DECODE_RATE     10864
 
 // Audio tracks on the disc
 #define TRACK_FIRST     2
@@ -128,7 +128,9 @@ static uint32 sampleTL(int32 index, int32 volume)
 }
 
 // A sample's rate: its SCSP octave and frequency at OpenLara pitch 128, and
-// in Hz, by SOUND_RATE_*
+// in Hz, by SOUND_RATE_*. The PlayStation's: its bank tunes every sound to
+// key 84 and the game plays key 59, fine 100 (800581dc), a pitch of 1009 of
+// 4096 at 44.1 kHz (8006633c)
 struct Rate
 {
     int32 octave;
@@ -136,7 +138,9 @@ struct Rate
     uint32 hz;
 };
 
-static const Rate gRates[3] = { { -3, 0, 5513 }, { -5, 834, 2500 }, { -2, 0, 11025 } };
+static const Rate gRates[4] = {
+    { -3, 0, 5513 }, { -5, 834, 2500 }, { -3, 994, 10864 }, { -4, 994, 5432 }
+};
 
 // The rate at OpenLara pitch (128 = the sample's rate) as SCSP octave and
 // frequency: the step 1 + FNS / 1024 between 1 and 2, the octave scaling it

@@ -93,6 +93,7 @@ def tables_off_rows(lvl, *a):
 
 
 itemtables.tables = tables_off_rows
+pack_level.WET_TABLES = False     # huerows.apply's copy of the rooms' colours is water's alone
 material = facepack.Materials.add
 
 
@@ -280,7 +281,7 @@ def drop_unread_on_rows(self):
     weights = object_weights(self, luts) if ALL_OBJECTS else None
     self.hue, theirs = huerows.apply(self.lvl, self, pack_level.ROOM_TABLES, pack_level.TABLE_BYTES,
                              () if ALL_OBJECTS else sorted(self.obj_off + lut for lut in luts), pairs,
-                                     weights[0] if weights else None)
+                                     weights[0] if weights else None, pack_level.wet)
     if weights and weights[1]:
         if os.environ.get("HUE_LOOK"):
             for c, k in sorted(weights[1].items(), key=lambda v: -v[1])[:12]:
