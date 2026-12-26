@@ -1079,6 +1079,62 @@ def trim_statics(lvl, meshes):
           f"{len(tops)} textures of top rows")
 
 
+# Statics with a long face cut in pieces: saturn/static_cuts/<level>.txt, a line "static face row[,row...]": the face of
+# the static's mesh (its number in the disc mesh, a textured quad whose texture runs down from A and B to D and C) cut
+# across at those rows of its texture, everywhere the static stands. The pieces draw the texture's own texels, so no
+# texture memory. For a face longer than a square of the wall it hangs on: it sorts by its middle, and seen from an angle
+# a square beside it is nearer and drew over its end (Natla's Mines, the beams over the tunnels).
+def static_cuts(name):
+    out = []
+    for words in level_lines("static_cuts", name):
+        if len(words) != 3:
+            raise ValueError(f"{name}: static cut {words}: 'static face row[,row...]'")
+        out.append((int(words[0]), int(words[1]), [int(r) for r in words[2].split(",")]))
+    return out
+
+
+def cut_statics(lvl, meshes):
+    """The level's static cuts made (static_cuts), in the meshes: each piece's texture an object texture of its own,
+    rows of the face's ('part_of' it, from its row 'first')."""
+    for static, face, rows in static_cuts(lvl.name):
+        where = f"{lvl.name}: static {static} face {face}"
+        base = next(s for s in lvl.static_meshes if s["id"] == static)
+        mesh = meshes[base["mesh"]]
+        kind, idx, flags = mesh.faces[face]
+        if kind not in (trsat.MESH_R_TEX, trsat.MESH_R_TRANSP) or not mesh.intensities:
+            raise ValueError(f"{where} isn't a textured quad, unflipped, of a mesh lit by intensities")
+        tex = flags >> 4
+        t = lvl.object_textures[tex]
+        at = [0, *rows, t["h"]]
+        if at != sorted(set(at)):
+            raise ValueError(f"{where}: rows {rows} of {t['h']}")
+        mesh.vertices, mesh.intensities, mesh.faces = list(mesh.vertices), list(mesh.intensities), list(mesh.faces)
+        ends = [tuple(idx[:2])]     # the corners along each cut: A's side, B's
+        for row in rows:
+            for upper, lower in ((idx[0], idx[3]), (idx[1], idx[2])):
+                p, q = mesh.vertices[upper], mesh.vertices[lower]
+                mesh.vertices.append(tuple(round(a + (b - a) * row / t["h"]) for a, b in zip(p, q)))
+                la, lb = mesh.intensities[upper], mesh.intensities[lower]
+                mesh.intensities.append(round(la + (lb - la) * row / t["h"]))
+            ends.append((len(mesh.vertices) - 2, len(mesh.vertices) - 1))
+        ends.append((idx[3], idx[2]))
+        for k, (first, last) in enumerate(zip(at, at[1:])):
+            skip, part = divmod(first * t["w"] // 2, 8)
+            if part:
+                raise ValueError(f"{where}: row {first} of texture {tex} ({t['w']} wide) isn't on 8 bytes")
+            # a texture's colour table is told from its texels' place
+            piece = dict(t, h=last - first, tile=t["tile"] + skip, clut=(t["clut"] - skip) & 0xFFFF, part_of=tex,
+                         first=first)
+            made = (kind, (*ends[k], ends[k + 1][1], ends[k + 1][0]),
+                    (len(lvl.object_textures) << 4) | (flags & 15))
+            lvl.object_textures.append(piece)
+            if k == 0:
+                mesh.faces[face] = made
+            else:
+                mesh.faces.append(made)
+        print(f"{where}: cut in {len(rows) + 1}")
+
+
 # Statics that hang from their room into another: saturn/static_parts/<level>.txt, a line
 # "room static to-room face[,face...]". The faces named (their numbers in the disc mesh) leave that placement's mesh
 # for a static of their own, placed in to-room at the same spot. A static is drawn while its room is in view, so a part
@@ -2107,6 +2163,9 @@ class TextureTable:
                 pix = (e[0] << 3) - VRAM_TEX_BASE
                 t = self.lvl.object_textures[key[1]]
                 h = self.lvl.object_textures[t["top_of"]]["h"] if "top_of" in t else e[2] & 0xFF    # a trim's top rows
+                if "part_of" in t:      # a cut's rows: with the whole texture
+                    pix -= t["first"] * t["w"] // 2
+                    h = self.lvl.object_textures[t["part_of"]]["h"]
                 blocks.setdefault((pix, (e[2] >> 8) * 8, h, self.sources[i][2]), []).append(i)
             elif key[0] == "turned":
                 t = self.lvl.object_textures[key[1]]
@@ -2369,6 +2428,7 @@ class Packer:
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
+        cut_statics(lvl, self.meshes)
         trim_statics(lvl, self.meshes)
         part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
