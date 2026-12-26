@@ -707,6 +707,16 @@ files (and PC TR1, which TRX plays) still have.
 - The original Saturn at 67900, -7168, 31000 in room 93, heading 0: the wall and ground are whole, as with the fix.
 - Cost: 32 bytes of program after all other code; where the eye is within its room's faces, the same first test answers. Slowed Mednafen, five views by the medipack: 30 fps before and after. Where the picture was nearly whole before, master 13.02 -> 13.21 ms; where much was missing, up to +2.5 ms for what is now drawn. Not run on the Saturn.
 
+### 482. Save crystals nearly black, hard to spot in dark places
+*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation at the same spots) - Fix: merged (crystal-glow, 2026-12-26) with Alan's OK, without a minimum glow for the darkest; not run on the Saturn*
+
+- Alan, 2026-12-26, in play on the Saturn: some crystals are hard to spot as they reflect their dark surroundings, the worst the Sanctuary's.
+- The PlayStation's crystal shows the screen itself, tinted: also the lit floor and walls between the camera and it. Ours shows a picture baked at the crystal, which left those out: one in a dark corner saw the corner alone.
+- **Fix:** `tools/crystalart.py` bakes each column of the picture from a camera 2,048 behind the crystal and 384 above, nearer where a wall is in the way. Same size, no game code changed. It is in every lighting's data, Original's too.
+- 67 of the 68 crystals from up to 8 sides, 275 views, computed: against the PlayStation's way, contrast with what is behind them off by 4.5 before, 3.1 after; in the 77 darkest views 3.3 before, 2.0 after.
+- In the game beside the PlayStation: LEVEL8C rooms 40, 15 and 21, LEVEL6 room 7, LEVEL5 room 27, and LEVEL8B room 59 for a bright one.
+- Still dark: LEVEL8C room 21, as on the PlayStation, and room 15, where the PlayStation's has brighter glints.
+
 ### 481. Red shadows under water
 *Merged b784896 (2026-12-26), Alan chose the milder strength: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*
 
