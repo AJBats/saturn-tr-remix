@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 482. Save crystals nearly black, hard to spot in dark places
-*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation at the same spots) - Fix: on branch crystal-glow (2026-12-26), waiting for Alan's OK; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation at the same spots) - Fix: merged (crystal-glow, 2026-12-26) with Alan's OK, without a minimum glow for the darkest; not run on the Saturn*
 
 - Alan, 2026-12-26, in play on the Saturn: some crystals are hard to spot as they reflect their dark surroundings, the worst the Sanctuary's.
 - The PlayStation's crystal shows the screen itself, tinted: also the lit floor and walls between the camera and it. Ours shows a picture baked at the crystal, which left those out: one in a dark corner saw the corner alone.
