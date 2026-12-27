@@ -825,7 +825,9 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_DETAIL_MIP     (1u << 18)
 #define FACE_DETAIL_QUAD_SHIFT  18
 #define FACE_TYPE_F         1
-#define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes
+#define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes (FACE_STEPPED: with FACE_DETAIL_WHOLE
+                                        // the bit is the slot's)
+#define FACE_STEPPED(flags) (((flags) & (FACE_STEPS | FACE_DETAIL_WHOLE)) == FACE_STEPS)
 #define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
 #define ROOM_FACE_KIND      0x0003FFFF  // a room face's record's texture and kind
 #define FACE_UNDER_KEPT   (1u << 23)  // in its record: a wall under a floor (facesroom.s FACE_UNDER_BYTE)
@@ -951,7 +953,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
     {
         // hue rows: the strength the brightest corner takes, each corner's red (facesroom.s .LhueRow)
 #ifdef FINE_LIGHT
-        const HueRow* const* rows = flags & FACE_STEPS ? gHue.byCode : gHue.byShade;
+        const HueRow* const* rows = FACE_STEPPED(flags) ? gHue.byCode : gHue.byShade;
 #else
         const HueRow* const* rows = gHue.byShade;
 #endif
@@ -988,7 +990,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
 #endif
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
-          flags & FACE_STEPS ? gStepShades :
+          FACE_STEPPED(flags) ? gStepShades :
 #endif
           roomShades(w[1]), a, b, c, d);
 #ifdef DEPTH_STUDY
