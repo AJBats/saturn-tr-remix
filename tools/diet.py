@@ -1109,8 +1109,9 @@ def level_diet(lvl, meshes, model_name):
     if getattr(lvl, "vine_merges", None):
         out.update(vine_merge_meshes(lvl.vine_merges, meshes, atlas))
     if getattr(lvl, "egg_still", None):
-        index, egg = lvl.egg_still
-        out[index] = egg_mesh(lvl, meshes, egg)
+        made, egg = lvl.egg_still
+        for index, faces in made:
+            out[index] = egg_mesh(lvl, meshes, egg, faces)
     # a seam's corners lie in the job its model's draws put before the mesh's:
     # nothing else may draw it
     seams = {i for i, dm in out.items() if dm.back}
@@ -1492,34 +1493,45 @@ def vine_merge_meshes(merges, meshes, atlas):
 EGG_WHOLE = [*range(9), 24]     # what a mutant egg draws till it hatches (object.h MutantEgg): its bowl, arms and shell
 
 
-def egg_still(lvl, meshes, egg, still):
+def egg_still(lvl, meshes, egg, still, parts=()):
     """A model of its own for an egg that waits, its first frame held: all it draws in one mesh, where it takes ten
     (lvl.models, lvl.anims, lvl.mesh_offsets and meshes grow; saturn/render.cpp renderModel draws it while the egg
     keeps to that frame). Two joints, the second never drawn: the renderer tests a model of more than one against the
-    portals. Kept as lvl.egg_still: (its mesh, the egg's model)."""
+    portals. parts: sets of its mesh's faces (egg_mesh's order), a model of each after it, for the places the others
+    can't show from (viewfaces.py). Kept as lvl.egg_still: ([(a mesh, its faces or None for all)], the egg's model)."""
     model = next((m for m in lvl.models if m["type"] == egg), None)
     if model is None:
         return
     first = lvl.anims[model["anim"]]
-    index = len(meshes)
-    lvl.models.append(dict(model, type=still, count=2, start=index, anim=len(lvl.anims)))
+    base, made = model["start"], []
+    for k, faces in enumerate([None, *parts]):
+        made.append((len(meshes), faces))
+        lvl.models.append(dict(model, type=still + k, count=2, start=len(meshes), anim=len(lvl.anims)))
+        for mesh in (base, base + 1):
+            meshes.append(meshes[mesh])
+            lvl.mesh_offsets.append(lvl.mesh_offsets[mesh])
     lvl.anims.append(dict(first, frame_end=first["frame_begin"], next_anim=len(lvl.anims),
                           next_frame=first["frame_begin"], states_count=0, commands_count=0))
-    base = model["start"]
-    for mesh in (base, base + 1):
-        meshes.append(meshes[mesh])
-        lvl.mesh_offsets.append(lvl.mesh_offsets[mesh])
-    lvl.egg_still = index, model
+    lvl.egg_still = made, model
 
 
-def egg_mesh(lvl, meshes, model):
-    """The egg's parts in one mesh (egg_still), in its root joint's space, in the order they are drawn."""
+def egg_mesh(lvl, meshes, model, faces=None):
+    """The egg's parts in one mesh (egg_still), in its root joint's space, in the order they are drawn; faces: those of
+    its faces alone, about the whole egg's centre, for it to be sorted the same."""
     parents, offsets = skeleton(lvl, model)
     pose = keyframes(lvl, model, model["anim"])[0]["r"]
     out = DietMesh(meshes[model["start"]])
     for j in EGG_WHOLE:
         out.add_mesh(meshes[model["start"] + j], model["start"] + j, held(parents, offsets, pose, j, 0) if j else None)
     out.center = [(min(v[k] for v in out.vertices) + max(v[k] for v in out.vertices)) // 2 for k in range(3)]
+    if faces is not None:
+        out.faces = [f for i, f in enumerate(out.faces) if i in faces]
+        used = sorted({i for f in out.faces for i in f[1]})
+        place = {i: k for k, i in enumerate(used)}
+        out.faces = [(f[0], tuple(place[i] for i in f[1]), *f[2:]) for f in out.faces]
+        out.vertices = [out.vertices[i] for i in used]
+        out.normals = out.normals and [out.normals[i] for i in used]
+        out.intensities = out.intensities and [out.intensities[i] for i in used]
     return out
 
 

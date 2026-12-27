@@ -232,17 +232,19 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
 }
 
 // The item as the renderer draws it. A mutant egg that waits holds its first frame: it is drawn whole in one mesh
-// (tools/diet.py egg_still), where its own model takes ten.
+// (tools/diet.py egg_still), where its own model takes ten, or in one of what can show from the camera's sector.
 static __attribute__((noinline, section(".eggstill"))) void itemDrawn(render::GameItem* to, const ItemObj* item)
 {
     memcpy(to, item, sizeof(*to));
     if (item->type != ITEM_MUTANT_EGG_SMALL || item->visibleMask != MUTANT_EGG_WHOLE)
         return;
-    const Model &still = level.models[ITEM_MUTANT_EGG_STILL];
+    const int32_t camera[3] = { gCameraViewPos.x, gCameraViewPos.y, gCameraViewPos.z };
+    const uint32 type = ITEM_MUTANT_EGG_STILL + render::viewEgg(uint32(item - items), camera);
+    const Model &still = level.models[type];
     if (still.count > 0 && item->animIndex == level.models[ITEM_MUTANT_EGG_SMALL].animIndex &&
         item->frameIndex == level.anims[item->animIndex].frameBegin)
     {
-        to->type = ITEM_MUTANT_EGG_STILL;
+        to->type = type;
         to->animIndex = still.animIndex;
         to->visibleMask = 1;
     }

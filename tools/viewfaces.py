@@ -18,9 +18,13 @@ The file, in world units, a box's sides multiples of 1024 and its heights of 256
                                     for 30 fps nearest to it. Without it, all that take anything off a view
     full MS                         a hall whose objects or fogged walls are dear themselves: the ms of rooms' faces that
                                     still leave its frame room for them, in place of FULL (and LIGHT, one more)
+    eggs N ITEM ...                 mutant eggs that wait (diet.py egg_still), each drawn without the faces that the rock and
+                                    the egg itself hide, by the sector: the best N sets of its faces to draw, for all of them
+
 and what make wrote: "at" and the six sides, a line a box; and a line a room, its faces' checksum (the packer
 stops if they have changed since: make it again), and its faces, q its quads and t its triangles in the room's
-order; and a line a still item, its place's checksum and its rectangles. A face alone can't show from any of the boxes; one with rectangles of sectors from the boxes that lie in
+order; and a line a still item, its place's checksum and its rectangles; and a line a set of an egg's faces ("drawn", a
+bit a face of diet.py egg_mesh's), and one an egg, its place's checksum and for each box its set, 0 all. A face alone can't show from any of the boxes; one with rectangles of sectors from the boxes that lie in
 them, each in hexadecimal as the game has it (renderer/types.h ViewFaces). Neighbouring boxes hide much the same
 faces, so a face takes 2 bytes and about 2.5 rectangles of 2, where a bit a box took it twelve and more.
 
@@ -43,6 +47,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STEP = 256          # the grid's
 ITEM = 0x8000       # with a still item's number in place of a room's (renderer/types.h VIEW_ITEM)
 STILL = 1300, 1100  # how far from its spot it may reach, fallen any way too, and how high
+EGG_LOOKS = 4       # the eggs' faces are looked for from one camera in so many
 ANY = 5             # places anywhere in the box, for each of the grid's
 
 
@@ -105,6 +110,8 @@ def read(name):
         if words and words[0] == "unseen":
             left[ITEM | int(words[1])] = int(words[2], 16), {("i", 0): [int(v, 16) for v in words[3:]]}
             continue
+        if words and words[0] in ("drawn", "egg"):
+            continue            # eggs'
         if words and words[0] == "room":
             left[int(words[1])] = int(words[2], 16), {
                 (w[0], int(w[1:].split(":")[0])): [int(v, 16) for v in w.split(":")[1].split(",")] if ":" in w else []
@@ -121,7 +128,7 @@ def read(name):
             rooms = [int(w) for w in words[1:]]
         elif words[0] == "most":
             most = int(words[1])
-        elif words[0] in ("stands", "still", "full"):
+        elif words[0] in ("stands", "still", "full", "eggs"):
             pass
         else:
             raise ValueError(f"{path(name)}: {line.strip()}")
@@ -129,6 +136,20 @@ def read(name):
                                      b[2:4] != boxes[0][1][2:4] for _, b in boxes):
         raise ValueError(f"{path(name)}: no boxes, no rooms, or a side out of step")
     return own, boxes, rooms, most, made, left
+
+
+def eggs(name):
+    """([a set of an egg's faces], {item: (checksum, a box's set each)}): the sets the packer makes a mesh each of."""
+    sets, of = [], {}
+    if os.path.exists(path(name)) and os.environ.get("VIEW_FACES") != "0":
+        for line in open(path(name), encoding="utf-8"):
+            words = line.split("#")[0].split()
+            if words and words[0] == "drawn":
+                bits = int(words[1], 16)
+                sets.append({i for i in range(bits.bit_length()) if bits >> i & 1})
+            elif words and words[0] == "egg":
+                of[int(words[1])] = int(words[2], 16), [int(v) for v in words[3]]
+    return sets, of
 
 
 def section(lvl):
@@ -161,13 +182,24 @@ def section(lvl):
             if at > 0xFFF or len(rects) > RECTS:
                 raise ValueError(f"{lvl.name} room {index}: face {kind}{i} doesn't fit renderer/types.h ViewFaces")
             words += [(kind == "t") << 15 | len(rects) << 12 | at] + rects
-    rooms_at = 14
+    rooms_at = 16
     sectors_at = rooms_at + 12 * len(entries)
     faces_at = sectors_at + 2 * nx
-    out = struct.pack(">4H4B2b", len(entries), rooms_at, sectors_at, faces_at, x0, z0, nx, nz, boxes[0][2] // 256,
-                      boxes[0][3] // 256) + b"".join(entries)
+    _, waiting = eggs(lvl.name)
+    eggs_at = faces_at + 2 * len(words) if waiting else 0
+    out = struct.pack(">4H4B2bH", len(entries), rooms_at, sectors_at, faces_at, x0, z0, nx, nz, boxes[0][2] // 256,
+                      boxes[0][3] // 256, eggs_at) + b"".join(entries)
     out += struct.pack(f">{nx}H", *(sum(1 << z for z in range(nz) if (x, z) in sectors) for x in range(nx)))
     out += struct.pack(f">{len(words)}H", *words)
+    for item, (check, of) in sorted(waiting.items()):
+        if spot(lvl, item) != check or len(of) != len(boxes):
+            raise ValueError(f"{lvl.name} item {item}: not as saturn/view_faces/{lvl.name}.txt was made: "
+                             f"python -I tools/viewfaces.py make {lvl.name}")
+        table = bytearray(8 * nx)
+        for (x, z), k in sectors.items():
+            table[8 * x + z // 2] |= of[k] << (0 if z & 1 else 4)
+        out += struct.pack(">H", item) + table
+    out += b"\xff\xff" * bool(waiting)
     print(f"{lvl.name}: {faces_in} faces of {len(entries)} rooms that can't show from some of {len(sectors)} sectors: "
           f"{len(out)} bytes")
     return out
@@ -426,6 +458,49 @@ def choose(views, hidden, boxes, most, full=FULL):
             [int(a[i] << 12 | 15 - b[i] << 8 | c[i] << 4 | 15 - d[i]) for i in some] for f, some in out.items()}
 
 
+def egg_faces(lvl, item):
+    """A waiting egg's faces where it stands, in egg_mesh's order: (corners, normal, whether it hides)."""
+    import numpy as np
+    import diet
+    import trsat
+    i = lvl.items[item]
+    model = next(m for m in lvl.models if m["type"] == i["type"])
+    mesh = diet.egg_mesh(lvl, trsat.meshes(lvl), model)
+    frame = diet.keyframes(lvl, model, model["anim"])[0]
+    turn = np.array(diet.rot(0, i["rotation"], 0)) @ np.array(diet.rot(*frame["r"][:3]))
+    at = np.array(diet.rot(0, i["rotation"], 0)) @ np.array(frame["p"]) + (i["x"], i["y"], i["z"])
+    points = np.array(mesh.vertices, float) @ turn.T + at
+    for ftype, corners_, *_ in mesh.faces:
+        p = points[list(corners_)]
+        yield p, np.cross(p[1] - p[0], p[2] - p[0]), ftype not in diet.TRANSP_TYPES
+
+
+def egg_sets(shown, front, most):
+    """Up to most sets of an egg's faces that make the least drawn, and each view's: shown and front, by view and face,
+    whether it shows and how much of the view's places it faces."""
+    import numpy as np
+    sets = [np.ones(shown.shape[1], bool)]
+
+    def drawn_with(s):
+        return np.where((shown & ~s).any(1), np.inf, (front * s).sum(1))
+    now = drawn_with(sets[0])
+    seeds = np.unique(shown, axis=0)
+    for _ in range(most):
+        best = None
+        for s in seeds:
+            while True:
+                gain = (now - np.minimum(now, drawn_with(s))).sum()
+                if best is None or gain > best[0]:
+                    best = gain, s
+                more = (shown & ~s).sum(1)
+                if not more.any() or s.sum() > 0.85 * len(s):
+                    break
+                s = s | shown[np.where(more, more, 1 << 30).argmin()]
+        sets.append(best[1])
+        now = np.minimum(now, drawn_with(best[1]))
+    return sets, np.array([drawn_with(s) for s in sets]).argmin(0)
+
+
 def floor(room, x, z):
     return room.sectors[int((x - room.x) // 1024) * room.z_sectors + int((z - room.z) // 1024)][3] * 256
 
@@ -442,6 +517,36 @@ def air(lvl, x, y, z):
                     return number
                 edge = number if edge is None else edge
     return edge
+
+
+def room_faces(room):
+    """A room's faces as viewfaces.c reads them, its quads first."""
+    import numpy as np
+    for some, n in ((room.quads, 4), (room.triangles, 3)):
+        for q in some:
+            p = np.array(corners(room, q, n), float)
+            normal = np.cross(p[1] - p[0], p[2] - p[0])
+            if n == 4 and not normal.any():
+                normal = np.cross(p[2] - p[0], p[3] - p[0])
+            yield (struct.pack("<ii", n, not (n == 4 and q[5])) + np.vstack([p] + [p[:1]] * (4 - n)).astype("<f4").tobytes() +
+                   normal.astype("<f4").tobytes())
+
+
+def looked(out, faces, cameras, of, boxes, parts):
+    """The pixels each box's cameras see of each face, by viewfaces.c in out, parts programs at once."""
+    import numpy as np
+    with open("faces.bin", "wb") as f:
+        f.write(struct.pack("<i", len(faces)) + b"".join(faces))
+    runs = []
+    for k in range(parts):
+        c, g = np.array(cameras[k::parts], "<f4"), of[k::parts].astype("<i4")
+        with open(f"cameras{k}.bin", "wb") as f:
+            f.write(struct.pack("<ii", len(c), boxes) + c.tobytes() + g.tobytes())
+        runs.append(subprocess.Popen([os.path.join(out, "viewfaces.exe"), "faces.bin", f"cameras{k}.bin", f"out{k}.bin"],
+                                     creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS))
+    if any([p.wait() for p in runs]):
+        sys.exit("viewfaces.c failed")
+    return np.sum([np.fromfile(f"out{k}.bin", "<i8").reshape(boxes, len(faces)) for k in range(parts)], axis=0)
 
 
 def make(name):
@@ -490,6 +595,7 @@ def make(name):
                     boxes.append(b)
                     cameras += some
     still = [int(w) for line in own if line.startswith("still") for w in line.split("#")[0].split()[1:]]
+    waiting = [int(w) for line in own if line.startswith("eggs") for w in line.split("#")[0].split()[1:]]
     stands = [[int(w) for w in line.split("#")[0].split()[1:]] for line in own if line.startswith("stands")]
     held = []
     for look in looking(lvl, stands, rng, LOOKED) if stands else ():
@@ -515,35 +621,14 @@ def make(name):
         with open(cache, "rb") as f:
             shown, views = pickle.load(f)
     for state, present in enumerate([] if shown else [rooms] + [swapped] * (swapped != rooms)):
-        faces, ids = [], []
-        for r in present:
-            room = lvl.rooms[r]
-            for kind, some, n in (("q", room.quads, 4), ("t", room.triangles, 3)):
-                for i, q in enumerate(some):
-                    p = np.array(corners(room, q, n), float)
-                    normal = np.cross(p[1] - p[0], p[2] - p[0])
-                    if n == 4 and not normal.any():
-                        normal = np.cross(p[2] - p[0], p[3] - p[0])
-                    solid = not (n == 4 and q[5])
-                    faces.append(struct.pack("<ii", n, solid) + np.vstack([p] + [p[:1]] * (4 - n)).astype("<f4").tobytes() +
-                                 normal.astype("<f4").tobytes())
-                    ids.append((r, kind, i))
+        faces = [face for r in present for face in room_faces(lvl.rooms[r])]
+        ids = [(r, kind, i) for r in present for kind, some in (("q", lvl.rooms[r].quads), ("t", lvl.rooms[r].triangles))
+               for i in range(len(some))]
         for i in still:
             for p, normal in bounds(lvl, i):
                 faces.append(struct.pack("<ii", 4, 0) + p.astype("<f4").tobytes() + normal.astype("<f4").tobytes())
                 ids.append((ITEM | i, "i", 0))
-        with open(f"faces{state}.bin", "wb") as f:
-            f.write(struct.pack("<i", len(faces)) + b"".join(faces))
-        runs = []
-        for k in range(parts):
-            c, g = np.array(cameras[k::parts], "<f4"), of[k::parts].astype("<i4")
-            with open(f"cameras{k}.bin", "wb") as f:
-                f.write(struct.pack("<ii", len(c), len(boxes)) + c.tobytes() + g.tobytes())
-            runs.append(subprocess.Popen([os.path.join(out, "viewfaces.exe"), f"faces{state}.bin", f"cameras{k}.bin", f"out{state}_{k}.bin"],
-                                         creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS))
-        if any([p.wait() for p in runs]):
-            sys.exit("viewfaces.c failed")
-        got = np.sum([np.fromfile(f"out{state}_{k}.bin", "<i8").reshape(len(boxes), len(faces)) for k in range(parts)], axis=0)
+        got = looked(out, faces, cameras, of, len(boxes), parts)
         for i, face in enumerate(ids):
             shown[face] = shown.get(face, 0) + got[:, i]
     if not views:
@@ -556,6 +641,40 @@ def make(name):
                 views = sum(pool.map(loads, [(lvl, boxes, some[k::parts]) for k in range(parts)]), [])
     with open(cache, "wb") as f:
         pickle.dump((shown, views), f)
+    # the eggs: each behind the rooms' faces and its own alone
+    if waiting:
+        most, waiting = waiting[0], waiting[1:]
+        bodies = [list(egg_faces(lvl, i)) for i in waiting]
+        key = zlib.crc32(repr([spot(lvl, i) for i in waiting]).encode() + repr(bodies).encode(), key)
+        cache = f"{name}_eggs_{key:08x}.pkl"
+        if os.path.exists(cache):
+            with open(cache, "rb") as f:
+                there = pickle.load(f)
+        else:
+            there = 0
+            for state, present in enumerate([rooms] + [swapped] * (swapped != rooms)):
+                faces = [face for r in present for face in room_faces(lvl.rooms[r])]
+                rock = len(faces)
+                faces += [struct.pack("<ii", len(p), 2 * n + 2 + hides) +
+                          np.vstack([p] + [p[:1]] * (4 - len(p))).astype("<f4").tobytes() + normal.astype("<f4").tobytes()
+                          for n, body in enumerate(bodies) for p, normal, hides in body]
+                there = there + looked(out, faces, cameras[::EGG_LOOKS], of[::EGG_LOOKS], len(boxes), parts)[:, rock:]
+            with open(cache, "wb") as f:
+                pickle.dump(there, f)
+        n = len(bodies[0])
+        shown_ = np.vstack([there[:, k * n:(k + 1) * n] > 0 for k in range(len(waiting))])
+        front = []
+        for body in bodies:
+            first, normals = np.array([p[0] for p, _, _ in body]), np.array([m for _, m, _ in body])
+            for k in range(len(boxes)):
+                some = np.array(cameras)[of == k][::EGG_LOOKS]
+                front.append((((first[None] - some[:, None]) * normals[None]).sum(2) > 0).mean(0))
+        front = np.array(front)
+        sets, chosen = egg_sets(shown_, front, most)
+        drawn_, all_ = (front * np.array(sets)[chosen]).sum(1).mean(), front.sum(1).mean()
+        print(f"{len(waiting)} eggs of {n} faces, {all_:.0f} of them turned to a camera and {(front * shown_).sum(1).mean():.0f} "
+              f"seen: {drawn_:.0f} drawn with sets of {', '.join(str(int(s.sum())) for s in sets[1:])}")
+        chosen = chosen.reshape(len(waiting), len(boxes))
     os.chdir(here)
 
     # the boxes with a view heavy enough, all of them if none has, and the faces worth leaving out there
@@ -577,6 +696,11 @@ def make(name):
             print(f"room {r}: {len(faces)} faces")
             f.write(f"room {r} {checksum(lvl.rooms[r]):08x} {' '.join(faces)}\n")
         x0, z0, nx, nz, sectors = grid(boxes)
+        if waiting:
+            for s in sets[1:]:
+                f.write(f"drawn {sum(1 << int(i) for i in np.flatnonzero(s)):x}\n")
+            for i, of_ in zip(waiting, chosen):
+                f.write(f"egg {i} {spot(lvl, i):08x} {''.join(str(of_[k]) for k in left)}\n")
         for i in still:
             cells = {s for s, k in sectors.items() if shown[(ITEM | i, "i", 0)][left[k]] == 0}
             rects = cover(cells, {(x, z) for x in range(nx) for z in range(nz)} - set(sectors), nx, nz)
