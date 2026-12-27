@@ -471,12 +471,15 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(con
 }
 
 // A pickup's sprite, the last call made: before the middle of its square of the floor as Lara's shadow is, or the
-// near half of the square covers what of it hangs below its place.
+// near half of the square covers what of it hangs below its place. Seen from under that floor, which then isn't
+// drawn, it goes farther instead: behind the front of the ledge it lies on.
 __attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const ItemObj* item)
 {
     if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
         return;
-    gCalls[gCallCount - 1].args[5] = -20 * int32(shadowBuckets(item, item->pos.y) >> MESH_ON_FLOOR_SHIFT);    // 19.5 units a bucket
+    enum { UNDER_FARTHER = 120 };
+    gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER
+        : -20 * int32(shadowBuckets(item, item->pos.y) >> MESH_ON_FLOOR_SHIFT);    // 19.5 units a bucket
 }
 
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
