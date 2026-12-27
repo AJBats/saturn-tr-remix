@@ -259,6 +259,27 @@ bool levelStartTake(LevelID id)
 }
 #endif
 
+// The Graphics choices saved with the progress (gProgress) taken, but for those the player has changed since
+// power-on: a saved game's, loaded at its position or at a level's start from the passport's list.
+void progressGraphics()
+{
+    if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
+        gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    if (!(gGraphicsChanged & GRAPHICS_ANTI_CRUNCH))
+        gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
+    gAntiCrunchWanted &= gPs1ColoursWanted;     // Off at Original, whichever choice the load kept
+#ifdef HUE_ROWS
+    if (!(gGraphicsChanged & GRAPHICS_HUE))
+        gHueWanted = (gProgress.ps1Colours >> 2) & 1;
+    gHueWanted &= gPs1ColoursWanted & ~gAntiCrunchWanted;
+#endif
+    if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
+        gShadowsOriginal = gProgress.shadows & 1;
+    if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
+        gResolutionTall = gProgress.shadows >> 1 & 1;
+    renderShadows();
+}
+
 // The saved game's progress and level, for the passport's list; the game
 // played stays as it is (the file is read whole over the save buffer, whose
 // item data is only ever a save's or a load's).
