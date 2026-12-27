@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 486. A level chosen from Load Game's list starts without the save's Graphics choices
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch save-settings, not merged; the Saturn not run*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (save-settings, 2026-12-26) with Alan's OK; the Saturn not run*
 
 - Alan, 2026-12-26, on the Saturn: a save from the start of Atlantis came up in 224p with additive light, not in the 240p with Multiply Light it was played in. Both had loaded right before.
 - **Cause:** the file holds the choices (`Progress.ps1Colours`, `shadows`), but only `osLoadGame`, the way to "Current Position", took them. A level's row in the list, the only way into a save made at a level's end, copied the progress and left the choices as at power-on. The next save then wrote those over the player's. Lighting, Anti-Crunch and Shadows were lost the same way.
