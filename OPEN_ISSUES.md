@@ -697,7 +697,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-squares, unmerged; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
 
 - Alan, 2026-12-26, with a video of LEVEL10B room 7 (the bookshelves): the textures look crushed, depending how far Lara is.
 - **Cause:** ours, on main too. A face takes one darkening strength, its brightest corner's, and the corners differ by moving along the colour rows, 16 entries at most. With one bright corner and dark others the dark ones ran off the rows' end, to black. Near, the wall is cut in four and each part takes its own strength, so it was whole again.
@@ -706,7 +706,7 @@ files (and PC TR1, which TRX plays) still have.
 - Cost, Mednafen with both caches, three places in LEVEL10B: master +0.02 ms at most, slave +0.09, VDP1 none.
 
 ### 487. With Multiply Light, whole wall squares too dark
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-squares, unmerged; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
 
 - Alan, 2026-12-26, with a video of LEVEL10B room 9 (the egg hall's door), on the New Order build.
 - **Cause:** ours. In a face's flags FACE_STEPS (a near piece, its corners' shades are step codes) is a bit of the cached slot's number, which a face drawn whole by the C path carries there. With that bit set in its slot, its shades were read as step codes. In since ea400f6 (December 3).
