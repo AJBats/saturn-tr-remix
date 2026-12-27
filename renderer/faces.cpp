@@ -947,7 +947,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         shading = SHADE_FAR;    // its mean colour alone, a palette number: as in the dry
     }
     if (gHue.byShade && shading == SHADE_WATER) {
-        w[1] += ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
+        w[1] = (w[1] & ~HUE_ROOM) + ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
     }
     if (gHue.byShade && shading != SHADE_WATER)
     {
@@ -962,11 +962,26 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         const uint16_t* row = (const uint16_t*)(of + 1);
         const bool textured = w[1] & (PMOD_LUT16 << 16);    // else its mean colour alone, on the coarse rows
         int32_t flat = textured ? 1 : -1;
+        const int32_t room = textured ? 16 + (w[1] & HUE_ROOM) * 4 : 0;
+        if (textured) {
+            w[1] &= ~HUE_ROOM;
+        }
         if (textured && darkest <= of->limit)
         {
             w[1] += of->delta;
             row = (const uint16_t*)((const uint8_t*)of + of->fine);
             flat = of->flat;
+        }
+        else if (textured)
+        {
+            const int32_t brightest = min(min(a->g, b->g), min(c->g, d->g));
+            while ((row[darkest] & 31) <= HUE_DARK_RED && ((row[brightest] >> 10) & 31) != 16 + HUE_STRENGTHS - 1)
+            {
+                const uint16_t* next = row + of->fine - sizeof(HueRow) / 2;     // the row after, as long
+                if ((next[brightest] & 31) > room)
+                    break;
+                row = next;
+            }
         }
         uint32_t e[4] = { row[a->g], row[b->g], row[c->g], row[d->g] };
         if (list.shade && int32_t(max(max(e[0], e[1]), max(e[2], e[3])) - min(min(e[0], e[1]), min(e[2], e[3]))) <= flat)
