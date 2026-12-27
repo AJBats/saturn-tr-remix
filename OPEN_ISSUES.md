@@ -723,6 +723,7 @@ files (and PC TR1, which TRX plays) still have.
 - **Where:** main has the same code, but no square was seen there at three places by the door; New Order sends every wall under a floor down the C path, so it shows. Read from the code, not from the egg hall's fix.
 - **Fix:** `FACE_STEPPED` (`renderer/faces.cpp`) asks that the face isn't a whole one. Both ways of lighting use it.
 - Seen, Mednafen, New Order: two views with dark squares before, none after.
+
 ### 486. A level chosen from Load Game's list starts without the save's Graphics choices
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (save-settings, 2026-12-26) with Alan's OK; the Saturn not run*
 
