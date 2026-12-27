@@ -129,6 +129,12 @@ struct HueRow
     int32_t flat;                   // +12 fine corners at most this many entries apart draw their mean through a
                                     //     copy of the colour table (coarse: 1)
 };
+// A room texture's colour table address on a hue level holds in its low 2 bits, which are 0 otherwise, how far its
+// colours may go up their rows before they are cut at full: HUE_ROOM x 4 entries, a strength each (tools/pack_hue.py).
+// On the coarse words, with the darkest corner's red at HUE_DARK_RED or less, where texels would run out below their row's
+// first entry and go black, the face takes that many strengths darker and its brightest corner moves them up.
+#define HUE_ROOM        3
+#define HUE_DARK_RED    8       // of gouraud's 16 for none
 #define HUE_ROW_BYTES(n)    (sizeof(render::HueRow) + (n) * 2 * 2)
 #define HUE_BYTES       (HUE_ROWS_EACH * (HUE_ROW_BYTES(HUE_CODES) + HUE_ROW_BYTES(ROOM_SHADES)) + \
                          (HUE_CODES + ROOM_SHADES + 2 * HUE_HEADER) * 4 + ROOM_SHADES)
