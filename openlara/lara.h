@@ -3987,7 +3987,8 @@ struct Lara : ItemObj
 #ifdef FLY_TEST
     // Swim mode (common.h FLY_TEST): turned on, she swims through the air as
     // under water (Jump held to swim on); turned off, she lands, or swims on
-    // in water. Nothing hurts her meanwhile, and she passes shut doors.
+    // in water. Nothing hurts her meanwhile, and she passes shut doors and
+    // objects (room.h gFlyPass); the level's own walls and floors stop her.
     void flyStart()
     {
         extraL->dozy = true;
@@ -4027,7 +4028,7 @@ struct Lara : ItemObj
         } else if (!gFly && extraL->dozy) {
             flyLand();
         }
-        if (gFly)
+        if (LARA_SAFE)
         {
             health = LARA_MAX_HEALTH;
             oxygen = LARA_MAX_OXYGEN;
@@ -4042,6 +4043,7 @@ struct Lara : ItemObj
         updateInput();
     #ifdef FLY_TEST
         flyUpdate();
+        gFlyPass = (gFly && extraL->dozy) ? cpuState() : NULL;
     #endif
 
         // dead, GAME OVER comes up after 10 s, or after 2 s at any button
@@ -4118,6 +4120,11 @@ struct Lara : ItemObj
         updateRoom(offset);
 
         const Sector* sector = room->getSector(pos.x, pos.z);
+    #ifdef FLY_TEST
+        if (FLY_PASS) {
+            sector = flySector(sector);
+        }
+    #endif
         bool badPos = (sector->floor == NO_FLOOR);
 
         //if (!badPos) {
@@ -4130,6 +4137,9 @@ struct Lara : ItemObj
             pos = oldPos;
             updateRoom(offset);
         }
+    #ifdef FLY_TEST
+        gFlyPass = NULL;
+    #endif
 
         updateWeapon();
 
