@@ -351,6 +351,30 @@ def under_floors(lvl, room):
     return out
 
 
+EGGS = 163, 181         # the mutants' eggs' items, the small and the big
+EGG_MIDDLE = 400        # one's middle, over its place
+EGG_REACH = 1100        # as far as its arms go from there, about
+
+
+def egg_walls(lvl, room):
+    """The room's walls an egg hangs before, on the side they show: their corners. Such a wall never hides the egg, but
+    a tall one comes towards a camera that looks down at it, and its middle is nearer than the egg (Atlantis's lava hall)."""
+    eggs = [(i["x"], i["y"] - EGG_MIDDLE, i["z"]) for i in lvl.items if i["type"] in EGGS]
+    out = set()
+    for q in room.quads if eggs else ():
+        p = [(room.vertices[i][0] + room.x, room.vertices[i][1], room.vertices[i][2] + room.z) for i in q[:4]]
+        e1, e2 = [[p[k][a] - p[0][a] for a in range(3)] for k in (1, 2)]
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        size = sum(c * c for c in n) ** 0.5
+        if not size or abs(n[1]) > size / 2:
+            continue
+        for egg in eggs:
+            before = -sum(n[a] * (egg[a] - p[0][a]) for a in range(3)) / size      # its normal points away from who sees it
+            if 0 < before < EGG_REACH and all(min(c[a] for c in p) - EGG_REACH < egg[a] < max(c[a] for c in p) + EGG_REACH for a in range(3)):
+                out.add(tuple(q[:4]))
+    return out
+
+
 def sort_room_quads(packed, quads, apart=()):
     """The quads facing +x, -x, +y, -y, +z and -z, each run sorted by its
     plane's coordinate, then the rest, those of apart too; with the six runs' lengths."""
@@ -2504,7 +2528,7 @@ class Packer:
             dip_quads = getattr(room, "dip_quads", [])
             dip_triangles = getattr(room, "dip_triangles", [])
             lids = getattr(room, "lids", set())
-            under = under_floors(lvl, room) | lids
+            under = under_floors(lvl, room) | egg_walls(lvl, room) | lids
             room_quads, facing = sort_room_quads(packed, [q for q in room.quads[:len(room.quads) - masks] if q not in dip_quads], under)
             room_quads = room_quads + list(dip_quads) + room.quads[len(room.quads) - masks:]
 
