@@ -823,7 +823,9 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_DETAIL_MIP     (1u << 18)
 #define FACE_DETAIL_QUAD_SHIFT  18
 #define FACE_TYPE_F         1
-#define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes
+#define FACE_STEPS          (1u << 22)  // a near piece: its corners' shades are step codes (FACE_STEPPED: with FACE_DETAIL_WHOLE
+                                        // the bit is the slot's)
+#define FACE_STEPPED(flags) (((flags) & (FACE_STEPS | FACE_DETAIL_WHOLE)) == FACE_STEPS)
 #define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
 #define ROOM_FACE_KIND      0x0003FFFF  // a room face's record's texture and kind
 #define FACE_NEAREST_KEPT   (1u << 23)  // in its record: measured by its nearest corner (facesroom.s FACE_NEAREST_BYTE)
@@ -940,13 +942,13 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         shading = SHADE_FAR;    // its mean colour alone, a palette number: as in the dry
     }
     if (gHue.byShade && shading == SHADE_WATER) {
-        w[1] += ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
+        w[1] = (w[1] & ~HUE_ROOM) + ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
     }
     if (gHue.byShade && shading != SHADE_WATER)
     {
         // hue rows: the strength the brightest corner takes, each corner's red (facesroom.s .LhueRow)
 #ifdef FINE_LIGHT
-        const HueRow* const* rows = flags & FACE_STEPS ? gHue.byCode : gHue.byShade;
+        const HueRow* const* rows = FACE_STEPPED(flags) ? gHue.byCode : gHue.byShade;
 #else
         const HueRow* const* rows = gHue.byShade;
 #endif
@@ -955,11 +957,26 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         const uint16_t* row = (const uint16_t*)(of + 1);
         const bool textured = w[1] & (PMOD_LUT16 << 16);    // else its mean colour alone, on the coarse rows
         int32_t flat = textured ? 1 : -1;
+        const int32_t room = textured ? 16 + (w[1] & HUE_ROOM) * 4 : 0;
+        if (textured) {
+            w[1] &= ~HUE_ROOM;
+        }
         if (textured && darkest <= of->limit)
         {
             w[1] += of->delta;
             row = (const uint16_t*)((const uint8_t*)of + of->fine);
             flat = of->flat;
+        }
+        else if (textured)
+        {
+            const int32_t brightest = min(min(a->g, b->g), min(c->g, d->g));
+            while ((row[darkest] & 31) <= HUE_DARK_RED && ((row[brightest] >> 10) & 31) != 16 + HUE_STRENGTHS - 1)
+            {
+                const uint16_t* next = row + of->fine - sizeof(HueRow) / 2;     // the row after, as long
+                if ((next[brightest] & 31) > room)
+                    break;
+                row = next;
+            }
         }
         uint32_t e[4] = { row[a->g], row[b->g], row[c->g], row[d->g] };
         if (list.shade && int32_t(max(max(e[0], e[1]), max(e[2], e[3])) - min(min(e[0], e[1]), min(e[2], e[3]))) <= flat)
@@ -983,7 +1000,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
 #endif
     shade(list, w[1], ((w[1] >> 16) & 0x3F) == (PMOD_LUT16 | PMOD_GOURAUD), shading,
 #ifdef FINE_LIGHT
-          flags & FACE_STEPS ? gStepShades :
+          FACE_STEPPED(flags) ? gStepShades :
 #endif
           roomShades(w[1]), a, b, c, d);
 #ifdef DEPTH_STUDY

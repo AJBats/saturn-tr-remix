@@ -706,6 +706,24 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-26, with a video of LEVEL10B room 7 (the bookshelves): the textures look crushed, depending how far Lara is.
+- **Cause:** ours, on main too. A face takes one darkening strength, its brightest corner's, and the corners differ by moving along the colour rows, 16 entries at most. With one bright corner and dark others the dark ones ran off the rows' end, to black. Near, the wall is cut in four and each part takes its own strength, so it was whole again.
+- **Fix (HUE_ROOM):** such a face takes a darker strength and its bright corner moves up its texture's row instead, as far as the texture has room: `tools/pack_hue.py` puts that room, 0 to 3 strengths, in the low 2 bits of a room texture's `colr` (at most 12% of its texels cut at full). `faces.cpp` and `facesroom.s` alike.
+- Seen, Mednafen, before and after: four distances in room 7, clean. The 14 other levels of the list at up to 6 places, two ways each: small dark patches filled in at some, nothing worse found, and no colour table address carried the 2 bits to VDP1. Without Multiply Light seven places of LEVEL10B are the same to the pixel.
+- Cost, Mednafen with both caches, three places in LEVEL10B: master +0.02 ms at most, slave +0.09, VDP1 none.
+
+### 487. With Multiply Light, whole wall squares too dark
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-26, with a video of LEVEL10B room 9 (the egg hall's door), on the New Order build.
+- **Cause:** ours. In a face's flags FACE_STEPS (a near piece, its corners' shades are step codes) is a bit of the cached slot's number, which a face drawn whole by the C path carries there. With that bit set in its slot, its shades were read as step codes. In since ea400f6 (December 3).
+- **Where:** main has the same code, but no square was seen there at three places by the door; New Order sends every wall under a floor down the C path, so it shows. Read from the code, not from the egg hall's fix.
+- **Fix:** `FACE_STEPPED` (`renderer/faces.cpp`) asks that the face isn't a whole one. Both ways of lighting use it.
+- Seen, Mednafen, New Order: two views with dark squares before, none after.
+
 ### 486. A level chosen from Load Game's list starts without the save's Graphics choices
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (save-settings, 2026-12-26) with Alan's OK; the Saturn not run*
 
