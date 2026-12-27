@@ -696,6 +696,14 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 486. A level chosen from Load Game's list starts without the save's Graphics choices
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch save-settings, not merged; the Saturn not run*
+
+- Alan, 2026-12-26, on the Saturn: a save from the start of Atlantis came up in 224p with additive light, not in the 240p with Multiply Light it was played in. Both had loaded right before.
+- **Cause:** the file holds the choices (`Progress.ps1Colours`, `shadows`), but only `osLoadGame`, the way to "Current Position", took them. A level's row in the list, the only way into a save made at a level's end, copied the progress and left the choices as at power-on. The next save then wrote those over the player's. Lighting, Anti-Crunch and Shadows were lost the same way.
+- **Fix:** `progressGraphics` (`openlara/game.h`) takes them on both ways. A choice changed since power-on still wins over the file's. The file's layout is the same.
+- Mednafen, a save made at "Save Game?" before Atlantis by the disc without the fix, with 240p and Multiply Light, loaded after a power cycle: without the fix 224 lines and PS1DATA, with it 240 lines and HUEDATA. "Current Position" gives both too, and a Resolution marked as changed since power-on is kept.
+
 ### 485. The game stands still for a moment when a flip map swaps rooms: past the mine car in Natla's Mines, both ways
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (flip-hitch, 2026-12-26) with Alan's OK, who played it on the Saturn the same day: "looked good"*
 
