@@ -197,26 +197,14 @@ bool osBackupOn()
     return backupOn();
 }
 
+void progressGraphics();    // game.h (not in common.h: the packer reads that, and would pack every level again)
+
 bool osLoadGame()
 {
     if (!osReadSave())
         return false;
 
-    if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
-        gPs1ColoursWanted = gProgress.ps1Colours & 1;
-    if (!(gGraphicsChanged & GRAPHICS_ANTI_CRUNCH))
-        gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
-    gAntiCrunchWanted &= gPs1ColoursWanted;     // Off at Original, whichever choice the load kept
-#ifdef HUE_ROWS
-    if (!(gGraphicsChanged & GRAPHICS_HUE))
-        gHueWanted = (gProgress.ps1Colours >> 2) & 1;
-    gHueWanted &= gPs1ColoursWanted & ~gAntiCrunchWanted;
-#endif
-    if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
-        gShadowsOriginal = gProgress.shadows & 1;
-    if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
-        gResolutionTall = gProgress.shadows >> 1 & 1;
-    renderShadows();
+    progressGraphics();
     gSkipVideo = true;
     return true;
 }
