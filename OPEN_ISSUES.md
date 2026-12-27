@@ -596,7 +596,7 @@ files (and PC TR1, which TRX plays) still have.
 - 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
 ### 489. Atlantis: pulling an underwater lever plays its sound twice
-*Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; not merged, not run on the Saturn*
+*Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*
 
 - Alan, 2026-12-26, playing on the Saturn: the pull sound came twice at an underwater lever of Atlantis after a save crystal. The photo's red panel is behind item 62 (room 29).
 - **Cause:** issue 400's fault in another object. Atlantis is the one level whose underwater lever (object 56) plays the pull, sound 61, itself: at frames 59 and 60 of its two pull animations. Lara's underwater pull (her animation 129) plays it at frame 58 in every level. Both discs' files have the same. The two play from different places, so neither the original's slots nor ours take them for one sound.
