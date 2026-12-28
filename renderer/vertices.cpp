@@ -432,12 +432,36 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
-uint16_t gFeetMeshes[4];
+uint16_t gFeetMeshes[5];
+
+// Whether one of Lara's shins is seen behind the rest of her: farther than her hips and little below them on the frame.
+// Ahead of her for the shadow's sake it would be drawn over her, so all of her goes ahead then. hips: her first draw.
+static __attribute__((section(".blockdraw"), noinline)) bool shinBehind(uint32_t hips)
+{
+    enum { BELOW = 250, FARTHER = -50, SHIN_LEFT = 2, SHIN_RIGHT = 5 };
+    const int32_t* root = gXforms[hips].m;
+    for (uint32_t leg = SHIN_LEFT; leg <= SHIN_RIGHT; leg += SHIN_RIGHT - SHIN_LEFT)
+    {
+        // the middle of knee and ankle, the shin's place and the foot's
+        const int32_t* knee = gXforms[hips + leg].m;
+        const int32_t* ankle = gXforms[hips + leg + 1].m;
+        if (((knee[11] + ankle[11]) >> 1) - root[11] > FARTHER * (1 << FIXED_SHIFT) &&
+            ((knee[7] + ankle[7]) >> 1) - root[7] < BELOW << FIXED_SHIFT)
+            return true;
+    }
+    return false;
+}
 
 __attribute__((section(".blockdraw"))) uint32_t verticesFlagsOf(uint32_t draw)      // what a push block, a door or Lara asks
 {
     const uint32_t flags = gDraws[draw].flags;
     if ((flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_FEET)) != (MESH_SORTED_NEAR | MESH_FEET))
+        return flags;
+    static bool behind;
+    if (gDraws[draw].mesh == gFeetMeshes[4]) {
+        behind = gJobOfDraw[draw] >= 0 && !jobBody(gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)]) && shinBehind(draw);
+    }
+    if (behind)
         return flags;
     for (uint32_t i = 0; i < 4; i++)
     {

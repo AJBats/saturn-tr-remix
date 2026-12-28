@@ -351,7 +351,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_TOP_BUCKETS    6       // ... or with MESH_SORTED_NEAR: only what stands on it (QUAD_ON_TOP), so much nearer
 #define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
 #define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
-#define MESH_FEET           8u      // ... that for her feet and shins alone (verticesFlagsOf): they stand on the shadow
+#define MESH_FEET           8u      // ... that for her feet and shins alone, as they stand on the shadow, or for all of
+                                    // her while a shin is behind the rest of her (verticesFlagsOf)
 #define MESH_FEET_BUCKETS   9       // ... and that much past the shadow, whose own near edge is up to 170 nearer than its middle
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
