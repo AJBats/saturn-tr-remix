@@ -90,6 +90,7 @@ static const uint8 kControlMethods[3][8] = {
 };
 
 extern uint8 gFinished;     // game.h
+void osMarkFinished();      // saturn/os.cpp
 
 enum PassportPage {
     PASSPORT_PAGE_LOAD_GAME,
@@ -894,6 +895,9 @@ struct Inventory
 
         if (optionIndex == 1)
         {
+            if (saveProgressOnly && gFinished) {
+                osMarkFinished();   // New Game+ stays offered without this save
+            }
             closeSave(false);
             return;
         }
