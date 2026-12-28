@@ -124,17 +124,23 @@ extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 struct HueRow
 {
     uint32_t delta;                 // +0 the fine tables' distance from the coarse, in 8 bytes
-    int32_t limit;                  // +4 the darkest corner's shade or code still fine (-1: none)
+    uint32_t next;                  // +4 the row of the next strength, from this (0: the last)
     uint32_t fine;                  // +8 the fine words, from this
-    int32_t flat;                   // +12 fine corners at most this many entries apart draw their mean through a
-                                    //     copy of the colour table (coarse: 1)
+    uint8_t limit[4];               // +12 by HUE_REACH: the darkest corner's shade or code still fine
 };
-// A room texture's colour table address on a hue level holds in its low 2 bits, which are 0 otherwise, how far its
-// colours may go up their rows before they are cut at full: HUE_ROOM x 4 entries, a strength each (tools/pack_hue.py).
-// On the coarse words, with the darkest corner's red at HUE_DARK_RED or less, where texels would run out below their row's
-// first entry and go black, the face takes that many strengths darker and its brightest corner moves them up.
-#define HUE_ROOM        3
-#define HUE_DARK_RED    8       // of gouraud's 16 for none
+// Texels a corner's red would take below their row's first entry stay on it: too bright, or black on a row that ends
+// there. So a room texture's colour table address on a hue level holds in its low 2 bits, 0 otherwise, how low the red may
+// go on the fine words: HUE_LEAST_RED(reach) (tools/pack_hue.py picks it, huerows.py face_words goes by these rules too).
+// A face whose darkest corner's is lower takes darker strengths until it isn't, its brightest corner moving the
+// texels up instead, to HUE_FINE_RED at most; if that isn't enough, the coarse words, where it takes darker strengths while
+// the darkest corner's red is HUE_DARK_RED or less and the brightest's stays within HUE_COARSE_RED.
+#define HUE_REACH       3
+#define HUE_LEAST_RED(reach)    (1 + 4 * (reach))   // of gouraud's 16 for none
+#define HUE_FINE_RED    28
+#define HUE_COARSE_RED  24
+#define HUE_DARK_RED    8
+#define HUE_FINE_FLAT   2       // fine corners at most this many entries apart draw their mean through a copy of the
+                                // colour table (coarse: 1)
 #define HUE_ROW_BYTES(n)    (sizeof(render::HueRow) + (n) * 2 * 2)
 #define HUE_BYTES       (HUE_ROWS_EACH * (HUE_ROW_BYTES(HUE_CODES) + HUE_ROW_BYTES(ROOM_SHADES)) + \
                          (HUE_CODES + ROOM_SHADES + 2 * HUE_HEADER) * 4 + ROOM_SHADES)

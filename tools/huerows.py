@@ -382,6 +382,86 @@ class Ladder:
         return self.words[c]
 
 
+# How a face's corners take the rows, as renderer/faces.cpp hueRow and roomCorners do (faces.h HUE_REACH)
+KEPT = (32, 22, 15, 10, 7, 5, 3, 2)                             # gHueStrengths
+STRENGTH_CODES = (0, 0, -16, -32, -49, -64, -78, -99, -116)     # kHueStrengthCodes by row: rows 0 and 1 whole
+FINE_RED, COARSE_RED, DARK_RED = 28, 24, 8
+REACHES = 4
+least_red = lambda reach: 1 + 4 * reach
+FINE_REDS = [[-99 if c == 255 else ((HUE_CODE0 - c - s) * 456 + 512 >> 10) + 16 for c in range(256)] for s in STRENGTH_CODES]
+COARSE_REDS = [[-99 if c == 255 else (HUE_CODE0 - c - s + 2 >> 2) + 16 for c in range(256)] for s in STRENGTH_CODES]
+FIRST_ROW = [0 if c < HUE_CODE0 else max(r for r in range(1, 9) if r == 1 or STRENGTH_CODES[r] >= HUE_CODE0 - c)
+             for c in range(256)]
+
+
+def face_words(brightest, darkest, reach):
+    """(fine, row) of a textured face with these step codes at its brightest and darkest corners."""
+    first = row = FIRST_ROW[brightest]
+    while FINE_REDS[row][darkest] < least_red(reach):
+        row += 1
+        if row > 8 or FINE_REDS[row][brightest] > FINE_RED:
+            break
+    else:
+        return True, row
+    row = first
+    while row < 8 and COARSE_REDS[row][darkest] <= DARK_RED and COARSE_REDS[row + 1][brightest] <= COARSE_RED:
+        row += 1
+    return False, row
+
+
+def corner_error(ladder, colours, counts, words, fine, row, code):
+    """How far a texture's texels are from their light at a corner of this step code, against that light: each by itself
+    and all together. words: its palette numbers on the rows the face takes."""
+    red = max(0, min(31, (FINE_REDS if fine else COARSE_REDS)[row][code]))
+    entries = np.clip((words & 31) + red - 16, 0, 31)
+    drawn = ladder.cram[(words & 0x3E0) | entries] @ LUMA * KEPT[max(row - 1, 0)] / 32
+    light = 0 if code == 255 else STEP ** ((HUE_CODE0 - code) / 4)
+    want = np.minimum(colours * 8 * light, 248) @ LUMA
+    off = drawn - want
+    return (np.abs(off) @ counts + abs(off @ counts)) / (want @ counts + 12)
+
+
+def reaches(lvl, table, ladder, table_of, shade_of, far=16):
+    """Each room texture's HUE_REACH, 0 .. 3: the one its faces in the level's dry rooms come nearest their light with,
+    drawn whole, whole in the dark of the distance ('far' shades more) and as the near quarters. table_of(i): where its
+    coarse colour table lies in the blob; shade_of(room, vertex): its shade as packed."""
+    faces = [{} for _ in lvl.room_textures]
+    for room in lvl.rooms:
+        if room.flags & 1:
+            continue
+        shades = [shade_of(room, v) for v in room.vertices]
+        for ids, t in [(q[:4], q[4]) for q in room.quads] + [((r[0], r[1], r[2], r[2]), r[3]) for r in room.triangles]:
+            if t >= len(faces):
+                continue
+            s = [shades[i] for i in ids]
+            c = [ladder.codes[x] for x in s]
+            mid, centre = [c[k] + c[(k + 1) % 4] >> 1 for k in range(4)], sum(c) >> 2
+            for codes, weight in [(c, 1), ([ladder.codes[min(ROOM_SHADES - 1, x + far)] for x in s], .5)] + \
+                    [((c[k], mid[k], centre, mid[k - 1]), .25) for k in range(4)]:
+                codes = tuple(sorted(codes))
+                faces[t][codes] = faces[t].get(codes, 0) + weight
+    out = []
+    for t, held in enumerate(faces):
+        pixels, colours = table.sources[t][:2]
+        if pixels is None or not held:
+            out.append(0)
+            continue
+        b = np.frombuffer(bytes(pixels), np.uint8)
+        counts = np.bincount(np.concatenate([b >> 4, b & 15]), minlength=16) / (2 * len(b))
+        rgb = np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in colours], float)
+        at = table_of(t)
+        words = {fine: np.array(struct.unpack_from(">16H", table.blob, at + (ladder.fine_at if fine else 0))) for fine in (False, True)}
+        errors = {}
+
+        def error(fine, row, code):
+            if (fine, row, code) not in errors:
+                errors[fine, row, code] = corner_error(ladder, rgb, counts, words[fine], fine, row, code) ** 2
+            return errors[fine, row, code]
+        out.append(min(range(REACHES), key=lambda reach: sum(
+            weight * sum(error(*face_words(codes[0], codes[-1], reach), code) for code in codes) for codes, weight in held.items())))
+    return out
+
+
 def colours_off(ladder, weights):
     """How far the ladder's entry for a colour is from it, of 255, on average over {colour: weight}."""
     from texart import to_rgb
@@ -439,7 +519,8 @@ def apply(lvl, table, tables=3, table_bytes=32, others=(), before_block=None, ob
         raise ValueError("hue rows: the copies aren't 8-byte apart from the tables")
     if before_block:         # the block is to be the last
         before_block(theirs)
-    table.add_segment(struct.pack(">4I2I", *BLOCK_MAGIC, *deltas) + bytes(step_codes(light_curve(lvl, table)))
+    coarse.codes, coarse.fine_at, coarse.cram = step_codes(light_curve(lvl, table)), fine_at - lo, cram
+    table.add_segment(struct.pack(">4I2I", *BLOCK_MAGIC, *deltas) + bytes(coarse.codes)
                       + struct.pack(">1024I", *longs))
     print(f"{lvl.name}: two hue ladders, {len(fine.rows)} fine rows and {len(coarse.rows)} coarse, "
           f"{len(keep)} colours; copies 2 x {(hi - lo) / 1024:.1f} KB and a block of 4.2 KB")

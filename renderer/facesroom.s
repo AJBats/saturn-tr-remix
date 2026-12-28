@@ -69,7 +69,9 @@
     .ifdef HUE_ROWS
     .equ    RUN_HUE,        368     ! faces.h HueShading, or 0
     .equ    HUE_DARK_RED,   8       ! faces.h
-    .equ    HUE_LAST_BLUE,  23      ! 16 + HUE_STRENGTHS - 1
+    .equ    HUE_FINE_RED,   28
+    .equ    HUE_COARSE_RED, 24
+    .equ    HUE_FINE_FLAT,  2
     .equ    RUN_WATER,      372     ! below 0 under water
     .equ    RUN_NEXT,       376
     .else
@@ -3578,7 +3580,7 @@ _facesRoomNear:
     mov.l   @r6, r0
     mov.l   @(4, r9), r6
     mov     #-4, r8
-    and     r8, r6              ! without HUE_ROOM
+    and     r8, r6              ! without HUE_REACH
     add     r6, r0
     mov.l   r0, @(4, r9)
     mov.l   @(RUN_HUE, gbr), r0
@@ -3599,9 +3601,9 @@ _facesRoomNear:
     ! byShade or byCode, or none: about one light all over, through a copy of its colour table. The
     ! row is the one r8 gives for the least of the four, the brightest corner; its fine words, on the
     ! copy of the colour table the row tells (word 1 moved on), if the greatest, the darkest corner, is
-    ! at or under its limit and the face has its texture. A textured face on the coarse words whose
-    ! darkest corner would take its texels to black goes on to darker strengths, its brightest corner
-    ! moving its texels up as far as its texture has room (HUE_ROOM, which word 1 loses here).
+    ! at or under its limit for the texture's HUE_REACH, which word 1 loses here. Otherwise darker
+    ! strengths, the fine words' and then the coarse ones' (faces.h HUE_REACH). A face without its texture
+    ! is on the coarse words.
     ! r0, r1 .. r3, r6 .. r8, r13, r14
 .LhueRow:
     .irp    v, r1, r2, r3, r7
@@ -3630,17 +3632,24 @@ _facesRoomNear:
     mov     r0, r8
     and     #0xFC, r0
     mov.b   r0, @(7, r9)
-    mov.l   @(4, r6), r0
+    mov     r8, r0
+    and     #3, r0
+    add     #12, r0
+    mov     r0, r8              ! the limit's place in a HueRow
+    mov.b   @(r0, r6), r0
+    extu.b  r0, r0
     cmp/gt  r0, r13
-    bt      .LhueDarker         ! too dark for the fine words
+    bt      .LhueDarker         ! too dark for these fine words
+.LhueFine:
     mov.l   @r6, r8
     mov.l   @(4, r9), r0
     add     r8, r0
     mov.l   r0, @(4, r9)        ! word 1: the copy
-    mov.l   @(12, r6), r8       ! the fine words' tolerance
+    mov     #HUE_FINE_FLAT, r8
     mov.l   @(8, r6), r0
     bra     5f
     add     r0, r6
+.LhueCoarse:
 4:  add     #16, r6
 5:  .irp    v, r1, r2, r3, r7
     mov     \v, r0
@@ -3671,46 +3680,59 @@ _facesRoomNear:
     rts
     nop
 
-.LhueDarker:                    ! r8 HUE_ROOM in its low bits
-    mov     r8, r0
-    and     #3, r0
-    shll2   r0
-    add     #16, r0
-    mov     r0, r8              ! the most red the brightest corner may take
+.LhueDarker:                    ! r8 the limit's place in a HueRow
     mov.l   r1, @-r15
-1:  mov     r13, r0
+    mov.l   r2, @-r15
+    mov.l   r6, @-r15
+1:  mov.l   @(4, r6), r0        ! the next strength's row
+    tst     r0, r0
+    bt      2f
+    add     r0, r6
+    mov.l   @(8, r6), r0
+    mov     r6, r1
+    add     r0, r1
+    mov     r14, r0
+    add     r0, r0
+    mov.w   @(r0, r1), r0       ! the brightest corner's fine word there
+    and     #31, r0
+    mov     #HUE_FINE_RED, r1
+    cmp/gt  r1, r0
+    bt      2f
+    mov     r8, r0
+    mov.b   @(r0, r6), r0
+    extu.b  r0, r0
+    cmp/gt  r0, r13
+    bt      1b
+    add     #4, r15
+    mov.l   @r15+, r2
+    bra     .LhueFine
+    mov.l   @r15+, r1
+2:  mov.l   @r15+, r6           ! none: the coarse words, from the first row
+3:  mov     r13, r0
     add     r0, r0
     add     #16, r0
     mov.w   @(r0, r6), r0
     and     #31, r0
     mov     #HUE_DARK_RED, r1
     cmp/gt  r1, r0
-    bt      2f                  ! the darkest corner's texels keep their steps
+    bt      4f                  ! the darkest corner's texels keep their steps
+    mov.l   @(4, r6), r2
+    tst     r2, r2
+    bt      4f                  ! the last strength
+    add     r6, r2
     mov     r14, r0
     add     r0, r0
     add     #16, r0
-    mov.w   @(r0, r6), r0
-    shlr8   r0
-    shlr2   r0
+    mov.w   @(r0, r2), r0
     and     #31, r0
-    cmp/eq  #HUE_LAST_BLUE, r0
-    bt      2f                  ! the last strength
-    mov.l   @(8, r6), r0        ! the next row: past this one's head and both its words
-    add     r0, r0
-    add     #-16, r0
-    mov     r6, r1
-    add     r0, r1
-    mov     r14, r0
-    add     r0, r0
-    add     #16, r0
-    mov.w   @(r0, r1), r0
-    and     #31, r0
-    cmp/gt  r8, r0
-    bt      2f
-    bra     1b
-    mov     r1, r6
-2:  mov.l   @r15+, r1
-    bra     4b
+    mov     #HUE_COARSE_RED, r1
+    cmp/gt  r1, r0
+    bt      4f
+    bra     3b
+    mov     r2, r6
+4:  mov.l   @r15+, r2
+    mov.l   @r15+, r1
+    bra     .LhueCoarse
     mov     #1, r8              ! the coarse words' tolerance
     .align 2
 .LhueCopy:      .long   .LcopyOf

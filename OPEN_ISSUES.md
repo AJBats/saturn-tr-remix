@@ -706,6 +706,16 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 495. With Multiply Light, single walls and floors shaded wrong: a speckled bright strip of floor in the Caves
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL1 room 21 (the pillared hall), Lara about 7680, 3840, 57177 facing 0x8000. The far floor tiles are speckled and lighter, with a hard edge to the next ones.
+- **Cause:** a dark corner moves its texels down their colour row, and those that reach the row's first entry stay there: too bright, or black on a row that ends in black. 488's and 491's fixes were for the coarse rows only; most faces are on the fine ones, whose steps are half as long.
+- **Fix (faces.h HUE_REACH):** the packer gives each room texture one of four limits, how low a corner's red may go on the fine rows, by the least error over the texture's own faces in the level (`huerows.reaches`). A face past its limit takes a darker strength instead. This replaces 488's HUE_ROOM and 491's ROOM_LOSS. The levels must be packed again.
+- Every dry quad of the 16 levels, modelled (94317): off by more than 15% at a corner, 6.9% before, 3.0% after; by more than 25%, 1.1% and 0.5%; 0.7% of them more than 8 points worse than before.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone in three views; 508 views in 15 levels, the area of texels run out to black 46% less, more of it in 52 views, nothing wrong to see in the eight of those looked at; the lava room of 491, 756 views, less black than with 491's own fix.
+- Cost, Mednafen with the caches modelled, 9 spots in the Caves and Atlantis: no lower frame rate; the slave -0.5 to +0.5 ms, +1.0 ms at one (LEVEL10B room 9 at 60928, 10240, 36352, facing 0x4000, the master +0.9 ms there).
+
 ### 491. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
 
