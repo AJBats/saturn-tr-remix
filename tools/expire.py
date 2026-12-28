@@ -139,16 +139,22 @@ class Expiry:
             return
         in_main = os.path.normcase(tree) == os.path.normcase(self.main)
         for folder, files in folders(build):
-            rel = os.path.relpath(folder, build).replace(os.sep, '/')
-            home = next((p for p in rel.split('/') if p.endswith('_home') or p == 'home'), None)
-            if home:
-                if rel.split('/')[-1] == home and home.endswith('_home') and home not in SEEDS and files:
-                    self.home(folder, build, in_main, files)
-                continue
-            if files:
-                self.captures(folder, build, rel, in_main, files)
-                if any(DATA_TRACK.search(n) for n, _ in files):
-                    self.disc(folder, build, rel, in_main, files)
+            try:
+                self.folder(folder, build, in_main, files)
+            except OSError:             # another session's program took something away meanwhile
+                pass
+
+    def folder(self, folder, build, in_main, files):
+        rel = os.path.relpath(folder, build).replace(os.sep, '/')
+        home = next((p for p in rel.split('/') if p.endswith('_home') or p == 'home'), None)
+        if home:
+            if rel.split('/')[-1] == home and home.endswith('_home') and home not in SEEDS and files:
+                self.home(folder, build, in_main, files)
+            return
+        if files:
+            self.captures(folder, build, rel, in_main, files)
+            if any(DATA_TRACK.search(n) for n, _ in files):
+                self.disc(folder, build, rel, in_main, files)
 
     def captures(self, folder, build, rel, in_main, files):
         newest = max(st.st_mtime for _, st in files)

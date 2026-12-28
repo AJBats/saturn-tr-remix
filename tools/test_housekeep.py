@@ -66,6 +66,20 @@ def git(*args, cwd=None):
 
 root = tempfile.mkdtemp(prefix='hk')
 try:
+    level = os.path.join(root, 'levels', 'packing_x')
+    write(os.path.join(level, 'LEVEL1.PKD'), 'level')
+    os.utime(level, (OLD, OLD))
+    check('a shared level just made stays', housekeep.unused_level(level, OLD) is None)
+    check('an old one that no checkout has can go', housekeep.unused_level(level, time.time() + 60) == 5)
+    real_walk = housekeep.walk
+
+    def walk_and_lose(path):
+        yield from real_walk(path)
+        shutil.rmtree(path)
+    housekeep.walk = walk_and_lose
+    check('a level another build moves away meanwhile is passed over', housekeep.unused_level(level, time.time() + 60) is None)
+    housekeep.walk = real_walk
+    check('so is one gone before it is looked at', housekeep.unused_level(level, time.time() + 60) is None)
     repo = os.path.join(root, 'repo')
     os.makedirs(os.path.join(repo, 'tools'))
     for tool in ('housekeep.py', 'links.py', 'expire.py', 'medhome.py', 'maintree.py'):
