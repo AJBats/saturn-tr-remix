@@ -455,6 +455,19 @@ static __attribute__((section(".blockdraw"), noinline)) bool shinBehind(uint32_t
 __attribute__((section(".blockdraw"))) uint32_t verticesFlagsOf(uint32_t draw)      // what a push block, a door or Lara asks
 {
     const uint32_t flags = gDraws[draw].flags;
+    if (flags & MESH_SORTED_NEAR && flags & MESH_EXACT)
+    {
+        // an actor's first draw, its root: the item's draws follow one another
+        while (draw && gDraws[draw - 1].flags == flags) {
+            draw--;
+        }
+        const int32_t* root = gXforms[draw].m;
+        const int32_t z = root[11] >> FIXED_SHIFT;
+        // twice how far from the frame's middle (faces.h facesFan's x), no farther than its edge
+        int32_t x = z > 0 ? (root[3] >> FIXED_SHIFT) * 512 / z : 0;
+        x = x < -352 ? -352 : x > 352 ? 352 : x;
+        return (flags & ~(0xFFu << MESH_ON_FLOOR_SHIFT)) | uint32_t(x * x) >> 9 << MESH_ON_FLOOR_SHIFT;
+    }
     if ((flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_FEET)) != (MESH_SORTED_NEAR | MESH_FEET))
         return flags;
     static bool behind;

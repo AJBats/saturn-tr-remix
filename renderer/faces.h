@@ -194,6 +194,8 @@ struct FaceSet
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 #define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 #define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
+#define QUAD_DEPTH_SHIFT    5       // ... or, of a cutscene's actor's, how much farther than its middle it is sorted, a signed
+                                    // byte (facesMeshExact; a triangle's in FaceTriangle.spare)
 #define QUAD_THIN           0x2000  // a quad that is no card, one of its edges under 200 long: a door's edge, not its panel
 #define QUAD_ON_TOP         0x4000  // a quad that is no card, of what stands on a flat part of its mesh: a mine cart's tub
 #define QUAD_END(half, corner)  (((half) >> (5 + 2 * (corner))) & 3)    // ... and whether a corner is on the side's upright
@@ -354,6 +356,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_FEET           8u      // ... that for her feet and shins alone, as they stand on the shadow, or for all of
                                     // her while a shin is behind the rest of her (verticesFlagsOf)
 #define MESH_FEET_BUCKETS   9       // ... and that much past the shadow, whose own near edge is up to 170 nearer than its middle
+#define MESH_EXACT          16u     // ... a cutscene's actor, whose faces are sorted among themselves exactly (facesMeshExact): in the
+                                    // 8 bits its item, for the faces half of what its place to the side adds to OT_FAN (verticesFlagsOf)
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
 #define BEHIND_BELOW        2

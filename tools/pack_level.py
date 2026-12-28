@@ -2453,6 +2453,7 @@ class Packer:
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
         cut_statics(lvl, self.meshes)
+        facepack.read_face_depths(lvl.name)
         trim_statics(lvl, self.meshes)
         part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)

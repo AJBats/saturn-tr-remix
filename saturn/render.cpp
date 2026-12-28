@@ -337,7 +337,12 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
             return FACE_GRID | MESH_SORTED_NEAR | MESH_EDGES;
     }
     extern bool isCutsceneLevel();      // level.h
-    return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots
+    if (!isCutsceneLevel())
+        return 0;
+    // the actors, as near as Lara or the floor cuts off their boots; those with a body, exactly among their own faces
+    enum { BODY_MESHES = 15 };
+    return FACE_GRID | MESH_SORTED_NEAR |
+           (item->type != ITEM_MUTANT_EGG_SMALL && level.models[item->type].count >= BODY_MESHES ? MESH_EXACT | uint32((item - items) & 0xFF) << MESH_ON_FLOOR_SHIFT : 0);
 }
 
 void renderModel(const ItemObj* item)

@@ -18,7 +18,9 @@ v0 at corner A or D, where x, y are v1, v2 or (swapped) v2, v1; or, coloured
 or marked so, as a quad with D = C. Its corners are kept as given: its back
 face test is theirs.
 """
+import os
 import struct
+import zlib
 
 VERTEX_BYTES = 8
 FACE_TYPE_SHIFT = 14
@@ -105,6 +107,30 @@ class Materials:
         return bytes(self.data)
 
 
+FACE_DEPTHS = {}        # the level's (read_face_depths)
+
+
+def read_face_depths(level):
+    """saturn/face_depths/<level>.txt: how much farther a face of a cutscene's actor is sorted than its middle lies, in
+    units of depth (renderer/blocks.cpp facesMeshExact): a line a mesh, by its vertices (mesh_key), then its faces by
+    their corners, "a.b.c.d:by". Fitted to the cutscene's own frames (tools/facedepths.py)."""
+    FACE_DEPTHS.clear()
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saturn", "face_depths", f"{level}.txt")
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        for words in (line.split("#")[0].split() for line in f):
+            for word in words[1:]:
+                corners, by = word.split(":")
+                if not -128 <= int(by) <= 127:
+                    raise ValueError(f"{path}: {words[0]} {word}: past a byte")
+                FACE_DEPTHS.setdefault(words[0], {})[tuple(int(c) for c in corners.split("."))] = int(by)
+
+
+def mesh_key(mesh):
+    return f"{zlib.crc32(bytes(mesh[MESH_HEADER:MESH_HEADER + 6 * mesh[10]])):08x}"
+
+
 def mesh_faces(mesh, materials):
     """A mesh as the game keeps it (tools/pack_level.py write_mesh_record:
     the header ending in how far back its parent's job lies and its cards'
@@ -163,6 +189,16 @@ def mesh_faces(mesh, materials):
         shortest = min(sum((p[k][n] - p[k - 1][n]) ** 2 for n in range(3)) for k in range(4))
         return QUAD_THIN if shortest < THIN_EDGE * THIN_EDGE else 0
 
+    depths = FACE_DEPTHS.get(mesh_key(mesh), {})
+    whole = len(depths)
+    placed = []
+
+    def farther(*corners):
+        """The face's place in face_depths, in a byte."""
+        if corners in depths:
+            placed.append(corners)
+        return depths.get(corners, 0) & 0xFF
+
     # the height of a flat part of the mesh with quads under it and others standing on it (y runs down)
     heights = [{own[i][1] for i in q} for q in (struct.unpack_from('>4B', mesh, at + 6 * k + 2) for k in range(quads))
                if max(q) < vcount]
@@ -177,8 +213,10 @@ def mesh_faces(mesh, materials):
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)
         at += 6
-        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False),
-                         upright(a, b, c, d) | thin(a, b, c, d) | on_top(a, b, c, d))
+        marks = upright(a, b, c, d) | thin(a, b, c, d) | on_top(a, b, c, d)
+        if whole:       # in place of the ends, which only a push block's sides use
+            marks = marks & ~(0xFF << QUAD_ENDS_SHIFT) | farther(a, b, c, d) << QUAD_ENDS_SHIFT
+        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), marks)
     card_at = at + 6 * triangles
     first = vcount - 4 * cards
     for k in range(cards):
@@ -192,8 +230,10 @@ def mesh_faces(mesh, materials):
         kind = (flags >> FACE_TYPE_SHIFT) & 15
         # render.cpp faceAddMeshTriangles
         if kind in (FACE_TYPE_F, FACE_TYPE_AVG) or arrangement & 0x80:
-            out += TRIANGLE.pack(corner(v0), corner(v1), corner(v2), 0, materials.face(flags, False), 0)
+            out += TRIANGLE.pack(corner(v0), corner(v1), corner(v2), 0, materials.face(flags, False), farther(v0, v1, v2))
             continue
         tri = TRI_PARALLELOGRAM | (TRI_V0_AT_D if arrangement & 1 else 0) | (TRI_SWAP if arrangement & 2 else 0)
-        out += TRIANGLE.pack(corner(v0), corner(v1), corner(v2), tri, materials.face(flags, True), 0)
+        out += TRIANGLE.pack(corner(v0), corner(v1), corner(v2), tri, materials.face(flags, True), farther(v0, v1, v2))
+    if len(set(placed)) != whole:
+        raise ValueError(f"face_depths: mesh {mesh_key(mesh)} has no faces {sorted(set(depths) - set(placed))}")
     return bytes(out)
