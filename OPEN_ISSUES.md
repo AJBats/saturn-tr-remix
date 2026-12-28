@@ -39,7 +39,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 52-73 | Weapons and combat |
 | 74-112 | Creatures and AI |
 | 113-139 | Level logic, traps and objects |
-| 140-173, 331-333, 393-394, 396-397 | Inventory, HUD, saves and game flow |
+| 140-173, 331-333, 393-394, 396-397, 493 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
@@ -594,6 +594,18 @@ files (and PC TR1, which TRX plays) still have.
 - Ours gave up waiting after 20,000 status reads: 20 vblanks in Mednafen, where the seek to track 23 took 33. So the pictures started about 0.2 s ahead of the audio and ended that much before its end. A slower seek on the Saturn would cut more.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 - 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
+
+### 493. The attract demos go wrong once the game is finished (a retail bug)
+*Severity: visible · Confidence: confirmed (ours and retail Saturn, in Mednafen) · Fix: done on branch `demo-sync`; on main 2026-12-28, Alan's OK; run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn: the attract demo with the wolf fight (Vilcabamba) always parts from its recording. His game was in the bonus game (issue 156) that evening: every gun in level 2, no ammo counts.
+- **Cause:** in the bonus game every creature has twice its hit points (`ItemObj::init`, retail's InitialiseItem), in the demos too. The wolves outlive what the recorded input knows, and the random numbers and then Lara's path part.
+- **Retail does it:** StartDemo (`06011d48`) puts by the level's start alone and leaves the bonus flag (`06092491`). A retail disc left at Press START matches the demo on record; with the flag poked to 1 there, it parts at tick 203 of 1,020, and New Order 5's disc with our flag poked parts at the same tick with the same random seeds after.
+- **Fix, TRX's way** (its issue 2904): no doubling while a demo plays (`gDemo`). The flag and the bonus game are untouched.
+- **Checked on the host:** with the fix both demos match retail on every tick, flag on or off (without it, flag on: Vilcabamba parts at tick 203, Lost Valley at 736 of 921).
+- **No other cause found:** with the flag off both demos match retail on the host, also with 2, 3 and 5 ticks a frame, low work RAM filled with 0x55 or 0xFF at the start, and on all four sets of level data; Vilcabamba also after play in 8B, 8C, 10B and 10C. New Order 5's disc in Mednafen plays Vilcabamba as retail to its end, also with both caches modelled and the CPUs slowed to the Saturn's pace. Its Lost Valley plays as retail to its end too (caches not modelled). A disc of this branch with the flag poked plays Vilcabamba as retail to its end.
+- **Read on the Saturn, 2026-12-28:** no second cause. Alan saw the wolf fight go wrong on New Order 5 after a power-on, and had likely loaded his finished save first; a finished save has no effect until it is loaded (`readSaveProgress` puts the progress back, and .bss is zeroed at boot). New Order 6's code with `make disc DEMO_CHECK=1` (branch `demo-check`: each tick held against the original's, shown over the demo), nobody at the pad: from a cold start with no save, two plays of each demo the same as the original to the last tick (1019, 920); with the game marked finished (`DEMO_CHECK=2` sets the flag as the demo starts, no save loaded), one play of each the same too. Before that, in Mednafen, garbage in all unloaded RAM at power-on, modelled caches and slowed CPUs changed nothing, nor did 200 host runs of each at 1 to 5 ticks a frame at random.
+- **Host switches:** `BONUS=1`, `DEMO_AFTER=TICK` (starts a demo as the title does; `DEMO=1` with `BONUS=1` hands Lara the uzis, which a real demo doesn't), `DELTA=N` ticks a frame, `POISON=BYTE`.
 
 ### 489. Atlantis: pulling an underwater lever plays its sound twice
 *Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*

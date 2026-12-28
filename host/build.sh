@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 OUT=${HOST_OUT:-build/host}
 mkdir -p $OUT
 CXX=${CXX:-powerpc-linux-gnu-g++}
-FLAGS="${HOST_DEBUG:+-g} ${HOST_ITEMS:+-DMAX_ITEMS=$HOST_ITEMS} -D__SATURN__ -DTRS_HOST -fsigned-char -Wall -Iopenlara -Isaturn -Irenderer -Ihost
+FLAGS="${HOST_DEBUG:+-g} ${HOST_ITEMS:+-DMAX_ITEMS=$HOST_ITEMS} $HOST_FLAGS -D__SATURN__ -DTRS_HOST -fsigned-char -Wall -Iopenlara -Isaturn -Irenderer -Ihost
  -include host/host_platform.h
  -fno-rtti -fno-exceptions -fno-threadsafe-statics -fno-use-cxa-atexit -fno-lifetime-dse -Wno-class-memaccess -Wno-invalid-offsetof"
 $CXX $FLAGS -Os -c host/host.cpp -o $OUT/host.o

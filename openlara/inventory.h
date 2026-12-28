@@ -685,8 +685,13 @@ struct Inventory
             if (!backupChecked)
             {
                 backupChecked = true;
+#ifdef DEMO_CHECK   // nobody at the pad: the system memory, never written
+                osBackupState(BACKUP_SYSTEM, NULL);
+                osBackupUse(BACKUP_SYSTEM);
+#else
                 if (openBackup())
                     return;
+#endif
             }
             openPressStart();
             return;
