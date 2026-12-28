@@ -9,7 +9,7 @@ imports, as files: they find saturn/ and openlara/ from their own place), the he
 
     saturn.files    SHA-1 of every file on the Saturn disc's data track, and its IP.BIN
     saturn.tracks   the disc's track count
-    ps1.files       SHA-1 of each PlayStation level file the packer reads (PSXDATA/*.PSX)
+    ps1.files       SHA-1 of each PlayStation file the build reads (PSXDATA/*.PSX, and DELDATA/END.RAW)
     results         SHA-1 of the data track built with and without the PlayStation disc
 
 A rip is a .cue with one file a track beside it, or a .zip holding those. A data track may be raw (MODE1/2352,
@@ -54,6 +54,7 @@ LEVEL_FILES = ("PKD", "TEX", "SUB", "SFX", "ITX", "MSH")
 PS1_LEVEL_FILES = ("PKD", "TEX", "SUB", "ITX", "MSH")
 # the Makefile's PICTURES, VIDEOS and DEMOS: taken from the retail disc as they are
 PICTURES = "USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224".split()
+PS1_END = "DELDATA/END.RAW"      # the PlayStation's "THE END" picture, before the credits
 VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".split()
 DEMOS = "LEVEL2 LEVEL3A".split()     # the Makefile's: the attract demos' pad input
 # the test builds' switches the tools read from the environment: none of them in a player's disc
@@ -252,14 +253,14 @@ def check_saturn(path):
 
 
 def check_ps1(path):
-    """The PlayStation rip's level files checked: {name: bytes}."""
+    """The PlayStation rip's files checked: {name: bytes}."""
     rip = Rip(path)
     known = manifest()["ps1"]
     files = iso_files(rip.data_track())
     wrong = [p for p, h in known["files"].items() if p not in files or sha1(files[p]) != h]
     if wrong:
         raise Failed(f"This isn't {known['name']} for the PlayStation, or the rip is damaged: {len(wrong)} of "
-                     f"its {len(known['files'])} level files differ ({', '.join(wrong[:3])}).")
+                     f"its {len(known['files'])} files differ ({', '.join(wrong[:3])}).")
     return {p: bytes(files[p]) for p in known["files"]}
 
 
@@ -369,6 +370,11 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
             entries += [f"ANTIDATA/{lv}.{e}=" + os.path.join(anti_levels, f"{lv}.{e}")
                         for lv in planes for e in ("PLC", "PLN")]
         entries += [f"BINDATA/{p}.BIN=" + os.path.join(work, "disc", "BINDATA", p + ".BIN") for p in PICTURES]
+        if ps1:
+            the_end = os.path.join(work, "THEEND.BIN")
+            sys.argv = [os.path.join(TOOLS, "ps1picture.py"), os.path.join(work, "ps1", *PS1_END.split("/")), the_end]
+            runpy.run_path(sys.argv[0], run_name="__main__")
+            entries.append("BINDATA/THEEND.BIN=" + the_end)
         entries += [f"DEMODATA/{d}.DEM=" + os.path.join(work, "disc", "DEMODATA", d + ".DEM") for d in DEMOS]
         entries += [f"FMV/{v}.CPK=" + os.path.join(work, "disc", "FMV", v + ".CPK") for v in VIDEOS]
         cue = rip.cue_in(os.path.join(work, "audio"))

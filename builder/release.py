@@ -50,7 +50,7 @@ VENV = os.path.join(TREE, "build", "builder_venv")
 PY = os.path.join(VENV, "Scripts", "python.exe")
 NAME = "Tomb Raider Saturn Builder"
 ER = os.path.join(TREE, "external_resources")
-TOOLS = ("pack_level texart diet trsat trpsx sfx meshstore facepack roomrank planepack ps1art mkdisc").split()
+TOOLS = ("pack_level texart diet trsat trpsx sfx meshstore facepack roomrank planepack ps1art ps1picture mkdisc").split()
 DATA = ["openlara/common.h", "saturn/vram.h", "saturn/sound.h", "saturn/planes.txt"]
 
 # Linux
@@ -113,9 +113,10 @@ def stage(release, saturn, ps1):
                     files={p: discbuild.sha1(d) for p, d in sorted(files.items())}),
         ps1=dict(name="Tomb Raider (USA) (Rev 1)",
                  files={f"PSXDATA/{lv}.PSX": discbuild.sha1(psx[f"PSXDATA/{lv}.PSX"])
-                        for lv in discbuild.LEVELS if f"PSXDATA/{lv}.PSX" in psx}))
+                        for lv in discbuild.LEVELS if f"PSXDATA/{lv}.PSX" in psx}
+                 | {discbuild.PS1_END: discbuild.sha1(psx[discbuild.PS1_END])}))
     write_known(known)
-    print(f"staged: {len(files)} Saturn files, {len(known['ps1']['files'])} PlayStation levels, commit {commit}")
+    print(f"staged: {len(files)} Saturn files, {len(known['ps1']['files'])} PlayStation files, commit {commit}")
     return known
 
 

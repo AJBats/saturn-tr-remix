@@ -441,6 +441,14 @@ endif
 # the title and loading pictures (saturn/screen.h)
 PICTURES := USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224
 GAME_DISC += $(foreach p,$(PICTURES),BINDATA/$(p).BIN=$(DISC)/files/BINDATA/$(p).BIN)
+# the PlayStation's "THE END", before the credits
+PS1_END := $(PS1OUT)/files/DELDATA/END.RAW
+ifneq ($(wildcard $(PS1_END)),)
+GAME_DISC += BINDATA/THEEND.BIN=build/pictures/THEEND.BIN
+endif
+build/pictures/THEEND.BIN: $(PS1_END) tools/ps1picture.py
+	@mkdir -p $(@D)
+	$(PY) tools/ps1picture.py "$<" $@
 # the attract demos' pad input (openlara/game.h)
 DEMOS := LEVEL2 LEVEL3A
 GAME_DISC += $(foreach d,$(DEMOS),DEMODATA/$(d).DEM=$(DISC)/files/DEMODATA/$(d).DEM)

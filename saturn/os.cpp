@@ -305,7 +305,10 @@ static void playVideos(LevelID id)
     {
         gGameComplete = false;
         fmvPlay("END", false);
-        fmvPicture("CRED224", 352, 900);     // 352 wide (BINDATA/CRED224.BIN, 157696 bytes)
+        // as the PlayStation's (80028ad0): "THE END" (tools/ps1picture.py: not on a disc made without the
+        // PlayStation's), then the credits, each 5 s after its fade up; retail Saturn has the credits alone, 15 s
+        fmvPicture("THEEND", 352, 30 + 300);
+        fmvPicture("CRED224", 352, 30 + 300);
         fmvPlay("CORELOGO", false);
         fmvPlay("CAFE");
         return;

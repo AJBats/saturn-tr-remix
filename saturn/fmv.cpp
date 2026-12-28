@@ -867,9 +867,15 @@ void fmvPlay(const char* name, bool skippable)
 
 void fmvPicture(const char* name, int width, int frames)
 {
+    char path[32] = "BINDATA/";
+    strcat(path, name);
+    strcat(path, ".BIN");
+    uint32_t lba, size;
+    if (cdFind(path, &lba, &size))
+        return;
+
     gSkippable = true;
     screenShow(name, width);
-
 
     gPad = 0xFFFF;
     uint32_t start = gVblankCount;
