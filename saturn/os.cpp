@@ -155,6 +155,9 @@ bool osCheckSave()
     return backupExists(SAVE_FILE);
 }
 
+extern uint8 gFinished;     // game.h (not in common.h: the packer reads that)
+#define SAVED_FINISHED  7   // its bit of the saved game's shadows byte
+
 bool osSaveGame()
 {
     // the file: the game's header and progress, then its items, there
@@ -164,7 +167,7 @@ bool osSaveGame()
 #ifdef HUE_ROWS
     gProgress.ps1Colours |= gHueWanted << 2;
 #endif
-    gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
+    gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1 | gFinished << SAVED_FINISHED);
     memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
     // moved to the buffer's end, and packed from there to its start
     uint8* area = (uint8*)SAVE_AREA_ADDR;
@@ -223,6 +226,8 @@ bool osReadSave()
         saveUnpack(top - SAVE_FILE_BYTES, top, area);
     }
     memcpy(&gSaveFile, area, sizeof(SaveFile));
+    // a finished game's save, or any made since; one from before the bit was kept has the bonus game alone
+    gFinished |= gProgress.bonus | gProgress.shadows >> SAVED_FINISHED;
     return true;
 }
 
