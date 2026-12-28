@@ -356,21 +356,35 @@ EGG_MIDDLE = 400        # one's middle, over its place
 EGG_REACH = 1100        # as far as its arms go from there, about
 
 
-def egg_walls(lvl, room):
-    """The room's walls an egg hangs before, on the side they show: their corners. Such a wall never hides the egg, but
-    a tall one comes towards a camera that looks down at it, and its middle is nearer than the egg (Atlantis's lava hall)."""
-    eggs = [(i["x"], i["y"] - EGG_MIDDLE, i["z"]) for i in lvl.items if i["type"] in EGGS]
+BLADE = 36              # TRAP_SWING_BLADE: its blade's middle over its place and before it, in its own space
+BLADE_MIDDLE = (-900, -472)
+BLADE_IN = 100          # it may swing this deep in the wall it's hung on (the Great Pyramid's gate) and is seen all the same
+
+
+def hanging_walls(lvl, room):
+    """The room's walls an egg or a swinging blade hangs before, on the side they show: their corners. Such a wall never
+    hides it, but a tall one comes towards a camera that looks down or up at it, and its middle is nearer than the egg
+    (Atlantis's lava hall)."""
+    hung = [((i["x"], i["y"] - EGG_MIDDLE, i["z"]), 0, None) for i in lvl.items if i["type"] in EGGS]
+    for i in lvl.items:
+        if i["type"] == BLADE:
+            turn = i["rotation"] * math.pi / 32768
+            up, before = BLADE_MIDDLE
+            hung.append(((i["x"] + before * math.sin(turn), i["y"] + up, i["z"] + before * math.cos(turn)), BLADE_IN,
+                         (math.sin(turn), math.cos(turn))))     # it swings across this: only a wall along its swing is behind it
     out = set()
-    for q in room.quads if eggs else ():
+    for q in room.quads if hung else ():
         p = [(room.vertices[i][0] + room.x, room.vertices[i][1], room.vertices[i][2] + room.z) for i in q[:4]]
         e1, e2 = [[p[k][a] - p[0][a] for a in range(3)] for k in (1, 2)]
         n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
         size = sum(c * c for c in n) ** 0.5
         if not size or abs(n[1]) > size / 2:
             continue
-        for egg in eggs:
-            before = -sum(n[a] * (egg[a] - p[0][a]) for a in range(3)) / size      # its normal points away from who sees it
-            if 0 < before < EGG_REACH and all(min(c[a] for c in p) - EGG_REACH < egg[a] < max(c[a] for c in p) + EGG_REACH for a in range(3)):
+        for at, inside, across in hung:
+            if across and abs(n[0] * across[0] + n[2] * across[1]) < size * 0.9:
+                continue
+            before = -sum(n[a] * (at[a] - p[0][a]) for a in range(3)) / size      # its normal points away from who sees it
+            if -inside < before < EGG_REACH and all(min(c[a] for c in p) - EGG_REACH < at[a] < max(c[a] for c in p) + EGG_REACH for a in range(3)):
                 out.add(tuple(q[:4]))
     return out
 
@@ -2528,7 +2542,7 @@ class Packer:
             dip_quads = getattr(room, "dip_quads", [])
             dip_triangles = getattr(room, "dip_triangles", [])
             lids = getattr(room, "lids", set())
-            under = under_floors(lvl, room) | egg_walls(lvl, room) | lids
+            under = under_floors(lvl, room) | hanging_walls(lvl, room) | lids
             room_quads, facing = sort_room_quads(packed, [q for q in room.quads[:len(room.quads) - masks] if q not in dip_quads], under)
             room_quads = room_quads + list(dip_quads) + room.quads[len(room.quads) - masks:]
 
