@@ -758,7 +758,7 @@
 1:  bsr     .Lvoid
     nop
     bf      .Lnext\sfx
-    bra     .LdoneNear
+    bra     .Ldone\sfx
     nop
 
 .Lwithin\sfx:                   ! left out, unless C splits what's near
@@ -780,7 +780,7 @@
     bsr     .LcarefulTri
     nop
     bf      .Lnext\sfx
-    bra     .LdoneNear
+    bra     .Ldone\sfx
     nop
     .else
 .Lcut\sfx:
@@ -788,7 +788,7 @@
     bsr     .Lcareful
     nop
     bf      .Lnext\sfx
-    bra     .LdoneNear
+    bra     .Ldone\sfx
     nop
     .endif
 
@@ -812,7 +812,7 @@
     nop
 1:  cmp/pz  r0
     bt      2f
-    bra     .LdoneNear          ! and the list is full
+    bra     .Ldone\sfx          ! and the list is full
     nop
 2:  cmp/eq  #1, r0
     bf      3f
@@ -935,7 +935,7 @@
     bt      .LFaceLit\sfx
     cmp/pz  r0
     bt      1f
-    bra     .LdoneNear
+    bra     .Ldone\sfx
     nop
 1:  bra     .Lnext\sfx
     nop
@@ -1167,7 +1167,7 @@
     bra     .Lnext\sfx
     nop
 .Lfull\sfx:
-    bra     .LdoneNear
+    bra     .Ldone\sfx
     nop
 
 .LfarOrPlain\sfx:
@@ -1396,6 +1396,18 @@ _facesRoomAsm:
 
     .align 2
     FACES   Facing, 0, 1, .LrunDone
+    .ifdef DEPTH_STUDY              ! its corners' depths put .LdoneNear out of the first faces' reach
+.LdoneFacing:
+    mov.l   .LdoneFacingAt, r0
+    jmp     @r0
+    nop
+    .align 2
+.LdoneFacingAt: .long   .Ldone
+    .else
+    .set    .LdoneFacing, .LdoneNear
+    .endif
+    .set    .LdoneAny, .LdoneNear
+    .set    .LdoneTri, .LdoneNear
 
 ! --- what the faces share ------------------------------------------------------
 
