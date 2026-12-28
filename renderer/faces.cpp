@@ -1411,7 +1411,6 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 #define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
 #define CUT_MARGIN      8       // a cut piece's sides are this far off the frame (nearCut)
 #define CUT_NEAR        2       // and this near the camera
-#define CUT_BUCKET      (FAR_BUCKET - 1)    // over the fills behind everything, under all else
 
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
@@ -1686,12 +1685,15 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_OFF)
             continue;
         // one with a corner behind the camera or facing away is left out, as the original leaves it: held at the plane
-        // it would streak across the frame. Its place, or the one beside a corner held in sight, is filled behind all
-        // else, where the original's is black (issue 475)
-        if (test == NEAR_FLIPPED || nearShown(p[0]->v) || nearShown(p[1]->v) || nearShown(p[2]->v) || nearShown(p[3]->v)) {
-            nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p, CUT_BUCKET);
-        }
-        if (test != NEAR_FLIPPED) {
+        // it would streak across the frame. Its place is filled with the tile cut to it, where the original's shows what
+        // lies behind or black (issue 475); so is the one beside a corner held in sight, just behind the held tile
+        if (test == NEAR_FLIPPED) {
+            nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p, 0);
+        } else {
+            if (nearShown(p[0]->v) || nearShown(p[1]->v) || nearShown(p[2]->v) || nearShown(p[3]->v)) {
+                nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p,
+                        roomBucket(flags, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v) + 1);
+            }
             nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
