@@ -12,6 +12,8 @@ stands out, its kind's colour tables are stored for the light it stands in inste
 added to its colours first. That costs a table of 32 bytes where the kind had shared one. Only a table that no
 static mesh and no kind not listed at the same light draws from is stored so.
 
+The levels of Multiply Light leave these lights out (tools/pack_hue.py): there the light multiplies.
+
 saturn/item_lights/<level>.txt, written by tools/itemlight.py --fit (run it again after a change to kObjectCurve or
 to the objects' colours); a line can be changed or taken out by hand:
     <item index> <its kind> <the byte>

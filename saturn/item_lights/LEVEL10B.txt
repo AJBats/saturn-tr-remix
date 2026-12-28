@@ -22,7 +22,7 @@ kind TRAP_SPIKES 64
 37 UZIS 136    # (128)
 40 AMMO_UZIS 136    # (128)
 41 AMMO_UZIS 136    # (128)
-46 DOOR_7 226    # (216)
+46 DOOR_7 216    # (216) by hand: the red door by the pyramid pool, whose dim swirls 226 took to black
 53 DOOR_6 205    # (200)
 54 MEDIKIT_BIG 136    # (128)
 57 AMMO_UZIS 136    # (128)

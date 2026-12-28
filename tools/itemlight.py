@@ -50,7 +50,7 @@ KNOWN = os.path.join(HERE, "itemlight_known.txt")
 HEAD = """# The items' own light (tools/itemtables.py), so that each has the PlayStation's colours, as near as may be:
 # item, kind, light 1 .. 255 (128: the texture's own colours, less: brighter; the level's own in brackets); or 'kind', a kind that
 # takes its room's light, the light its colours are stored for.
-# Written by tools/itemlight.py --fit; a line can be changed or taken out by hand.
+# Written by tools/itemlight.py --fit; a line can be changed by hand: with "by hand" after its #, --fit keeps it.
 """
 LEVELS = ["GYM"] + [n for n, _, _ in darkspots.LEVELS]
 BASE = planepack.PS1_BASE
@@ -470,12 +470,26 @@ def fit(data_dir, psx_dir, name):
     return out
 
 
+def with_hand_lines(path, lights):
+    """The lines of a level's file, those marked "by hand" in the one there kept over the new ones."""
+    kept = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            kept = {tuple(line.split()[:2]): line.rstrip("\n") for line in f if not line.startswith("#") and "by hand" in line}
+    lines = {tuple(line.split()[:2]): line for line in lights}
+    lines.update(kept)
+    order = lambda key: (key[0] != "kind", int(key[0]) if key[0] != "kind" else 0)
+    return [lines[key] for key in sorted(lines, key=order)]
+
+
 def fit_all(data_dir, psx_dir, names):
     """--fit: saturn/item_lights/<level>.txt written for the levels given."""
     os.makedirs(itemtables.LIGHTS, exist_ok=True)
     with concurrent.futures.ProcessPoolExecutor(3) as pool:
         for name, lights in zip(names, pool.map(fit, [data_dir] * len(names), [psx_dir] * len(names), names)):
-            with open(os.path.join(itemtables.LIGHTS, name + ".txt"), "w", encoding="utf-8", newline="\n") as f:
+            path = os.path.join(itemtables.LIGHTS, name + ".txt")
+            lights = with_hand_lines(path, lights)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(HEAD + "".join(line + "\n" for line in lights))
             print(name, len(lights), "lines", [line for line in lights if line.startswith("kind")], flush=True)
     return 0

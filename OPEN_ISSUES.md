@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466, 473 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466, 473, 490 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -705,6 +705,15 @@ files (and PC TR1, which TRX plays) still have.
 - Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 490. Items too dark with Multiply Light, and Atlantis's red pyramid door in Remix too
+*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation) - Fix: on branch `door-light` (2026-12-27), in the level data; not merged, not run on the Saturn*
+
+- Alan, 2026-12-27, from a picture of the shut red door by the pyramid pool (LEVEL10B item 46): its texture looks different in ours; the tan swirls at the lower right are almost black.
+- **Cause:** 446's lights (`saturn/item_lights/`) make an item darker or brighter so that the steps the additive light takes off bring it near the PlayStation's colours. The door's went from 216 to 226, darker; its mesh is darkest at that corner, so the dim swirls fell to black. Multiply Light's levels took the same lights, though the light multiplies there as on the PlayStation.
+- **Fix:** the door keeps 216 in Remix, by hand (`tools/itemlight.py --fit` keeps lines marked "by hand"). Multiply Light's levels leave 446's lights out (`tools/pack_hue.py`). No game code changed.
+- **Multiply Light over the 656 items with a light of their own** (worked out from the level data, near, mean brightness against the PlayStation's): 117 were more than 8 of 255 off, the worst 33 (the red door's line already at 216); now none, 1.0 off on average, the worst 5.4. The same door in pictures at four lights is within 2.2 of the PlayStation's.
+- Retail Saturn draws this door brighter than the PlayStation does; not looked into.
 
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*

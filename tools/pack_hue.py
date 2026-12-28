@@ -93,6 +93,11 @@ def tables_off_rows(lvl, *a):
 
 
 itemtables.tables = tables_off_rows
+
+
+# An item's own light stays the PlayStation's: saturn/item_lights/ is fitted to the steps the additive light takes off,
+# and the rows multiply, as the PlayStation does (OPEN_ISSUES 490).
+itemtables.apply = lambda lvl: None
 pack_level.WET_TABLES = False     # huerows.apply's copy of the rooms' colours is water's alone
 material = facepack.Materials.add
 
