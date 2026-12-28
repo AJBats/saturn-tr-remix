@@ -707,7 +707,7 @@ files (and PC TR1, which TRX plays) still have.
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
 ### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
-*Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: on branch hue-fog-line, not merged; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
 
 - Alan, 2026-12-27, with a video, New Order 5 on the Saturn: LEVEL1 room 2, walking from 77312, 0, 45568 towards the tunnel (heading 0).
 - **Cause:** ours, on main too: the level's fog line (`gFogLines`, 17,408). The tunnel's ceiling is lit at 232 of 255, black on the PlayStation only at 19,712. Multiply Light darkens as the PlayStation does and keeps that picture; Remix takes the light off, which leaves a dim sliver there (it pops too, 62 pixels against 79). The PlayStation draws on and fades it in.
