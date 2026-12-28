@@ -18,6 +18,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "faceorder.txt")
 HEAD = 14           # Lara's joint
+HEAD_VERTICES = 46  # her head's, where a model has it (her weapons' hold her hips there)
+MORE = 2            # texels: 1 leaves gaps, 3 show as spikes with the camera close
 LARAS = (0, 1, 2, 3, 4, 5, 77)      # her models: herself, with each weapon, her level's own; a cutscene's
 SIZE, FOCAL = 160, 232.0
 CLOSE = 2           # units of depth not counted as one face behind another
@@ -43,6 +45,35 @@ def apply(meshes):
                     raise ValueError("faceorder.txt: an order without all of its mesh's faces")
                 mesh.faces = [mesh.faces[n] for n in order]
     return sum(made.values())
+
+
+def lengthen(lvl, meshes, variants):
+    """The heads' textured triangles drawn a little past their far edge. VDP1 draws each as a parallelogram whose rows
+    end codes stop at the triangle's edge; shrunk, several texels to a pixel, a row could stop a pixel short, and the
+    floor showed through her hair. Each row's last texel goes on for MORE more, in lvl's object textures.
+    variants: pack_level.TRIANGLE_VARIANT. How many textures."""
+    import trsat
+    rows = set()
+    for m in lvl.models:
+        if m["type"] not in LARAS or m["count"] != 15:
+            continue
+        mesh = meshes[m["start"] + HEAD]
+        if len(mesh.vertices) != HEAD_VERTICES:
+            continue
+        for ftype, corners, flags in mesh.faces:
+            if len(corners) == 3 and ftype not in (trsat.MESH_T_COLOR, trsat.MESH_T_TEX_WHOLE):
+                t = lvl.object_textures[flags & 0x0FFF]
+                rows.add((t["sub"][variants[flags >> 12] - 1] * 8, t["w"], t["h"]))
+    data = bytearray(lvl.object_tex_data)
+    for at, w, h in rows:
+        for y in range(at, at + w * h // 2, w // 2):
+            row = [b >> s & 15 for b in data[y:y + w // 2] for s in (4, 0)]
+            end = row.index(15) if 15 in row else w
+            if 0 < end < w:
+                row[end:end + MORE] = [row[end - 1]] * (min(end + MORE, w) - end)
+                data[y:y + w // 2] = bytes(row[i] << 4 | row[i + 1] for i in range(0, w, 2))
+    lvl.object_tex_data = bytes(data)
+    return len(rows)
 
 
 def rotation(heading, pitch):
@@ -243,7 +274,7 @@ def main():
         meshes = trsat.meshes(level)
         for m in level.models:
             number = m["start"] + HEAD
-            if m["type"] in LARAS and m["count"] == 15 and len(meshes[number].vertices) == 46:
+            if m["type"] in LARAS and m["count"] == 15 and len(meshes[number].vertices) == HEAD_VERTICES:
                 heads.setdefault(key(meshes[number]), (meshes[number], name, number, []))[3].append(f"{name}:{m['type']}")
     lines = []
     with Pool(int(os.environ.get("JOBS", "8"))) as pool:
@@ -266,8 +297,10 @@ def main():
                   f"{said[3]}, views with 5 or more {many[0]:.0f}% -> {many[1]:.0f}%, most {max(g[0][0] for g in got)} -> "
                   f"{max(g[1][0] for g in got)}", flush=True)
             lines.append(f"# Lara's head, {where[0]} and {len(where) - 1} more\n{k} {' '.join(map(str, order))}\n")
+    with open(TABLE) as f:
+        _, mark, others = f.read().partition("# her other parts")
     with open(TABLE, "w", newline="\n") as f:
-        f.write("# meshes' faces in the order they are kept: tools/faceorder.py\n" + "".join(lines))
+        f.write("# meshes' faces in the order they are kept: tools/faceorder.py\n" + "".join(lines) + mark + others)
 
 
 if __name__ == "__main__":
