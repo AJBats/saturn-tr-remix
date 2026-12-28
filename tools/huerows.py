@@ -371,6 +371,10 @@ class Ladder:
         self.low = FINE_LOW if tiers > 1 else 0
         self.high = ENTRIES - math.ceil(math.log(HEADROOM) / math.log(step))    # past it a colour can't brighten
 
+    def full(self, place):
+        """The last entry of the row at place whose colour isn't cut at full."""
+        return int((self.exact[self.places.index(place)].max(1) <= 31.5).sum()) - 1
+
     def word(self, colour):
         c = colour & 0x7FFF
         if c not in self.words:

@@ -332,14 +332,15 @@ ROOM_OVER = 0.12            # of a texture's texels, how many may be cut at full
 
 def room_up(self, i, table):
     """0 .. 3: the most fours of entries room texture i's colours go up with no more than ROOM_OVER of its texels past
-    where a row's colours are cut at full."""
+    their row's last entry or where its colour is cut at full: a dark tier's rows reach theirs well below full."""
     pixels = self.sources[i][0]
     if pixels is None:
         return 0
     b = np.frombuffer(bytes(pixels), np.uint8)
     counts = np.bincount(np.concatenate([b >> 4, b & 15]), minlength=16)
-    entries = np.array(struct.unpack_from(">16H", self.blob, table)) & 31
-    return max(n for n in range(4) if not n or counts[entries + 4 * n > self.hue.high].sum() <= ROOM_OVER * counts.sum())
+    words = np.array(struct.unpack_from(">16H", self.blob, table))
+    full = np.array([self.hue.full((w & 1023) >> 5) for w in words])
+    return max(n for n in range(4) if not n or counts[(words & 31) + 4 * n > full].sum() <= ROOM_OVER * counts.sum())
 
 
 def pack_on_rows(self):
