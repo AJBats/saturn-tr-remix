@@ -97,6 +97,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import faceorder  # noqa: E402
 import itemtables  # noqa: E402
 import lightfix  # noqa: E402
 import sfx  # noqa: E402
@@ -2452,6 +2453,9 @@ class Packer:
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
         self.meshes = trsat.meshes(lvl)
+        ordered = faceorder.apply(self.meshes)
+        if ordered:
+            print(f"{lvl.name}: {ordered} meshes' faces in the order of tools/faceorder.txt")
         cut_statics(lvl, self.meshes)
         trim_statics(lvl, self.meshes)
         part_statics(lvl, self.meshes)
