@@ -706,6 +706,14 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 491. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL10B room 87 with the pillars out (room 88's switch pulled), Lara at 50308, -5120, 44544 looking at the wall by the pillar. The strip comes and goes as the camera tilts.
+- **Cause:** what 488's fix left. The wall's texture was given room for 1 strength, as 24% of its texels are past full at 2 and 12% was the most allowed; the face needs 2.
+- **Fix (ROOM_LOSS, `tools/pack_hue.py`):** the room goes by the light lost, no more than one entry (a tenth) a texel on average at the brightest corner. Data only: the levels must be packed again, no code changed.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone; 756 views from the ledge and a pillar, black added on the turning crystal alone in the worst four; 508 views in 15 levels, 456 the same to the pixel, no face with more black, 62 views with less.
+
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
 
