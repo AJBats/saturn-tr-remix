@@ -596,7 +596,7 @@ files (and PC TR1, which TRX plays) still have.
 - 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
 ### 493. The attract demos go wrong once the game is finished (a retail bug)
-*Severity: visible · Confidence: confirmed (ours and retail Saturn, in Mednafen) · Fix: done on branch `demo-sync`; not merged, not run on the Saturn*
+*Severity: visible · Confidence: confirmed (ours and retail Saturn, in Mednafen) · Fix: done on branch `demo-sync`; on main 2026-12-28, Alan's OK; run on the Saturn*
 
 - Alan, 2026-12-27, New Order 5 on the Saturn: the attract demo with the wolf fight (Vilcabamba) always parts from its recording. His game was in the bonus game (issue 156) that evening: every gun in level 2, no ammo counts.
 - **Cause:** in the bonus game every creature has twice its hit points (`ItemObj::init`, retail's InitialiseItem), in the demos too. The wolves outlive what the recorded input knows, and the random numbers and then Lara's path part.
