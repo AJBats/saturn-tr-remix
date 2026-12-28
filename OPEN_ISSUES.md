@@ -696,6 +696,16 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 496. The last cutscene with Natla: her clothes flicker
+*Severity: visible - Confidence: confirmed (Mednafen; Alan saw it on the Saturn) - Fix: on branch cutscene-sort, not merged; not run on the Saturn*
+
+- Alan, 2026-12-28, New Order 5 on the Saturn: the cutscene after Atlantis (CUT4), "a flickering mess on her clothing".
+- **Cause:** the new order's. It sorts a face by two of its corners, into buckets 19.5 units deep, and had dropped main's order by depth inside a bucket: her skirt's, sleeves' and fringe's faces swapped from frame to frame.
+- **Fix:** in cutscenes, characters with a body (15 meshes or more; not the egg or the altars) have their own faces sorted exactly, by the middle of all corners (`facesMeshExact`, `renderer/blocks.cpp`), and each face up to 96 units farther or nearer than that, as fitted offline to the scene's own frames (`tools/facedepths.py`, `saturn/face_depths/`). It sits in unused bits of the face records.
+- Pixels off a frame, Natla, her two worst shots: the new order 286 and 404, main's rule on the same frames 146 and 295, now 123 and 156. Lara and Natla over the whole scene: 259 to 131. The other cutscenes' characters: CUT1 585 to 321, CUT2 57 to 30, CUT3 99 to 70, against the new order's rule worked out on the same frames.
+- What is left: the skirt and her thighs run through each other, which no order of whole faces draws right.
+- Cost, Mednafen slowed to the Saturn: at most some 5 ms of the slave in CUT4 (camera frame 1191), 30 fps, with 12 ms or more idle on both; CUT1, the heaviest, 30 fps at four places. The other levels' data doesn't change; their speed wasn't measured.
+
 ### 481. Red shadows under water
 *Merged b784896 (2026-12-26), Alan chose the milder strength: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*
 
