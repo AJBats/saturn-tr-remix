@@ -595,6 +595,17 @@ files (and PC TR1, which TRX plays) still have.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 - 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
+### 491. Atlantis: Lara slides off a shut trap door as off a slope
+*Severity: gameplay - Confidence: confirmed (ours, retail Saturn and PlayStation) - Fix: done on branch `trapdoor-slide`, waiting for Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-27, playing on the Saturn: LEVEL10B's throne room (47) has two wall switches with a trap door before each. Lara can't stand on the left one (item 102), so its switch can't be thrown. The right one (item 103) is fine, and both ways lead to the same place.
+- **Cause:** ours. The floor of the shaft 2,816 under trap door 102 slopes by 3, a steep one, and Lara was given that slope on the lid. Under 103 it slopes by 2.
+- **Retail:** GetTiltType (`0600e8f0`) answers no tilt when the floor is more than 512 below her, and TestLaraSlide (`0601e404`) and LaraSlideSlope (`0601d658`) read that. The same walk in Mednafen: retail Saturn and the PlayStation's stand on 102, ours stopped at its edge.
+- **Where else:** no other trap door in the game has a steep floor under it.
+- **Fix:** `collideRoom` (`openlara/item.h`) has retail's test, and both slide checks (`openlara/lara.h`) read the tilt.
+- Mednafen: she stands on both, throws both switches, both open under her, and she slides on the steep floor below 102.
+- The rest of the game, host builds with and without the fix: the bot's 15 levels played to their ends (1,215,004 ticks) and 492 random players of up to 1,500 ticks let loose along them all came out the same.
+
 ### 489. Atlantis: pulling an underwater lever plays its sound twice
 *Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*
 

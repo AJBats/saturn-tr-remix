@@ -2227,6 +2227,11 @@ struct CollisionInfo
 
     void setSide(SideType st, int32 floor, int32 ceiling);
 
+    X_INLINE bool isSteep() const
+    {
+        return abs(slantX) > 2 || abs(slantZ) > 2;
+    }
+
     X_INLINE void setAngle(int16 value)
     {
         angle = value;
