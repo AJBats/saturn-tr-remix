@@ -4,7 +4,8 @@ bucket is deep, as on Lara's head, the order they are kept in decides what shows
 drawn over her hair.
 
 tools/faceorder.txt: a line a mesh, by its geometry (key()), then its faces' numbers in their new order. The packer
-(apply) puts every mesh with that geometry in it, in any level.
+(apply) puts every mesh with that geometry in it, in any level. A number with - or + is a face drawn a bucket nearer
+or farther than it lies (tools/bodyorder.py nudge; renderer/faces.h SET_MORE).
 
     python -I tools/faceorder.py [VIEWS]    finds the orders of Lara's heads again and writes the file: over random
         views, how many pixels each face should cover of each other in its bucket; then the order against fewest
@@ -31,10 +32,17 @@ def key(mesh):
     return f"{zlib.crc32(repr(([tuple(v) for v in mesh.vertices], faces)).encode()):08x}"
 
 
-def apply(meshes):
-    """The meshes (trsat.meshes) the table names, their faces in its order; how many."""
+def table():
+    """{mesh's key: its order}, {mesh's key: its faces' nudges, in that order}."""
     with open(TABLE) as f:
-        orders = {w[0]: [int(n) for n in w[1:]] for w in (line.split("#")[0].split() for line in f) if w}
+        lines = [w for w in (line.split("#")[0].split() for line in f) if w]
+    return ({w[0]: [int(n.rstrip("+-")) for n in w[1:]] for w in lines},
+            {w[0]: [n.count("+") - n.count("-") for n in w[1:]] for w in lines})
+
+
+def apply(meshes):
+    """The meshes (trsat.meshes) the table names, their faces in its order and mesh.nudges theirs; how many."""
+    orders, nudges = table()
     made = {}
     for mesh in meshes:
         if mesh.faces and id(mesh) not in made:
@@ -43,6 +51,8 @@ def apply(meshes):
             if order is not None:
                 if sorted(order) != list(range(len(mesh.faces))):
                     raise ValueError("faceorder.txt: an order without all of its mesh's faces")
+                if any(nudges[key(mesh)]):
+                    mesh.nudges = nudges[key(mesh)]
                 mesh.faces = [mesh.faces[n] for n in order]
     return sum(made.values())
 

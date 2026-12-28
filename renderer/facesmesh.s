@@ -11,7 +11,7 @@
 ! frame. A draw under water (MESH_WATER) takes the loops built with its
 ! shading. labfaces.inc facesMeshC does the same in C.
 !
-! FaceSet: uint16 quads, triangles, cards, back; then the quads (the last
+! FaceSet: uint16 quads, triangles (SET_MORE: another set of the mesh follows), cards, back; then the quads (the last
 ! 'cards' of them cards), then the triangles. FaceQuad: uint16 corners[4],
 ! byte offsets from the vertices given (frame.cpp frameMesh takes back off);
 ! uint16 material, half. FaceTriangle: uint16 corners[3], flags (TRI_*); uint16
@@ -30,7 +30,7 @@
 ! triangles' end (or a run of quads left out's first), +4 the mode (MESH_*),
 ! +8 the triangles, +12 a triangle's flags, +16 a parallelogram's fourth
 ! corner for its fill (a Vertex), +24 the first card, +28 the run left out's
-! end (0: none, or past it), +32 the quads' end past it. mode's high half: a
+! end (0: none, or past it), +32 the quads' end past it, +36 how far the list's heads and tails are moved for the set. mode's high half: a
 ! run of quads left out, its first << 8 | its count (a tree's plane, frame.cpp
 ! frameMeshNearCut), 0 for none. A card is never left for its winding: one under half a
 ! pixel wide has its corners on its line, a quad of no area that VDP1 still
@@ -61,6 +61,7 @@
     .equ    TRI_PARALLELOGRAM, 1
     .equ    TRI_V0_AT_D,    2
     .equ    TRI_SWAP,       4
+    .equ    SET_BACK,       6       ! a further set's: its bytes of heads and tails on from the set before
 
 ! acc (r14) op= how far vertex v lies off the frame; r0, r6 (flush.s OFF)
     .macro  OFF v, op, inv
@@ -500,6 +501,8 @@ _facesMeshAsm:
     mov.l   r13, @-r15
     mov.l   r14, @-r15
     sts.l   pr, @-r15
+    mov     #0, r0
+    mov.l   r0, @-r15           ! the heads and tails as they are
     add     #-36, r15
     extu.w  r6, r0
     mov.l   r0, @(4, r15)       ! mode
@@ -515,11 +518,10 @@ _facesMeshAsm:
     bra     .Ldone              ! no room left
     nop
 1:
+.LmeshSet:
     mov.w   @(2, r4), r0
-    extu.w  r0, r0
-    mov.l   r0, @(8, r15)       ! the triangles
+    mov.l   r0, @(8, r15)       ! the triangles, under 0 with SET_MORE
     mov.w   @(4, r4), r0
-    extu.w  r0, r0
     mov     r0, r2
     add     r2, r2
     add     r0, r2
@@ -630,7 +632,7 @@ _facesMeshAsm:
     mov     #0, r0
     bra     .LquadTest\sfx
     mov.l   r0, @(28, r15)
-1:  mov.l   @(8, r15), r0
+1:  mov.b   @(11, r15), r0      ! up to 127 (tools/facepack.py)
     mov     r0, r1
     add     r1, r1
     add     r0, r1
@@ -646,8 +648,8 @@ _facesMeshAsm:
     mov.l   @r15, r0
     cmp/eq  r0, r4
     bf      .Ltri\sfx
-    bra     .Ldone
-    nop
+    bra     .LsetDone
+    mov.l   @(8, r15), r0
 .Ltri\sfx:
     mov.l   @r4, r1
     mov.l   @(4, r4), r7
@@ -818,12 +820,39 @@ _facesMeshAsm:
 
     FACES   , 0
 
+    ! the mesh's next set, its faces a bucket or so nearer or farther than they lie (tools/bodyorder.py)
+.LsetDone:
+    cmp/pz  r0
+    bt      .Ldone
+    mov.w   @(SET_BACK, r4), r0
+    mov.l   @(36, r15), r1
+    add     r0, r1
+    mov.l   r1, @(36, r15)
+    mov.l   @(20, r13), r1
+    add     r0, r1
+    mov.l   r1, @(20, r13)
+    mov.l   @(24, r13), r1
+    add     r0, r1
+    mov.l   r1, @(24, r13)
+    bra     .LmeshSet
+    mov     #0, r6              ! no run of quads left out
+
 .Ldone:
+    mov.l   @(36, r15), r1
+    tst     r1, r1
+    bt      1f
+    mov.l   @(20, r13), r0
+    sub     r1, r0
+    mov.l   r0, @(20, r13)
+    mov.l   @(24, r13), r0
+    sub     r1, r0
+    mov.l   r0, @(24, r13)
+1:
     mov.l   r9, @r13
     mov.l   r10, @(8, r13)
     mov.l   r11, @(12, r13)
     mov.l   r12, @(16, r13)
-    add     #36, r15
+    add     #40, r15
     lds.l   @r15+, pr
     mov.l   @r15+, r14
     mov.l   @r15+, r13

@@ -463,7 +463,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32_t bodyLead(uint32
         nearest = z < nearest ? z : nearest;
     }
     nearest = (nearest >> FIXED_SHIFT) - REACH;
-    uint32_t most = nearest > 0 ? (nearest * OT_FAN >> 15) + OT_MESH_LEAD : 0;
+    uint32_t most = nearest > 0 ? (nearest * OT_FAN >> 15) + OT_MESH_LEAD - MESH_NUDGE : 0;
     // no nearer than a thing that stands before her: an animal, a crystal, a trap
     const int32_t* root = gXforms[hips].m;
     const int32_t at = root[11] >> FIXED_SHIFT, from = at - int32_t(lead * BUCKET);

@@ -2466,6 +2466,7 @@ class Packer:
         self.object_art = object_art
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
+        self.nudges = {}            # mesh_record's: a record's faces' (facepack.nudged)
         self.meshes = trsat.meshes(lvl)
         ordered = faceorder.apply(self.meshes)
         if ordered:
@@ -2716,6 +2717,10 @@ class Packer:
         out = Out()
         write_mesh_record(out, f"mesh {index}", mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
                           mesh.intensities or None, quads, tris)
+        # not in a cutscene, whose actors' faces are to be sorted among themselves exactly
+        if getattr(mesh, "nudges", None) and faces and not self.lvl.name.startswith("CUT"):
+            by_kind = [[n for f, n in zip(faces, mesh.nudges) if len(f[1]) == c] for c in (4, 3)]
+            self.nudges[bytes(out.b)] = by_kind[0] + by_kind[1]
         return bytes(out.b)
 
     def turn_textures(self, simplified):
@@ -3740,7 +3745,7 @@ def ring_meshes(lvl):
 
 
 def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), view=b"", ring=(),
-               doors=()):
+               doors=(), nudges=None):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -3755,7 +3760,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
     (Packer.reach: room << 8 | index and the room beyond, a count first) and the doors that do (doors_reach_out, their
     count second, their pairs after); view: viewfaces.section's; ring: ring_meshes',
-    whose records go last unless something else draws them too."""
+    whose records go last unless something else draws them too; nudges: Packer.nudges."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -3785,7 +3790,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     alone = {index[i] for i in ring} - drawn
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
                            crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out, view,
-                           alone)
+                           alone, nudges)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -4045,7 +4050,7 @@ def main():
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
-                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl))
+                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl), packer.nudges)
     with trsat.write_new(os.path.splitext(out_path)[0] + ".MSH") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

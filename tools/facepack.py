@@ -50,6 +50,7 @@ QUAD_ENDS_SHIFT = 5     # ... and, from this bit, two bits a corner: the corner 
                         # low (1) or the high (2) end of the mesh's bounds along the side
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
 SET = struct.Struct('>4H')              # faces.h FaceSet
+SET_MORE = 0x8000       # in its triangles: another set of the mesh follows
 
 MAT_SHADEABLE = 1           # a shaded copy of its colour table may stand in for gouraud
 TRI_PARALLELOGRAM = 1       # FaceTriangle.flags
@@ -103,6 +104,24 @@ class Materials:
 
     def bytes(self):
         return bytes(self.data)
+
+
+def nudged(faces, nudges):
+    """A mesh's FaceSet (mesh_faces) as one for each nudge its faces have (nudges: a face's, quads first), the faces
+    that have none first: faces.h SET_MORE."""
+    quads, triangles, cards, back = SET.unpack_from(faces)
+    if cards or len(nudges) != quads + triangles:
+        raise ValueError("nudges for a mesh with other faces")
+    out, was = bytearray(), 0
+    kinds = [0] + sorted(set(nudges) - {0})
+    for nudge in kinds:
+        own = [k for k, n in enumerate(nudges) if n == nudge]
+        more = SET_MORE if nudge != kinds[-1] else 0
+        out += SET.pack(sum(k < quads for k in own), sum(k >= quads for k in own) | more, 0,
+                        2 * (nudge - was) & 0xFFFF if nudge else back)
+        out += b"".join(faces[SET.size + QUAD.size * k:][:QUAD.size] for k in own)
+        was = nudge
+    return bytes(out)
 
 
 def mesh_faces(mesh, materials):
@@ -173,6 +192,8 @@ def mesh_faces(mesh, materials):
     def on_top(*corners):
         at = {own[i][1] for i in corners} if max(corners) < vcount else {0}
         return QUAD_ON_TOP if shelf is not None and max(at) <= shelf and min(at) < shelf else 0
+    if triangles > 127:         # facesmesh.s
+        raise ValueError(f"a mesh of {triangles} triangles")
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)

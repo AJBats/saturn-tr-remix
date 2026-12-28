@@ -176,11 +176,19 @@ extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* ste
 // A segment joined to its parent (tools/diet.py join_rings) has corners on its
 // parent's vertices, whose job lies back bytes before its own: its corners
 // count from there, its own vertices from back on.
+//
+// A part of Lara's is up to three sets, one after the other: triangles has SET_MORE where another follows, whose back
+// is instead how many bytes of the list's heads its faces go on from the set before. So a face goes MESH_NUDGE buckets
+// nearer or farther than it lies, as tools/bodyorder.py worked out. facesMeshAsm draws them all; what else reads
+// a set's faces (a hinted mesh's, a near cut one's, a block's: none of them hers) sees the first alone.
 struct FaceSet
 {
     uint16_t quads, triangles;
     uint16_t cards, back;
 };
+
+#define SET_MORE    0x8000
+#define MESH_NUDGE  1
 
 // In FaceSet.back: a see-through mesh whose near quads are left out (frame.cpp), which has nothing back.
 #define FACE_NEAR_CUT   0x8000

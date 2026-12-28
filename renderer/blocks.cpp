@@ -387,7 +387,7 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         // as far as the lists reach: a shadow's eight corners' nearest bucket on from their start
         int32_t first = on;
         for (uint32_t i = 0; i < 8; i++) {
-            const int32_t to = facesFan(vertices + i, vertices + i) + OT_MESH_LEAD;
+            const int32_t to = facesFan(vertices + i, vertices + i) + OT_MESH_LEAD - MESH_NUDGE;
             first = to < first ? to : first;
         }
         by = -max(first, MESH_SORTED_BUCKETS);
