@@ -2049,6 +2049,27 @@ int32 renderDrawFar(LevelID level)
     return DRAW_FAR;
 }
 
+#ifdef HUE_ROWS
+// ... and with Multiply Light, which darkens as the PlayStation does: what's lit past a line above keeps its picture
+// there, where taking the light off leaves it almost black. The levels where tools/fogsight.py finds such a place;
+// the Cistern's and Mines' stay, a few pixels there. After all other code (saturn.ld), so that it moves none of it.
+__attribute__((section(".hue"))) int32 renderHueFar(LevelID level)
+{
+#ifndef FOG_LINE
+    if (gHueLoaded.on)
+    {
+        if (level == LVL_TR1_1)
+            return 18432;
+        if (level == LVL_TR1_2 || level == LVL_TR1_3B || level == LVL_TR1_7B || level == LVL_TR1_10C)
+            return 17664;
+        if (level == LVL_TR1_4)
+            return 16640;
+    }
+#endif
+    return renderDrawFar(level);
+}
+#endif
+
 #if defined(HW_LOG) || defined(PERF_SOAK)
 static int32 gDrawFar;      // the frames' now
 
@@ -2073,7 +2094,7 @@ bool renderFogLineOn()
 
 void renderFogLineSet(bool on)
 {
-    *uncached(&gDrawFarWanted) = on ? renderDrawFar(gLevelID) : DRAW_FAR;
+    *uncached(&gDrawFarWanted) = on ? levelDrawFar(gLevelID) : DRAW_FAR;
 }
 #endif
 
@@ -2201,9 +2222,9 @@ void renderLevelInit()
         crashLog("VERTS", uint32(failed));
         while (1);  // TODO error screen
     }
-    render::frameFar(renderDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
+    render::frameFar(levelDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
 #if defined(HW_LOG) || defined(PERF_SOAK)
-    gDrawFar = renderDrawFar(gLevelID);
+    gDrawFar = levelDrawFar(gLevelID);
     *uncached(&gDrawFarWanted) = 0;
 #endif
     render::roomsTiny(TINY_WINDOW);

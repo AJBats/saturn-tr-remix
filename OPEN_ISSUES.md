@@ -706,6 +706,17 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
+*Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: on branch hue-fog-line, not merged; not run on the Saturn*
+
+- Alan, 2026-12-27, with a video, New Order 5 on the Saturn: LEVEL1 room 2, walking from 77312, 0, 45568 towards the tunnel (heading 0).
+- **Cause:** ours, on main too: the level's fog line (`gFogLines`, 17,408). The tunnel's ceiling is lit at 232 of 255, black on the PlayStation only at 19,712. Multiply Light darkens as the PlayStation does and keeps that picture; Remix takes the light off, which leaves a dim sliver there (it pops too, 62 pixels against 79). The PlayStation draws on and fades it in.
+- **Why the line's search missed it:** `tools/fogsight.py` put the camera over her, not up to 1.5 squares behind, and looked at the middle of each face, not its bright corner. It does both now.
+- **Fix:** `renderHueFar` (`saturn/render.cpp`): farther lines with Multiply Light alone. LEVEL1 18,432; LEVEL2, 3B, 7B, 10C 17,664 and LEVEL4 16,640, where the search now finds a place that could pop. Remix's stay.
+- Seen, Mednafen, 23 places on the walk up against the picture at 20,480: before, up to 155 pixels off by 24 of 255 or more (65 the most); after, none (21 the most, some 60 faint pixels as a row of the ceiling comes in). 19,200 would leave 10 of 255.
+- Cost, Mednafen slowed to the Saturn (satmodel.py), the line alone changed: the ledge master +0.14 ms, slave +0.12, VDP1 +0.39; at the start master +0.03, slave +0.29, VDP1 +0.13. 30 fps in both.
+- Left: the Cistern (17,408 is Alan's own choice; 4 faint pixels at the worst of the places looked at) and the Mines (4 pixels).
+
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
 

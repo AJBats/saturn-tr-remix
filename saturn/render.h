@@ -68,6 +68,10 @@ void renderTexturesShifted();
 int32 renderDrawFar(LevelID level);
 #ifdef HUE_ROWS
 uint32 renderHueLoaded(uint32 texSize);     // the level's hue rows, a block at its textures' end, read and cut off
+int32 renderHueFar(LevelID level);          // ... of a level on hue rows, once renderHueLoaded has said so
+#define levelDrawFar    renderHueFar
+#else
+#define levelDrawFar    renderDrawFar
 #endif
 
 #if defined(HW_LOG) || defined(PERF_SOAK)
