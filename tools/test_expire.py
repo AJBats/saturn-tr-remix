@@ -12,7 +12,7 @@ import medhome  # noqa: E402
 
 failures = []
 NOW = time.time()
-OLD, YOUNG, BEFORE = NOW - 4 * 86400, NOW - 2 * 86400, NOW - 30 * 86400
+OLD, YOUNG, BEFORE = NOW - 4 * 86400, NOW - 6 * 3600, NOW - 30 * 86400
 expire.SINCE = NOW - 10 * 86400
 
 
@@ -60,7 +60,7 @@ try:
         stay.append(write(f'{tree}/build/mixed/old.png'))
         stay += [write(f'{tree}/build/{d}/a.png') for d in ('video', 'fmv', 'shared', 'worktree_leftovers/x', 'satqueue/1', 're_study/pds')]
         stay += [write(f'{tree}/build/view_a_home/mcs/spot.mc0'), write(f'{tree}/build/view_a_home/snaps/a.png')]
-        write(f'{tree}/build/kept/KEEP', f'until {date(2)}: Alan plays it', BEFORE)
+        write(f'{tree}/build/kept/KEEP', f'until {date(2)}: compare', YOUNG)
         stay.append(write(f'{tree}/build/kept/deep/a.npz'))
         write(f'{tree}/build/over/KEEP', f'until {date(-2)}: done', OLD)
         gone.append(write(f'{tree}/build/over/a.npz'))
@@ -71,8 +71,20 @@ try:
     stay.append(write('main/build/undated/a.npz'))
     write('trs_side/build/undated/KEEP', '', BEFORE)
     gone.append(write('trs_side/build/undated/a.npz'))
-    write('trs_side/build/undated2/KEEP', '', OLD)
+    write('trs_side/build/undated2/KEEP', '', YOUNG)
     stay.append(write('trs_side/build/undated2/a.npz'))
+    # untouched for 12 hours, by the whole test
+    day = NOW - 13 * 3600
+    gone += [write('trs_side/build/halfday/deep/a.npz', age=day), write('trs_side/build/loose.png', age=day), write('trs_side/build/busy/old/a.npz')]
+    write('trs_side/build/busy/log.txt', age=YOUNG)
+    stay += [write('trs_side/build/busy/run2/a.npz', age=day), write('trs_side/build/loose2.png', age=YOUNG),
+             write('trs_side/build/halfday/deep/table.csv', big, day), write('trs_side/build/running.png', age=day)]
+    # a KEEP holds captures for three days from when it was written, Alan's to its date
+    for name, line, age in (('held2', f'until {date(9)}: before shots', NOW - 2 * 86400), ('mine', f"until {date(9)}: Alan's playtest", BEFORE)):
+        write(f'trs_side/build/{name}/KEEP', line, age)
+        stay.append(write(f'trs_side/build/{name}/a.npz'))
+    write('trs_side/build/toolong/KEEP', f'until {date(9)}: before shots', OLD)
+    gone.append(write('trs_side/build/toolong/a.npz'))
     os.makedirs(os.path.join(root, 'trs_side/build/named/keep'))
     gone.append(write('trs_side/build/named/a.npz'))
     stay.append(write('main/external_resources/a.npz'))
@@ -142,6 +154,23 @@ try:
     check('the seeds keep a BIOS of their own', os.stat(os.path.join(main, 'build', 'trace_home', 'firmware', 'sega_101.bin')).st_nlink == 1)
     check("the PlayStation's BIOS is never linked", os.stat(ps1).st_nlink == 1)
     check('nothing left for a second run', {os.path.normpath(p) for p, _, _ in sweep(False)[1]} == {os.path.normpath(opened), os.path.normpath(locked)})
+
+    # done
+    for n in ('t/a.npz', 't/deep/b.mcs', 't/deep/run.py', 't/deep/table.txt', 't/alan_x.mc0', 't/held/c.npz', 't/mine/d.npz', 't/x_home/mcs/s.mc0',
+              't/running/e.npz', 'other/a.npz'):
+        write('trs_side/build/' + n, age=NOW)
+    write('trs_side/build/t/held/KEEP', f'until {date(2)}: compare', NOW)
+    write('trs_side/build/t/mine/KEEP', f"until {date(2)}: Alan's", NOW)
+    test = os.path.join(side, 'build', 't')
+    all_files = lambda: sorted(os.path.relpath(os.path.join(p, n), test).replace(os.sep, '/') for p, _, names in os.walk(test) for n in names)
+    was = all_files()
+    said = []
+    for act in (False, True):
+        e = expire.Expiry(main, act, lambda f: 'running' in f, lambda f: False, lambda p, s, w: said.append(p), NOW)
+        left = e.done(side, test)
+        check('done: ' + ('its captures go at once' if act else 'a dry run changes nothing'),
+              all_files() == (sorted(set(was) - {'a.npz', 'deep/b.mcs', 'held/c.npz'}) if act else was) and len(left) == 3)
+    check('done: another test keeps its captures', there('trs_side/build/other/a.npz') and len(said) == 6)
 
     # medhome by itself
     medhome.maintree.MAIN = main
