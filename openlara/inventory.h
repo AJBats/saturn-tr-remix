@@ -92,6 +92,8 @@ static const uint8 kControlMethods[3][8] = {
 extern uint8 gFinished;     // game.h
 void osMarkFinished();      // saturn/os.cpp
 
+#define SAVE_WAIT   30      // ticks (1/30 s) "Save Game?" ignores A for at a level's end
+
 enum PassportPage {
     PASSPORT_PAGE_LOAD_GAME,
     PASSPORT_PAGE_RESTART,
@@ -855,7 +857,7 @@ struct Inventory
         page = INV_PAGE_SAVE;
         state = INV_STATE_READY;
         nextState = INV_STATE_NONE;
-        timer = 0;
+        timer = progressOnly ? SAVE_WAIT : 0;
         savePrompt = SAVE_ASK;
         saveCrystal = crystal;
         saveProgressOnly = progressOnly;
@@ -888,6 +890,14 @@ struct Inventory
         {
             optionIndex ^= 1;
             soundPlay(SND_INV_PAGE, NULL);
+        }
+
+        // a level's end asks right after its statistics: a second press meant
+        // for those doesn't answer it, YES chosen, unseen
+        if (timer > 0)
+        {
+            timer -= frames;
+            return;
         }
 
         if (!lara->isKeyHit(IN_ACTION))
