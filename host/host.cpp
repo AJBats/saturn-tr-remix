@@ -710,6 +710,13 @@ static void hostTick(int32 tick, uint32 k)
     bool done = false;
     // DELTA=N: N ticks a frame, as the Saturn's when it falls behind (printed ticks are then frames)
     static int32 delta = getenv("DELTA") ? atoi(getenv("DELTA")) : 1;
+    // DELTAS=SEED: 1 to 5 ticks a frame, another number each frame
+    static uint32 deltas = getenv("DELTAS") ? atoi(getenv("DELTAS")) : 0;
+    if (deltas)
+    {
+        deltas = deltas * 1103515245 + 12345;
+        delta = 1 + (deltas >> 16) % 5;
+    }
     if (gHanded)
     {
         gameUpdateItems(delta);
@@ -1125,5 +1132,8 @@ int main(int argc, char** argv)
         printf("dynamic sectors %d of %d\n", dynSectorsCount, dynSectorsMax);
     }
     fprintf(stderr, "%d ticks in %.3f s: %.0f ticks a second\n", ticks, s, s > 0 ? ticks / s : 0.0);
+#ifdef DEMO_CHECK
+    printf("demo check: tick %d, first apart %d\n", gDemoCheck.tick, gDemoCheck.bad);
+#endif
     return 0;
 }
