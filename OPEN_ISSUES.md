@@ -5222,6 +5222,8 @@ SND-10*
 ### 156. The bonus game after finishing is missing
 *Closed 2026-11-17: as retail, e77434b; checked in the host through the Pyramid's end into a bonus Vilcabamba.*
 
+*2026-12-28, branch bonus-level1 (Alan's asks): every gun from the Caves on, as the PlayStation (its statistics, 80028228, redo levels 1-15 once the Pyramid is finished; retail Saturn's 06016558 only sets the flag, so its Caves stay pistols only). The title's Start Game page has New Game+ on up and down once the game has been finished, with an arrow beside the name; Start Game is always a normal game. Finished is bit 7 of the save's `shadows` byte, in every save made since, and an older save with the bonus game counts. Mednafen, over a power-off: a New Game+ save, a normal save made after finishing, an older finished save, and an unfinished one (no choice shown).*
+
 *Severity: gameplay · Confidence: confirmed (decoded) · Fix: medium · Audit:
 INV-19*
 
