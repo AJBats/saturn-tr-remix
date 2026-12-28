@@ -203,6 +203,20 @@ def walk(path):
             yield from walk(e.path)
 
 
+def unused_level(entry, before):
+    """The bytes of a shared level that no checkout has had since before, or None. A build that packs meanwhile renames
+    its packing_ folder away under the sweep: such a one is in use."""
+    try:
+        top = os.lstat(entry)
+        files = [st for _, st in walk(entry)]
+        os.lstat(entry)
+    except OSError:
+        return None
+    if is_link(top) or top.st_mtime >= before or any(st.st_nlink != 1 or st.st_ctime >= before for st in files):
+        return None
+    return sum(st.st_size for st in files)
+
+
 def walk_quick(path):
     """walk() of the files alone, some ten times as fast: a file's names and identity are read for a .bin only."""
     try:
@@ -489,9 +503,15 @@ def sweep(dry, quiet):
             video = False
         for path, st in (walk_quick(build) if walkable else ()):
             if path.endswith(LINKING) and not dry:
-                os.remove(path)
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
                 continue
-            if relinker.offer(path, st, dry, video):
+            try:
+                if relinker.offer(path, st, dry, video):
+                    continue
+            except OSError:             # gone since it was listed: another session's
                 continue
             if (path.endswith('.txt') and st.st_size > BIG_TRACE_MB * MB and st.st_mtime < cutoff
                     and stat.S_ISREG(st.st_mode) and not is_link(st) and not named_by(commands, path)):
@@ -503,7 +523,10 @@ def sweep(dry, quiet):
                     pass
 
     for path in glob.glob(os.path.join(glob.escape(main), 'build', 'shared', 'track_*.bin')):
-        st = os.lstat(path)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
         if st.st_nlink == 1 and st.st_mtime < time.time() - 86400 and not is_link(st):
             try:
                 if not dry:
@@ -514,15 +537,15 @@ def sweep(dry, quiet):
 
     day_ago = time.time() - 86400
     for entry in glob.glob(os.path.join(glob.escape(main), 'build', 'shared', 'levels', '*')):
-        files = [st for _, st in walk(entry)]
-        if (not is_link(os.lstat(entry)) and os.lstat(entry).st_mtime < day_ago
-                and all(st.st_nlink == 1 and st.st_ctime < day_ago for st in files)):
-            size = sum(st.st_size for st in files)
-            if dry or remove_unless_open(entry):
-                gone(entry, size, 'shared level no checkout has')
+        size = unused_level(entry, day_ago)
+        if size is not None and (dry or remove_unless_open(entry)):
+            gone(entry, size, 'shared level no checkout has')
 
     for path in glob.glob(os.path.join(glob.escape(main), 'build', 'night', '*.mkv')):
-        st = os.lstat(path)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
         if st.st_mtime < cutoff and os.path.exists(os.path.splitext(path)[0] + '.json') and not is_link(st) and not named_by(commands, path):
             try:
                 if not dry:
