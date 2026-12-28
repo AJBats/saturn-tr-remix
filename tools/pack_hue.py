@@ -327,20 +327,19 @@ def drop_unread_on_rows(self):
           f"{len(WET_COLR)} of them with their own colours too")
 
 
-ROOM_OVER = 0.12            # of a texture's texels, how many may be cut at full
+ROOM_LOSS = 1.0             # entries, a tenth of the light each, a texture may lose on average at a face's brightest corner
 
 
 def room_up(self, i, table):
-    """0 .. 3: the most fours of entries room texture i's colours go up with no more than ROOM_OVER of its texels past
-    their row's last entry or where its colour is cut at full: a dark tier's rows reach theirs well below full."""
+    """0 .. 3: the most fours of entries room texture i's colours go up with its texels, on average, no more than ROOM_LOSS
+    entries past where a row's colours are cut at full. A little lost there shows far less than the face's dark end black."""
     pixels = self.sources[i][0]
     if pixels is None:
         return 0
     b = np.frombuffer(bytes(pixels), np.uint8)
     counts = np.bincount(np.concatenate([b >> 4, b & 15]), minlength=16)
-    words = np.array(struct.unpack_from(">16H", self.blob, table))
-    full = np.array([self.hue.full((w & 1023) >> 5) for w in words])
-    return max(n for n in range(4) if not n or counts[(words & 31) + 4 * n > full].sum() <= ROOM_OVER * counts.sum())
+    entries = np.array(struct.unpack_from(">16H", self.blob, table)) & 31
+    return max(n for n in range(4) if not n or (counts * np.maximum(entries + 4 * n - self.hue.high, 0)).sum() <= ROOM_LOSS * counts.sum())
 
 
 def pack_on_rows(self):
