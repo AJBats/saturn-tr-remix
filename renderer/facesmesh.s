@@ -699,6 +699,19 @@ _facesMeshAsm:
     mov     #0, r5
 .LParaDepth\sfx:
     DEPTH   P\sfx                       ! v0 + x + y + y
+    .ifdef DEPTH_STUDY
+    ! its record's fourth corner marked, by a shade no corner has: 0xE0, with TRI_V0_AT_D if so (tools/depthstudy.py
+    ! faces_of): the record is v0, x, y, y, not the command's corners
+    mov     #72, r0
+    mov.l   @(r0, r13), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(12, r15), r0
+    and     #TRI_V0_AT_D, r0
+    or      #0xE0, r0
+    mov.b   r0, @(14, r14)
+    .endif
 .LParaLink\sfx:
     LINK
 .LParaCorner\sfx:
