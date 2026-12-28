@@ -452,17 +452,33 @@ static __attribute__((section(".blockdraw"), noinline)) bool shinBehind(uint32_t
     return false;
 }
 
+// How many buckets all of Lara may go ahead: as far as the lists reach before her nearest part. Each part held at
+// their start on its own (facesMeshSorted) would go another way than the rest, and she'd show through herself.
+static __attribute__((section(".blockdraw"), noinline)) uint32_t bodyLead(uint32_t hips, uint32_t lead)
+{
+    enum { PARTS = 15, REACH = 250 };       // of a part from its joint
+    int32_t nearest = 0x7FFFFFFF;
+    for (uint32_t i = 0; i < PARTS; i++) {
+        const int32_t z = gXforms[hips + i].m[11];
+        nearest = z < nearest ? z : nearest;
+    }
+    nearest = (nearest >> FIXED_SHIFT) - REACH;
+    const uint32_t most = nearest > 0 ? (nearest * OT_FAN >> 15) + OT_MESH_LEAD : 0;
+    return lead < most ? lead : most > MESH_SORTED_BUCKETS ? most : MESH_SORTED_BUCKETS;
+}
+
 __attribute__((section(".blockdraw"))) uint32_t verticesFlagsOf(uint32_t draw)      // what a push block, a door or Lara asks
 {
     const uint32_t flags = gDraws[draw].flags;
     if ((flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_FEET)) != (MESH_SORTED_NEAR | MESH_FEET))
         return flags;
-    static bool behind;
+    static uint32_t behind;     // all of her ahead by so many buckets, or 0: her shins and feet alone
     if (gDraws[draw].mesh == gFeetMeshes[4]) {
-        behind = gJobOfDraw[draw] >= 0 && !jobBody(gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)]) && shinBehind(draw);
+        behind = gJobOfDraw[draw] >= 0 && !jobBody(gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)]) && shinBehind(draw)
+            ? bodyLead(draw, flags >> MESH_ON_FLOOR_SHIFT & 0xFF) : 0;
     }
     if (behind)
-        return flags;
+        return (flags & ~(0xFFu << MESH_ON_FLOOR_SHIFT)) | behind << MESH_ON_FLOOR_SHIFT;
     for (uint32_t i = 0; i < 4; i++)
     {
         if (gDraws[draw].mesh == gFeetMeshes[i])
