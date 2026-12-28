@@ -1018,8 +1018,12 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     uint32_t drawCount = posed ? list.drawCount : given->count;
     if (posed && calls->inventory)
     {
-        ringDraws(list, sets, s.masterWait);
-        drawCount = 0;
+        gMeshList.shade = nullptr;
+        if (gRingSorts)
+        {
+            ringDraws(list, sets, s.masterWait);
+            drawCount = 0;
+        }
     }
     if (posed) {
         frameHinted(gHinted, hintsDraws(list.hinted, list.hintedCount, gHinted, MAX_HELD));

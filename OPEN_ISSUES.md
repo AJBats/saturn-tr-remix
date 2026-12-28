@@ -570,6 +570,9 @@ Fix: medium, parked*
   one case, the magnums (21 / 33).
 - **Time to make a frame's list**, of 33.4 ms: 14 to 28 ms in Mednafen, 16 to 32 with its CPUs slowed to the Saturn's; no
   frame dropped in either.
+- The sort works in the end of the buffer the ring's meshes are read in. The fullest level, the Cistern, leaves it 0.7 KB to
+  spare; a level with less would draw its ring in the old order (`gRingSorts`). Opened, turned and closed in all 15 levels
+  with every gun, medipack and key (Mednafen).
 - Not run on the Saturn.
 
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with

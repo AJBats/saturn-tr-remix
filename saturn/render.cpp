@@ -2411,11 +2411,13 @@ static void ringLevel(uint8* store)
     const render::MeshStore* s = (const render::MeshStore*)store;
     gRing = osRingMeshes(gRingBytes);
     gRingIn = false;
+    render::gRingSorts = true;
     if (!gRing)
         return;
     uint32_t room;
     const uint32 at = uint32(render::verticesRoomsRoom(room));
-    if (gRingBytes + sizeof(render::RingSort) > room)   // which the ring's frames sort in, at its end
+    render::gRingSorts = gRingBytes + sizeof(render::RingSort) <= room;     // the ring's frames sort in its end
+    if (gRingBytes > room)
     {
         crashLog("RING", gRingBytes);
         while (1);  // TODO error screen

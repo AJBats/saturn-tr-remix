@@ -22,6 +22,8 @@ namespace render {
 #define FACE_ON_TOP     (1u << 28)      // render.cpp's
 #define CLIP_EDGES      0x1E    // facesmesh.s's
 
+bool gRingSorts;
+
 // An item's faces so far: those seen, those in all, and what tells them from another frame's.
 struct RingItem
 {
@@ -283,7 +285,6 @@ RING_CODE void ringDraws(const DrawList &list, const uint8_t* sets, uint32_t &wa
     sort.start = ticks();
     sort.fronted = sort.backed = false;
     uint32_t item = 0;          // the next to begin
-    gMeshList.shade = nullptr;
     for (uint32_t i = 0; i < list.drawCount; i++)
     {
         if (!(i % RING_BATCH)) {

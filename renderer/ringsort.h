@@ -91,6 +91,9 @@ int32_t ringSort(RingSort &sort, int32_t count, uint8_t* order);
 
 struct DrawList;
 
+// The level's ring leaves room for the sort (render.cpp ringLevel); without it frameRun draws the ring as any other meshes.
+extern bool gRingSorts;
+
 // A ring's frame's draws to the meshes' list, in place of frameRun's own loop.
 void ringDraws(const DrawList &list, const uint8_t* sets, uint32_t &wait);
 
