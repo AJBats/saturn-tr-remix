@@ -11,6 +11,7 @@ tools/faceorder.txt: a line a mesh, by its geometry (key()), then its faces' num
 """
 import math
 import os
+import struct
 import sys
 import zlib
 
@@ -20,6 +21,7 @@ HEAD = 14           # Lara's joint
 LARAS = (0, 1, 2, 3, 4, 5, 77)      # her models: herself, with each weapon, her level's own; a cutscene's
 SIZE, FOCAL = 160, 232.0
 CLOSE = 2           # units of depth not counted as one face behind another
+TEXTURES, GOURAUD = 71808, 0x400     # in VDP1 VRAM: saturn/vram.h VRAM_TEX_BASE; a table the level leaves free
 
 
 def key(mesh):
@@ -55,72 +57,156 @@ def views(count, seed):
              (r.uniform(-150, 150), r.uniform(-150, 150))) for _ in range(count)]
 
 
-def seen(vertices, faces, view):
-    """The faces a view shows, as the game makes them: (number, corners on the frame, their depths, bucket)."""
+class Head:
+    """A mesh as a packed level keeps it (DATA/<level>.MSH and .TEX), its faces' VDP1 commands ready but for their
+    corners, and the VDP1 VRAM they read."""
+
+    def __init__(self, folder, name, number, faces):
+        with open(os.path.join(folder, name + ".MSH"), "rb") as f:
+            store = f.read()
+        head = struct.unpack_from(">16I", store)
+        record = struct.unpack_from(">H", store, head[4] + 2 * number)[0]
+        at = head[6] + struct.unpack_from(">I", store, head[6] + 4 * record)[0]
+        quads, triangles, cards, _ = struct.unpack_from(">4H", store, at)
+        if cards or quads + triangles != len(faces):
+            raise ValueError(f"{name}: mesh {number} is packed with other faces")
+        self.commands = [None] * len(faces)
+        left = list(range(len(faces)))
+        for k in range(quads + triangles):
+            f = struct.unpack_from(">6H", store, at + 8 + 12 * k)
+            corners = tuple(c // 8 for c in f[:4 if k < quads else 3])
+            n = next(n for n in left if faces[n] == corners)
+            left.remove(n)
+            self.commands[n] = (struct.unpack_from(">3I", store, head[7] + 16 * f[4]), 0 if k < quads else f[3])
+        with open(os.path.join(folder, name + ".TEX"), "rb") as f:
+            self.textures = f.read()
+
+
+def corners_of(corners, flags, x, y):
+    """The four corners the game gives VDP1 for a face (facesmesh.s), on the frame, and its A's and C's vertices, which
+    its bucket is of."""
+    if len(corners) == 4:
+        return [(x[i], y[i]) for i in corners], corners[0], corners[2]
+    a, b, c = corners
+    if not flags & 1:       # TRI_PARALLELOGRAM
+        return [(x[i], y[i]) for i in (a, b, c, c)], a, c
+    if flags & 4:           # TRI_SWAP
+        b, c = c, b
+    fourth = (x[b] + x[c] - x[a], y[b] + y[c] - y[a])
+    at = [(x[i], y[i]) for i in (a, b, c)]
+    if flags & 2:           # TRI_V0_AT_D
+        return [at[1], fourth, at[2], at[0]], a, c
+    return [at[0], at[1], fourth, at[2]], a, c
+
+
+_vdp1 = None
+
+
+def seen(vertices, faces, head, view):
+    """The faces a view shows, as the game makes them and VDP1 draws them: (number, bucket, pixels, the least depth
+    each may have, the most, colours)."""
+    global _vdp1
+    import ctypes
     import numpy as np
+    import depthstudy
+    if _vdp1 is None:
+        _vdp1 = depthstudy.Vdp1(dll=depthstudy.VDP1LIB)
+    if _vdp1.__dict__.get("head") is not head.textures:
+        _vdp1.head = head.textures
+        _vdp1.vram[:] = 0
+        words = np.frombuffer(head.textures, dtype=">u2")
+        _vdp1.vram[TEXTURES // 2:TEXTURES // 2 + len(words)] = words
+        _vdp1.vram[GOURAUD // 2:GOURAUD // 2 + 4] = 0x4210       # no change
+    v = _vdp1
+    back = ctypes.c_int32(-1)
+    v.reset()
+    for command, x, y in ((9, SIZE - 1, SIZE - 1), (10, 0, 0)):     # the clip, the local coordinates
+        v.vram[:16] = 0
+        v.vram[0] = command
+        v.vram[10 if command == 9 else 6], v.vram[11 if command == 9 else 7] = x, y
+        v.step(0, back)
     turn, distance, off = view
     p = np.array(vertices, float) @ np.array(turn).T + np.array([off[0], off[1], distance])
-    z, sx, sy = np.rint(p[:, 2]), np.rint(FOCAL * p[:, 0] / p[:, 2]), np.rint(FOCAL * p[:, 1] / p[:, 2])
-    cx, cy = np.rint(FOCAL * off[0] / distance), np.rint(FOCAL * off[1] / distance)
+    z = np.rint(p[:, 2]).astype(int)
+    sx, sy = (np.rint(FOCAL * p[:, k] / p[:, 2]).astype(int) for k in (0, 1))
+    cx, cy = (round(FOCAL * off[k] / distance) - SIZE // 2 for k in (0, 1))
     out = []
     for n, corners in enumerate(faces):
         i = list(corners)
         x, y = sx[i], sy[i]
         if (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]) <= 0:
             continue
-        side = x[0] + x[2]          # faces.h facesFan
-        bucket = int((z[i[0]] + z[i[2]]) * (1680 + side * side // 256)) >> 16
-        out.append((n, x - cx + SIZE // 2, y - cy + SIZE // 2, z[i], bucket))
-    return out
-
-
-def raster(x, y, z):
-    """A face's depth at each pixel, infinite off it: its triangles, 1 / z even over the frame."""
-    import numpy as np
-    out = np.full((SIZE, SIZE), np.inf, np.float32)
-    for t in ((0, 1, 2), (0, 2, 3))[:len(x) - 2]:
-        i = list(t)
-        X, Y, Z = x[i], y[i], 1 / z[i]
-        area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0])
-        x0, x1 = int(max(X.min(), 0)), int(min(X.max(), SIZE - 1))
-        y0, y1 = int(max(Y.min(), 0)), int(min(Y.max(), SIZE - 1))
-        if not area or x1 < x0 or y1 < y0:
+        words, flags = head.commands[n]
+        xy, a, c = corners_of(corners, flags, sx, sy)
+        side = int(sx[a] + sx[c])          # faces.h facesFan
+        bucket = int(z[a] + z[c]) * (1680 + side * side // 256) >> 16
+        v.vram[:16] = 0
+        v.vram[0] = words[0] >> 16 & 0x0FFF
+        for k, w in enumerate(words[1:]):
+            v.vram[2 + 2 * k], v.vram[3 + 2 * k] = w >> 16, w & 0xFFFF
+        for k, (px, py) in enumerate(xy):
+            v.vram[6 + 2 * k], v.vram[7 + 2 * k] = (px - cx) & 0xFFFF, (py - cy) & 0xFFFF
+        v.vram[14] = GOURAUD // 8
+        frame = v.fb[:SIZE, :SIZE]
+        drawn = np.zeros((SIZE, SIZE), bool)
+        for empty in (0xFC1F, 0x83E0):
+            frame[:] = empty
+            v.step(0, back)
+            drawn |= frame != empty
+        px = np.flatnonzero(drawn)
+        if not len(px):
             continue
-        gy, gx = np.mgrid[y0:y1 + 1, x0:x1 + 1]
-        a = ((X[1] - gx) * (Y[2] - gy) - (X[2] - gx) * (Y[1] - gy)) / area
-        b = ((X[2] - gx) * (Y[0] - gy) - (X[0] - gx) * (Y[2] - gy)) / area
-        c = 1 - a - b
-        on = (a >= -1e-9) & (b >= -1e-9) & (c >= -1e-9)
-        part = out[y0:y1 + 1, x0:x1 + 1]
-        part[on] = np.minimum(part[on], (1 / (a * Z[0] + b * Z[1] + c * Z[2]))[on])
+        colour = frame.ravel()[px].astype(int)
+        depths = z[i]
+        flat = depthstudy.plane([(int(x[k]) - cx, int(y[k]) - cy) for k in range(len(i))] + [(0, 0)] * (4 - len(i)),
+                                [int(d) for d in depths] + [1] * (4 - len(i)), [True] * len(i) + [False] * (4 - len(i)))
+        if flat is None:
+            least_z = most_z = np.full(len(px), depths.mean())
+        else:       # a pixel either way: VDP1's lines don't stop at a face's true edge
+            w = flat[0] * (px % SIZE) + flat[1] * (px // SIZE) + flat[2]
+            slack = abs(flat[0]) + abs(flat[1])
+            least_z = np.clip(1 / np.maximum(w + slack, 1e-6), depths.min(), depths.max())
+            most_z = np.clip(1 / np.maximum(w - slack, 1e-6), depths.min(), depths.max())
+        out.append((n, bucket, px, least_z, most_z, np.stack([colour >> s & 31 for s in (0, 5, 10)])))
     return out
 
 
 def over(job):
-    """{(a, b): pixels where a is the nearest and b, in its bucket, lies behind it}; and the same of the pixels drawn
-    wrong by each of the orders given."""
+    """{(a, b): what it costs to have b, in a's bucket, over a, the nearest: a pixel by how much its colour changes};
+    and by each of the orders given, the pixels drawn wrong and what they cost."""
     import numpy as np
-    vertices, faces, view, orders = job
-    shown = seen(vertices, faces, view)
-    if not shown:
-        return {}, [0] * len(orders), 0
-    z = np.stack([raster(*f[1:4]) for f in shown])
-    near, first = z.min(0), z.argmin(0)
+    vertices, faces, head, view, orders = job
+    shown = seen(vertices, faces, head, view)
+    near = np.full(SIZE * SIZE, np.inf)
+    first = np.full(SIZE * SIZE, -1)
+    colour = np.zeros((3, SIZE * SIZE), int)
+    for k, (_, _, px, _, most, rgb) in enumerate(shown):
+        closer = most < near[px]
+        at = px[closer]
+        near[at], first[at], colour[:, at] = most[closer], k, rgb[:, closer]
+
+    def cost(px, rgb):
+        return 0.2 + np.minimum(np.abs(rgb - colour[:, px]).max(0), 10) / 10
+
     pairs = {}
-    for n, f in enumerate(shown):
-        behind = np.isfinite(z[n]) & (z[n] > near + CLOSE)
-        for a, count in zip(*np.unique(first[behind], return_counts=True)):
-            if shown[a][4] == f[4]:
-                pairs[shown[a][0], f[0]] = int(count)
-    wrong = []
+    for f in shown:
+        behind = f[3] > near[f[2]] + CLOSE
+        px = f[2][behind]
+        price = cost(px, f[5][:, behind])
+        for a in np.unique(first[px]):
+            if shown[a][1] == f[1]:
+                pairs[shown[a][0], f[0]] = float(price[first[px] == a].sum())
+    got = []
     for order in orders:
         place = {f: k for k, f in enumerate(order)}
-        last = np.full((SIZE, SIZE), np.nan, np.float32)
-        for n in sorted(range(len(shown)), key=lambda n: (-shown[n][4], -place[shown[n][0]])):
-            on = np.isfinite(z[n])
-            last[on] = z[n][on]
-        wrong.append(int((last > near + CLOSE).sum()))
-    return pairs, wrong, int(np.isfinite(near).sum())
+        last = np.full(SIZE * SIZE, -1.0)
+        price = np.zeros(SIZE * SIZE)
+        for f in sorted(shown, key=lambda f: (-f[1], -place[f[0]])):
+            last[f[2]] = f[3]
+            price[f[2]] = cost(f[2], f[5])
+        wrong = last > near + CLOSE
+        got.append((int(wrong.sum()), float(price[wrong].sum())))
+    return pairs, got, int(np.isfinite(near).sum())
 
 
 def least(weight, group):
@@ -146,37 +232,39 @@ def least(weight, group):
 
 def main():
     from multiprocessing import Pool
-    sys.path[:0] = [HERE]
+    sys.path[:0] = [HERE, os.path.join(HERE, "crunch")]
     import trsat
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
-    data = os.environ.get("DATA") or os.path.join(os.environ["ER"], "disc/files/DATA")
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
+    packed = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "../build/data")
+    data = os.path.join(os.environ["ER"], "disc/files/DATA")
     heads = {}
-    for name in sorted(n[:-4] for n in os.listdir(data) if n.endswith(".SAT")):
+    for name in sorted(n[:-4] for n in os.listdir(packed) if n.endswith(".MSH")):
         level = trsat.load(data, name)
         meshes = trsat.meshes(level)
         for m in level.models:
-            if m["type"] in LARAS and m["count"] == 15 and len(meshes[m["start"] + HEAD].vertices) == 46:
-                head = meshes[m["start"] + HEAD]
-                heads.setdefault(key(head), (head, []))[1].append(f"{name}:{m['type']}")
+            number = m["start"] + HEAD
+            if m["type"] in LARAS and m["count"] == 15 and len(meshes[number].vertices) == 46:
+                heads.setdefault(key(meshes[number]), (meshes[number], name, number, []))[3].append(f"{name}:{m['type']}")
     lines = []
-    with Pool(int(os.environ.get("JOBS", "6"))) as pool:
-        for k, (head, where) in heads.items():
-            faces = [tuple(f[1]) for f in head.faces]
+    with Pool(int(os.environ.get("JOBS", "8"))) as pool:
+        for k, (mesh, name, number, where) in heads.items():
+            faces = [tuple(f[1]) for f in mesh.faces]
             n = len(faces)
+            head = Head(packed, name, number, faces)
             # the packer keeps the quads before the triangles
             groups = [[i for i in range(n) if len(faces[i]) == c] for c in (4, 3)]
             weight = [[0] * n for _ in range(n)]
-            for pairs, _, _ in pool.imap_unordered(over, [(head.vertices, faces, v, ()) for v in views(count, 1)], 8):
-                for (a, b), px in pairs.items():
-                    weight[a][b] += px
+            for pairs, _, _ in pool.imap_unordered(over, [(mesh.vertices, faces, head, v, ()) for v in views(count, 1)], 16):
+                for (a, b), cost in pairs.items():
+                    weight[a][b] += cost
             order = least(weight, groups[0]) + least(weight, groups[1])
-            tests = [(head.vertices, faces, v, (groups[0] + groups[1], order)) for v in views(count // 2, 2)]
-            got = [(w, px) for _, w, px in pool.imap_unordered(over, tests, 8)]
-            mean = [sum(w[i] for w, px in got if px) / len(got) for i in (0, 1)]
-            many = [100 * sum(w[i] >= 5 for w, px in got if px) / len(got) for i in (0, 1)]
-            print(f"{k} {n} faces, {' '.join(where)}: wrong pixels a view {mean[0]:.2f} -> {mean[1]:.2f}, "
-                  f"views with 5 or more {many[0]:.0f}% -> {many[1]:.0f}%, "
-                  f"most {max(w[0] for w, _ in got)} -> {max(w[1] for w, _ in got)}", flush=True)
+            tests = [(mesh.vertices, faces, head, v, (groups[0] + groups[1], order)) for v in views(count // 2, 2)]
+            got = [g for _, g, px in pool.imap_unordered(over, tests, 16) if px]
+            said = [f"{sum(g[i][j] for g in got) / len(got):.2f}" for j in (0, 1) for i in (0, 1)]
+            many = [100 * sum(g[i][0] >= 5 for g in got) / len(got) for i in (0, 1)]
+            print(f"{k} {n} faces, {' '.join(where)}: wrong pixels a view {said[0]} -> {said[1]}, by colour {said[2]} -> "
+                  f"{said[3]}, views with 5 or more {many[0]:.0f}% -> {many[1]:.0f}%, most {max(g[0][0] for g in got)} -> "
+                  f"{max(g[1][0] for g in got)}", flush=True)
             lines.append(f"# Lara's head, {where[0]} and {len(where) - 1} more\n{k} {' '.join(map(str, order))}\n")
     with open(TABLE, "w", newline="\n") as f:
         f.write("# meshes' faces in the order they are kept: tools/faceorder.py\n" + "".join(lines))
