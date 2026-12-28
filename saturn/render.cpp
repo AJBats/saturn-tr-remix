@@ -10,6 +10,7 @@
 #include "platform.h"
 #include "pose.h"
 #include "rooms.h"
+#include "ringsort.h"
 #include "roomstream.h"
 #include "textures.h"
 #include "vertices.h"
@@ -2414,7 +2415,7 @@ static void ringLevel(uint8* store)
         return;
     uint32_t room;
     const uint32 at = uint32(render::verticesRoomsRoom(room));
-    if (gRingBytes > room)
+    if (gRingBytes + sizeof(render::RingSort) > room)   // which the ring's frames sort in, at its end
     {
         crashLog("RING", gRingBytes);
         while (1);  // TODO error screen

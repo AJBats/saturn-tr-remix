@@ -5,6 +5,7 @@
 #include "bodies.h"
 #include "pose.h"
 #include "rooms.h"
+#include "ringsort.h"
 #include "vertices.h"
 #include "dsp.h"
 #include "hw.h"
@@ -1013,11 +1014,13 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     stageBegin(STAGE_DRAWS);
     const uint8_t* sets = gLevel.faceSets;
     uint32_t slaveEnd = 0;
-    if (posed && calls->inventory) {
-        gMeshList.shade = nullptr;
-    }
     const DrawScene* draws = posed ? list.draws : given->draws;
     uint32_t drawCount = posed ? list.drawCount : given->count;
+    if (posed && calls->inventory)
+    {
+        ringDraws(list, sets, s.masterWait);
+        drawCount = 0;
+    }
     if (posed) {
         frameHinted(gHinted, hintsDraws(list.hinted, list.hintedCount, gHinted, MAX_HELD));
     } else {
