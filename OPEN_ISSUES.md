@@ -712,10 +712,12 @@ files (and PC TR1, which TRX plays) still have.
 - Alan, 2026-12-27, with a video, New Order 5 on the Saturn: LEVEL1 room 2, walking from 77312, 0, 45568 towards the tunnel (heading 0).
 - **Cause:** ours, on main too: the level's fog line (`gFogLines`, 17,408). The tunnel's ceiling is lit at 232 of 255, black on the PlayStation only at 19,712. Multiply Light darkens as the PlayStation does and keeps that picture; Remix takes the light off, which leaves a dim sliver there (it pops too, 62 pixels against 79). The PlayStation draws on and fades it in.
 - **Why the line's search missed it:** `tools/fogsight.py` put the camera over her, not up to 1.5 squares behind, and looked at the middle of each face, not its bright corner. It does both now.
-- **Fix:** `renderHueFar` (`saturn/render.cpp`): farther lines with Multiply Light alone. LEVEL1 18,432; LEVEL2, 3B, 7B, 10C 17,664 and LEVEL4 16,640, where the search now finds a place that could pop. Remix's stay.
-- Seen, Mednafen, 23 places on the walk up against the picture at 20,480: before, up to 155 pixels off by 24 of 255 or more (65 the most); after, none (21 the most, some 60 faint pixels as a row of the ceiling comes in). 19,200 would leave 10 of 255.
-- Cost, Mednafen slowed to the Saturn (satmodel.py), the line alone changed: the ledge master +0.14 ms, slave +0.12, VDP1 +0.39; at the start master +0.03, slave +0.29, VDP1 +0.13. 30 fps in both.
-- Left: the Cistern (17,408 is Alan's own choice; 4 faint pixels at the worst of the places looked at) and the Mines (4 pixels).
+- **Fix:** the lines of `gFogLines`, one for both ways of lighting: LEVEL1 19,456; LEVEL2, 3B, 7B, 10C 17,664; LEVEL4 16,640; LEVEL10A 18,432.
+- **Against the PlayStation (2026-12-28, Alan's bar: as far as the PS1 to the eye, in every level):** 125 long views and 31 places picked for what a line could hide, each drawn by the PS1 game itself (its five `slti 0x5001` moved), additive and Multiply Light, at lines from 13,312 to 20,480. Pixels of 16 of 255 or more that the PS1 shows past main's old lines: up to 190 at the Caves tunnel; elsewhere at most 18 (Cistern), 15 (Mines), 13 (Folly).
+- How far the same number of pixels stays visible, against the PS1: Multiply Light 0.35 squares nearer to 0.3 farther by level; additive 0.05 to 0.75 nearer, since taking light off loses the dark texels first. That is the lighting, not the line. Tihocan additive not compared (the HW_LOG build ran out of high RAM there).
+- Seen, final build, Mednafen, both lightings: the three Caves tunnel places are the same to the pixel as at 20,480; Folly 13 pixels off in additive (16 of 255 at most), Mines 6.
+- Cost, slowed Mednafen, the line alone changed, 30 fps in all: ledge master 25.58 to 25.78 ms, slave +0.15, VDP1 +0.52; Mines two places +0.01; Folly 0 (16,896 there costs 4.6 ms: a room of statics). LEVEL2, 3B, 7B and 10C not timed.
+- Left: the Cistern stays at 17,408, Alan's choice; 17,920 costs its room 99 0.8 ms of master work for those 18 pixels. Places in flipped rooms weren't looked at. The Saturn not run.
 
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*

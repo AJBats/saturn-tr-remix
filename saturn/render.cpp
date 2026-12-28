@@ -2016,22 +2016,24 @@ static void crystalLevel(const uint8* store, uint32 offset);
 // By half sectors, the farther of what the bot's play of the level needs to look as it does at DRAW_FAR
 // (tools/picsoak.py) and what the light and the open space let be seen from anywhere she can stand (tools/fogsight.py,
 // its worst places looked at). The Colosseum has none: from its stands the arena's sand and pillars show to DRAW_FAR.
+// Nor does the PlayStation show anything past a line that would be missed, either way of lighting ours: its own pictures
+// with the line moved (issue 494) set LEVEL1's, 4's and 10A's. The Cistern's is Alan's choice, a few pixels short.
 // None is nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
 static const struct { LevelID level; int32 far; } gFogLines[] = {
-    { LVL_TR1_1,   17408 },
-    { LVL_TR1_2,   17408 },
+    { LVL_TR1_1,   19456 },
+    { LVL_TR1_2,   17664 },
     { LVL_TR1_3A,  19968 },
-    { LVL_TR1_3B,  17408 },
-    { LVL_TR1_4,   16384 },
+    { LVL_TR1_3B,  17664 },
+    { LVL_TR1_4,   16640 },
     { LVL_TR1_6,   18432 },
     { LVL_TR1_7A,  17408 },
-    { LVL_TR1_7B,  17408 },
+    { LVL_TR1_7B,  17664 },
     { LVL_TR1_8A,  18944 },
     { LVL_TR1_8B,  17920 },
     { LVL_TR1_8C,  19968 },
-    { LVL_TR1_10A, 17408 },
+    { LVL_TR1_10A, 18432 },
     { LVL_TR1_10B, 16896 },
-    { LVL_TR1_10C, 16896 },
+    { LVL_TR1_10C, 17664 },
 };
 
 int32 renderDrawFar(LevelID level)
@@ -2048,27 +2050,6 @@ int32 renderDrawFar(LevelID level)
     }
     return DRAW_FAR;
 }
-
-#ifdef HUE_ROWS
-// ... and with Multiply Light, which darkens as the PlayStation does: what's lit past a line above keeps its picture
-// there, where taking the light off leaves it almost black. The levels where tools/fogsight.py finds such a place;
-// the Cistern's and Mines' stay, a few pixels there. After all other code (saturn.ld), so that it moves none of it.
-__attribute__((section(".hue"))) int32 renderHueFar(LevelID level)
-{
-#ifndef FOG_LINE
-    if (gHueLoaded.on)
-    {
-        if (level == LVL_TR1_1)
-            return 18432;
-        if (level == LVL_TR1_2 || level == LVL_TR1_3B || level == LVL_TR1_7B || level == LVL_TR1_10C)
-            return 17664;
-        if (level == LVL_TR1_4)
-            return 16640;
-    }
-#endif
-    return renderDrawFar(level);
-}
-#endif
 
 #if defined(HW_LOG) || defined(PERF_SOAK)
 static int32 gDrawFar;      // the frames' now
@@ -2094,7 +2075,7 @@ bool renderFogLineOn()
 
 void renderFogLineSet(bool on)
 {
-    *uncached(&gDrawFarWanted) = on ? levelDrawFar(gLevelID) : DRAW_FAR;
+    *uncached(&gDrawFarWanted) = on ? renderDrawFar(gLevelID) : DRAW_FAR;
 }
 #endif
 
@@ -2222,9 +2203,9 @@ void renderLevelInit()
         crashLog("VERTS", uint32(failed));
         while (1);  // TODO error screen
     }
-    render::frameFar(levelDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
+    render::frameFar(renderDrawFar(gLevelID));      // (the planes' set as they loaded, os.cpp)
 #if defined(HW_LOG) || defined(PERF_SOAK)
-    gDrawFar = levelDrawFar(gLevelID);
+    gDrawFar = renderDrawFar(gLevelID);
     *uncached(&gDrawFarWanted) = 0;
 #endif
     render::roomsTiny(TINY_WINDOW);
