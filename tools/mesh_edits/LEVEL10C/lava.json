@@ -1,0 +1,8 @@
+{
+ "about": "The flowing lava's two sides (issue 492): each one big triangle on the disc, drawn as a square as its texture has no triangle cut; now two plain triangles, split at the front's own corner so that a side close to the camera stays off the screen",
+ "mesh": 286,
+ "expect": [30, 27],
+ "vertices": [],
+ "remove": [25, 26],
+ "faces": [[2, 644, [0, 29, 3]], [2, 644, [3, 29, 11]], [2, 643, [28, 1, 2]], [2, 643, [28, 2, 10]]]
+}

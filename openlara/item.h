@@ -1972,11 +1972,13 @@ void ItemObj::meshSwap(ItemType type, uint32 mask)
 
 // The item's own object; in the bonus game a creature has twice its hit
 // points (retail's InitialiseItem doubles every item's before its own
-// initialise, which puts Lara's back to 1000).
+// initialise, which puts Lara's back to 1000). Not in an attract demo: its recorded
+// input knows the wolves of the first game (retail doubles them there too, and
+// its demos go wrong; TRX leaves them).
 ItemObj* ItemObj::init(Room* room)
 {
     ItemObj* item = create(room);
-    if (gProgress.bonus && item->health > 0 && type != ITEM_LARA) {
+    if (gProgress.bonus && !gDemo && item->health > 0 && type != ITEM_LARA) {
         item->health *= 2;
     }
     return item;

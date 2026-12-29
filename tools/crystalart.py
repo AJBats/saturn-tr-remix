@@ -5,8 +5,8 @@ PS1 TR draws the crystal with each vertex's normal, turned to the camera,
 picking a texel of the screen it is drawing (SLUS_001.52 800530b8): u = 128 +
 x * 127, v = 128 + y * 127, tinted by 0xff4040 (texel * colour / 128). The
 Saturn's VDP1 reads no framebuffer, so each crystal has a picture in its place:
-a ring of the rooms all round it, seen from where it floats
-(four square views, a quarter turn each, side by side: 128 x 32 texels, column
+a ring of the rooms all round it, each column as a camera some way behind the
+crystal sees it (_ring: 128 x 32 texels, column
 c looking along x = sin, z = cos of c / 128 of a turn), tinted, in 15 colours of its own.
 The game takes each face's texture from the nearest crystal's every frame as the PS1 takes it
 from the screen, its columns turned with the camera, so the faces show what
@@ -30,6 +30,9 @@ WIDTH, HEIGHT = 128, 32     # the ring's texels: a turn round, and a quarter tur
 TINT = (0x40, 0x40, 0xFF)   # the PS1's colour: red, green, blue, 128 = as it is
 VIEW = 64               # each quarter turn's view, square, its texels a side (2 x 2 to a ring texel)
 NEAR = 32
+TURNS = 16              # views to the ring
+BACK, UP = 2048, 384    # the camera's place behind and above the crystal
+WALL = 160              # ... kept this far off a wall
 ROOM_DEPTH = 3          # rooms through this many portals from the crystal's
 CRYSTAL = 83            # common.h ITEM_CRYSTAL
 
@@ -58,7 +61,7 @@ def _centre(lvl, item):
 
 
 def _basis(turn):
-    """A quarter turn's view: right, down, forward (TR's y points down)."""
+    """The view turn quarter turns round: right, down, forward (TR's y points down)."""
     a = turn * np.pi / 2
     fwd = np.array([np.sin(a), 0, np.cos(a)])
     right = np.array([fwd[2], 0, -fwd[0]])
@@ -139,9 +142,9 @@ def _render(scene, rooms, eye, basis):
         turn = np.argsort(np.concatenate(order), kind="stable")
         drawn.append(tuple(a[turn] for a in room_drawn))
     if not drawn:
-        return np.zeros((VIEW, VIEW, 3)), 0.0
+        return np.zeros((VIEW, VIEW, 3)), np.full((VIEW, VIEW), np.inf)
     colour, depth = _raster(*(np.concatenate([d[k] for d in drawn]) for k in range(4)), scene[1])
-    return colour, np.isfinite(depth).mean()
+    return colour, depth
 
 
 def _raster(corners, uv, shades, image, images):
@@ -205,13 +208,32 @@ def _raster(corners, uv, shades, image, images):
     return colour.reshape(VIEW, VIEW, 3), depth.reshape(VIEW, VIEW)
 
 
+def _view_depth(scene, rooms, eye, basis):
+    """How far the rooms are straight ahead in a view: the nearest of its middle pixels."""
+    seen = _render(scene, rooms, eye, basis)[1]
+    mid = VIEW // 2
+    return seen[mid - 2:mid + 2, mid - 2:mid + 2].min()
+
+
 def _ring(lvl, scene, item):
-    """A crystal's ring, RGB, and how much of it the rooms cover (scene: _scene's)."""
-    rooms, eye = _near_rooms(lvl, item["room"]), _centre(lvl, item)
-    views = [_render(scene, rooms, eye, _basis(turn)) for turn in range(4)]
-    strip = np.concatenate([v.reshape(HEIGHT, 2, VIEW // 2, 2, 3).mean((1, 3)) for v, _ in views], 1)
-    # column c looks along c / 128 of a turn: each view's middle at 32 k
-    return np.roll(strip, -WIDTH // 8, 1), sum(c for _, c in views) / 4
+    """A crystal's ring, RGB (scene: _scene's). Column c is what a camera BACK behind the crystal and looking
+    along c / 128 of a turn past it sees there, as the PS1's screen shows it, so the lit walls between the camera
+    and the crystal are in it too: from the crystal itself one in a dark corner sees the corner alone. Where a wall
+    stands nearer behind the crystal the camera stands before it. Each of the TURNS views gives the columns about
+    its middle."""
+    rooms, eye = _near_rooms(lvl, item["room"]), _centre(lvl, item) - np.array([0, UP, 0])
+    across = WIDTH // TURNS
+    angles = ((np.arange(4 * across) + 0.5) / 4 - across / 2) * 2 * np.pi / WIDTH      # 4 samples to a column
+    cols = (VIEW / 2 * (1 + np.tan(angles))).astype(int)
+    strips = []
+    for turn in range(TURNS):
+        basis = _basis(turn * 4 / TURNS)
+        behind = _view_depth(scene, rooms, eye, basis * np.array([[-1], [1], [-1]]))
+        back = min(BACK, max(0, behind - WALL))
+        view = _render(scene, rooms, eye - back * basis[2], basis)[0]
+        strips.append(view[:, cols].reshape(HEIGHT, 2, across, 4, 3).mean((1, 3)))
+    # column c looks along c / 128 of a turn: each view's middle at c = turn * across
+    return np.roll(np.concatenate(strips, 1), -across // 2, 1)
 
 
 def _colours(ring):
@@ -233,7 +255,7 @@ def bake(lvl, sources, png=None):
     out, pics = [], []
     scene = _scene(lvl, sources)
     for item in items:
-        texels, colours, pic = _colours(_ring(lvl, scene, item)[0])
+        texels, colours, pic = _colours(_ring(lvl, scene, item))
         out.append((item, texels, colours))
         pics.append(pic)
     if png:

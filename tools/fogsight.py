@@ -1,5 +1,5 @@
 """What a level's fog line (saturn/render.cpp gFogLines) could hide, everywhere Lara can stand and not only where the bot
-went: rays from a camera over every sector's floor to every room face the PlayStation's fog still leaves lit past it,
+went: rays from a camera over every sector's floor and behind to every room face the PlayStation's fog still leaves lit past it,
 through the open space the rooms' sectors give, with the level as it starts and with its rooms flipped.
 
     python -I tools/fogsight.py LEVEL [PS1DATA]
@@ -23,9 +23,11 @@ WALL = -127
 FOCAL = 210
 CLEAR = 3               # of 31, as picsoak's 24 of 255
 LEAST = 8               # pixels
-LINES = range(15360, 20480, 512)
+LINES = range(15360, 20480, 256)
 HEIGHTS = (1024,)
 STEP = 192
+BEHIND = 1536           # the camera, behind her
+SPOTS = (.06, .35, .65, .94)    # across a face, its corners almost: one may be lit alone
 ORDER = sorted(range(1, 20480 // STEP + 1), key=lambda k: f'{k:07b}'[::-1])
 CELL = np.array((1024, 256, 1024), np.float32)
 
@@ -52,7 +54,7 @@ def main():
         c = np.cumsum(n[o]) / max(1, n.sum())
         return int(m[o][np.argmax(c >= .01)])
     tops, pts = {}, []          # x y z, normal, light, top, area, room
-    spots = [(u, v) for u in (.25, .75) for v in (.25, .75)]
+    spots = [(u, v) for u in SPOTS for v in SPOTS]
     for i, r in enumerate(lvl.rooms):
         for q in list(r.quads) + list(r.triangles):
             k = len(q) - 1
@@ -72,7 +74,7 @@ def main():
                 continue
             for u, w in spots:
                 p = (v[0] * (1 - u) + v[1] * u) * (1 - w) + (v[3] * (1 - u) + v[2] * u) * w
-                pts.append((*p[:3], *(n / area), p[3], tp, area / 4, i))
+                pts.append((*p[:3], *(n / area), p[3], tp, area / len(spots), i))
     pts = np.array(pts, np.float32)
     reach = 12288 + 32 * (pts[:, 6] - 128 * CLEAR / pts[:, 7])
     pts, reach = pts[reach > LINES[0]], reach[reach > LINES[0]]
@@ -113,6 +115,18 @@ def main():
         toward = np.zeros((len(cams), 3))
         for s in range(0, len(cams), 64):
             d = cams[s:s + 64, None] - P[None, :, :3]
+            # the camera stands behind her, away from what it looks at, as far as the space is open there
+            flat = d * np.array((1, 0, 1), np.float32)
+            flat /= np.linalg.norm(flat, axis=2)[..., None] + 1
+            back = np.zeros(d.shape[:2], np.float32)
+            clear = np.ones(d.shape[:2], bool)
+            for b in range(256, BEHIND + 1, 256):
+                g = np.floor((cams[s:s + 64, None] + flat * b) / CELL).astype(int) - lo
+                clear &= ((g >= 0) & (g < space.shape)).all(2)
+                g = np.clip(g, 0, np.array(space.shape) - 1)
+                clear &= space[g[..., 0], g[..., 1], g[..., 2]]
+                back[clear] = b
+            d = d + flat * back[..., None]
             r = np.linalg.norm(d, axis=2)
             ci, pi = np.nonzero((r > LINES[0]) & (r < R))
             for b in range(0, len(ci), 100000):

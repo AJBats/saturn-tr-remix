@@ -115,11 +115,128 @@ static uint16 demoInput(int32 word)
     return in;
 }
 
+#ifdef DEMO_CHECK
+// testing: each tick of a demo against the original's (democheck_ref.h: the logic seed and Lara's place), the
+// first that parts kept and shown over the demo, with how the demos before it went.
+#include "democheck_ref.h"
+struct DemoCheck
+{
+    int32 plays;
+    int32 tick;
+    int32 bad;          // the first tick apart, -1 none
+    uint32 at[4];       // the seed and her place there
+    int32 parted[12];   // each play's bad
+    int32 last[12];     // and its last tick
+};
+static DemoCheck gDemoCheck;
+#ifdef TRS_HOST
+#define DEMO_CHECK_UNCACHED 0
+#else
+#define DEMO_CHECK_UNCACHED 0x20000000    // the slave writes it, the master draws it
+#endif
+
+static void demoCheckTick()
+{
+    volatile DemoCheck &c = *(volatile DemoCheck*)(uintptr_t(&gDemoCheck) | DEMO_CHECK_UNCACHED);
+    const int32 t = gDemoAt - DEMO_HEADER - 1;
+    if (t < 0)
+    {
+        c.plays = c.plays + 1;
+        c.bad = -1;
+    }
+    c.tick = t;
+    const int32 play = (c.plays - 1) % 12;
+    const bool valley = gLevelID == LVL_TR1_3A;
+    const int32 count = valley ? int32(X_COUNT(kDemoRefL)) : int32(X_COUNT(kDemoRefV));
+    if (t >= 0 && t < count && c.bad < 0)
+    {
+        const vec3i &pos = players[0]->pos;
+        const uint32 v[4] = { uint32(gRandSeedLogic), uint32(pos.x), uint32(pos.y), uint32(pos.z) };
+        uint32 x = 0;
+        for (int32 i = 0; i < 4; i++) {
+            x = (x * 31) ^ v[i] ^ (v[i] >> 16);
+        }
+        if (uint16(x ^ (x >> 16)) != (valley ? kDemoRefL : kDemoRefV)[t])
+        {
+            c.bad = t;
+            for (int32 i = 0; i < 4; i++) {
+                c.at[i] = v[i];
+            }
+        }
+    }
+    c.parted[play] = c.bad;
+    c.last[play] = t;
+}
+
+static char* demoCheckHex(char* p, uint32 v, int32 digits)
+{
+    while (digits--) {
+        *p++ = "0123456789ABCDEF"[(v >> (digits * 4)) & 15];
+    }
+    *p++ = ' ';
+    *p = 0;
+    return p;
+}
+
+static char* demoCheckNumber(char* p, int32 v)
+{
+    if (v < 0) {
+        *p++ = '-';
+        v = 1;
+    }
+    for (int32 d = 1000; d; d /= 10) {
+        *p++ = char('0' + v / d % 10);
+    }
+    *p++ = ' ';
+    *p = 0;
+    return p;
+}
+
+static void demoCheckDraw()
+{
+    const volatile DemoCheck &c = *(const volatile DemoCheck*)(uintptr_t(&gDemoCheck) | DEMO_CHECK_UNCACHED);
+    char buf[64];
+    strcpy(buf, c.bad < 0 ? "Same as original " : "WRONG from ");
+    char* p = buf + strlen(buf);
+    if (c.bad >= 0) {
+        p = demoCheckNumber(p, c.bad);
+    }
+    p = demoCheckNumber(p, c.tick);
+    if (gProgress.bonus) {
+        strcpy(p, "bonus");
+    }
+    drawText(16, 50, buf, TEXT_ALIGN_LEFT);
+    if (c.bad >= 0)
+    {
+        p = demoCheckHex(buf, c.at[0], 8);
+        for (int32 i = 1; i < 4; i++) {
+            p = demoCheckHex(p, c.at[i], 5);
+        }
+        drawText(16, 66, buf, TEXT_ALIGN_LEFT);
+    }
+    // the demos before it: the last tick each reached, and how it went
+    for (int32 i = 0; i < c.plays - 1 && i < 6; i++)
+    {
+        p = demoCheckNumber(buf, c.last[i]);
+        if (c.parted[i] < 0) {
+            strcpy(p, "same");
+        } else {
+            strcpy(p, "WRONG from ");
+            demoCheckNumber(p + strlen(p), c.parted[i]);
+        }
+        drawText(16, 86 + i * 14, buf, TEXT_ALIGN_LEFT);
+    }
+}
+#endif
+
 // A tick's input; false when the demo is over.
 static bool demoTick()
 {
     if (gNextLevel != LVL_MAX)
         return false;
+#ifdef DEMO_CHECK
+    demoCheckTick();
+#endif
     int32 word = (gDemoAt < DEMO_WORDS) ? gDemoWords[gDemoAt] : -1;
     if (keys || word == -1)
     {
@@ -258,6 +375,27 @@ bool levelStartTake(LevelID id)
     return false;
 }
 #endif
+
+// The Graphics choices saved with the progress (gProgress) taken, but for those the player has changed since
+// power-on: a saved game's, loaded at its position or at a level's start from the passport's list.
+void progressGraphics()
+{
+    if (!(gGraphicsChanged & GRAPHICS_LIGHTING))
+        gPs1ColoursWanted = gProgress.ps1Colours & 1;
+    if (!(gGraphicsChanged & GRAPHICS_ANTI_CRUNCH))
+        gAntiCrunchWanted = (gProgress.ps1Colours >> 1) & 1;
+    gAntiCrunchWanted &= gPs1ColoursWanted;     // Off at Original, whichever choice the load kept
+#ifdef HUE_ROWS
+    if (!(gGraphicsChanged & GRAPHICS_HUE))
+        gHueWanted = (gProgress.ps1Colours >> 2) & 1;
+    gHueWanted &= gPs1ColoursWanted & ~gAntiCrunchWanted;
+#endif
+    if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
+        gShadowsOriginal = gProgress.shadows & 1;
+    if (!(gGraphicsChanged & GRAPHICS_RESOLUTION))
+        gResolutionTall = gProgress.shadows >> 1 & 1;
+    renderShadows();
+}
 
 // The saved game's progress and level, for the passport's list; the game
 // played stays as it is (the file is read whole over the save buffer, whose
@@ -912,6 +1050,9 @@ void gameRender()
                 if (gDemo)
                 {
                     drawText(16, 26, STR[STR_DEMO_PLAY], TEXT_ALIGN_LEFT);
+#ifdef DEMO_CHECK
+                    demoCheckDraw();
+#endif
                     if (!((gDemoTicks / 10) & 1)) {
                         drawText(0, LAYOUT_HEIGHT - 16, STR[STR_PRESS_START], TEXT_ALIGN_CENTER);
                     }

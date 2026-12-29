@@ -102,8 +102,9 @@ struct MeshProject
 // checks against its captures).
 void verticesFarScaled(bool on);
 
-// A level room's vertices, once it has them (again, flipped): how far its box reaches.
+// A level room's vertices, once it has them: how far its box reaches, kept in gRoomReach (a flip map swaps two rooms').
 void verticesRoomReach(uint32_t room, const RoomVertex* points, int32_t count);
+extern uint8_t gRoomReach[][3];
 
 // The rooms' far plane, in world units (frame.h frameFar); the meshes keep
 // the game's.

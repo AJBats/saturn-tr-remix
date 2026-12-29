@@ -1450,9 +1450,41 @@ static render::ViewFaces* viewFaces()
     return store->index < sizeof(render::MeshStore) || !store->view ? NULL : (render::ViewFaces*)((uint8*)store + store->view);
 }
 
-// The rooms' tables from rooms[] as they stand (again after a flip map).
+// Which room has the geometry of each room whose hidden faces are listed.
+static void viewRooms()
+{
+    render::ViewFaces* v = viewFaces();
+    for (uint32 k = 0; v && k < v->rooms; k++)
+    {
+        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
+        r.room = NO_VIEW_ROOM;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            if (rooms[i].info == level.roomsInfo + r.data) {
+                r.room = i;
+            }
+        }
+    }
+}
+
+// Whether the rooms stand swapped with their alternates: the file has a room's own geometry before the one it
+// swaps with or after, so a pair's order says so.
+static bool roomsSwapped()
+{
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        if (rooms[i].alternateRoom != NO_ROOM)
+            return rooms[i].info > rooms[rooms[i].alternateRoom].info;
+    }
+    return false;
+}
+
+static bool gTablesSwapped;     // as the rooms stood when the tables were made
+
+// The rooms' tables from rooms[] as they stand.
 static void roomTables()
 {
+    gTablesSwapped = roomsSwapped();
     uint32 portals = 0, lights = 0;
     for (int32 i = 0; i < level.roomsCount; i++)
     {
@@ -1493,18 +1525,7 @@ static void roomTables()
     }
     render::roomsPortalsPrepare(gPortals, portals);
 
-    render::ViewFaces* v = viewFaces();
-    for (uint32 k = 0; v && k < v->rooms; k++)
-    {
-        render::ViewRoom &r = uncached((render::ViewRoom*)((uint8*)v + v->roomsAt))[k];
-        r.room = NO_VIEW_ROOM;
-        for (int32 i = 0; i < level.roomsCount; i++)
-        {
-            if (rooms[i].info == level.roomsInfo + r.data) {
-                r.room = i;
-            }
-        }
-    }
+    viewRooms();
 }
 
 // A room's vertices and faces where the level's file holds them (low work RAM), for the copies kept in
@@ -1538,12 +1559,34 @@ void renderStreamStats(uint32 out[6])
 }
 #endif
 
+static void __attribute__((noinline)) swapBytes(void* a, void* b, int32 bytes)
+{
+    uint8* p = (uint8*)a;
+    uint8* q = (uint8*)b;
+    while (bytes-- > 0) {
+        X_SWAP(*p++, *q++);
+    }
+}
+
+// What the tables hold of a room goes with its geometry, so two rooms that swapped swap theirs: making them
+// again goes over every face of the level, seven vertical blanks in Natla's Mines (issue 485).
 // (before the level's tables are made, they are made flipped)
 void renderRoomsFlipped()
 {
-    if (gRoomLevel)
+    if (gRoomLevel && gTablesSwapped != roomsSwapped())
     {
-        roomTables();
+        gTablesSwapped = !gTablesSwapped;
+        for (int32 i = 0; i < level.roomsCount; i++)
+        {
+            const int32 alt = rooms[i].alternateRoom;
+            if (alt == NO_ROOM)
+                continue;
+            swapBytes(&gRoomLevel[i], &gRoomLevel[alt], sizeof(render::RoomLevel));
+            swapBytes(&gRoomLights[i], &gRoomLights[alt], sizeof(render::RoomLights));
+            swapBytes(&gGeometry[i], &gGeometry[alt], sizeof(render::RoomGeometry));
+            swapBytes(render::gRoomReach[i], render::gRoomReach[alt], 3);
+        }
+        viewRooms();
         render::streamChanged();
     }
 }
@@ -2148,22 +2191,24 @@ static void crystalLevel(const uint8* store, uint32 offset);
 // By half sectors, the farther of what the bot's play of the level needs to look as it does at DRAW_FAR
 // (tools/picsoak.py) and what the light and the open space let be seen from anywhere she can stand (tools/fogsight.py,
 // its worst places looked at). The Colosseum has none: from its stands the arena's sand and pillars show to DRAW_FAR.
+// Nor does the PlayStation show anything past a line that would be missed, either way of lighting ours: its own pictures
+// with the line moved (issue 494) set LEVEL1's, 4's and 10A's. The Cistern's is Alan's choice, a few pixels short.
 // None is nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
 static const struct { LevelID level; int32 far; } gFogLines[] = {
-    { LVL_TR1_1,   17408 },
-    { LVL_TR1_2,   17408 },
+    { LVL_TR1_1,   19456 },
+    { LVL_TR1_2,   17664 },
     { LVL_TR1_3A,  19968 },
-    { LVL_TR1_3B,  17408 },
-    { LVL_TR1_4,   16384 },
+    { LVL_TR1_3B,  17664 },
+    { LVL_TR1_4,   16640 },
     { LVL_TR1_6,   18432 },
     { LVL_TR1_7A,  17408 },
-    { LVL_TR1_7B,  17408 },
+    { LVL_TR1_7B,  17664 },
     { LVL_TR1_8A,  18944 },
     { LVL_TR1_8B,  17920 },
     { LVL_TR1_8C,  19968 },
-    { LVL_TR1_10A, 17408 },
+    { LVL_TR1_10A, 18432 },
     { LVL_TR1_10B, 16896 },
-    { LVL_TR1_10C, 16896 },
+    { LVL_TR1_10C, 17664 },
 };
 
 int32 renderDrawFar(LevelID level)

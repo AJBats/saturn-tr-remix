@@ -150,6 +150,7 @@ static const struct GunSlots { InvSlot gun, ammo; ItemType item, ammoItem; int16
 // Retail's shaded boxes and outlines (its tables' places in facesother.s's kGlow)
 enum Glow { GLOW_PANEL = 0, GLOW_HEADING = 32, GLOW_CHOSEN = 64, GLOW_UP = 96, GLOW_DOWN = 128,
             GLOW_PANEL_EDGE = 160, GLOW_CHOSEN_EDGE = 178, GLOW_HALF = 1 /* or'ed: half transparent */ };
+void progressGraphics();    // game.h (not in common.h: the packer reads that, and would pack every level again)
 void renderGlow(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z);
 void renderGlowEdge(int32 x, int32 y, int32 width, int32 height, int32 glow, int32 z);
 
@@ -684,8 +685,13 @@ struct Inventory
             if (!backupChecked)
             {
                 backupChecked = true;
+#ifdef DEMO_CHECK   // nobody at the pad: the system memory, never written
+                osBackupState(BACKUP_SYSTEM, NULL);
+                osBackupUse(BACKUP_SYSTEM);
+#else
                 if (openBackup())
                     return;
+#endif
             }
             openPressStart();
             return;
@@ -1423,6 +1429,7 @@ struct Inventory
                 nextLevel(LVL_LOAD);
             } else {
                 gProgress = fileProgress;   // the saved game's, the level from its start
+                progressGraphics();
                 gameStartLevel(LevelID(opt.value));
             }
         }

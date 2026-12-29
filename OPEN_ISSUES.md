@@ -39,7 +39,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 52-73 | Weapons and combat |
 | 74-112 | Creatures and AI |
 | 113-139 | Level logic, traps and objects |
-| 140-173, 331-333, 393-394, 396-397 | Inventory, HUD, saves and game flow |
+| 140-173, 331-333, 393-394, 396-397, 493 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
@@ -595,6 +595,39 @@ files (and PC TR1, which TRX plays) still have.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 - 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
+### 493. The attract demos go wrong once the game is finished (a retail bug)
+*Severity: visible · Confidence: confirmed (ours and retail Saturn, in Mednafen) · Fix: done on branch `demo-sync`; on main 2026-12-28, Alan's OK; run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn: the attract demo with the wolf fight (Vilcabamba) always parts from its recording. His game was in the bonus game (issue 156) that evening: every gun in level 2, no ammo counts.
+- **Cause:** in the bonus game every creature has twice its hit points (`ItemObj::init`, retail's InitialiseItem), in the demos too. The wolves outlive what the recorded input knows, and the random numbers and then Lara's path part.
+- **Retail does it:** StartDemo (`06011d48`) puts by the level's start alone and leaves the bonus flag (`06092491`). A retail disc left at Press START matches the demo on record; with the flag poked to 1 there, it parts at tick 203 of 1,020, and New Order 5's disc with our flag poked parts at the same tick with the same random seeds after.
+- **Fix, TRX's way** (its issue 2904): no doubling while a demo plays (`gDemo`). The flag and the bonus game are untouched.
+- **Checked on the host:** with the fix both demos match retail on every tick, flag on or off (without it, flag on: Vilcabamba parts at tick 203, Lost Valley at 736 of 921).
+- **No other cause found:** with the flag off both demos match retail on the host, also with 2, 3 and 5 ticks a frame, low work RAM filled with 0x55 or 0xFF at the start, and on all four sets of level data; Vilcabamba also after play in 8B, 8C, 10B and 10C. New Order 5's disc in Mednafen plays Vilcabamba as retail to its end, also with both caches modelled and the CPUs slowed to the Saturn's pace. Its Lost Valley plays as retail to its end too (caches not modelled). A disc of this branch with the flag poked plays Vilcabamba as retail to its end.
+- **Read on the Saturn, 2026-12-28:** no second cause. Alan saw the wolf fight go wrong on New Order 5 after a power-on, and had likely loaded his finished save first; a finished save has no effect until it is loaded (`readSaveProgress` puts the progress back, and .bss is zeroed at boot). New Order 6's code with `make disc DEMO_CHECK=1` (branch `demo-check`: each tick held against the original's, shown over the demo), nobody at the pad: from a cold start with no save, two plays of each demo the same as the original to the last tick (1019, 920); with the game marked finished (`DEMO_CHECK=2` sets the flag as the demo starts, no save loaded), one play of each the same too. Before that, in Mednafen, garbage in all unloaded RAM at power-on, modelled caches and slowed CPUs changed nothing, nor did 200 host runs of each at 1 to 5 ticks a frame at random.
+- **Host switches:** `BONUS=1`, `DEMO_AFTER=TICK` (starts a demo as the title does; `DEMO=1` with `BONUS=1` hands Lara the uzis, which a real demo doesn't), `DELTA=N` ticks a frame, `POISON=BYTE`.
+
+### 492. Great Pyramid: squares of lava across the screen in the corridor where it flows in
+*Severity: visible - Confidence: confirmed (Mednafen; the original Saturn and the PlayStation at the same spot) - Fix: on branch `lava-triangles` (2026-12-27), in the level data; on main 2026-12-29, Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-27, on the Saturn (New Order 5), with a video: a big quad warps across the screen running through the corridor (LEVEL10C room 19, items 15 to 18). On main too, so not the drawing order.
+- **Cause:** the lava's two sides are each one big textured triangle. The game draws such a triangle as a parallelogram whose texture ends each line at the long edge, and these two textures (643, 644) have no version cut so. The whole square showed beside the lava, and filled the screen as the camera passed it.
+- **A second fault in the same faces:** with the camera close to the side's plane its corners land far off the screen, each is held to VDP1's range by itself, and the long edge's slope changes enough to bring it across the screen for one frame.
+- **The original Saturn** draws the same square and the same sweep. The PlayStation has no square; a flash like the second fault was seen there in one picture.
+- **Fix:** `tools/mesh_edits/LEVEL10B/lava.json` and `LEVEL10C/lava.json`: each side two plain triangles, split at the front's own corner (no new vertices), which both draws them as triangles and keeps a near one off the screen. Two faces more for each block of lava. Of all the levels' packed files only those two levels' .PKD and .MSH change; .MSH 48 bytes more in LEVEL10C, 112 in LEVEL10B, the textures the same.
+- Seen, Mednafen: Lara running the whole corridor, every vertical blank, main beside this: no square, no sweep. Atlantis's lava (LEVEL10B room 71) looks the same before and after from the front, its sides being against the walls.
+- Not touched: ADAM's meshes 183, 187 and 189 have triangles with the same missing cut, 16 x 16. Not looked at in the game.
+
+### 489. Atlantis: pulling an underwater lever plays its sound twice
+*Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-26, playing on the Saturn: the pull sound came twice at an underwater lever of Atlantis after a save crystal. The photo's red panel is behind item 62 (room 29).
+- **Cause:** issue 400's fault in another object. Atlantis is the one level whose underwater lever (object 56) plays the pull, sound 61, itself: at frames 59 and 60 of its two pull animations. Lara's underwater pull (her animation 129) plays it at frame 58 in every level. Both discs' files have the same. The two play from different places, so neither the original's slots nor ours take them for one sound.
+- **Retail Saturn does it:** at item 55 (room 21) and item 62, Sound_Effect (`060236e0`) is asked for 61 by Lara (`060206f8`) and by the lever (`0600fa82`) 2 vblanks apart. The PlayStation's recorded sound at item 55 has the sample twice, 35 ms apart, the second match weak. Ours at item 55, from `gSlots`: two voices 2 vblanks apart.
+- **Other levers:** over the bot's runs of the levels with underwater levers (2, 4, 7A, 7B, 8A, 8C, 10B) and Natla's Mines, only Atlantis' two play twice; wall switches play once.
+- **Fix:** the packer's `switch_sounds` takes the underwater lever too. Only LEVEL10B's animation commands change by it. A disc started at item 62: one 61 on the pull, Lara's, then the door's 64. The bot's Atlantis run on the fixed level: one 61 at each of the two pulls.
+- **What goes with it:** item 55 is on a timer and springs back after about 49 s; the lever played 61 then as well, heard only with the camera under water and within 8,192 units. It is now silent, as every other lever's return is.
+
 ### 400. A switch pull plays its sound twice
 *PS1 gap (2026-12-05): the Saturn data plays the switch's own sounds at frame 0 of its animations, the PS1 at 20 and 17; Lara's play at 22 and 14. Both use a mode that ignores a repeat only from the same spot, so the Saturn's land about 22 frames (0.7 s) apart and the PS1's about 2. `psx-sounds` keeps the Saturn's frames.*
 *Severity: audible · Confidence: confirmed (retail Saturn, PlayStation and ours) · Fix: done on branch `mines-switch-falls`, the switch's own sounds dropped (the user's call, 2026-12-13)*
@@ -695,6 +728,95 @@ files (and PC TR1, which TRX plays) still have.
 - Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
+*Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-27, with a video, New Order 5 on the Saturn: LEVEL1 room 2, walking from 77312, 0, 45568 towards the tunnel (heading 0).
+- **Cause:** ours, on main too: the level's fog line (`gFogLines`, 17,408). The tunnel's ceiling is lit at 232 of 255, black on the PlayStation only at 19,712. Multiply Light darkens as the PlayStation does and keeps that picture; Remix takes the light off, which leaves a dim sliver there (it pops too, 62 pixels against 79). The PlayStation draws on and fades it in.
+- **Why the line's search missed it:** `tools/fogsight.py` put the camera over her, not up to 1.5 squares behind, and looked at the middle of each face, not its bright corner. It does both now.
+- **Fix:** the lines of `gFogLines`, one for both ways of lighting: LEVEL1 19,456; LEVEL2, 3B, 7B, 10C 17,664; LEVEL4 16,640; LEVEL10A 18,432.
+- **Against the PlayStation (2026-12-28, Alan's bar: as far as the PS1 to the eye, in every level):** 125 long views and 31 places picked for what a line could hide, each drawn by the PS1 game itself (its five `slti 0x5001` moved), additive and Multiply Light, at lines from 13,312 to 20,480. Pixels of 16 of 255 or more that the PS1 shows past main's old lines: up to 190 at the Caves tunnel; elsewhere at most 18 (Cistern), 15 (Mines), 13 (Folly).
+- How far the same number of pixels stays visible, against the PS1: Multiply Light 0.35 squares nearer to 0.3 farther by level; additive 0.05 to 0.75 nearer, since taking light off loses the dark texels first. That is the lighting, not the line. Tihocan additive not compared (the HW_LOG build ran out of high RAM there).
+- Seen, final build, Mednafen, both lightings: the three Caves tunnel places are the same to the pixel as at 20,480; Folly 13 pixels off in additive (16 of 255 at most), Mines 6.
+- Cost, slowed Mednafen, the line alone changed, 30 fps in all: ledge master 25.58 to 25.78 ms, slave +0.15, VDP1 +0.52; Mines two places +0.01; Folly 0 (16,896 there costs 4.6 ms: a room of statics). LEVEL2, 3B, 7B and 10C, one spot each: 0, 30 fps (at the 7B and 10C spots the farther line drew nothing more).
+- Left: the Cistern stays at 17,408 (17 squares, the PS1 20): beside the PS1, 2026-12-28, both lightings, Alan saw no difference in distance; 17,920 costs its room 99 0.8 ms of master work for those 18 pixels. Places in flipped rooms weren't looked at. The Saturn not run.
+
+### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-26, with a video of LEVEL10B room 7 (the bookshelves): the textures look crushed, depending how far Lara is.
+- **Cause:** ours, on main too. A face takes one darkening strength, its brightest corner's, and the corners differ by moving along the colour rows, 16 entries at most. With one bright corner and dark others the dark ones ran off the rows' end, to black. Near, the wall is cut in four and each part takes its own strength, so it was whole again.
+- **Fix (HUE_ROOM):** such a face takes a darker strength and its bright corner moves up its texture's row instead, as far as the texture has room: `tools/pack_hue.py` puts that room, 0 to 3 strengths, in the low 2 bits of a room texture's `colr` (at most 12% of its texels cut at full). `faces.cpp` and `facesroom.s` alike.
+- Seen, Mednafen, before and after: four distances in room 7, clean. The 14 other levels of the list at up to 6 places, two ways each: small dark patches filled in at some, nothing worse found, and no colour table address carried the 2 bits to VDP1. Without Multiply Light seven places of LEVEL10B are the same to the pixel.
+- Cost, Mednafen with both caches, three places in LEVEL10B: master +0.02 ms at most, slave +0.09, VDP1 none.
+
+### 487. With Multiply Light, whole wall squares too dark
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-26, with a video of LEVEL10B room 9 (the egg hall's door), on the New Order build.
+- **Cause:** ours. In a face's flags FACE_STEPS (a near piece, its corners' shades are step codes) is a bit of the cached slot's number, which a face drawn whole by the C path carries there. With that bit set in its slot, its shades were read as step codes. In since ea400f6 (December 3).
+- **Where:** main has the same code, but no square was seen there at three places by the door; New Order sends every wall under a floor down the C path, so it shows. Read from the code, not from the egg hall's fix.
+- **Fix:** `FACE_STEPPED` (`renderer/faces.cpp`) asks that the face isn't a whole one. Both ways of lighting use it.
+- Seen, Mednafen, New Order: two views with dark squares before, none after.
+
+### 486. A level chosen from Load Game's list starts without the save's Graphics choices
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (save-settings, 2026-12-26) with Alan's OK; the Saturn not run*
+
+- Alan, 2026-12-26, on the Saturn: a save from the start of Atlantis came up in 224p with additive light, not in the 240p with Multiply Light it was played in. Both had loaded right before.
+- **Cause:** the file holds the choices (`Progress.ps1Colours`, `shadows`), but only `osLoadGame`, the way to "Current Position", took them. A level's row in the list, the only way into a save made at a level's end, copied the progress and left the choices as at power-on. The next save then wrote those over the player's. Lighting, Anti-Crunch and Shadows were lost the same way.
+- **Fix:** `progressGraphics` (`openlara/game.h`) takes them on both ways. A choice changed since power-on still wins over the file's. The file's layout is the same.
+- Mednafen, a save made at "Save Game?" before Atlantis by the disc without the fix, with 240p and Multiply Light, loaded after a power cycle: without the fix 224 lines and PS1DATA, with it 240 lines and HUEDATA. "Current Position" gives both too, and a Resolution marked as changed since power-on is kept.
+
+### 485. The game stands still for a moment when a flip map swaps rooms: past the mine car in Natla's Mines, both ways
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (flip-hitch, 2026-12-26) with Alan's OK, who played it on the Saturn the same day: "looked good"*
+
+- Alan, 2026-12-26, in play on the Saturn: about half a second's freeze walking past the machine that backs up to show a push block, and another walking back out.
+- **Cause:** ours. The floor there (LEVEL10A room 13) turns flip map 2 on one way and off the other, once room 44's switch has filled it. At each flip `renderRoomsFlipped` (`saturn/render.cpp`) made every room's tables again from every face of the level. In one frame, Mednafen: 137.5 ms, with Multiply Light 236.6; LEVEL10B 191 ms. Three quarters of it is `seenAtFloor`, which came on November 5 (cbf3339, 153b7d9).
+- Not a disc read, and not the day's drawing changes: the same frames are in the bot's recordings of December 16 and 22. The original Saturn game wasn't timed; its flip (060112a8) only swaps the rooms' data.
+- **Where else:** 12 of the 15 levels flip on the bot's route, longest frames 68 to 219 ms without Multiply Light: LEVEL3A 146, 3B 88, 4 68, 6 122, 7A 101, 7B 90, 8A 93, 8B 102, 8C 83, 10A 143, 10B 219, 10C 130. LEVEL10C's lightning flips the map there and back at each strike, about 650 flips on the route.
+- **Fix:** the two rooms of a pair swap their entries in the tables. 137.46 -> 1.20 ms, the same tick.
+- Walking past the mine car and back three times at 30 fps with Multiply Light (Mednafen, a disc starting there): without the fix each crossing holds one picture 16 vertical blanks, 0.27 s; with it none is over 3.
+- The bot's play from room 44's switch past the car, 1,050 ticks, pictures every 30 ticks with and without the fix: 36 of 36 the same to the pixel.
+- The tables after a flip, all 108 rooms, against those made again: portals, lights, faces and reach are equal. `RoomLevel.black` isn't in 36 rooms, by the fault below.
+- **Found on the way, not fixed:** at a level's load the tables are made before `rebaseInit` and `roomsDarkInit`, so the distance from which a whole room is at the fog's floor comes out from materials not yet set. Up to now the first flip put it right; with the fix it stays as at the load, as in all play before a flip.
+
+### 484. The hanging cabin of Natla's Mines pops in and out
+*Severity: visible - Confidence: confirmed (Mednafen, and retail Saturn does it in part) - Fix: on main; a change from retail the user asked for; not run on the Saturn*
+
+- Reported in play on the Saturn, 2026-12-26, with a video, by the medipack of LEVEL10A room 94. Not from 483's fix or the distance order: the build used here has main's order and does it.
+- **Cause:** as 470, an item is drawn with its own room alone. The cabin (item 84) is filed in room 94, the floor under it, but hangs wholly in room 30 over it, 1,400 above their portal. Two ways to lose it: 94 isn't listed (its floor out of the picture as the view goes up), as in retail; or 94 is listed, but the cabin can't show through the portals 94 was seen by (`roomsItemSeen`), a test of ours that retail doesn't have.
+- **Retail:** her at 69120 -7168 26500, heading 0: the cabin is missing, and there as the look moves. At 71500 -7168 29184, heading C000, retail draws it and ours didn't.
+- **Fix:** the packer files it in room 30 (`tools/pack_level.py` ITEM_ROOMS): 3 bytes of LEVEL10A, no program byte.
+- Seen, Mednafen, 32 places and headings round the medipack, 4 pictures each, before and after: it comes back in both views above and in others, and goes from none. At four stages of its fall from three places it stands as before where it was drawn.
+- The bot's run of the level, 101,400 ticks on the host: she and the cabin are alike at every 30th tick but for its room's number; it falls and goes as before.
+- **Games saved before the fix** hold the cabin's room and put it back in 94: it pops in and out as before, and still falls (a save of the old level loaded with the fix in, Mednafen; its fall on the host). The level started again has it in 30. Left so: no code for old saves.
+- **The fuses' shakes** (reported in play too: it flickers in and out at each fuse): in the fuse camera's 3 seconds without the fix it is missing in 64 of 90 frames after the first, coming and going three times, in the first 7 after the second, in none after the third. With the fix it is there in every frame of the three, and of the shakes, the fall and the landing from four places round it (it is out of the top of the picture for some at one). Its room stays 30 throughout. Mednafen, every frame.
+- **Not this, still open:** as it lands the level's rooms flip, and most of the rock round it is black for one or two frames, seen only by someone in sight of it then; the same without the fix. The fuse camera has cut back to her by then.
+- **Its light changes:** it takes room 30's lights in place of 94's: about 4 to 12 of 255 lighter where it hangs, a little darker near the ground.
+- Others: of the items the bot's run ever finds beside their room (`GONE=1`), and of every item's box at rest, no other model hangs wholly in the open air of a neighbouring room. Doors are 470's.
+- Cost, slowed Mednafen, four views: 30 fps before and after; master up to +1.2 ms and VDP1 up to +4.8 ms where it is now drawn. Not run on the Saturn.
+
+### 483. Hall of mirrors by the medipack in Natla's Mines, and black in the Cistern's main hall
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-26, 3d65629 and 7d9957c, Alan's OK)*
+
+- Reported in play on the Saturn, 2026-12-26, with a video: LEVEL10A room 94, by the medipack at the foot of the building.
+- **Cause:** ours, from 475's fix. `roomSeenFrom` (`saturn/render.cpp`) asked whether the eye is inside its room by the room's yTop and yBottom, which the packer takes from the room's faces. Room 94 has a floor and no walls, so its height was nothing; the walk started in a neighbour (87 or 92) and much of what the camera's room sees wasn't drawn.
+- **Fix:** if the faces' height says no, the camera's own sector is asked, and a neighbour is asked by its sector alone.
+- **Where else:** the bot's 1,125,191 camera positions start in another room than before in 651 at LEVEL10A room 94 and 88 at LEVEL7A room 101. Asked at each sector's centre in every level, the other rooms it can touch are LEVEL7A 93 and 126 (101's alternate), and LEVEL1 27, LEVEL3A 10, 46, 72, LEVEL4 20, LEVEL6 50, 76, LEVEL8B 52, LEVEL8C 1 and LEVEL10A 72. Of this last group only LEVEL6's were pictured: nothing missing before or after.
+- Seen, Mednafen: of 96 views round the medipack 45 had undrawn pixels, most of them tens of thousands; now 15, 8 to 147 pixels each, the same size without the fix where compared. Main has the hole too: 44,371 to 51,772 pixels in three of four views, none in any with the fix on today's main (6dde2c7). LEVEL7A at the bot's ticks 554696 and 554740: 55,221 and 3,712 undrawn pixels, now 1,329 and 26. 475's fix still holds at 14 of its places in LEVEL10A, 3A and 7B.
+- The original Saturn at 68096, -7168, 31232 and the PlayStation at 67900, -7168, 31000 in room 93, heading 0: the wall and ground are whole, as with the fix.
+- Cost: 32 bytes of program after all other code; where the eye is within its room's faces, the same first test answers. Slowed Mednafen, five views by the medipack: 30 fps before and after. Where the picture was nearly whole before, master 13.02 -> 13.21 ms; where much was missing, up to +2.5 ms for what is now drawn. Not run on the Saturn.
+
+### 482. Save crystals nearly black, hard to spot in dark places
+*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation at the same spots) - Fix: merged (crystal-glow, 2026-12-26) with Alan's OK, without a minimum glow for the darkest; not run on the Saturn*
+
+- Alan, 2026-12-26, in play on the Saturn: some crystals are hard to spot as they reflect their dark surroundings, the worst the Sanctuary's.
+- The PlayStation's crystal shows the screen itself, tinted: also the lit floor and walls between the camera and it. Ours shows a picture baked at the crystal, which left those out: one in a dark corner saw the corner alone.
+- **Fix:** `tools/crystalart.py` bakes each column of the picture from a camera 2,048 behind the crystal and 384 above, nearer where a wall is in the way. Same size, no game code changed. It is in every lighting's data, Original's too.
+- 67 of the 68 crystals from up to 8 sides, 275 views, computed: against the PlayStation's way, contrast with what is behind them off by 4.5 before, 3.1 after; in the 77 darkest views 3.3 before, 2.0 after.
+- In the game beside the PlayStation: LEVEL8C rooms 40, 15 and 21, LEVEL6 room 7, LEVEL5 room 27, and LEVEL8B room 59 for a bright one.
+- Still dark: LEVEL8C room 21, as on the PlayStation, and room 15, where the PlayStation's has brighter glints.
 
 ### 481. Red shadows under water
 *Merged b784896 (2026-12-26), Alan chose the milder strength: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*

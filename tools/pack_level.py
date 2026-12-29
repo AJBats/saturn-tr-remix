@@ -3688,12 +3688,14 @@ def ps1_sounds(lvl, ps1):
 
 
 def switch_sounds(lvl):
-    """A wall switch's animations play no sound of their own: Lara's switch
-    animations play it (38 down, 57 up). Natla's Mines' switch is the only
-    one with sounds; with them each pull plays twice, 22 and 14 frames apart
-    on the Saturn's data, 2 and 3 on the PlayStation's (issue 400). Prints
-    what it dropped."""
-    switch = set(model_anims(lvl).get(ITEM["SWITCH"], ()))
+    """A switch's animations play no sound of their own: Lara's play it (38
+    down, 57 up on a wall switch, 61 on an underwater lever). Natla's Mines'
+    wall switch and Atlantis' underwater levers are the only ones with sounds;
+    with them each pull plays twice: 22 and 14 frames apart in the Mines on
+    the Saturn's data, 2 and 3 on the PlayStation's (issue 400), 1 frame apart
+    in Atlantis on both (issue 489). Prints what it dropped."""
+    anims = model_anims(lvl)
+    switch = {i for name in ("SWITCH", "SWITCH_WATER") for i in anims.get(ITEM[name], ())}
     gone = [c[2] & 0x3FFF for i in sorted(switch) for c in anim_commands(lvl.commands, lvl.anims[i])
             if c[0] == ANIM_SOUND]
     if not gone:
@@ -3705,7 +3707,7 @@ def switch_sounds(lvl):
         for c in cmds:
             commands += c
     lvl.commands = commands
-    print(f"{lvl.name}: the switch's own sounds {gone} dropped, Lara's play them")
+    print(f"{lvl.name}: the switches' own sounds {gone} dropped, Lara's play them")
 
 
 SND_MUTANT_DEATH = 171      # the game's for a winged mutant's, a centaur's and the torso's burst
@@ -3954,6 +3956,19 @@ def wet_textures(lvl):
         print(f"{lvl.name}: {under} textures again for water's rooms, their red at {WET_RED} of 256, {WET_CAP} at most")
 
 
+# An item is drawn with its own room alone, as in the original. The hanging cabin of Natla's Mines is room 94's, a floor
+# under the open air of room 30 where it hangs and falls: it went from the picture whenever that floor did.
+ITEM_ROOMS = {"LEVEL10A": {84: ("CABIN", 94, 30)}}     # level: {item: (its type, its room, the room it stands in)}
+
+
+def items_rooms(lvl):
+    for i, (kind, room, stands) in ITEM_ROOMS.get(lvl.name, {}).items():
+        item = lvl.items[i]
+        if (item["type"], item["room"]) != (ITEM[kind], room):
+            sys.exit(f"{lvl.name}: item {i} is no {kind} of room {room}")
+        item["room"] = stands
+
+
 def main():
     data_dir, name, out_path = sys.argv[1:4]
     lvl = trsat.load(data_dir, name)
@@ -3981,6 +3996,7 @@ def main():
             dim_sky_edges(lvl)
     fix_triggers(lvl)
     ps1_gaps(lvl, data_dir)
+    items_rooms(lvl)
     ps1_lara(lvl)
     borrow_title_glyphs(lvl, data_dir)
     read_camera_frames(lvl, data_dir)

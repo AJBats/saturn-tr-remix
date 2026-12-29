@@ -153,6 +153,9 @@ endif
 ifdef HW_NO_ENEMIES
 CFLAGS  += -DHW_NO_ENEMIES    # testing: no enemy ever wakes, to walk a level in peace
 endif
+ifdef DEMO_CHECK
+CFLAGS  += -DDEMO_CHECK     # testing: each tick of the attract demos against the original's, on screen
+endif
 ifdef HW_LOOK
 CFLAGS  += -DHW_LOOK=$(HW_LOOK) -DHW_LOOK_FOR=$(HW_LOOK_FOR)    # testing, with HW_LOG: look held with these keys for so many frames, then frozen
 endif
