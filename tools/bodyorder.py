@@ -39,7 +39,6 @@ SPECIAL = "GYM", "LEVEL3A", "LEVEL6"      # those that draw her special model; t
 DATA = os.path.join(os.environ.get("ER", ""), "disc/files/DATA")
 GROUP = float(os.environ.get("GROUP", "0.05"))      # pixels a view, by colour
 HOLSTERS = 1, 4     # her thighs: with a gun put away, that gun's model's
-LEAD = 9        # buckets her shins and feet go ahead of the rest of her on a floor (renderer/vertices.cpp verticesFlagsOf)
 PACKED = os.path.join(HERE, "../build/data")
 
 
@@ -190,7 +189,7 @@ def nudge_start():
 
 def scene(seed):
     """A pose and view as play has them, half of them her run and most of those from behind: what it is, the faces
-    shown, each one's (joint, key, number), its bucket with the game's lead, and by pixel the nearest and its colour."""
+    shown, each one's (joint, key, number), its bucket, and by pixel the nearest and its colour."""
     all_bodies, poses, bones = _world
     r = random.Random(seed * 7 + 1)
     kind = seed % 5
@@ -204,12 +203,7 @@ def scene(seed):
     _, parts, textures = all_bodies[n]
     vertices, faces, body, names = make(parts, textures, pose, bones)
     shown = f.seen(vertices, faces, body, (turn, *away))
-    # her shins and feet ahead, but where one is seen behind the rest of her (vertices.cpp shinBehind)
-    joints = [np.array(move) @ np.array(turn).T for _, move in joint_transforms(*bones, {"r": pose, "p": [0, 0, 0]})]
-    behind = any((joints[k][2] + joints[k + 1][2]) / 2 - joints[0][2] > -50 and
-                 (joints[k][1] + joints[k + 1][1]) / 2 - joints[0][1] < 250 for k in (2, 5))
-    lead = 0 if behind or r.random() < 0.2 else LEAD
-    buckets = [s[1] - lead * (names[s[0]][0] in (2, 3, 5, 6)) for s in shown]
+    buckets = [s[1] for s in shown]     # all of her goes ahead by one number (renderer/frame.cpp frameLead)
     near, first, colour = np.full(S * S, np.inf), np.full(S * S, -1), np.zeros((3, S * S), int)
     for k, (_, _, px, _, most, rgb) in enumerate(shown):
         closer = most < near[px]
