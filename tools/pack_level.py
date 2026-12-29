@@ -2457,6 +2457,10 @@ GLASSES_NORMALS = 0.4
 GLASSES_COLOURS = {0x8C83: ((5, 5, 5), (8, 8, 8)), 0x8C49: ((10, 2, 4), (13, 4, 7))}
 
 
+DOOR_EDGE_BUCKETS = 14
+CART_TOP_BUCKETS = 6            # no more than types.h OT_MESH_LEAD
+
+
 class Packer:
     def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
@@ -2765,7 +2769,24 @@ class Packer:
             if i not in diet_records and src_offset not in originals:
                 originals[src_offset] = self.mesh_record(i, mesh)
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
+        self.nudge_parts(records)
         return records
+
+    def nudge_parts(self, records):
+        """The parts of doors and mine carts sorted apart from the rest (facepack.nudged), as Lara's are, so the game
+        does nothing for them: a door's thin edges farther, as it hangs in the thickness of its wall and open, its far
+        edge stands behind the wall's corner; the tub on a cart nearer, as it hides the platform it stands on."""
+        if self.lvl.name.startswith("CUT"):
+            return
+        for m in self.lvl.models:
+            door = m["type"] in [ITEM[f"DOOR_{i}"] for i in range(1, 9)]
+            if not door and m["type"] != ITEM["MOVING_OBJECT"]:
+                continue
+            for i in range(m["start"], m["start"] + m["count"]):
+                record = records[i]
+                nudges = facepack.thin_edges(record, DOOR_EDGE_BUCKETS) if door else facepack.on_top(record, -CART_TOP_BUCKETS)
+                if any(nudges):
+                    self.nudges[record] = nudges
 
     # --- panels drawn simpler far off (saturn/mips) -------------------------
 

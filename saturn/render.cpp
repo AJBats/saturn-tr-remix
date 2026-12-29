@@ -334,11 +334,8 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
         case ITEM_DOOR_6:
         case ITEM_DOOR_7:
         case ITEM_DOOR_8:
-            // open, its far edge stands behind the corner of the wall it hangs on
-            return FACE_GRID | MESH_SORTED_FAR | MESH_EDGES;
-        case ITEM_MOVING_OBJECT:
-            // a mine cart, seen from over its platform: the tub on it hides the platform and its sides
-            return FACE_GRID | MESH_SORTED_NEAR | MESH_EDGES;
+            // sorted by their level's data alone (tools/pack_level.py nudge_parts)
+            return 0;
     }
     extern bool isCutsceneLevel();      // level.h
     return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots

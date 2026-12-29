@@ -306,76 +306,10 @@ static void facesMeshFlat(const FaceSet* set, const Vertex* vertices, uint32_t m
     facesMeshAsm(&kept.set, vertices, mode, list);
 }
 
-// A mesh's quads with a mark of theirs (QUAD_THIN, QUAD_ON_TOP) sorted so many buckets farther, the rest in their
-// place: two sets in one array, the marked quads' from its end down. One too big for it all in its place.
-BLOCK_CODE
-static void facesMeshMarked(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t mark, int32_t by)
-{
-    enum { FACES = 32, HEADER = sizeof(FaceSet) / 4 };
-    typedef uint32_t __attribute__((may_alias)) Longword;
-    Longword kept[HEADER + 3 * FACES + HEADER];
-    const uint32_t count = uint32_t(set->quads) + set->triangles;
-    if (count > FACES)
-    {
-        facesMeshAsm(set, vertices, mode, list);
-        return;
-    }
-    const FaceQuad* const quads = faceQuads(set);
-    const Longword* from = (const Longword*)quads;
-    Longword* rest = kept + HEADER;
-    Longword* edge = kept + HEADER + 3 * FACES + HEADER;
-    uint32_t edges = 0;
-    for (uint32_t i = 0; i < count; i++, from += 3)
-    {
-        Longword* to = rest;
-        if (i < set->quads && (quads[i].half & mark))
-        {
-            to = edge -= 3;
-            edges++;
-        }
-        else {
-            rest += 3;
-        }
-        to[0] = from[0];
-        to[1] = from[1];
-        to[2] = from[2];
-    }
-    FaceSet* const first = (FaceSet*)kept;
-    *first = { uint16_t(set->quads - edges), set->triangles, 0, 0 };
-    facesMeshAsm(first, vertices, mode, list);
-    if (!edges)
-        return;
-    FaceSet* const second = (FaceSet*)(edge - HEADER);
-    *second = { uint16_t(edges), 0, 0, 0 };
-    if (by < 0)
-    {
-        // as far as the lists reach: the first bucket a face of theirs can have, by its nearest corner (facesFan, x aside)
-        int32_t nearest = 0x7FFF;
-        for (uint32_t i = 0; i < edges; i++)
-        {
-            for (uint32_t k = 0; k < 4; k++) {
-                nearest = min(nearest, int32_t(((const Vertex*)((const uint8_t*)vertices + faceQuads(second)[i].corners[k]))->z));
-            }
-        }
-        by = max(by, -((max(nearest, 0) * 1680 >> 15) + OT_MESH_LEAD));
-    }
-    list->heads += by;
-    list->tails += by;
-    facesMeshAsm(second, vertices, mode, list);
-    list->heads -= by;
-    list->tails -= by;
-}
-
-// A thing's thin edges farther or what stands on it nearer (MESH_EDGES), or its flat faces alone (MESH_FLAT).
+// A thing's flat faces alone, nearer or farther (MESH_FLAT).
 BLOCK_CODE
 static void facesMeshPartly(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
 {
-    if (flags & MESH_EDGES)
-    {
-        const bool far = flags & MESH_SORTED_FAR;
-        facesMeshMarked(set, vertices, mode, list, far ? QUAD_THIN : QUAD_ON_TOP, far ? MESH_EDGE_BUCKETS : -MESH_TOP_BUCKETS);
-        return;
-    }
     const int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
     list->heads += by;
     list->tails += by;
@@ -406,7 +340,7 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         facesMeshBlock(set, vertices, mode, list, flags);
         return;
     }
-    if (flags & (MESH_EDGES | MESH_FLAT))
+    if (flags & MESH_FLAT)
     {
         facesMeshPartly(set, vertices, mode, list, flags);
         return;

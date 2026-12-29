@@ -177,10 +177,11 @@ extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* ste
 // parent's vertices, whose job lies back bytes before its own: its corners
 // count from there, its own vertices from back on.
 //
-// Lara's hips are two sets, one after the other, both with SET_GROUP in triangles: SET_MORE where another follows, and
-// SET_MOVED where its faces go nearer or farther than they lie, by back, there how many bytes of the list's heads
-// on from the set before (MESH_NUDGE buckets, tools/bodyorder.py). facesMeshAsm draws them all; what else reads a
-// set's faces (a hinted mesh's, a near cut one's, a block's: none of them hers) sees the first alone.
+// Lara's hips, a door and a mine cart are two sets, one after the other, both with SET_GROUP in triangles: SET_MORE
+// where another follows, and SET_MOVED where its faces go nearer or farther than they lie, by back, there how many
+// bytes of the list's heads on from the set before (tools/bodyorder.py; tools/pack_level.py nudge_parts). facesMeshAsm
+// draws them all; what else reads a set's faces (a hinted mesh's, a near cut one's, a block's: none of these) sees the
+// first alone.
 struct FaceSet
 {
     uint16_t quads, triangles;
@@ -205,8 +206,6 @@ struct FaceSet
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 #define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 #define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
-#define QUAD_THIN           0x2000  // a quad that is no card, one of its edges under 200 long: a door's edge, not its panel
-#define QUAD_ON_TOP         0x4000  // a quad that is no card, of what stands on a flat part of its mesh: a mine cart's tub
 #define QUAD_END(half, corner)  (((half) >> (5 + 2 * (corner))) & 3)    // ... and whether a corner is on the side's upright
                                     // edge at the low (1) or high (2) end of the mesh's bounds along the side
 
@@ -356,10 +355,6 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_SORTED_BUCKETS 5
 #define MESH_BEHIND         2u      // ... with MESH_SORTED_FAR: MESH_BEHIND_BUCKETS farther in its place (Lara, a push block before her)
 #define MESH_BEHIND_BUCKETS 12
-#define MESH_EDGES          4u      // ... with MESH_SORTED_FAR: only its thin quads, by MESH_EDGE_BUCKETS (a door, which
-                                    // hangs in the thickness of its wall)
-#define MESH_EDGE_BUCKETS   14
-#define MESH_TOP_BUCKETS    6       // ... or with MESH_SORTED_NEAR: only what stands on it (QUAD_ON_TOP), so much nearer
 #define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
 #define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
 #define MESH_AS_ONE         8u      // ... that for all her parts by one number, the list's heads moved once for the run
