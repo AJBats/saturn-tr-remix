@@ -7,10 +7,11 @@ sh). --saturn and --ps1 are the reference rips (external_resources/ by default, 
 environment). builder/ffmpeg.sh comes first, once. Into build/release/:
 
   1. make disc in build/release, without the title's list of level starts (NO_LEVEL_STARTS): our program for a
-     disc with the PlayStation's videos, and the disc make builds, to check the builder against; and in
-     build/release_saturn the program for a disc with the Saturn's own videos;
+     disc with the PlayStation's videos, and the disc make builds, to check the builder against; in
+     build/release_saturn the program for a disc with the Saturn's own videos; and in build/release_debug and
+     build/release_debug_saturn both again as the debug build the builder offers (DEBUG_BUILD=1);
   2. stage/: the builder (builder.py, discbuild.py, art.py, dialogs.py), every tool, header and table the levels
-     may be packed from, ffmpeg/, payload/ (the two programs, the disc's text files) and discs.json: the
+     may be packed from, ffmpeg/, payload/ (the four programs, the debug build's level starts, the disc's text files) and discs.json: the
      reference rips' file hashes (discbuild.py has the layout);
   3. the staged builder run without a window on the reference rips, with and without the PlayStation disc:
      with it, the tracks it makes must be make's; both discs' hashes go in discs.json as the results every
@@ -52,10 +53,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(TREE, "build", "release")
 STAGE = os.path.join(OUT, "stage")
 NAME = "Tomb Raider Saturn Builder"
-SATURN_OUT = os.path.join(TREE, "build", "release_saturn")
 TEXT = (".h", ".txt", ".json", ".png", ".cpp")
 NOT_TOOLS = ("housekeep.py", "expire.py")       # a checkout's, which mkdisc.py does without
-VARIANTS = ("with_ps1", "without_ps1")
+# payload/'s programs (discbuild.py variant_of): the build's folder in build/, make's switches for it
+PROGRAMS = {"with_ps1": ("release", ["NO_LEVEL_STARTS=1"]),
+            "without_ps1": ("release_saturn", ["NO_LEVEL_STARTS=1", "FMV=saturn"]),
+            "debug_with_ps1": ("release_debug", ["DEBUG_BUILD=1"]),
+            "debug_without_ps1": ("release_debug_saturn", ["DEBUG_BUILD=1", "FMV=saturn"])}
 FFMPEGS = os.path.join(TREE, "build", "ffmpeg")  # builder/ffmpeg.sh's: windows/, linux/, its licence and configure.txt
 FFMPEG_SOURCE = "https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz"
 
@@ -121,8 +125,9 @@ def stage(release, saturn, ps1):
     for f in candidates():
         copy(os.path.join(TREE, f), os.path.join(STAGE, f))
     shutil.copytree(os.path.join(FFMPEGS, "windows"), os.path.join(STAGE, "ffmpeg"))
-    for variant, folder in zip(VARIANTS, (OUT, SATURN_OUT)):
-        copy(os.path.join(folder, "0MAIN.BIN"), os.path.join(STAGE, "payload", variant + ".BIN"))
+    for variant, (folder, _) in PROGRAMS.items():
+        copy(os.path.join(TREE, "build", folder, "0MAIN.BIN"), os.path.join(STAGE, "payload", variant + ".BIN"))
+    copy(os.path.join(TREE, "build", "data", "STARTS.DAT"), os.path.join(STAGE, "payload", "STARTS.DAT"))
     for t in ("ABS.TXT", "BIB.TXT", "CPY.TXT"):
         copy(os.path.join(TREE, "disc", t), os.path.join(STAGE, "payload", t))
     sys.path.insert(0, STAGE)
@@ -277,8 +282,8 @@ def differences(got, want):
     return f"{len(names)} files differ or are missing: {', '.join(names[:12])}"
 
 
-def builder_run(exe, saturn, ps1, out, log, cwd, env=None):
-    cmd = exe + ["--saturn", saturn, "--out", out, "--log", log] + (["--ps1", ps1] if ps1 else [])
+def builder_run(exe, saturn, ps1, out, log, cwd, env=None, more=()):
+    cmd = exe + ["--saturn", saturn, "--out", out, "--log", log, *more] + (["--ps1", ps1] if ps1 else [])
     t0 = time.time()
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
     text = open(log, encoding="utf-8").read() if os.path.exists(log) else r.stdout + r.stderr
@@ -289,10 +294,11 @@ def builder_run(exe, saturn, ps1, out, log, cwd, env=None):
 
 
 def program_runs(exe, saturn, ps1, known, where):
-    """The packaged program run without a window on the reference rips, both ways: the results' discs."""
-    for rip, tag, want in ((ps1, "ps1", "with_ps1"), (None, "saturn", "without_ps1")):
+    """The packaged program run without a window on the reference rips, every way: the results' discs."""
+    for rip, tag, want, more in ((ps1, "ps1", "with_ps1", ["--both"]), (None, "saturn", "without_ps1", []),
+                                 (None, "debug", "debug_without_ps1", ["--debug"])):
         got = builder_run(exe, saturn, rip, os.path.join(where, f"check_{tag}"),
-                          os.path.join(where, f"frozen_{tag}.log"), where)
+                          os.path.join(where, f"frozen_{tag}.log"), where, more=more)
         if got != known["results"][want]:
             sys.exit(f"the program's disc ({tag}) isn't the results': {got}, not {known['results'][want]}")
         print(f"  program, {tag}: {got}, the results'")
@@ -331,10 +337,11 @@ def windows(args):
     if run(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
         print("NOTE: there are changes that aren't committed: the commit named in the release isn't all of it")
     commit = run(["git", "rev-parse", "--short", "HEAD"], quiet=True).strip()
-    for target in (["BUILD=build/release", "disc"],
-                   ["BUILD=build/release_saturn", "FMV=saturn", "build/release_saturn/0MAIN.BIN"]):
+    for variant, (folder, switches) in PROGRAMS.items():
         # (BUILD_ID is what the crash screen shows)
-        out = run(["make", "NO_LEVEL_STARTS=1", f"BUILD_ID={args.release} {commit}", "-j8"] + target)
+        name = f"{args.release}{' debug' if 'debug' in variant else ''} {commit}"
+        out = run(["make", f"BUILD_ID={name}", "-j8", f"BUILD=build/{folder}", *switches]
+                  + (["disc"] if variant == "with_ps1" else [f"build/{folder}/0MAIN.BIN", "build/data/STARTS.DAT"]))
         if re.search(r"\berror\b", out, re.I):
             sys.exit("make reported an error:\n" + out[-4000:])
     make_disc = made(os.path.join(OUT, "disc"), True)
@@ -348,11 +355,12 @@ def windows(args):
     known["results"] = {}
     for rip, tag, variant in ((args.ps1, "ps1", "with_ps1"), (None, "saturn", "without_ps1")):
         got = builder_run(staged, args.saturn, rip, os.path.join(OUT, "check_" + tag),
-                          os.path.join(OUT, f"check_{tag}.log"), OUT, env)
+                          os.path.join(OUT, f"check_{tag}.log"), OUT, env, ["--both"])
         if rip and got != make_disc:
             sys.exit(f"the builder's disc isn't make's: {got}, make's {make_disc}\n"
                      + differences(os.path.join(OUT, "check_ps1"), os.path.join(OUT, "disc")))
         known["results"][variant] = got
+        known["results"]["debug_" + variant] = made(os.path.join(OUT, "check_" + tag, "debug"), rip)
     prune(trace)
     with open(os.path.join(STAGE, "imports.json"), "w") as f:
         json.dump(imports(), f)

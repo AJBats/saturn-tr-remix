@@ -5,20 +5,20 @@ byte for byte, and the builder checks it came out so (discs.json "results").
 The release (release.py) lays out beside this file, as in the repository: tools/ (the packer and the tools it
 imports, as files: they find saturn/ and openlara/ from their own place), the headers and tables they read,
 ffmpeg/ (the PlayStation's videos are encoded with it), payload/ (our programs, one for a disc with the
-PlayStation's videos and one with the Saturn's, and the disc's text files) and discs.json, which release.py
-writes from the reference rips:
+PlayStation's videos and one with the Saturn's, each as a debug build too, that build's level starts, and the disc's
+text files) and discs.json, which release.py writes from the reference rips:
 
     saturn.files    SHA-1 of every file on the Saturn disc's data track, and its IP.BIN
     saturn.tracks   the disc's track count
     ps1.files       SHA-1 of each PlayStation file the build reads (PSXDATA/*.PSX)
     ps1.videos      and of each of its videos, whole sectors (FMV/*.FMV)
-    results         SHA-1 of the tracks we make, with and without the PlayStation disc: the data track, and the
-                    videos' track with it
+    results         SHA-1 of the tracks we make, with and without the PlayStation disc, as a release or a debug
+                    build: the data track, and the videos' track with the PlayStation disc
 
 A rip is a .cue with one file a track beside it, or a .zip holding those. A data track may be raw (MODE1/2352,
 MODE2/2352) or user data only (MODE1/2048).
 
-    python discbuild.py --saturn RIP [--ps1 RIP] --out DIR      (builder.py takes the same, without a window)
+    python discbuild.py --saturn RIP [--ps1 RIP] [--debug] --out DIR      (builder.py takes the same, without a window)
 """
 import argparse
 import concurrent.futures
@@ -346,12 +346,50 @@ def write_files(files, folder):
             f.write(data)
 
 
-def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=None, workers=None):
+def write_disc(rip, work, sets, ps1, debug, out):
+    """The disc of the packed work written into the folder out by mkdisc.py: its report."""
+    fmv = os.path.join(work, "fmv")
+    entries = ["0MAIN.BIN=" + os.path.join(PAYLOAD, variant_of(ps1, debug) + ".BIN")]
+    entries += [f"{t}=" + os.path.join(PAYLOAD, t) for t in ("ABS.TXT", "BIB.TXT", "CPY.TXT")]
+    with open(os.path.join(HERE, "saturn", "planes.txt")) as f:   # the Makefile's PLANE_LEVELS
+        planes = re.findall(r"^LEVEL[0-9A-Z]*", f.read(), re.M)
+    for k, name in enumerate(sets):
+        files = [f"{lv}.{e}" for lv in LEVELS for e in (PS1_LEVEL_FILES if k else LEVEL_FILES)]
+        files += [f"{lv}.{e}" for lv in planes for e in ("PLC", "PLN")]
+        entries += [f"{name}/{file}=" + os.path.join(work, "levels", name, file) for file in files]
+    if debug:       # its list of levels at Start Game
+        entries.append("DATA/STARTS.DAT=" + os.path.join(PAYLOAD, "STARTS.DAT"))
+    entries += [f"BINDATA/{p}.BIN=" + os.path.join(work, "disc", "BINDATA", p + ".BIN") for p in PICTURES]
+    entries += [f"DEMODATA/{d}.DEM=" + os.path.join(work, "disc", "DEMODATA", d + ".DEM") for d in DEMOS]
+    if ps1:
+        entries.append("FMV/INDEX.BIN=" + os.path.join(fmv, "INDEX.BIN"))
+    else:
+        entries += [f"FMV/{v}.CPK=" + os.path.join(work, "disc", "FMV", v + ".CPK") for v in VIDEOS]
+        with contextlib.suppress(FileNotFoundError):    # the videos of a disc built here before with the PlayStation disc
+            os.remove(os.path.join(out, video_track(rip)))
+    mkdisc = os.path.join(TOOLS, "mkdisc.py")
+    sys.argv = [mkdisc, "--ip", os.path.join(work, "disc", "IP.BIN"), "--cue", rip.cue_in(os.path.join(work, "audio")),
+                "--out", out, "--name", "tomb"]
+    if ps1:
+        sys.argv += ["--data-sectors", str(PS1_DATA_SECTORS), "--form2", os.path.join(fmv, "FMV.TRK")]
+    sys.argv += entries
+    report = io.StringIO()
+    with contextlib.redirect_stdout(report):
+        runpy.run_path(mkdisc, run_name="__main__")
+    return report.getvalue().strip()
+
+
+def variant_of(ps1, debug):
+    """The program's name in payload/, and the disc's in the results."""
+    return ("debug_" if debug else "") + ("with_ps1" if ps1 else "without_ps1")
+
+
+def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=None, workers=None, debug=False, both=False):
     """The disc built into the folder out: tomb.cue and its tracks. say(text) reports, step(done, total)
-    counts the work, detail(text) takes the tools' own reports (say's if not given). Returns the cue's path."""
+    counts the work, detail(text) takes the tools' own reports (say's if not given). debug: the debug build instead;
+    both (release.py's): the release into out, the debug build into out/debug. Returns the cue's path."""
     detail = detail or say
     known = manifest()
-    variant = "with_ps1" if ps1 else "without_ps1"
     out = os.path.abspath(out)
     work = os.path.join(out, "building")
     if os.path.exists(work):
@@ -363,7 +401,7 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
             groups = sum(map(len, json.load(f).values()))
     else:
         groups = 0
-    total = 3 + LEVEL_WEIGHT * len(LEVELS) * len(sets) + (1 + groups if ps1 else 0)
+    total = (5 if both else 3) + LEVEL_WEIGHT * len(LEVELS) * len(sets) + (1 + groups if ps1 else 0)
     done = 0
     lock = threading.Lock()
 
@@ -423,42 +461,17 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
                               planned.load_plan(os.path.join(HERE, "saturn", "fmv_plan.json")),
                               os.path.join(work, "video"), fmv, FFMPEG, advance)
 
-        say("Writing the disc")
-        entries = ["0MAIN.BIN=" + os.path.join(PAYLOAD, variant + ".BIN")]
-        entries += [f"{t}=" + os.path.join(PAYLOAD, t) for t in ("ABS.TXT", "BIB.TXT", "CPY.TXT")]
-        with open(os.path.join(HERE, "saturn", "planes.txt")) as f:   # the Makefile's PLANE_LEVELS
-            planes = re.findall(r"^LEVEL[0-9A-Z]*", f.read(), re.M)
-        for k, folder in enumerate(folders):
-            names = [f"{lv}.{e}" for lv in LEVELS for e in (PS1_LEVEL_FILES if k else LEVEL_FILES)]
-            names += [f"{lv}.{e}" for lv in planes for e in ("PLC", "PLN")]
-            entries += [f"{sets[k][0]}/{name}=" + os.path.join(folder, name) for name in names]
-        entries += [f"BINDATA/{p}.BIN=" + os.path.join(work, "disc", "BINDATA", p + ".BIN") for p in PICTURES]
-        entries += [f"DEMODATA/{d}.DEM=" + os.path.join(work, "disc", "DEMODATA", d + ".DEM") for d in DEMOS]
-        if ps1:
-            entries.append("FMV/INDEX.BIN=" + os.path.join(fmv, "INDEX.BIN"))
-        else:
-            entries += [f"FMV/{v}.CPK=" + os.path.join(work, "disc", "FMV", v + ".CPK") for v in VIDEOS]
-        cue = rip.cue_in(os.path.join(work, "audio"))
-        mkdisc = os.path.join(TOOLS, "mkdisc.py")
-        sys.argv = [mkdisc, "--ip", os.path.join(work, "disc", "IP.BIN"), "--cue", cue, "--out", out, "--name", "tomb"]
-        if ps1:
-            sys.argv += ["--data-sectors", str(PS1_DATA_SECTORS), "--form2", os.path.join(fmv, "FMV.TRK")]
-        sys.argv += entries
-        report = io.StringIO()
-        with contextlib.redirect_stdout(report):
-            runpy.run_path(mkdisc, run_name="__main__")
-        detail(report.getvalue().strip())
-        advance()
-
-        if not ps1:     # the videos of a disc built here before with the PlayStation disc
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(os.path.join(out, video_track(rip)))
-        got = made(out, rip, ps1)
-        want = known.get("results", {}).get(variant)    # release.py's first runs: none
-        if want and got != want:
-            raise Failed(f"The disc came out different from the one this release was tested with "
-                         f"(SHA-1 {', '.join(got)}, not {', '.join(want)}). Please report it, with builder.log.")
-        advance("Checked: the disc is the one this release was tested with" if want else f"SHA-1 {', '.join(got)}")
+        for debug_build in (False, True) if both else (debug,):
+            folder = os.path.join(out, "debug") if both and debug_build else out
+            say("Writing the disc" + (" (debug build)" if debug_build else ""))
+            detail(write_disc(rip, work, [s[0] for s in sets], ps1, debug_build, folder))
+            advance()
+            got = made(folder, rip, ps1)
+            want = known.get("results", {}).get(variant_of(ps1, debug_build))    # release.py's first runs: none
+            if want and got != want:
+                raise Failed(f"The disc came out different from the one this release was tested with "
+                             f"(SHA-1 {', '.join(got)}, not {', '.join(want)}). Please report it, with builder.log.")
+            advance("Checked: the disc is the one this release was tested with" if want else f"SHA-1 {', '.join(got)}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return os.path.join(out, "tomb.cue")
@@ -483,6 +496,9 @@ def main():
     ap = argparse.ArgumentParser(description="Builds the disc from the player's own Tomb Raider discs.")
     ap.add_argument("--saturn", required=True, help="the Saturn disc's rip: its .cue, or a .zip of it")
     ap.add_argument("--ps1", help="the PlayStation disc's rip (optional): its colours, light, sound effects and videos")
+    ap.add_argument("--debug", action="store_true",
+                    help="a debug build: START+R flies, invincible and FPS rows in Graphics, every level at Start Game")
+    ap.add_argument("--both", action="store_true", help=argparse.SUPPRESS)      # release.py's
     ap.add_argument("--out", required=True, help="the folder the disc goes to")
     ap.add_argument("--log", help="a file for the report as well")
     args = ap.parse_args(sys.argv[2:] if sys.argv[1:2] == ["--cli"] else sys.argv[1:])
@@ -495,7 +511,7 @@ def main():
             log.flush()
 
     try:
-        cue = build(args.saturn, args.ps1, args.out, say)
+        cue = build(args.saturn, args.ps1, args.out, say, debug=args.debug, both=args.both)
         say(f"Done: {cue}")
         return 0
     except Failed as e:

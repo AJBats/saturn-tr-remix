@@ -141,6 +141,11 @@ endif
 ifdef LOAD_SPOT
 CFLAGS  += -DLOAD_SPOT  # testing: the boot loads the spot file's game (with START_LEVEL: that level first)
 endif
+ifdef DEBUG_BUILD
+# the disc builder's debug build: START+R flies as in a FLY=1 build, the Graphics item has rows for Invincible (off at
+# first) and Show FPS, and Start Game lists every level (without NO_LEVEL_STARTS)
+CFLAGS  += -DTEST_FLY -DDEBUG_ROWS
+endif
 ifdef FLY
 CFLAGS  += -DTEST_FLY    # testing: Lara invincible from the start, and flying through doors and objects on and off at START+R (common.h FLY_TEST, main.cpp flyInputTop)
 endif

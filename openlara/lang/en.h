@@ -123,6 +123,9 @@ const char* const STR_EN[STR_MAX] = { ""
 #ifdef HUE_ROWS
     , "Multiply Light"
 #endif
+#ifdef DEBUG_ROWS
+    , "Invincible"
+#endif
     , "Shadows"
     , "Water"
     , "VSync"

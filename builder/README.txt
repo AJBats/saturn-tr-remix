@@ -55,7 +55,8 @@ In the builder's folder:
 
   ./tomb-raider-saturn-builder --saturn "<Saturn .cue>" --ps1 "<PlayStation .cue>" --out "<folder>"
 
---ps1 is optional. A .zip of a rip works in place of its .cue.
+--ps1 is optional. A .zip of a rip works in place of its .cue. Add --debug for the
+debug build.
 [both]
 
 
@@ -75,6 +76,18 @@ change, and it's saved with your game.
 - Anti-Crunch: smoother room textures. Remix only.
 - Multiply Light: light that works as the PlayStation's does. An experiment. Remix
   only.
+
+
+THE DEBUG BUILD
+
+Tick "Debug build" for a second kind of disc, to look around or test with:
+
+- Hold START and press R to fly, and again to land. Fly as you swim. You go through
+  doors and objects, not walls. (START alone opens the inventory when you let go.)
+- Graphics has two more rows: Invincible and Show FPS.
+- Start Game lists every level.
+
+Leave it unticked for the normal game.
 
 
 IF IT WON'T START
