@@ -89,7 +89,7 @@ def sound(cpk, frames):
     full = np.zeros((want, 2), np.int16)
     n = min(want, len(pcm))
     full[:n] = pcm[:n]
-    enc = lossless.encode(full)
+    enc = lossless.encode(full, fmvpack.SOUND_RESET)
     out, p = [], 0
     while p < len(enc):
         size = struct.unpack_from('>H', enc, p)[0]

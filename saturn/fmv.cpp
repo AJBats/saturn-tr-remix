@@ -309,16 +309,19 @@ static bool skipPressed()
 
 // --- Crash screens ----------------------------------------------------------
 
-// A video whose picture hasn't moved for 4 s (a frame lasts 4 vertical blanks,
-// the wait before the first about a second) stops on a crash screen of the
-// player's, the CD block's and the sound's state, for the player to report.
+// A video that stands still for 4 s (a retail one's picture; the player of the
+// PlayStation's its main loop, as it gets over a bad disc itself) stops on a crash
+// screen of the player's, the CD block's and the sound's state, for the player to
+// report.
 #define VIDEO_STILL_BLANKS  240
 #define CD_HIRQ_REG         0x25890008
 #define SCSP_MASTER         SCSP_REG(0x400)
 
 static const char* gVideoName;
+#ifndef FMV_PS1
 static int32_t gStillShown;
 static uint32_t gStillSince;
+#endif
 
 // A video's tables (saturn.ld's .fmvbss), then its picture as it's decoded, go over the renderer's buffers
 // (.levelbss) and the high work RAM the level takes past them, all free while a video plays
@@ -797,14 +800,7 @@ static void videoStood()
 static void videoVblank()
 {
     gVideoVblank();
-    const int32_t shown = fmvLive()->shown;
-    if (shown != gStillShown)
-    {
-        gStillShown = shown;
-        gStillSince = gVblankCount;
-    }
-    else if (gVblankCount - gStillSince >= VIDEO_STILL_BLANKS)
-    {
+    if (gVblankCount - fmvLive()->loop >= VIDEO_STILL_BLANKS) {
         videoStood();
     }
 }
@@ -812,8 +808,6 @@ static void videoVblank()
 void fmvHostOnVblank(void (*fn)())
 {
     gVideoVblank = fn;
-    gStillShown = -2;
-    gStillSince = gVblankCount;
     onVblank(fn ? videoVblank : nullptr);
 }
 

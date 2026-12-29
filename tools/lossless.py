@@ -69,8 +69,9 @@ def mode_bits(u, mode):
     return int(np.where(u < limit, plain, escaped).sum())
 
 
-def encode(pcm):
-    """s16 stereo (n, 2) array, n a multiple of CHUNK: the chunks, as bytes."""
+def encode(pcm, reset=0):
+    """s16 stereo (n, 2) array, n a multiple of CHUNK: the chunks, as bytes. With reset, each so many chunks one
+    starts with a block of order 0 a channel, so that it decodes without what came before."""
     hist = [[0, 0, 0], [0, 0, 0]]
     out = bytearray()
     for c0 in range(0, len(pcm), CHUNK):
@@ -79,7 +80,7 @@ def encode(pcm):
             for b in range(c0, c0 + CHUNK, BLOCK):
                 x = pcm[b:b + BLOCK, ch].astype(np.int64)
                 best = None
-                for order in range(4):
+                for order in range(1 if reset and b == c0 and c0 // CHUNK % reset == 0 else 4):
                     u = residuals_np(x, hist[ch], order)
                     for mode in range(4):
                         n = mode_bits(u, mode)
