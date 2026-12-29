@@ -10,6 +10,19 @@ others, `--make` builds the disc first, `--each A,B` sends a job for each name, 
 emulator. `--dry` shows the job. The script and every file it reads must lie in the checkout (put a scratch script in `build/`).
 Prime's queue and its limits are in `prime.py` in its share.
 
+- **Joysticks:** under Prime's background account Windows' own DirectInput ends any program that opens it, so a stand-in that
+  says there is none goes beside the emulators there (`tools/prime_dinput/dinput.c`). Never put it beside an emulator here:
+  Alan's pad would stop working.
+- **Results space** (`--results`, MB) is set aside as the job is queued; more than is left ends the job with code 75.
+- **The same as here?** 2026-12-29: 6,000 vertical blanks of the replay from power-on, both emulators, the same cycle counts,
+  memory and pictures. Again after a new emulator, or anything changed on Prime:
+
+      python -I tools/onprime.py --why "same as here?" --with build/prime_ref --with build/prime_ref/home -- tools/emucheck.py \
+          tools/mednafen/mednafen_pgo.exe build/prime_ref/home build/prime_ref/disc/tomb.cue build/prime_ref/ref_pgo.json
+
+  (the everyday emulator: `src/mednafen.exe`, `ref_everyday.json --everyday`, `--ram 1400`; a new emulator needs the
+  reference made anew here first, `--write`).
+
 ## What runs there
 
 | test | scripts | emulator | beside the disc | memory |
