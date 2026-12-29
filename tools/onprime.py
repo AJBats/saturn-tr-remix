@@ -12,7 +12,8 @@ folder laid out as this checkout: the tools, the game's source, both Mednafens, 
 script's own folder's .py files, and whatever in this checkout its arguments name (a build folder: its program and disc; a
 replay: the carries it has, which must have been made here). --with adds more, --env sets the script's environment. The checkout's whole path written in a sent .py
 file is changed to the folder's there. What the script makes or changes under build/ comes back to the same place here.
---each sends a job a name, {each} in the arguments standing for it, and waits for them all.
+A script that ends well but made nothing there, or an empty file, or whose own notes name a file it could not find, counts as
+failed (--prints: it only prints). --each sends a job a name, {each} in the arguments standing for it, and waits for them all.
 
 The queue, the space and the limits are Prime's own (prime.py in its share, which says so at its top): it is sent only
 what it lacks. --dry prints the job and sends nothing. Ends with the script's exit code, or prime.py's own from 75 up.
@@ -37,7 +38,14 @@ THERE = 'tools/onprime_there.py'
 NM = 'toolchain/gcc-14.2.0/sh2eb-elf/bin'
 ALWAYS = ['tools/mednafen/mednafen_pgo.exe', 'tools/mednafen/src/mednafen.exe', 'build/trace_home/mednafen.cfg',
           'build/trace_home/firmware/sega_101.bin', 'build/trace_home/firmware/mpr-17933.bin', f'{NM}/sh2eb-elf-size.exe',
-          f'{NM}/sh2eb-elf-objdump.exe', f'{NM}/sh2eb-elf-addr2line.exe', f'{NM}/sh2eb-elf-nm.exe']
+          f'{NM}/sh2eb-elf-objdump.exe', f'{NM}/sh2eb-elf-addr2line.exe', f'{NM}/sh2eb-elf-nm.exe',
+          # what the picture judging loads from outside its own code, some of it without a word when it is missing
+          'build/stepwise/vdp1lib.dll', 'build/crunch/vdp1lib.dll', 'build/mednafen_home/mednafen.cfg',
+          'build/mednafen_home/firmware/sega_101.bin', 'build/mednafen_home/firmware/mpr-17933.bin']
+# the source and the disc's level files: level ids, the trace's names, the faces and textures a picture is judged by
+FOLDERS = ('openlara', 'saturn', 'renderer', 'external_resources/disc/files/DATA')
+READ = ('.py', '.txt', '.json', '.html')        # of tools: the scripts and what they read
+SAT = os.path.join(os.path.dirname(ROOT), 'mednafen_sat', 'mednafen_sat2.exe')      # satmodel.py's own emulator
 NO_JOYSTICKS = 'tools/prime_dinput/dinput.dll'      # goes beside the emulators there: its .c says why
 BUILD_FILES = ('0MAIN.elf', '0MAIN.BIN', '0MAIN.map')
 CHANGED = ('.py', '.rpl', '.txt', '.cfg', '.json')      # copies there, their dates kept; the rest is shared and read-only
@@ -107,16 +115,16 @@ def job(a, each):
         files[rel] = find(rel)
         if rel.endswith('.exe') and 'mednafen' in rel:
             files[os.path.dirname(rel) + '/dinput.dll'] = os.path.join(ROOT, NO_JOYSTICKS)
-    for name in os.listdir(os.path.dirname(find(ALWAYS[-1]))):      # its DLLs
+    for name in os.listdir(find(NM)):       # its DLLs
         if name.endswith('.dll'):
-            files[f'{NM}/{name}'] = os.path.join(os.path.dirname(find(ALWAYS[-1])), name)
+            files[f'{NM}/{name}'] = os.path.join(find(NM), name)
     for folder, folders, names in os.walk(os.path.join(ROOT, 'tools')):
         folders[:] = [f for f in folders if f not in ('mednafen', '__pycache__', 'crash_dumps')]
         for name in names:
-            if name.endswith('.py'):
+            if name.endswith(READ):
                 path = os.path.join(folder, name)
                 files[os.path.relpath(path, ROOT).replace(os.sep, '/')] = path
-    for folder in ('openlara', 'saturn'):       # tools read level ids, the trace's names and the font from the source
+    for folder in FOLDERS:
         add(files, folder)
     home = os.path.dirname(os.path.join(ROOT, script))
     for name in os.listdir(home):
@@ -130,6 +138,9 @@ def job(a, each):
     for path in a.extra:
         add(files, path)
     env = dict(v.split('=', 1) for v in a.env)
+    with open(find(script), encoding='utf-8', errors='replace') as f:
+        if os.path.basename(SAT) in f.read():
+            env.setdefault('MEDNAFEN_EXE', SAT)
     for key, value in env.items():      # a file of the checkout named in a setting goes too, by its place there; any emulator
         if value.endswith('.exe') and os.path.exists(value) and not inside(value):
             files['tools/mednafen/' + os.path.basename(value)] = os.path.abspath(value)
@@ -140,7 +151,7 @@ def job(a, each):
             env[key] = '{work}/' + inside(value)
     name = '-'.join(v for v in (a.name or os.path.splitext(os.path.basename(script))[0], each) if v)
     return dict(project='trremix', name=name, reason=a.why,
-                command=[THERE, json.dumps(dict(roots=[ROOT, MAIN], env=env))] + command,
+                command=[THERE, json.dumps(dict(roots=[ROOT, MAIN], env=env, prints=a.prints))] + command,
                 files=[dict({'from': path, 'to': rel}, **({'copy': True} if rel.endswith(CHANGED) else {}))
                        for rel, path in sorted(files.items())],
                 places=a.places, ram_mb=a.ram or a.places * memory(find(script), command), disk_mb=a.disk, results_mb=a.results, limit_s=int(a.limit * 60))
@@ -188,6 +199,7 @@ def main():
     p.add_argument('--disk', type=int, default=500, help='MB it writes there')
     p.add_argument('--results', type=int, default=60, help='MB that come back: Prime sets them aside at once')
     p.add_argument('--limit', type=float, default=120, help='minutes')
+    p.add_argument('--prints', action='store_true', help='all it gives is what it prints: no files under build/ is no failure')
     p.add_argument('--dry', action='store_true')
     a = p.parse_args(argv[:at])
     a.command = argv[at + 1:]
