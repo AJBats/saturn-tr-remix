@@ -128,7 +128,7 @@ videos instead. The game is built with one video player or the other, never both
 a change between them means a full rebuild. The first build encodes every
 video at several settings, which takes about 15 minutes on 16 cores; later builds reuse
 the encodes in `build/fmv/cache` (2.2 GB). The videos add a 186 MB track to the disc,
-and the disc runs about 58 minutes.
+and the disc runs about 56 minutes.
 
 ## Playing
 
