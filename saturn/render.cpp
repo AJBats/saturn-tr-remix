@@ -25,6 +25,7 @@
 #include "slave.h"
 #include "system.h"
 #include "trace.h"
+#include "tween.h"
 #include "vram.h"
 
 static_assert(FRAME_WIDTH == SCREEN_WIDTH, "OpenLara frame size must match the display mode");
@@ -259,6 +260,18 @@ void renderModel(const ItemObj* item)
         c->flags |= FACE_GRID | blockFaces(item);
     }
 }
+
+#ifdef PAL_BLEND
+// renderModel, between two ticks (tween.h)
+__attribute__((noinline, section(".itemsight"))) void renderModelTween(const ItemObj* item)
+{
+    const int32 at = gItemCount;
+    renderModel(item);
+    if (gTweenOn && int32(gItemCount) > at) {
+        tweenItem(gItems[at]);
+    }
+}
+#endif
 
 void renderModelUnder(const ItemObj* item)
 {
@@ -829,6 +842,11 @@ __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* ca
 // lighter. Only frames with a room fading look.
 __attribute__((noinline, section(".itemsight"))) void render::poseUseDoors(const DrawList &list)
 {
+#ifdef PAL_BLEND
+    for (uint32 i = 0; gTweenOn && i < list.itemCount; i++) {
+        tweenPose(const_cast<PoseItem&>(list.items[i]));
+    }
+#endif
     poseUse(list);
     const uint8_t* fades = roomsFades();
     const uint8* store = (const uint8*)osMeshStore();
