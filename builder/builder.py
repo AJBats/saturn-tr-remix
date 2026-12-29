@@ -198,7 +198,7 @@ class App:
                            (48, 44, 40), c["gold"], discbuild.check_saturn, False)
         self.saturn.frame.pack(fill="x")
         self.ps1 = Slot(self, body, "PlayStation disc",
-                        f"{self.known['ps1']['name']}: optional, for its sound effects and colours",
+                        f"{self.known['ps1']['name']}: optional, for its sound effects, videos and colours",
                         (26, 26, 30), "#9aa0a6", discbuild.check_ps1, True)
         self.ps1.frame.pack(fill="x", pady=(10, 0))
 
@@ -267,8 +267,8 @@ class App:
         elif self.ps1.path and not self.ps1.ok:
             text = "Choose another PlayStation rip, or leave it out."
         else:
-            text = "Ready: " + ("with the PlayStation's sound effects and colours." if self.ps1.ok
-                                else "with the Saturn's own sound effects.")
+            text = "Ready: " + ("with the PlayStation's sound effects, videos and colours." if self.ps1.ok
+                                else "the Saturn disc alone.")
         self.state.configure(text=text, fg=COLOURS["muted"])
 
     def ask(self, then, title, folder=False, start=None):
@@ -351,7 +351,7 @@ class App:
                            f'    --ps1 "<your PlayStation rip>.cue" \\\n'
                            f'    --out "<folder for the disc>"\n', "cmd")
         text.insert("end", "\nPut your own paths between the quotes. --ps1 is optional: leave that line out and the "
-                           "disc keeps the Saturn's own sound effects. A .zip of a rip works in place of its .cue. "
+                           "disc is made from the Saturn's alone. A .zip of a rip works in place of its .cue. "
                            "README.txt has more.\n\n")
         text.insert("end", "This window needs your desktop's file dialog (the desktop portal, zenity or kdialog), "
                            "and this system has none.", "note")
@@ -391,7 +391,7 @@ class App:
         self.open.pack_forget()
         self.bar.configure(value=0)
         self.refresh()
-        self.state.configure(text="Building" + DOTS + " (a few minutes)", fg=COLOURS["text"])
+        self.state.configure(text="Building" + DOTS + (" (the PlayStation's videos take a while)" if self.ps1.ok else ""), fg=COLOURS["text"])
         threading.Thread(target=self._build, args=(self.saturn.path, self.ps1.path if self.ps1.ok else None,
                                                    self.out), daemon=True).start()
 

@@ -3,16 +3,19 @@
     python -I builder/release.py "Engineering Sample 1" [--saturn CUE] [--ps1 CUE] [--no-linux] [--distro NAME]
 
 Run from the root of the tree the release is of (a release branch's worktree), in Git Bash on Windows (make needs
-sh). --saturn and --ps1 are the reference rips (the repository's external_resources/ by default). Into
-build/release/:
+sh). --saturn and --ps1 are the reference rips (external_resources/ by default, this tree's or the main checkout's, as is the virtual
+environment). builder/ffmpeg.sh comes first, once. Into build/release/:
 
-  1. make disc in build/release: our 0MAIN.BIN, and the disc make builds, to check the builder against;
-  2. stage/: the builder (builder.py, discbuild.py, art.py), the tools the packer runs, the headers and tables
-     they read, payload/ (0MAIN.BIN, the disc's text files) and discs.json: the reference rips' file hashes
-     (discbuild.py has the layout);
+  1. make disc in build/release, without the title's list of level starts (NO_LEVEL_STARTS): our program for a
+     disc with the PlayStation's videos, and the disc make builds, to check the builder against; and in
+     build/release_saturn the program for a disc with the Saturn's own videos;
+  2. stage/: the builder (builder.py, discbuild.py, art.py, dialogs.py), every tool, header and table the levels
+     may be packed from, ffmpeg/, payload/ (the two programs, the disc's text files) and discs.json: the
+     reference rips' file hashes (discbuild.py has the layout);
   3. the staged builder run without a window on the reference rips, with and without the PlayStation disc:
-     with it, its data track must be make's; both data tracks' hashes go in discs.json as the results every
-     player's build is checked against;
+     with it, the tracks it makes must be make's; both discs' hashes go in discs.json as the results every
+     player's build is checked against. The files the two runs didn't read then leave the stage, so nothing
+     here lists what the packer needs: what main adds comes along by itself;
   4. PyInstaller: dist/Tomb Raider Saturn Builder/, the program in a folder (a one-file program unpacks
      itself on every start, which antivirus programs like less), in a virtual environment with the pinned
      packages (builder/requirements.txt);
@@ -28,7 +31,9 @@ The Linux side works in ~/trs_release in WSL: the downloads (cache/), the Python
 and its own copy of the stage, PyInstaller's output and the test discs, which each run replaces.
 """
 import argparse
+import ast
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -46,12 +51,13 @@ TREE = os.getcwd()
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(TREE, "build", "release")
 STAGE = os.path.join(OUT, "stage")
-VENV = os.path.join(TREE, "build", "builder_venv")
-PY = os.path.join(VENV, "Scripts", "python.exe")
 NAME = "Tomb Raider Saturn Builder"
-ER = os.path.join(TREE, "external_resources")
-TOOLS = ("pack_level texart diet trsat trpsx sfx meshstore facepack roomrank planepack ps1art mkdisc").split()
-DATA = ["openlara/common.h", "saturn/vram.h", "saturn/sound.h", "saturn/planes.txt"]
+SATURN_OUT = os.path.join(TREE, "build", "release_saturn")
+TEXT = (".h", ".txt", ".json", ".png", ".cpp")
+NOT_TOOLS = ("housekeep.py", "expire.py")       # a checkout's, which mkdisc.py does without
+VARIANTS = ("with_ps1", "without_ps1")
+FFMPEGS = os.path.join(TREE, "build", "ffmpeg")  # builder/ffmpeg.sh's: windows/, linux/, its licence and configure.txt
+FFMPEG_SOURCE = "https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz"
 
 # Linux
 LNAME = "tomb-raider-saturn-builder"
@@ -68,12 +74,22 @@ GLIBCXX_MAX = (3, 4, 25)
 SYSTEM_RUNTIMES = ("libstdc++.so.6", "libgcc_s.so.1")
 
 
-def run(cmd, **kw):
-    print("$", " ".join(cmd), flush=True)
+def run(cmd, quiet=False, **kw):
+    if not quiet:
+        print("$", " ".join(cmd), flush=True)
     r = subprocess.run(cmd, cwd=kw.pop("cwd", TREE), capture_output=True, text=True, **kw)
     if r.returncode:
         sys.exit(f"failed ({r.returncode}):\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
     return r.stdout + r.stderr
+
+
+def shared(*rel):
+    """A folder this tree has, or for a worktree without it, the main checkout's: the rips, the virtual environment."""
+    here = os.path.join(TREE, *rel)
+    if os.path.exists(here):
+        return here
+    common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], quiet=True).strip()
+    return os.path.join(os.path.dirname(os.path.normpath(common)), *rel)
 
 
 def copy(src, dst):
@@ -86,25 +102,36 @@ def sha1_file(path):
         return hashlib.sha1(f.read()).hexdigest()
 
 
+def candidates():
+    """Every file of the repository's the levels may be packed from: the tools, and the tables and headers beside
+    the game's source."""
+    for f in run(["git", "ls-files", "tools", "saturn", "renderer", "openlara"], quiet=True).splitlines():
+        folder, name = os.path.split(f)
+        if folder == "tools" and name.endswith(".py") and name not in NOT_TOOLS:
+            yield f
+        elif (folder.startswith("tools/mesh_edits") or not folder.startswith("tools")) and name.endswith(TEXT):
+            yield f
+
+
 def stage(release, saturn, ps1):
     if os.path.exists(STAGE):
         shutil.rmtree(STAGE)       # release.py's own output from an earlier run
     for f in ("builder.py", "discbuild.py", "art.py", "dialogs.py"):
         copy(os.path.join(HERE, f), os.path.join(STAGE, f))
-    for t in TOOLS:
-        copy(os.path.join(TREE, "tools", t + ".py"), os.path.join(STAGE, "tools", t + ".py"))
-    painted = os.path.join(TREE, "saturn", "plane_paint")     # tools/floor_paint.py's, where there are any
-    paint = [f"saturn/plane_paint/{f}" for f in sorted(os.listdir(painted))] if os.path.isdir(painted) else []
-    for f in DATA + paint:
+    for f in candidates():
         copy(os.path.join(TREE, f), os.path.join(STAGE, f))
-    copy(os.path.join(OUT, "0MAIN.BIN"), os.path.join(STAGE, "payload", "0MAIN.BIN"))
+    shutil.copytree(os.path.join(FFMPEGS, "windows"), os.path.join(STAGE, "ffmpeg"))
+    for variant, folder in zip(VARIANTS, (OUT, SATURN_OUT)):
+        copy(os.path.join(folder, "0MAIN.BIN"), os.path.join(STAGE, "payload", variant + ".BIN"))
     for t in ("ABS.TXT", "BIB.TXT", "CPY.TXT"):
         copy(os.path.join(TREE, "disc", t), os.path.join(STAGE, "payload", t))
     sys.path.insert(0, STAGE)
     import discbuild
     rip = discbuild.Rip(saturn)
     files = discbuild.iso_files(rip.data_track())
-    psx = discbuild.iso_files(discbuild.Rip(ps1).data_track())
+    ps1_rip = discbuild.Rip(ps1)
+    psx = discbuild.iso_files(ps1_rip.data_track())
+    videos = discbuild.tool("mdec").videos(ps1_rip.raw_track(OUT))
     commit = run(["git", "rev-parse", "--short", "HEAD"]).strip()
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).strip()
     known = dict(
@@ -113,10 +140,56 @@ def stage(release, saturn, ps1):
                     files={p: discbuild.sha1(d) for p, d in sorted(files.items())}),
         ps1=dict(name="Tomb Raider (USA) (Rev 1)",
                  files={f"PSXDATA/{lv}.PSX": discbuild.sha1(psx[f"PSXDATA/{lv}.PSX"])
-                        for lv in discbuild.LEVELS if f"PSXDATA/{lv}.PSX" in psx}))
+                        for lv in discbuild.LEVELS if f"PSXDATA/{lv}.PSX" in psx},
+                 videos={v: discbuild.sha1(d) for v, d in sorted(videos.items())}))
     write_known(known)
-    print(f"staged: {len(files)} Saturn files, {len(known['ps1']['files'])} PlayStation levels, commit {commit}")
+    print(f"staged: {len(files)} Saturn files, {len(known['ps1']['files'])} PlayStation levels, {len(videos)} videos, "
+          f"commit {commit}")
     return known
+
+
+def prune(trace):
+    """The stage's tools and tables without those that no run read (the names in the trace folder)."""
+    read = set()
+    for f in os.listdir(trace):
+        for path in open(os.path.join(trace, f), encoding="utf-8").read().splitlines():
+            folder, name = os.path.split(path)
+            if os.path.basename(folder) == "__pycache__":       # a module's source for its compiled file
+                path = os.path.join(os.path.dirname(folder), name.split(".")[0] + ".py")
+            read.add(os.path.normcase(path))
+    kept = []
+    for top in ("tools", "saturn", "renderer", "openlara"):
+        for folder, _, names in os.walk(os.path.join(STAGE, top), topdown=False):
+            for n in names:
+                p = os.path.join(folder, n)
+                if os.path.normcase(p) not in read:
+                    os.remove(p)
+                else:
+                    kept.append(os.path.relpath(p, STAGE).replace(os.sep, "/"))
+            if not os.listdir(folder):
+                os.rmdir(folder)
+    print(f"the packer reads {len(kept)} files: {' '.join(sorted(kept))}")
+
+
+def imports():
+    """What the staged tools import that isn't one of them, for PyInstaller, which doesn't read them."""
+    folder = os.path.join(STAGE, "tools")
+    own = {f[:-3] for f in os.listdir(folder) if f.endswith(".py")}
+    names = set()
+    for f in os.listdir(folder):
+        if f.endswith(".py"):
+            for node in ast.walk(ast.parse(open(os.path.join(folder, f), encoding="utf-8").read())):
+                if isinstance(node, ast.Import):
+                    names |= {a.name for a in node.names}
+                elif isinstance(node, ast.ImportFrom) and not node.level:
+                    names |= {node.module} | {f"{node.module}.{a.name}" for a in node.names}
+
+    def there(name):
+        try:
+            return importlib.util.find_spec(name) is not None
+        except (ImportError, AttributeError, ValueError):
+            return False
+    return sorted(n for n in names if n.split(".")[0] not in own and there(n))
 
 
 def write_known(known):
@@ -147,7 +220,22 @@ def libyaul_notice():
     return "\n".join(l[2:].strip() for l in lines[first:last + 1])
 
 
-def notices(site, python):
+def ffmpeg_notice(platform):
+    """FFmpeg's notice, as its licence asks: what it is, that nothing in it is changed, its source, how it was built."""
+    configure = next(l.split(": ", 1)[1] for l in open(os.path.join(FFMPEGS, "configure.txt")).read().splitlines()
+                     if l.startswith(platform + ": "))
+    text = ["This software uses code of FFmpeg (https://ffmpeg.org) licensed under the LGPLv2.1 or later. It is a",
+            "program of its own, in the ffmpeg folder, which the builder runs to encode the PlayStation's videos; you",
+            "can put your own build of it there. It is version 7.0.2, unchanged. Its source:",
+            FFMPEG_SOURCE, "and beside this download, where you got it. Built by builder/ffmpeg.sh, with:", "",
+            configure, ""]
+    if platform == "linux":
+        text += ["It is linked with the GNU C Library 2.39 (LGPLv2.1 or later), Ubuntu 24.04's, whose source is at",
+                 "https://launchpad.net/ubuntu/+source/glibc and https://ftp.gnu.org/gnu/glibc/", ""]
+    return "\n".join(text) + "\n" + open(os.path.join(FFMPEGS, "COPYING.LGPLv2.1"), encoding="utf-8").read()
+
+
+def notices(site, python, platform):
     """THIRD-PARTY-NOTICES.txt: the licences of the code the game and the builder are made with. site: the
     virtual environment's site-packages; python: (title, licence file) for Python and what its build bundles."""
     def dist(name, *rel):
@@ -157,6 +245,7 @@ def notices(site, python):
     parts = [
         ("OpenLara (the game's logic), BSD-2-Clause", os.path.join(TREE, "openlara", "LICENSE")),
         ("libyaul (the CD block commands in saturn/cd.cpp, the font in saturn/font.cpp), MIT", None),
+        ("FFmpeg (it encodes the PlayStation's videos), LGPL-2.1-or-later", ffmpeg_notice),
         *python,
         ("NumPy, BSD-3-Clause, with the libraries its wheel bundles", dist("numpy", "LICENSE.txt")),
         ("SciPy, BSD-3-Clause, with the libraries its wheel bundles", dist("scipy", "LICENSE.txt")),
@@ -168,26 +257,41 @@ def notices(site, python):
     out = ["The engine and the builder are GPL-3.0-only (LICENSE.txt). The engine's creature AI and traps follow",
            "TR1X/TRX by LostArtefacts, GPL-3. Both are made with the following, under these licences.", ""]
     for title, path in parts:
-        text = libyaul_notice() if path is None else open(path, encoding="utf-8", errors="replace").read()
+        text = libyaul_notice() if path is None else path(platform) if callable(path) else open(path, encoding="utf-8", errors="replace").read()
         out += ["=" * 78, title, "=" * 78, "", text.strip(), "", ""]
     return "\n".join(out)
 
 
-def builder_run(exe, saturn, ps1, out, log, cwd):
+def made(out, ps1):
+    """SHA-1 of the tracks of a disc that aren't the retail disc's: the data track and, with the PlayStation's
+    videos, the last."""
+    tracks = sorted(f for f in os.listdir(out) if f.startswith("tomb_track"))
+    return [sha1_file(os.path.join(out, f)) for f in [tracks[0]] + ([tracks[-1]] if ps1 else [])]
+
+
+def differences(got, want):
+    """The files two data tracks don't have in common."""
+    import discbuild
+    a, b = (discbuild.iso_files(open(os.path.join(d, "tomb_track01.iso"), "rb").read()) for d in (got, want))
+    names = [p for p in sorted(a.keys() | b.keys()) if p not in a or p not in b or a[p] != b[p]]
+    return f"{len(names)} files differ or are missing: {', '.join(names[:12])}"
+
+
+def builder_run(exe, saturn, ps1, out, log, cwd, env=None):
     cmd = exe + ["--saturn", saturn, "--out", out, "--log", log] + (["--ps1", ps1] if ps1 else [])
     t0 = time.time()
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
     text = open(log, encoding="utf-8").read() if os.path.exists(log) else r.stdout + r.stderr
     if r.returncode or "Done:" not in text:
         sys.exit(f"the builder failed ({r.returncode}):\n{text[-4000:]}\n{r.stderr[-2000:]}")
     print(f"  built in {time.time() - t0:.0f} s: {out}")
-    return sha1_file(os.path.join(out, "tomb_track01.iso"))
+    return made(out, ps1)
 
 
 def program_runs(exe, saturn, ps1, known, where):
     """The packaged program run without a window on the reference rips, both ways: the results' discs."""
     for rip, tag, want in ((ps1, "ps1", "with_ps1"), (None, "saturn", "without_ps1")):
-        got = builder_run(exe, saturn, rip, os.path.join(where, f"frozen_{tag}"),
+        got = builder_run(exe, saturn, rip, os.path.join(where, f"check_{tag}"),
                           os.path.join(where, f"frozen_{tag}.log"), where)
         if got != known["results"][want]:
             sys.exit(f"the program's disc ({tag}) isn't the results': {got}, not {known['results'][want]}")
@@ -196,7 +300,7 @@ def program_runs(exe, saturn, ps1, known, where):
 
 def pyinstaller(exe, name, workdir, extra):
     sep = os.pathsep
-    data = [f"{os.path.join(workdir, 'stage', d)}{sep}{d}" for d in ("tools", "openlara", "saturn", "payload")]
+    data = [f"{os.path.join(workdir, 'stage', d)}{sep}{d}" for d in ("tools", "openlara", "renderer", "saturn", "payload")]
     data = [d for d in data if os.path.isdir(d.split(sep)[0])]
     data.append(f"{os.path.join(workdir, 'stage', 'discs.json')}{sep}.")
     cmd = [exe, "--noconfirm", "--clean", "--onedir", "--name", name, "--paths", os.path.join(workdir, "stage"),
@@ -204,40 +308,66 @@ def pyinstaller(exe, name, workdir, extra):
            "--specpath", workdir] + extra
     for d in data:
         cmd += ["--add-data", d]
+    for f in sorted(os.listdir(os.path.join(workdir, "stage", "ffmpeg"))):
+        cmd += ["--add-binary", f"{os.path.join(workdir, 'stage', 'ffmpeg', f)}{sep}ffmpeg"]
+    for module in json.load(open(os.path.join(workdir, "stage", "imports.json"))):
+        cmd += ["--hidden-import", module]
     run(cmd + [os.path.join(workdir, "stage", "builder.py")], cwd=workdir)
     return os.path.join(workdir, "dist", name)
 
 
 def windows(args):
-    if not os.path.exists(PY):
-        sys.exit(f"no virtual environment at {VENV}: python -m venv build/builder_venv, then "
+    venv = shared("build", "builder_venv")
+    python_exe = os.path.join(venv, "Scripts", "python.exe")
+    if not os.path.exists(python_exe):
+        sys.exit(f"no virtual environment at {venv}: python -m venv build/builder_venv, then "
                  f"build/builder_venv/Scripts/python -m pip install -r builder/requirements.txt")
+    for f in ("windows/ffmpeg.exe", "configure.txt", "COPYING.LGPLv2.1") + (() if args.no_linux else ("linux/ffmpeg",)):
+        if not os.path.exists(os.path.join(FFMPEGS, f)):
+            sys.exit(f"no build/ffmpeg/{f}: builder/ffmpeg.sh makes it")
+    args.saturn = args.saturn or shared("external_resources", "tomb_raider_usa", "Tomb Raider (USA).cue")
+    args.ps1 = args.ps1 or shared("external_resources", "ps1", "Tomb Raider (USA) (Rev 1).cue")
 
-    out = run(["make", "BUILD=build/release", "disc", "-j8"])
-    if re.search(r"\berror\b", out, re.I):
-        sys.exit("make reported an error:\n" + out[-4000:])
-    make_iso = sha1_file(os.path.join(OUT, "disc", "tomb_track01.iso"))
+    if run(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
+        print("NOTE: there are changes that aren't committed: the commit named in the release isn't all of it")
+    commit = run(["git", "rev-parse", "--short", "HEAD"], quiet=True).strip()
+    for target in (["BUILD=build/release", "disc"],
+                   ["BUILD=build/release_saturn", "FMV=saturn", "build/release_saturn/0MAIN.BIN"]):
+        # (BUILD_ID is what the crash screen shows)
+        out = run(["make", "NO_LEVEL_STARTS=1", f"BUILD_ID={args.release} {commit}", "-j8"] + target)
+        if re.search(r"\berror\b", out, re.I):
+            sys.exit("make reported an error:\n" + out[-4000:])
+    make_disc = made(os.path.join(OUT, "disc"), True)
 
     known = stage(args.release, args.saturn, args.ps1)
-    staged = [PY, "-I", os.path.join(STAGE, "builder.py")]
-    with_ps1 = builder_run(staged, args.saturn, args.ps1, os.path.join(OUT, "check_ps1"),
-                           os.path.join(OUT, "check_ps1.log"), OUT)
-    if with_ps1 != make_iso:
-        sys.exit(f"the builder's disc isn't make's: data track {with_ps1}, make's {make_iso}")
-    without = builder_run(staged, args.saturn, None, os.path.join(OUT, "check_saturn"),
-                          os.path.join(OUT, "check_saturn.log"), OUT)
-    known["results"] = dict(with_ps1=with_ps1, without_ps1=without)
+    trace = os.path.join(OUT, "trace")
+    shutil.rmtree(trace, ignore_errors=True)
+    os.makedirs(trace)
+    env = dict(os.environ, RELEASE_TRACE=trace)
+    staged = [python_exe, "-I", os.path.join(STAGE, "builder.py")]
+    known["results"] = {}
+    for rip, tag, variant in ((args.ps1, "ps1", "with_ps1"), (None, "saturn", "without_ps1")):
+        got = builder_run(staged, args.saturn, rip, os.path.join(OUT, "check_" + tag),
+                          os.path.join(OUT, f"check_{tag}.log"), OUT, env)
+        if rip and got != make_disc:
+            sys.exit(f"the builder's disc isn't make's: {got}, make's {make_disc}\n"
+                     + differences(os.path.join(OUT, "check_ps1"), os.path.join(OUT, "disc")))
+        known["results"][variant] = got
+    prune(trace)
+    with open(os.path.join(STAGE, "imports.json"), "w") as f:
+        json.dump(imports(), f)
     write_known(known)
-    print(f"results: with the PlayStation disc {with_ps1} (make's), without {without}")
+    print(f"results: with the PlayStation disc {known['results']['with_ps1']} (make's), without "
+          f"{known['results']['without_ps1']}")
 
     sys.path.insert(0, STAGE)
     import art
     art.save_icon(os.path.join(OUT, "icon.ico"))
-    root = pyinstaller(os.path.join(VENV, "Scripts", "pyinstaller.exe"), NAME, OUT,
+    root = pyinstaller(os.path.join(venv, "Scripts", "pyinstaller.exe"), NAME, OUT,
                        ["--windowed", "--icon", os.path.join(OUT, "icon.ico")])
     program_runs([os.path.join(root, NAME + ".exe")], args.saturn, args.ps1, known, OUT)
 
-    base = open(os.path.join(VENV, "pyvenv.cfg")).read()
+    base = open(os.path.join(venv, "pyvenv.cfg")).read()
     home = re.search(r"^home = (.+)$", base, re.M).group(1).strip()
     version = re.search(r"^version(?:_info)? = (\d+\.\d+)", base, re.M).group(1)
     python = [(f"Python {version}, PSF License, with what its Windows build bundles (Tcl/Tk for the builder's "
@@ -252,8 +382,8 @@ def windows(args):
                 z.write(p, os.path.join(NAME, os.path.relpath(p, root)))
         z.writestr(f"{NAME}/README.txt", crlf(readme("windows", known, os.path.basename(zpath))))
         z.writestr(f"{NAME}/LICENSE.txt", crlf(open(os.path.join(TREE, "LICENSE"), encoding="utf-8").read()))
-        z.writestr(f"{NAME}/THIRD-PARTY-NOTICES.txt", crlf(notices(os.path.join(VENV, "Lib", "site-packages"),
-                                                                   python)))
+        z.writestr(f"{NAME}/THIRD-PARTY-NOTICES.txt", crlf(notices(os.path.join(venv, "Lib", "site-packages"),
+                                                                   python, "windows")))
     print(f"{zpath}: {os.path.getsize(zpath) / 1e6:.1f} MB")
 
     if args.no_linux:
@@ -352,7 +482,8 @@ def linux(args):
     python, licences = linux_python()
     work = os.path.join(LHOME, "build")
     shutil.rmtree(work, ignore_errors=True)       # this function's own output from an earlier run
-    shutil.copytree(STAGE, os.path.join(work, "stage"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(STAGE, os.path.join(work, "stage"), ignore=shutil.ignore_patterns("__pycache__", "ffmpeg"))
+    shutil.copytree(os.path.join(FFMPEGS, "linux"), os.path.join(work, "stage", "ffmpeg"))
     root = pyinstaller(os.path.join(os.path.dirname(python), "pyinstaller"), LNAME, work, [])
     # The C++ and GCC runtimes are the player's system's, as the wheels expect (manylinux): PyInstaller copies
     # the build machine's, which ask for its own, newer glibc.
@@ -379,7 +510,7 @@ def linux(args):
     archive = f"TombRaiderSaturn-{slug}-linux-x86_64.tar.gz"
     texts = {"README.txt": readme("linux", known, archive),
              "LICENSE.txt": open(os.path.join(TREE, "LICENSE"), encoding="utf-8").read(),
-             "THIRD-PARTY-NOTICES.txt": notices(site, python_parts)}
+             "THIRD-PARTY-NOTICES.txt": notices(site, python_parts, "linux")}
 
     def owner(info):
         info.uid = info.gid = 0
@@ -401,8 +532,8 @@ def linux(args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("release", help='its name, e.g. "Engineering Sample 1"')
-    ap.add_argument("--saturn", default=os.path.join(ER, "tomb_raider_usa", "Tomb Raider (USA).cue"))
-    ap.add_argument("--ps1", default=os.path.join(ER, "ps1", "Tomb Raider (USA) (Rev 1).cue"))
+    ap.add_argument("--saturn", help="the Saturn rip (the checkout's by default)")
+    ap.add_argument("--ps1", help="the PlayStation rip (the same)")
     ap.add_argument("--no-linux", action="store_true", help="the Windows zip only")
     ap.add_argument("--distro", default="Ubuntu", help="the WSL distribution the Linux download is made in")
     ap.add_argument("--linux", action="store_true", help="(in WSL, from the Windows run) the Linux download")
