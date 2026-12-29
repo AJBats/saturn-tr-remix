@@ -79,9 +79,10 @@ def add(files, path):
             if os.path.exists(os.path.join(full, name)):
                 files[f'{rel}/{name}'] = os.path.join(full, name)
         rel, full = rel + '/disc', disc
-    for name in sorted(os.listdir(full)):
-        if os.path.isfile(os.path.join(full, name)):
-            files[f'{rel}/{name}'] = os.path.join(full, name)
+    for folder, _, names in os.walk(full):
+        for name in names:
+            path = os.path.join(folder, name)
+            files[f'{rel}/{os.path.relpath(path, full)}'.replace(os.sep, '/')] = path
 
 
 def job(a, each):
