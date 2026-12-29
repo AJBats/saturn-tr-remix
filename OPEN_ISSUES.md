@@ -39,7 +39,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 52-73 | Weapons and combat |
 | 74-112 | Creatures and AI |
 | 113-139 | Level logic, traps and objects |
-| 140-173, 331-333, 393-394, 396-397 | Inventory, HUD, saves and game flow |
+| 140-173, 331-333, 393-394, 396-397, 493 | Inventory, HUD, saves and game flow |
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
@@ -595,8 +595,20 @@ files (and PC TR1, which TRX plays) still have.
 - Fix committed with this entry: wait up to about 15 s of reads (`saturn/cd.cpp` `cdWaitPlaying`). Not yet heard in play; if the line is still cut, look for more lead between PLAY and the audio.
 - 2026-12-23: the larger cause is likely issue 459, the scene's camera starting 60 frames in, which ends it 2 s early.
 
+### 493. The attract demos go wrong once the game is finished (a retail bug)
+*Severity: visible · Confidence: confirmed (ours and retail Saturn, in Mednafen) · Fix: done on branch `demo-sync`; on main 2026-12-28, Alan's OK; run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn: the attract demo with the wolf fight (Vilcabamba) always parts from its recording. His game was in the bonus game (issue 156) that evening: every gun in level 2, no ammo counts.
+- **Cause:** in the bonus game every creature has twice its hit points (`ItemObj::init`, retail's InitialiseItem), in the demos too. The wolves outlive what the recorded input knows, and the random numbers and then Lara's path part.
+- **Retail does it:** StartDemo (`06011d48`) puts by the level's start alone and leaves the bonus flag (`06092491`). A retail disc left at Press START matches the demo on record; with the flag poked to 1 there, it parts at tick 203 of 1,020, and New Order 5's disc with our flag poked parts at the same tick with the same random seeds after.
+- **Fix, TRX's way** (its issue 2904): no doubling while a demo plays (`gDemo`). The flag and the bonus game are untouched.
+- **Checked on the host:** with the fix both demos match retail on every tick, flag on or off (without it, flag on: Vilcabamba parts at tick 203, Lost Valley at 736 of 921).
+- **No other cause found:** with the flag off both demos match retail on the host, also with 2, 3 and 5 ticks a frame, low work RAM filled with 0x55 or 0xFF at the start, and on all four sets of level data; Vilcabamba also after play in 8B, 8C, 10B and 10C. New Order 5's disc in Mednafen plays Vilcabamba as retail to its end, also with both caches modelled and the CPUs slowed to the Saturn's pace. Its Lost Valley plays as retail to its end too (caches not modelled). A disc of this branch with the flag poked plays Vilcabamba as retail to its end.
+- **Read on the Saturn, 2026-12-28:** no second cause. Alan saw the wolf fight go wrong on New Order 5 after a power-on, and had likely loaded his finished save first; a finished save has no effect until it is loaded (`readSaveProgress` puts the progress back, and .bss is zeroed at boot). New Order 6's code with `make disc DEMO_CHECK=1` (branch `demo-check`: each tick held against the original's, shown over the demo), nobody at the pad: from a cold start with no save, two plays of each demo the same as the original to the last tick (1019, 920); with the game marked finished (`DEMO_CHECK=2` sets the flag as the demo starts, no save loaded), one play of each the same too. Before that, in Mednafen, garbage in all unloaded RAM at power-on, modelled caches and slowed CPUs changed nothing, nor did 200 host runs of each at 1 to 5 ticks a frame at random.
+- **Host switches:** `BONUS=1`, `DEMO_AFTER=TICK` (starts a demo as the title does; `DEMO=1` with `BONUS=1` hands Lara the uzis, which a real demo doesn't), `DELTA=N` ticks a frame, `POISON=BYTE`.
+
 ### 492. Great Pyramid: squares of lava across the screen in the corridor where it flows in
-*Severity: visible - Confidence: confirmed (Mednafen; the original Saturn and the PlayStation at the same spot) - Fix: on branch `lava-triangles` (2026-12-27), in the level data; not merged, not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen; the original Saturn and the PlayStation at the same spot) - Fix: on branch `lava-triangles` (2026-12-27), in the level data; on main 2026-12-29, Alan's OK; not run on the Saturn*
 
 - Alan, 2026-12-27, on the Saturn (New Order 5), with a video: a big quad warps across the screen running through the corridor (LEVEL10C room 19, items 15 to 18). On main too, so not the drawing order.
 - **Cause:** the lava's two sides are each one big textured triangle. The game draws such a triangle as a parallelogram whose texture ends each line at the long edge, and these two textures (643, 644) have no version cut so. The whole square showed beside the lava, and filled the screen as the camera passed it.
@@ -716,6 +728,19 @@ files (and PC TR1, which TRX plays) still have.
 - Matching the mean brightness alone was wrong: it turned a keyhole's dark hole and bright rim into one grey, and another's hue green. Hence the texels' colours.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
+
+### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
+*Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-27, with a video, New Order 5 on the Saturn: LEVEL1 room 2, walking from 77312, 0, 45568 towards the tunnel (heading 0).
+- **Cause:** ours, on main too: the level's fog line (`gFogLines`, 17,408). The tunnel's ceiling is lit at 232 of 255, black on the PlayStation only at 19,712. Multiply Light darkens as the PlayStation does and keeps that picture; Remix takes the light off, which leaves a dim sliver there (it pops too, 62 pixels against 79). The PlayStation draws on and fades it in.
+- **Why the line's search missed it:** `tools/fogsight.py` put the camera over her, not up to 1.5 squares behind, and looked at the middle of each face, not its bright corner. It does both now.
+- **Fix:** the lines of `gFogLines`, one for both ways of lighting: LEVEL1 19,456; LEVEL2, 3B, 7B, 10C 17,664; LEVEL4 16,640; LEVEL10A 18,432.
+- **Against the PlayStation (2026-12-28, Alan's bar: as far as the PS1 to the eye, in every level):** 125 long views and 31 places picked for what a line could hide, each drawn by the PS1 game itself (its five `slti 0x5001` moved), additive and Multiply Light, at lines from 13,312 to 20,480. Pixels of 16 of 255 or more that the PS1 shows past main's old lines: up to 190 at the Caves tunnel; elsewhere at most 18 (Cistern), 15 (Mines), 13 (Folly).
+- How far the same number of pixels stays visible, against the PS1: Multiply Light 0.35 squares nearer to 0.3 farther by level; additive 0.05 to 0.75 nearer, since taking light off loses the dark texels first. That is the lighting, not the line. Tihocan additive not compared (the HW_LOG build ran out of high RAM there).
+- Seen, final build, Mednafen, both lightings: the three Caves tunnel places are the same to the pixel as at 20,480; Folly 13 pixels off in additive (16 of 255 at most), Mines 6.
+- Cost, slowed Mednafen, the line alone changed, 30 fps in all: ledge master 25.58 to 25.78 ms, slave +0.15, VDP1 +0.52; Mines two places +0.01; Folly 0 (16,896 there costs 4.6 ms: a room of statics). LEVEL2, 3B, 7B and 10C, one spot each: 0, 30 fps (at the 7B and 10C spots the farther line drew nothing more).
+- Left: the Cistern stays at 17,408 (17 squares, the PS1 20): beside the PS1, 2026-12-28, both lightings, Alan saw no difference in distance; 17,920 costs its room 99 0.8 ms of master work for those 18 pixels. Places in flipped rooms weren't looked at. The Saturn not run.
 
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*

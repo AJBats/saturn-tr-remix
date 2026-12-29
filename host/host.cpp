@@ -158,6 +158,9 @@ static void lowRamMap()
         fprintf(stderr, "can't map low work RAM at %08x\n", LOW_RAM);
         exit(1);
     }
+    if (const char* fill = getenv("POISON")) {      // POISON=N: not zeros but that byte, as a console's at power-on may be
+        memset(p, atoi(fill), 0x100000);
+    }
 }
 
 const void* osLoadLevel(LevelID id)
@@ -705,13 +708,22 @@ static void hostTick(int32 tick, uint32 k)
     keys = k;
     actsAt(tick);
     bool done = false;
+    // DELTA=N: N ticks a frame, as the Saturn's when it falls behind (printed ticks are then frames)
+    static int32 delta = getenv("DELTA") ? atoi(getenv("DELTA")) : 1;
+    // DELTAS=SEED: 1 to 5 ticks a frame, another number each frame
+    static uint32 deltas = getenv("DELTAS") ? atoi(getenv("DELTAS")) : 0;
+    if (deltas)
+    {
+        deltas = deltas * 1103515245 + 12345;
+        delta = 1 + (deltas >> 16) % 5;
+    }
     if (gHanded)
     {
-        gameUpdateItems(1);
+        gameUpdateItems(delta);
         done = true;
     }
     levelCommit();
-    gameUpdate(1, !done);
+    gameUpdate(delta, !done);
     levelCommit();
     gHanded = gameInPlay();
 }
@@ -883,6 +895,9 @@ int main(int argc, char** argv)
     gHostCpuState.slave = false;
     gHostCpuState.matrixPtr = gHostCpuState.matrixStack;
 
+    if (getenv("BONUS")) {
+        gProgress.bonus = 1;    // BONUS=1: the bonus game, as after the Pyramid
+    }
     if (getenv("DEMO")) {
         gDemo = true;     // DEMO=1: the level's attract demo plays, its input in place of the holds
     }
@@ -1006,7 +1021,14 @@ int main(int argc, char** argv)
     static bool carryOn = getenv("CARRY") != NULL;
     for (int32 tick = 0; tick < ticks; tick++)
     {
-        hostTick(tick, keysAt(tick));
+        // DEMO_AFTER=N: play stops at tick N and the level with a demo that comes next plays it, as from the title
+        static int32 demoAfter = getenv("DEMO_AFTER") ? atoi(getenv("DEMO_AFTER")) : -1;
+        if (tick == demoAfter)
+        {
+            inventory.state = INV_STATE_NONE;
+            gameStartDemo();
+        }
+        hostTick(tick, demoAfter >= 0 && tick >= demoAfter ? 0 : keysAt(tick));
         saveTest(tick);
         monkeyTest(tick);
         deathTest(tick);
@@ -1110,5 +1132,8 @@ int main(int argc, char** argv)
         printf("dynamic sectors %d of %d\n", dynSectorsCount, dynSectorsMax);
     }
     fprintf(stderr, "%d ticks in %.3f s: %.0f ticks a second\n", ticks, s, s > 0 ? ticks / s : 0.0);
+#ifdef DEMO_CHECK
+    printf("demo check: tick %d, first apart %d\n", gDemoCheck.tick, gDemoCheck.bad);
+#endif
     return 0;
 }
