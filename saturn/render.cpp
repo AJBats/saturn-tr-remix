@@ -286,7 +286,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
                 return FACE_GRID | MESH_SORTED_FAR | MESH_BEHIND;
             break;
         case ITEM_LARA:
-            return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR);
+            return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR | MESH_AS_ONE);
         case ITEM_KEYHOLE_1:
         case ITEM_KEYHOLE_2:
         case ITEM_KEYHOLE_3:
@@ -474,7 +474,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(con
     return buckets > MESH_SORTED_BUCKETS ? buckets << MESH_ON_FLOOR_SHIFT : 0;
 }
 
-// Lara's feet, and all of her at times, go as many buckets nearer (faces.h MESH_FEET), but behind a step or a wall that
+// Lara goes as many buckets nearer, for her feet's sake (faces.h MESH_AS_ONE), but behind a step or a wall that
 // stands between her and the camera: it hides them, and its top's nearest quarter lies that much nearer than she.
 static __attribute__((section(".blockdraw"), noinline)) int32 feetBuckets(const ItemObj* item, int32 floor, int32 buckets)
 {
@@ -527,22 +527,22 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         // sorted as what casts it
         c->flags |= c[-1].flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR) ? c[-1].flags & (FACE_GRID | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_BEHIND) : 0;
         if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
-            // the shadow before the floor, her shins and feet before the shadow
-            uint32 by = shadowBuckets(item, floor);
-            // from no higher than her feet the shadow can't cover them, nor in water, where she doesn't stand on it
-            if (gCameraViewPos.y < item->pos.y - 64 && item->waterState == WATER_STATE_ABOVE) {
-                const int32 shadow = by ? by >> MESH_ON_FLOOR_SHIFT : MESH_SORTED_BUCKETS;
-                const int32 feet = feetBuckets(item, floor, shadow + MESH_FEET_BUCKETS);
-                if (feet < shadow + MESH_FEET_BUCKETS)     // the shadow stays under them, hidden as they are
-                    by = X_MAX(feet - MESH_FEET_BUCKETS, MESH_SORTED_BUCKETS) << MESH_ON_FLOOR_SHIFT;
-                c[-1].flags |= MESH_FEET | feet << MESH_ON_FLOOR_SHIFT;
-                const uint16* mesh = gMeshIndex + level.models[ITEM_LARA].start;
-                render::gFeetMeshes[0] = mesh[2];
-                render::gFeetMeshes[1] = mesh[3];
-                render::gFeetMeshes[2] = mesh[5];
-                render::gFeetMeshes[3] = mesh[6];
-                render::gFeetMeshes[4] = mesh[0];
+            // the shadow before the floor, she before the shadow: looked up every other frame
+            static uint32 turn, by, lead;
+            if (++turn & 1)
+            {
+                by = shadowBuckets(item, floor);
+                lead = 0;
+                // from no higher than her feet the shadow can't cover them, nor in water, where she doesn't stand on it
+                if (gCameraViewPos.y < item->pos.y - 64 && item->waterState == WATER_STATE_ABOVE) {
+                    const int32 shadow = by ? by >> MESH_ON_FLOOR_SHIFT : MESH_SORTED_BUCKETS;
+                    const int32 feet = feetBuckets(item, floor, shadow + MESH_FEET_BUCKETS);
+                    if (feet < shadow + MESH_FEET_BUCKETS)     // the shadow stays under them, hidden as they are
+                        by = X_MAX(feet - MESH_FEET_BUCKETS, MESH_SORTED_BUCKETS) << MESH_ON_FLOOR_SHIFT;
+                    lead = feet << MESH_ON_FLOOR_SHIFT;
+                }
             }
+            c[-1].flags |= lead;
             c->flags |= by;
         }
         c->args[0] = floor;

@@ -406,6 +406,27 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
     return true;
 }
 
+// Lara's draws, all of them nearer by one number: the list's heads moved on for the run of them that draw i is in, its
+// end returned; moved back there (by: how far they are).
+#define LEAD_FLAGS  (FACE_GRID | FACE_ON_TOP | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_AS_ONE)
+#define LEAD_ASKED  (FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE)
+
+static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by)
+{
+    uint32_t first = i, end = i + 1;
+    while (first && (draws[first - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
+        first--;
+    }
+    while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
+        end++;
+    }
+    const uint32_t asked = draws[first].flags >> MESH_ON_FLOOR_SHIFT & 0xFF;
+    by = asked > MESH_SORTED_BUCKETS ? verticesBodyLead(first, asked) : MESH_SORTED_BUCKETS;
+    gMeshList.heads -= by;
+    gMeshList.tails -= by;
+    return end;
+}
+
 void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
 {
     if (set->back & FACE_NEAR_CUT)
@@ -1048,8 +1069,16 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
     uint32_t madeEnd = 0;
+    uint32_t leadEnd = 0;               // frameLead's
+    int32_t lead = 0;
     for (uint32_t i = 0; i < drawCount; i++)
     {
+        if (i == leadEnd)
+        {
+            gMeshList.heads += lead;
+            gMeshList.tails += lead;
+            lead = 0;
+        }
         if (i == madeEnd)
         {
             madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
@@ -1083,8 +1112,12 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         uint32_t mode = inside ? MESH_INSIDE : 0;
         if (d.flags & (FACE_WATER | FACE_ON_TOP | FACE_GRID))
         {
+            const bool asOne = (d.flags & LEAD_FLAGS) == LEAD_ASKED;
+            if (asOne && !lead) {
+                leadEnd = frameLead(draws, drawCount, i, lead);
+            }
             mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                    (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+                    ((d.flags & FACE_GRID) && !asOne ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
         }
         const bool windowed = posed && d.count;     // draws.s .Ldraw gives none for the whole frame
         if (windowed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode))
@@ -1095,6 +1128,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             frameUnionMark(first, (Command*)gMeshList.cmd);
         }
     }
+    gMeshList.heads += lead;
+    gMeshList.tails += lead;
     frameHintsPlace(true, s.masterWait);
     shared->hintsFree = 1;
 #ifndef RENDER_LAB

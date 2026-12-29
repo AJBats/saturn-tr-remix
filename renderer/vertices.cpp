@@ -432,31 +432,13 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
-uint16_t gFeetMeshes[5];
-
-// Whether one of Lara's shins is seen behind the rest of her: farther than her hips and little below them on the frame.
-// Ahead of her for the shadow's sake it would be drawn over her, so all of her goes ahead then. hips: her first draw.
-static __attribute__((section(".blockdraw"), noinline)) bool shinBehind(uint32_t hips)
-{
-    enum { BELOW = 250, FARTHER = -50, SHIN_LEFT = 2, SHIN_RIGHT = 5 };
-    const int32_t* root = gXforms[hips].m;
-    for (uint32_t leg = SHIN_LEFT; leg <= SHIN_RIGHT; leg += SHIN_RIGHT - SHIN_LEFT)
-    {
-        // the middle of knee and ankle, the shin's place and the foot's
-        const int32_t* knee = gXforms[hips + leg].m;
-        const int32_t* ankle = gXforms[hips + leg + 1].m;
-        if (((knee[11] + ankle[11]) >> 1) - root[11] > FARTHER * (1 << FIXED_SHIFT) &&
-            ((knee[7] + ankle[7]) >> 1) - root[7] < BELOW << FIXED_SHIFT)
-            return true;
-    }
-    return false;
-}
-
 // How many buckets all of Lara may go ahead: as far as the lists reach before her nearest part. Each part held at
 // their start on its own (facesMeshSorted) would go another way than the rest, and she'd show through herself.
-static __attribute__((section(".blockdraw"), noinline)) uint32_t bodyLead(uint32_t hips, uint32_t lead)
+__attribute__((section(".blockdraw"), noinline)) uint32_t verticesBodyLead(uint32_t hips, uint32_t lead)
 {
-    enum { PARTS = 15, REACH = 250, WIDE = 200, FAR_MIDDLE = 512, BUCKET = 20 };     // REACH: of a part from its joint
+    enum { PARTS = 15, REACH = 400, WIDE = 200, FAR_MIDDLE = 512, BUCKET = 20 };     // REACH: of a part, or a gun in her hand, before her nearest joint
+    if (gJobOfDraw[hips] < 0 || jobBody(gJobs[gJobOfDraw[hips] & (BODY_PIECE - 1)]))
+        return MESH_SORTED_BUCKETS;
     int32_t nearest = 0x7FFFFFFF;
     for (uint32_t i = 0; i < PARTS; i++) {
         const int32_t z = gXforms[hips + i].m[11];
@@ -464,7 +446,14 @@ static __attribute__((section(".blockdraw"), noinline)) uint32_t bodyLead(uint32
     }
     nearest = (nearest >> FIXED_SHIFT) - REACH;
     uint32_t most = nearest > 0 ? (nearest * OT_FAN >> 15) + OT_MESH_LEAD - MESH_NUDGE : 0;
-    // no nearer than a thing that stands before her: an animal, a crystal, a trap
+    // no nearer than a thing that stands before her: an animal, a crystal, a trap. Looked for every other frame
+    static uint32_t clear;
+    if (gBodyStamp & 1)
+    {
+        most = clear < most ? clear : most;
+        return lead < most ? lead : most > MESH_SORTED_BUCKETS ? most : MESH_SORTED_BUCKETS;
+    }
+    clear = 0xFF;
     const int32_t* root = gXforms[hips].m;
     const int32_t at = root[11] >> FIXED_SHIFT, from = at - int32_t(lead * BUCKET);
     for (int32_t i = 0; i < gJobCount; i++)
@@ -486,29 +475,15 @@ static __attribute__((section(".blockdraw"), noinline)) uint32_t bodyLead(uint32
         if (aside > reach || aside < -reach)
             continue;
         const uint32_t before = (at - z) / BUCKET;
-        most = before < most ? before : most;
+        clear = before < clear ? before : clear;
     }
+    most = clear < most ? clear : most;
     return lead < most ? lead : most > MESH_SORTED_BUCKETS ? most : MESH_SORTED_BUCKETS;
 }
 
-__attribute__((section(".blockdraw"))) uint32_t verticesFlagsOf(uint32_t draw)      // what a push block, a door or Lara asks
+uint32_t verticesFlagsOf(uint32_t draw)
 {
-    const uint32_t flags = gDraws[draw].flags;
-    if ((flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_FEET)) != (MESH_SORTED_NEAR | MESH_FEET))
-        return flags;
-    static uint32_t behind;     // all of her ahead by so many buckets, or 0: her shins and feet alone
-    if (gDraws[draw].mesh == gFeetMeshes[4]) {
-        behind = gJobOfDraw[draw] >= 0 && !jobBody(gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)]) && shinBehind(draw)
-            ? bodyLead(draw, flags >> MESH_ON_FLOOR_SHIFT & 0xFF) : 0;
-    }
-    if (behind)
-        return (flags & ~(0xFFu << MESH_ON_FLOOR_SHIFT)) | behind << MESH_ON_FLOOR_SHIFT;
-    for (uint32_t i = 0; i < 4; i++)
-    {
-        if (gDraws[draw].mesh == gFeetMeshes[i])
-            return flags;
-    }
-    return flags & ~(0xFFu << MESH_ON_FLOOR_SHIFT);
+    return gDraws[draw].flags;
 }
 
 int32_t verticesCountOf(uint32_t draw)

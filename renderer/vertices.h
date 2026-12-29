@@ -151,7 +151,8 @@ int32_t verticesInsideOf(uint32_t draw);
 int32_t verticesCountOf(uint32_t draw);
 // ... and its flags
 uint32_t verticesFlagsOf(uint32_t draw);
-extern uint16_t gFeetMeshes[5];     // DrawScene.mesh of Lara's shins and feet, and of her hips (faces.h MESH_FEET)
+// How many buckets nearer all of Lara may go, of the lead she asks for (faces.h MESH_AS_ONE). hips: her first draw.
+uint32_t verticesBodyLead(uint32_t hips, uint32_t lead);
 
 // What a draw's cards' shades take for the side of their segments the camera
 // sees: a box's visible side's normals lean to the camera by 0.36 of a whole
