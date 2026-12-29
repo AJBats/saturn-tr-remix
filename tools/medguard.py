@@ -84,10 +84,13 @@ def full_speed(proc=None):
         _fields_ = [('Version', ctypes.c_ulong), ('ControlMask', ctypes.c_ulong), ('StateMask', ctypes.c_ulong)]
 
     POWER_THROTTLING, EXECUTION_SPEED, IGNORE_TIMER_RESOLUTION = 4, 1, 4
-    state = State(1, EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, 0)
     handle = int(proc._handle) if proc else -1      # -1: this process, as GetCurrentProcess gives it
-    if not ctypes.windll.kernel32.SetProcessInformation(ctypes.c_void_p(handle), POWER_THROTTLING,
+    for flags in (EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, EXECUTION_SPEED):      # Windows 10 knows only the first
+        state = State(1, flags, 0)
+        if ctypes.windll.kernel32.SetProcessInformation(ctypes.c_void_p(handle), POWER_THROTTLING,
                                                         ctypes.byref(state), ctypes.sizeof(state)):
+            break
+    else:
         print('Mednafen stays throttled by Windows: it will run slowly', file=sys.stderr, flush=True)
 
 

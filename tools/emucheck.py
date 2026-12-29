@@ -84,8 +84,10 @@ def main():
     end = time.time() + 90
     while 'ready' not in reply():
         if proc.poll() is not None or time.time() > end:
+            code = proc.poll()
             proc.kill()
-            sys.exit(f'the emulator did not start, see {ipc}')
+            with open(err.name, encoding='utf-8', errors='replace') as f:
+                sys.exit(f'the emulator did not start (exit code {code}, folder {ipc}): {f.read().strip()}')
         time.sleep(0.1)
     steps, start = [], time.time()
     try:

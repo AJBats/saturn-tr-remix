@@ -8,7 +8,7 @@
     python -I tools/onprime.py --with build/spot.mcs -- build/myshots.py build/ps_X
 
 --make builds the disc here first (make disc with those settings); a build that fails sends nothing. SCRIPT runs there in a
-folder laid out as this checkout: the tools, both Mednafens, the trace home's settings and BIOS, the symbol reader, the
+folder laid out as this checkout: the tools, the game's source, both Mednafens, the trace home's settings and BIOS, the symbol reader, the
 script's own folder's .py files, and whatever in this checkout its arguments name (a build folder: its program and disc; a
 replay: the carries it has, which must have been made here). --with adds more, --env sets the script's environment. The checkout's whole path written in a sent .py
 file is changed to the folder's there. What the script makes or changes under build/ comes back to the same place here.
@@ -31,22 +31,24 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from maintree import MAIN, ROOT  # noqa: E402
 
-SHARE = os.environ.get('PRIME_SHARE', r'\\Prime.local\SaturnRunner')
+# by address: this PC often fails to find Prime by its name; the sign-in Windows keeps is for exactly this
+SHARE = os.environ.setdefault('PRIME_SHARE', r'\\192.168.50.27\SaturnRunner')
 THERE = 'tools/onprime_there.py'
 NM = 'toolchain/gcc-14.2.0/sh2eb-elf/bin'
 ALWAYS = ['tools/mednafen/mednafen_pgo.exe', 'tools/mednafen/src/mednafen.exe', 'build/trace_home/mednafen.cfg',
           'build/trace_home/firmware/sega_101.bin', 'build/trace_home/firmware/mpr-17933.bin', f'{NM}/sh2eb-elf-size.exe',
           f'{NM}/sh2eb-elf-objdump.exe', f'{NM}/sh2eb-elf-addr2line.exe', f'{NM}/sh2eb-elf-nm.exe']
+NO_JOYSTICKS = 'tools/prime_dinput/dinput.dll'      # goes beside the emulators there: its .c says why
 BUILD_FILES = ('0MAIN.elf', '0MAIN.BIN', '0MAIN.map')
 CHANGED = ('.py', '.rpl', '.txt', '.cfg', '.json')      # copies there, their dates kept; the rest is shared and read-only
 
 
 def find(rel):
-    """rel in this checkout, or in the main one."""
-    for root in (ROOT, MAIN):
-        path = os.path.join(root, rel)
-        if os.path.exists(path):
-            return path
+    """rel in this checkout, or in the main one; of two folders, the one with a disc (results that came back make a
+    folder here of the same name)."""
+    paths = [os.path.join(root, rel) for root in (ROOT, MAIN) if os.path.exists(os.path.join(root, rel))]
+    if paths:
+        return next((path for path in paths if os.path.isdir(os.path.join(path, 'disc'))), paths[0])
     sys.exit(f'onprime.py: no {rel} here or in {MAIN}')
 
 
@@ -94,6 +96,8 @@ def job(a, each):
     files = {}
     for rel in ALWAYS:
         files[rel] = find(rel)
+        if rel.endswith('.exe') and 'mednafen' in rel:
+            files[os.path.dirname(rel) + '/dinput.dll'] = os.path.join(ROOT, NO_JOYSTICKS)
     for name in os.listdir(os.path.dirname(find(ALWAYS[-1]))):      # its DLLs
         if name.endswith('.dll'):
             files[f'{NM}/{name}'] = os.path.join(os.path.dirname(find(ALWAYS[-1])), name)
@@ -103,6 +107,8 @@ def job(a, each):
             if name.endswith('.py'):
                 path = os.path.join(folder, name)
                 files[os.path.relpath(path, ROOT).replace(os.sep, '/')] = path
+    for folder in ('openlara', 'saturn'):       # tools read level ids, the trace's names and the font from the source
+        add(files, folder)
     home = os.path.dirname(os.path.join(ROOT, script))
     for name in os.listdir(home):
         if name.endswith('.py'):
@@ -170,7 +176,7 @@ def main():
     p.add_argument('--places', type=int, default=1, help='emulators it runs at once')
     p.add_argument('--ram', type=int, default=1000, help='MB, all its programs together')
     p.add_argument('--disk', type=int, default=500, help='MB it writes there')
-    p.add_argument('--results', type=int, default=300, help='MB that come back')
+    p.add_argument('--results', type=int, default=60, help='MB that come back: Prime sets them aside at once')
     p.add_argument('--limit', type=float, default=120, help='minutes')
     p.add_argument('--dry', action='store_true')
     a = p.parse_args(argv[:at])
