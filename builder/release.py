@@ -22,7 +22,8 @@ environment). builder/ffmpeg.sh comes first, once. Into build/release/:
      packages (builder/requirements.txt);
   5. the program run without a window on the reference rips, both ways: each must make the results' disc;
   6. the Windows zip: that folder with README.txt (its Windows parts, the release's name, branch and commit
-     filled in), LICENSE.txt and THIRD-PARTY-NOTICES.txt;
+     filled in), LICENSE.txt and THIRD-PARTY-NOTICES.txt; and beside it ffmpeg's source, which its licence wants
+     offered in the same place: upload it with the downloads;
   7. the Linux download, made in WSL (--distro) by this file again with --linux: the same stage packaged by
      PyInstaller with a standalone Python (python-build-standalone, made to run on old Linux systems; its Tk
      draws with X's core fonts), run both ways on the reference rips, the newest glibc its libraries ask
@@ -62,6 +63,7 @@ PROGRAMS = {"with_ps1": ("release", ["NO_LEVEL_STARTS=1"]),
             "debug_without_ps1": ("release_debug_saturn", ["DEBUG_BUILD=1", "FMV=saturn"])}
 FFMPEGS = os.path.join(TREE, "build", "ffmpeg")  # builder/ffmpeg.sh's: windows/, linux/, its licence and configure.txt
 FFMPEG_SOURCE = "https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz"
+FFMPEG_ARCHIVE = os.path.join(TREE, "build", "ffmpeg_src", os.path.basename(FFMPEG_SOURCE))    # to go up with the downloads
 
 # Linux
 LNAME = "tomb-raider-saturn-builder"
@@ -331,6 +333,8 @@ def windows(args):
     for f in ("windows/ffmpeg.exe", "configure.txt", "COPYING.LGPLv2.1") + (() if args.no_linux else ("linux/ffmpeg",)):
         if not os.path.exists(os.path.join(FFMPEGS, f)):
             sys.exit(f"no build/ffmpeg/{f}: builder/ffmpeg.sh makes it")
+    if not os.path.exists(FFMPEG_ARCHIVE):
+        sys.exit(f"no {FFMPEG_ARCHIVE}, the source builder/ffmpeg.sh built from: {FFMPEG_SOURCE}")
     args.saturn = args.saturn or shared("external_resources", "tomb_raider_usa", "Tomb Raider (USA).cue")
     args.ps1 = args.ps1 or shared("external_resources", "ps1", "Tomb Raider (USA) (Rev 1).cue")
 
@@ -393,6 +397,7 @@ def windows(args):
         z.writestr(f"{NAME}/THIRD-PARTY-NOTICES.txt", crlf(notices(os.path.join(venv, "Lib", "site-packages"),
                                                                    python, "windows")))
     print(f"{zpath}: {os.path.getsize(zpath) / 1e6:.1f} MB")
+    copy(FFMPEG_ARCHIVE, os.path.join(OUT, os.path.basename(FFMPEG_ARCHIVE)))
 
     if args.no_linux:
         return
