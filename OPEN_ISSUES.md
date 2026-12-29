@@ -607,6 +607,17 @@ files (and PC TR1, which TRX plays) still have.
 - **Read on the Saturn, 2026-12-28:** no second cause. Alan saw the wolf fight go wrong on New Order 5 after a power-on, and had likely loaded his finished save first; a finished save has no effect until it is loaded (`readSaveProgress` puts the progress back, and .bss is zeroed at boot). New Order 6's code with `make disc DEMO_CHECK=1` (branch `demo-check`: each tick held against the original's, shown over the demo), nobody at the pad: from a cold start with no save, two plays of each demo the same as the original to the last tick (1019, 920); with the game marked finished (`DEMO_CHECK=2` sets the flag as the demo starts, no save loaded), one play of each the same too. Before that, in Mednafen, garbage in all unloaded RAM at power-on, modelled caches and slowed CPUs changed nothing, nor did 200 host runs of each at 1 to 5 ticks a frame at random.
 - **Host switches:** `BONUS=1`, `DEMO_AFTER=TICK` (starts a demo as the title does; `DEMO=1` with `BONUS=1` hands Lara the uzis, which a real demo doesn't), `DELTA=N` ticks a frame, `POISON=BYTE`.
 
+### 492. Great Pyramid: squares of lava across the screen in the corridor where it flows in
+*Severity: visible - Confidence: confirmed (Mednafen; the original Saturn and the PlayStation at the same spot) - Fix: on branch `lava-triangles` (2026-12-27), in the level data; on main 2026-12-29, Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-27, on the Saturn (New Order 5), with a video: a big quad warps across the screen running through the corridor (LEVEL10C room 19, items 15 to 18). On main too, so not the drawing order.
+- **Cause:** the lava's two sides are each one big textured triangle. The game draws such a triangle as a parallelogram whose texture ends each line at the long edge, and these two textures (643, 644) have no version cut so. The whole square showed beside the lava, and filled the screen as the camera passed it.
+- **A second fault in the same faces:** with the camera close to the side's plane its corners land far off the screen, each is held to VDP1's range by itself, and the long edge's slope changes enough to bring it across the screen for one frame.
+- **The original Saturn** draws the same square and the same sweep. The PlayStation has no square; a flash like the second fault was seen there in one picture.
+- **Fix:** `tools/mesh_edits/LEVEL10B/lava.json` and `LEVEL10C/lava.json`: each side two plain triangles, split at the front's own corner (no new vertices), which both draws them as triangles and keeps a near one off the screen. Two faces more for each block of lava. Of all the levels' packed files only those two levels' .PKD and .MSH change; .MSH 48 bytes more in LEVEL10C, 112 in LEVEL10B, the textures the same.
+- Seen, Mednafen: Lara running the whole corridor, every vertical blank, main beside this: no square, no sweep. Atlantis's lava (LEVEL10B room 71) looks the same before and after from the front, its sides being against the walls.
+- Not touched: ADAM's meshes 183, 187 and 189 have triangles with the same missing cut, 16 x 16. Not looked at in the game.
+
 ### 489. Atlantis: pulling an underwater lever plays its sound twice
 *Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*
 
