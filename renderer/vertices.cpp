@@ -432,55 +432,6 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
-// How many buckets all of Lara may go ahead: as far as the lists reach before her nearest part. Each part held at
-// their start on its own (facesMeshSorted) would go another way than the rest, and she'd show through herself.
-__attribute__((section(".blockdraw"), noinline)) uint32_t verticesBodyLead(uint32_t hips, uint32_t lead)
-{
-    enum { PARTS = 15, REACH = 400, WIDE = 200, FAR_MIDDLE = 512, BUCKET = 20 };     // REACH: of a part, or a gun in her hand, before her nearest joint
-    if (gJobOfDraw[hips] < 0 || jobBody(gJobs[gJobOfDraw[hips] & (BODY_PIECE - 1)]))
-        return MESH_SORTED_BUCKETS;
-    int32_t nearest = 0x7FFFFFFF;
-    for (uint32_t i = 0; i < PARTS; i++) {
-        const int32_t z = gXforms[hips + i].m[11];
-        nearest = z < nearest ? z : nearest;
-    }
-    nearest = (nearest >> FIXED_SHIFT) - REACH;
-    uint32_t most = nearest > 0 ? (nearest * OT_FAN >> 15) + OT_MESH_LEAD - MESH_NUDGE : 0;
-    // no nearer than a thing that stands before her: an animal, a crystal, a trap. Looked for every other frame
-    static uint32_t clear;
-    if (gBodyStamp & 1)
-    {
-        most = clear < most ? clear : most;
-        return lead < most ? lead : most > MESH_SORTED_BUCKETS ? most : MESH_SORTED_BUCKETS;
-    }
-    clear = 0xFF;
-    const int32_t* root = gXforms[hips].m;
-    const int32_t at = root[11] >> FIXED_SHIFT, from = at - int32_t(lead * BUCKET);
-    for (int32_t i = 0; i < gJobCount; i++)
-    {
-        const MeshJob &job = gJobs[i];
-        const int32_t* m = job.xform->m;
-        const int32_t place = m[11] >> FIXED_SHIFT;
-        if (place > at + FAR_MIDDLE || place < from - FAR_MIDDLE || uint32_t(job.xform - gXforms - hips) < PARTS ||
-            (job.parts >= gShadowParts && job.parts < gShadowPartsEnd))
-            continue;
-        const int16_t* c = job.parts->center;
-        const int32_t z = (m[11] + m[8] * c[0] + m[9] * c[1] + m[10] * c[2]) >> FIXED_SHIFT;
-        if (z >= at || z <= from || z <= 0)
-            continue;
-        // over her on the frame, to the side: she's as wide as WIDE from her hips
-        const int32_t x = (m[3] + m[0] * c[0] + m[1] * c[1] + m[2] * c[2]) >> FIXED_SHIFT;
-        const int32_t aside = x - (root[3] >> FIXED_SHIFT) * z / at;
-        const int32_t reach = job.parts->radius + WIDE;
-        if (aside > reach || aside < -reach)
-            continue;
-        const uint32_t before = (at - z) / BUCKET;
-        clear = before < clear ? before : clear;
-    }
-    most = clear < most ? clear : most;
-    return lead < most ? lead : most > MESH_SORTED_BUCKETS ? most : MESH_SORTED_BUCKETS;
-}
-
 uint32_t verticesFlagsOf(uint32_t draw)
 {
     return gDraws[draw].flags;

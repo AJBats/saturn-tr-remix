@@ -413,15 +413,11 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 
 static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by)
 {
-    uint32_t first = i, end = i + 1;
-    while (first && (draws[first - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
-        first--;
-    }
+    uint32_t end = i + 1;
     while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
         end++;
     }
-    const uint32_t asked = draws[first].flags >> MESH_ON_FLOOR_SHIFT & 0xFF;
-    by = asked > MESH_SORTED_BUCKETS ? verticesBodyLead(first, asked) : MESH_SORTED_BUCKETS;
+    by = MESH_SORTED_BUCKETS;
     gMeshList.heads -= by;
     gMeshList.tails -= by;
     return end;

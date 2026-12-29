@@ -5,7 +5,8 @@ drawn over her hair.
 
 tools/faceorder.txt: a line a mesh, by its geometry (key()), then its faces' numbers in their new order. The packer
 (apply) puts every mesh with that geometry in it, in any level. A number with - or + is a face drawn a bucket nearer
-or farther than it lies (tools/bodyorder.py nudge; renderer/faces.h SET_MORE).
+or farther than it lies (tools/bodyorder.py nudge; renderer/faces.h SET_MORE). @-9: all of them nine nearer besides, as
+Lara's boots are, which her shadow and the floor's near squares would cover, and her shins, less.
 
     python -I tools/faceorder.py [VIEWS]    finds the orders of Lara's heads again and writes the file: over random
         views, how many pixels each face should cover of each other in its bucket; then the order against fewest
@@ -34,10 +35,15 @@ def key(mesh):
 
 def table():
     """{mesh's key: its order}, {mesh's key: its faces' nudges, in that order}."""
+    orders, nudges = {}, {}
     with open(TABLE) as f:
-        lines = [w for w in (line.split("#")[0].split() for line in f) if w]
-    return ({w[0]: [int(n.rstrip("+-")) for n in w[1:]] for w in lines},
-            {w[0]: [n.count("+") - n.count("-") for n in w[1:]] for w in lines})
+        for words in (line.split("#")[0].split() for line in f):
+            if words:
+                every = sum(int(w[1:]) for w in words[1:] if w[0] == "@")
+                faces = [w for w in words[1:] if w[0] != "@"]
+                orders[words[0]] = [int(n.rstrip("+-")) for n in faces]
+                nudges[words[0]] = [every + n.count("+") - n.count("-") for n in faces]
+    return orders, nudges
 
 
 def apply(meshes):

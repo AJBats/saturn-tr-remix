@@ -51,10 +51,10 @@ _facesJoinPairs:
     mov.l   @(24, r4), r9       ! ... tails
     mov.l   @(20, r5), r10      ! the meshes' heads
     mov.l   @(24, r5), r11      ! ... tails
-    add     #-2 * 14, r8        ! their first buckets: types.h OT_LEAD, OT_MESH_LEAD
-    add     #-2 * 14, r9
-    add     #-2 * 6, r10
-    add     #-2 * 6, r11
+    add     #-2 * 22, r8        ! their first buckets: types.h OT_LEAD, OT_MESH_LEAD
+    add     #-2 * 22, r9
+    add     #-2 * 14, r10
+    add     #-2 * 14, r11
     mov     r6, r12
     mov     r7, r13             ! the link field the first chain goes into
     mov     #68, r0
