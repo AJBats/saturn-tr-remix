@@ -1,0 +1,36 @@
+# Mednafen tests on Prime
+
+Prime is the testing PC in the basement. Builds stay on this PC; a test that needs no person, no real Saturn and no WSL goes
+there with one command, and its results land in this checkout as if it had run here:
+
+    python -I tools/onprime.py --why "what for" -- SCRIPT ARGS
+
+Its files, whatever its arguments name in the checkout, and the emulators are found and sent by themselves; `--with` adds
+others, `--make` builds the disc first, `--each A,B` sends a job for each name, `--env MEDNAFEN_EXE=...` picks another
+emulator. `--dry` shows the job. The script and every file it reads must lie in the checkout (put a scratch script in `build/`).
+Prime's queue and its limits are in `prime.py` in its share.
+
+## What runs there
+
+| test | scripts | emulator | beside the disc | memory |
+|---|---|---|---|---|
+| long playthroughs, frame times | `perfsoak.py`, `psoak_near.py` | soak | replay, its carries file | 0.4 GB a level |
+| playthroughs judged frame by frame | `depthsoak.py`, `picsoak.py`, `psoak_pics.py`, a thread's own (`lvcmp.py`) | either | replay, carries | 0.4 to 1 GB a level |
+| calibrated timing at a spot | `satmodel.py`, `relmeasure.py`, `frameprof.py` | `mednafen_sat2.exe`, everyday | none | 1 GB |
+| short captures and pictures | `inputshot.py`, `motion.py`, `itemcheck.py`, `levelsmoke.py`, `clip.py`, `capture.py`, `stepwise.py` | everyday | saved states, `--with` | 1 GB |
+| random play in the menus | `menumonkey.py` | everyday | none | 1 GB |
+| side by side pictures | two jobs, the pictures set beside each other here (`replaypics.py`) | either | the same replay and ticks | as above |
+| memory at each level | `ramaudit.py` | everyday | its build, made here first | 1 GB |
+
+- One job a level for a whole game: `--each LEVEL1,... -- tools/perfsoak.py run DISC CHAIN NAME --levels {each} --workers 1
+  --free-cores 0 --free-memory 1`. A level that takes over the time limit must have it raised first.
+- A carries file is made through WSL, so it has to be made here once for a new replay: `perfsoak.py` does as it runs here.
+- Times the emulator gives are the emulated Saturn's and don't depend on the PC. How long a run takes does.
+
+## What stays here
+
+- **A window for Alan to play or judge** (`view.py`, the Mednafen MCP tools): it needs this screen and pad.
+- **The real Saturn** (`hw.py`, `hwtrace.py`, `satsample.py sat`, `relmeasure.py sat`): it is wired to this PC.
+- **What compares with the PC build of the game in WSL as it plays**: `replaycheck.py`, `saturnmonkey.py`, `savesweep.py`,
+  `botreport.py`, `retailrun.py`, `sounddiff.py`. Prime has no WSL.
+- **Builds and level packing**, by choice.
