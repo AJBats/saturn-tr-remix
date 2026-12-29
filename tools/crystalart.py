@@ -63,7 +63,7 @@ def _centre(lvl, item):
 def _basis(turn):
     """The view turn quarter turns round: right, down, forward (TR's y points down)."""
     a = turn * np.pi / 2
-    fwd = np.array([np.sin(a), 0, np.cos(a)])
+    fwd = np.round([np.sin(a), 0, np.cos(a)], 12)       # (the last bits of a sine are the processor's own)
     right = np.array([fwd[2], 0, -fwd[0]])
     return np.stack([right, np.cross(fwd, right), fwd])
 
@@ -124,7 +124,8 @@ def _render(scene, rooms, eye, basis):
         if scene[0][ri] is None:
             continue
         pos, shade, verts, corner, image = scene[0][ri]
-        view = (pos - eye) @ basis.T
+        off = pos - eye     # (multiplied out: a matrix product's last bits are the processor's own)
+        view = off[:, 0, None] * basis[:, 0] + off[:, 1, None] * basis[:, 1] + off[:, 2, None] * basis[:, 2]
         z = view[verts][..., 2]
         # a triangle wholly past NEAR is drawn as it is; one wholly nearer, not at all; the rest cut, in fans
         whole = np.flatnonzero((image >= 0) & (z >= NEAR).all(axis=1))

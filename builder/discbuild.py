@@ -66,6 +66,10 @@ PICTURES = "USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CR
 VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".split()
 DEMOS = "LEVEL2 LEVEL3A".split()     # the Makefile's: the attract demos' pad input
 LEVEL_WEIGHT = 4        # a level's packing in the progress bar, a 12-frame group of video being 1
+# NumPy's matrix products differ in their last bits between processors: one kind of code for all, for the workers. (And
+# a thread each: there's a worker a core.)
+SAME_MATHS = dict(OPENBLAS_CORETYPE="Nehalem", OPENBLAS_NUM_THREADS="1",
+                  NPY_DISABLE_CPU_FEATURES="AVX512F AVX512CD AVX512_SKX")
 SECTOR = 2048
 USER_AT = {"MODE1/2352": (2352, 16), "MODE2/2352": (2352, 24), "MODE1/2048": (2048, 0)}
 
@@ -416,6 +420,7 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
         folders = [os.path.join(work, "levels", name) for name, _, _, _ in sets]
         for folder in folders:
             os.makedirs(folder)
+        os.environ.update(SAME_MATHS)
         n = workers or max(1, min(os.cpu_count() or 1, 6))
         # spawned, as Windows always does: forking the window's process, threads and all, isn't safe on Linux
         with concurrent.futures.ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"),
