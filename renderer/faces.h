@@ -177,17 +177,20 @@ extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* ste
 // parent's vertices, whose job lies back bytes before its own: its corners
 // count from there, its own vertices from back on.
 //
-// A part of Lara's is up to three sets, one after the other: triangles has SET_MORE where another follows, whose back
-// is instead how many bytes of the list's heads its faces go on from the set before. So a face goes MESH_NUDGE buckets
-// nearer or farther than it lies, as tools/bodyorder.py worked out. facesMeshAsm draws them all; what else reads
-// a set's faces (a hinted mesh's, a near cut one's, a block's: none of them hers) sees the first alone.
+// Lara's hips are two sets, one after the other, both with SET_GROUP in triangles: SET_MORE where another follows, and
+// SET_MOVED where its faces go nearer or farther than they lie, by back, there how many bytes of the list's heads
+// on from the set before (MESH_NUDGE buckets, tools/bodyorder.py). facesMeshAsm draws them all; what else reads a
+// set's faces (a hinted mesh's, a near cut one's, a block's: none of them hers) sees the first alone.
 struct FaceSet
 {
     uint16_t quads, triangles;
     uint16_t cards, back;
 };
 
-#define SET_MORE    0x8000
+#define SET_GROUP   0x8000
+#define SET_MOVED   0x4000
+#define SET_MORE    0x2000
+#define SET_TRIANGLES 0x7F      // how many
 #define MESH_NUDGE  1
 
 // In FaceSet.back: a see-through mesh whose near quads are left out (frame.cpp), which has nothing back.

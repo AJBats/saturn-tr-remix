@@ -749,7 +749,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         n++;
     }
     const FaceTriangle* t = faceTriangles(set);
-    for (int32_t i = 0; quads == set->quads && i < (set->triangles & ~SET_MORE) && n < madeCount && n < MAX_MADE_FACES; i++, t++)
+    for (int32_t i = 0; quads == set->quads && i < (set->triangles & SET_TRIANGLES) && n < madeCount && n < MAX_MADE_FACES; i++, t++)
     {
         const Vertex* a = corner(vertices, t->corners[0]);
         const Vertex* b = corner(vertices, t->corners[1]);

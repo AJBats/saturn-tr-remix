@@ -7,6 +7,9 @@ too coarse for parts that meet. Each face goes a bucket nearer or farther than i
 worked out here as well, against the fewest pixels again. The faces of a part with the same nudge are a set of their
 own (renderer/faces.h SET_MORE), so a part has few: GROUP is what one more must save.
 
+The table has the nudges of two faces alone, the back of her hips, a bucket nearer: they keep her thighs out of them as
+she runs, seen from behind, at no cost to measure. All of her nudged (170 faces) is closer still, for 0.1 to 0.2 ms.
+
     python -I tools/bodyorder.py fit VIEWS      finds them and writes them to the table, the heads' kept
     python -I tools/bodyorder.py test VIEWS     wrong pixels a view, the disc's orders against the table's: those a face
         of the same part covers, and those another part's does, apart by whether the two share a bucket
@@ -57,7 +60,7 @@ def packed(name, number, faces):
     out, left, more = [None] * len(faces), list(range(len(faces))), True
     while more:
         quads, triangles, cards, _ = struct.unpack_from(">4H", store, at)
-        more, triangles = triangles & facepack.SET_MORE, triangles & ~facepack.SET_MORE
+        more, triangles = triangles & facepack.SET_MORE, triangles & facepack.SET_TRIANGLES
         if cards or quads + triangles > len(left):
             raise ValueError(f"{name}: mesh {number} is packed with other faces")
         for k in range(quads + triangles):

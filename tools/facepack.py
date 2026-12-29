@@ -50,7 +50,8 @@ QUAD_ENDS_SHIFT = 5     # ... and, from this bit, two bits a corner: the corner 
                         # low (1) or the high (2) end of the mesh's bounds along the side
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
 SET = struct.Struct('>4H')              # faces.h FaceSet
-SET_MORE = 0x8000       # in its triangles: another set of the mesh follows
+SET_GROUP, SET_MOVED, SET_MORE = 0x8000, 0x4000, 0x2000      # in its triangles; more: another set of the mesh follows
+SET_TRIANGLES = 0x7F
 
 MAT_SHADEABLE = 1           # a shaded copy of its colour table may stand in for gouraud
 TRI_PARALLELOGRAM = 1       # FaceTriangle.flags
@@ -116,7 +117,7 @@ def nudged(faces, nudges):
     kinds = [0] + sorted(set(nudges) - {0})
     for nudge in kinds:
         own = [k for k, n in enumerate(nudges) if n == nudge]
-        more = SET_MORE if nudge != kinds[-1] else 0
+        more = SET_GROUP | (SET_MOVED if nudge else 0) | (SET_MORE if nudge != kinds[-1] else 0) if kinds[1:] else 0
         out += SET.pack(sum(k < quads for k in own), sum(k >= quads for k in own) | more, 0,
                         2 * (nudge - was) & 0xFFFF if nudge else back)
         out += b"".join(faces[SET.size + QUAD.size * k:][:QUAD.size] for k in own)
