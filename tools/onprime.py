@@ -87,6 +87,15 @@ def add(files, path):
             files[f'{rel}/{os.path.relpath(path, full)}'.replace(os.sep, '/')] = path
 
 
+def memory(script, command):
+    """MB for one emulator and the script that drives it: the everyday Mednafen holds the disc in memory (750 at its peak),
+    mednafen_pgo.exe does not (400 in a whole level). Where it isn't plain which one the script starts, the larger."""
+    with open(script, encoding='utf-8', errors='replace') as f:
+        text = f.read()
+    soak = 'soak=True' in text or 'soak=not a.plain' in text and '--plain' not in command
+    return 500 if soak or any(c.endswith('mednafen_pgo.exe') for c in command) else 1000
+
+
 def job(a, each):
     command = [c.replace('{each}', each) for c in a.command] if each else list(a.command)
     script = inside(command[0])
@@ -134,7 +143,7 @@ def job(a, each):
                 command=[THERE, json.dumps(dict(roots=[ROOT, MAIN], env=env))] + command,
                 files=[dict({'from': path, 'to': rel}, **({'copy': True} if rel.endswith(CHANGED) else {}))
                        for rel, path in sorted(files.items())],
-                places=a.places, ram_mb=a.ram, disk_mb=a.disk, results_mb=a.results, limit_s=int(a.limit * 60))
+                places=a.places, ram_mb=a.ram or a.places * memory(find(script), command), disk_mb=a.disk, results_mb=a.results, limit_s=int(a.limit * 60))
 
 
 def bring(out):
@@ -174,7 +183,8 @@ def main():
     p.add_argument('--each', default='', help='a job for each of these names, {each} in the arguments')
     p.add_argument('--name'), p.add_argument('--why', required=True)
     p.add_argument('--places', type=int, default=1, help='emulators it runs at once')
-    p.add_argument('--ram', type=int, default=1000, help='MB, all its programs together')
+    p.add_argument('--ram', type=int, help='MB, all its programs together: Prime sets it aside, and '
+                   'ends a job that takes more (default: --places times 500 for the soak emulator, 1000 for the everyday one)')
     p.add_argument('--disk', type=int, default=500, help='MB it writes there')
     p.add_argument('--results', type=int, default=60, help='MB that come back: Prime sets them aside at once')
     p.add_argument('--limit', type=float, default=120, help='minutes')
