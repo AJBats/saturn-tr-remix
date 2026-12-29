@@ -298,12 +298,12 @@ def program_runs(exe, saturn, ps1, known, where):
         print(f"  program, {tag}: {got}, the results'")
 
 
-def pyinstaller(exe, name, workdir, extra):
+def pyinstaller(python, name, workdir, extra):
     sep = os.pathsep
     data = [f"{os.path.join(workdir, 'stage', d)}{sep}{d}" for d in ("tools", "openlara", "renderer", "saturn", "payload")]
     data = [d for d in data if os.path.isdir(d.split(sep)[0])]
     data.append(f"{os.path.join(workdir, 'stage', 'discs.json')}{sep}.")
-    cmd = [exe, "--noconfirm", "--clean", "--onedir", "--name", name, "--paths", os.path.join(workdir, "stage"),
+    cmd = [python, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", name, "--paths", os.path.join(workdir, "stage"),
            "--distpath", os.path.join(workdir, "dist"), "--workpath", os.path.join(workdir, "pyinstaller"),
            "--specpath", workdir] + extra
     for d in data:
@@ -363,7 +363,7 @@ def windows(args):
     sys.path.insert(0, STAGE)
     import art
     art.save_icon(os.path.join(OUT, "icon.ico"))
-    root = pyinstaller(os.path.join(venv, "Scripts", "pyinstaller.exe"), NAME, OUT,
+    root = pyinstaller(python_exe, NAME, OUT,
                        ["--windowed", "--icon", os.path.join(OUT, "icon.ico")])
     program_runs([os.path.join(root, NAME + ".exe")], args.saturn, args.ps1, known, OUT)
 
@@ -484,7 +484,7 @@ def linux(args):
     shutil.rmtree(work, ignore_errors=True)       # this function's own output from an earlier run
     shutil.copytree(STAGE, os.path.join(work, "stage"), ignore=shutil.ignore_patterns("__pycache__", "ffmpeg"))
     shutil.copytree(os.path.join(FFMPEGS, "linux"), os.path.join(work, "stage", "ffmpeg"))
-    root = pyinstaller(os.path.join(os.path.dirname(python), "pyinstaller"), LNAME, work, [])
+    root = pyinstaller(python, LNAME, work, [])
     # The C++ and GCC runtimes are the player's system's, as the wheels expect (manylinux): PyInstaller copies
     # the build machine's, which ask for its own, newer glibc.
     for n in SYSTEM_RUNTIMES:

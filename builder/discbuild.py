@@ -23,6 +23,7 @@ MODE2/2352) or user data only (MODE1/2048).
 import argparse
 import concurrent.futures
 import contextlib
+import functools
 import hashlib
 import importlib
 import io
@@ -293,18 +294,30 @@ def tool(name):
 
 # --- the build --------------------------------------------------------------
 
+tracing = True      # started()'s hook writes the files read
 SWITCHES = re.compile(r"""environ(?:\.get\(|\[)\s*["'](\w+)""")
+
+
+@functools.lru_cache(maxsize=None)
+def switches_read():
+    """Every switch the tools take from the environment. (Not a read of theirs, for release.py's trace.)"""
+    global tracing
+    tracing, was = False, tracing
+    names = set()
+    for f in os.listdir(TOOLS):
+        if f.endswith(".py"):
+            with open(os.path.join(TOOLS, f), encoding="utf-8") as src:
+                names.update(SWITCHES.findall(src.read()))
+    tracing = was
+    return names
 
 
 def pack_level(kind, level, data_dir, out_dir, psx_dir):
     """One level packed for SETS[kind] by its packer, in a worker process: its report. Every switch the tools read
     from the environment is the set's, or not there: none of a test build's in a player's disc."""
     _, packer, switches, _ = SETS[kind]
-    for f in os.listdir(TOOLS):
-        if f.endswith(".py"):
-            with open(os.path.join(TOOLS, f), encoding="utf-8") as src:
-                for k in SWITCHES.findall(src.read()):
-                    os.environ.pop(k, None)
+    for k in switches_read():
+        os.environ.pop(k, None)
     os.environ.update(switches)
     # (tools read some switches as they're imported, and this process may have packed another set)
     for name, module in list(sys.modules.items()):
@@ -323,7 +336,7 @@ def pack_level(kind, level, data_dir, out_dir, psx_dir):
 
 
 def started():
-    """A worker's start. RELEASE_TRACE (release.py's): a folder for the names of the files it reads."""
+    """The start of a build and of each worker. RELEASE_TRACE (release.py's): a folder for the names of the files read."""
     folder = os.environ.get("RELEASE_TRACE")
     if not folder:
         return
@@ -331,7 +344,7 @@ def started():
     out = open(os.path.join(folder, f"{os.getpid()}.txt"), "w", encoding="utf-8")
 
     def hook(event, args):
-        if event == "open" and isinstance(args[0], str) and args[0] not in seen:
+        if tracing and event == "open" and isinstance(args[0], str) and args[0] not in seen:
             seen.add(args[0])
             out.write(os.path.abspath(args[0]) + "\n")
             out.flush()
@@ -350,6 +363,7 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
     """The disc built into the folder out: tomb.cue and its tracks. say(text) reports, step(done, total)
     counts the work, detail(text) takes the tools' own reports (say's if not given). Returns the cue's path."""
     detail = detail or say
+    started()
     known = manifest()
     variant = "with_ps1" if ps1 else "without_ps1"
     out = os.path.abspath(out)

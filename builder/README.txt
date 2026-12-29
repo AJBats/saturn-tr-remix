@@ -42,7 +42,7 @@ HOW TO USE IT
 [both]
 3. Choose your Saturn disc's .cue (or .zip), and the PlayStation one if you have it.
 4. Press BUILD THE DISC. The Saturn disc alone takes a minute or so. With the
-   PlayStation disc it's {minutes} minutes or more, nearly all of it the videos.
+   PlayStation disc it's about 20 minutes on a fast PC, and longer on a slow one.
 5. The disc goes to a "Tomb Raider Saturn - {release}" folder next to the builder, as
    tomb.cue and its tracks. Play it in an emulator, or on a real Saturn with an ODE
    such as the Satiator.
