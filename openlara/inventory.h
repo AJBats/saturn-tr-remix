@@ -1954,8 +1954,10 @@ struct Inventory
                 }
                 optionsHeight += 18;
                 OPTION(OPT_VALUE, STR_OPT_DETAIL_SHADOWS, gShadowsOriginal);
-                optionsHeight += 18;
-                OPTION(OPT_VALUE, STR_OPT_RESOLUTION, gResolutionTall);
+                if (!gPal) {    // always 256 lines there
+                    optionsHeight += 18;
+                    OPTION(OPT_VALUE, STR_OPT_RESOLUTION, gResolutionTall);
+                }
                 break;
             }
             default: ;
