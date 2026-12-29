@@ -49,6 +49,23 @@ def move_paths(roots):
                     f.write(new)
 
 
+def hollow(made, prints):
+    """Why a script that ended well has no result to show, or None. One that lacked a file has been seen to end with 0."""
+    notes = [rel for rel in made if rel.endswith(('.log', '_stderr.txt'))]
+    for rel in made:
+        size = os.path.getsize(os.path.join(WORK, rel))
+        if not size and rel.endswith(('.json', '.jsonl', '.csv', '.npy', '.npz', '.png', '.bin')):
+            return f'{rel} is empty'
+        if rel.endswith(('.log', '.txt', '.jsonl')) and size < 50 << 20:
+            with open(os.path.join(WORK, rel), encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if any(e in line for e in ('FileNotFoundError', 'ModuleNotFoundError', 'Could not find module')):
+                        return f'{rel} says {line.strip()[:300]}'
+    if not prints and len(notes) == len(made):
+        return 'it made no file under build/ (a script that only prints: --prints)'
+    return None
+
+
 def main():
     sent = json.loads(sys.argv[1])
     move_paths(sent['roots'])
@@ -62,6 +79,10 @@ def main():
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(os.path.join(WORK, rel), target)
     print(f'{len(made)} files made', flush=True)
+    why = None if code else hollow(made, sent.get('prints'))
+    if why:
+        print(f'onprime: counted as FAILED, though the script ended with 0: {why}', flush=True)
+        code = 1
     sys.exit(code)
 
 
