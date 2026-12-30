@@ -33,22 +33,24 @@ SOUND_OVERHEAD = 8
 LOOKBACK = 6.0              # seconds before a late deadline whose groups may step down
 
 
-def first_late(deadlines, ends, rate, buffer):
-    """Index of the first item not all in by its deadline, or None. Items are back to back in the stream:
+def first_late(deadlines, ends, rate, buffer, reserve=0.0):
+    """Index of the first item not all in reserve seconds before its deadline, or None. Items are back to back in the stream:
     item i ends at byte ends[i]; it leaves the buffer at deadlines[i] (ascending)."""
     sector = rate / 150
     arrived = 0.0
     freed = 0           # bytes of items past their deadline
-    i, n = 0, len(deadlines)
+    i, k, n = 0, 0, len(deadlines)
     step = 0
     while i < n:
         t = step / 150
-        # what is due now leaves the buffer, all in or late
-        while i < n and deadlines[i] <= t:
+        while i < n and deadlines[i] - reserve <= t:
             if arrived < ends[i]:
                 return i
-            freed = ends[i]
             i += 1
+        # what is due now leaves the buffer
+        while k < n and deadlines[k] <= t:
+            freed = ends[k]
+            k += 1
         if arrived < ends[-1] and arrived - freed + sector <= buffer:
             arrived += sector
         step += 1
@@ -63,7 +65,7 @@ def build(frames, sound):
     return out
 
 
-def plan(sizes, sound, rate, buffer):
+def plan(sizes, sound, rate, buffer, reserve=0.0):
     """Per group, the index of its setting; None if late even all at the lowest."""
     frames_n = len(sizes[SETTINGS[0]])
     groups = (frames_n + GOP - 1) // GOP
@@ -76,7 +78,7 @@ def plan(sizes, sound, rate, buffer):
         for _, b, _ in stream:
             total += b
             ends.append(total)
-        late = first_late(deadlines, ends, rate, buffer)
+        late = first_late(deadlines, ends, rate, buffer, reserve)
         if late is None:
             return level
         t = deadlines[late]

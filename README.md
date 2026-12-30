@@ -13,8 +13,8 @@ to differ from the retail game or to be broken.
 
 ## Just want to play?
 
-Check out the [Releases](https://github.com/AJBats/saturn-tr-remix/releases) section
-for engineering samples if you want to try it out for yourself.
+The [Releases](https://github.com/AJBats/saturn-tr-remix/releases) have a program for
+Windows and Linux that builds the disc from your own rips.
 
 ## What you need
 
@@ -127,7 +127,7 @@ Makefile); make stops if it can't find it. `make disc FMV=saturn` keeps the reta
 videos instead. The game is built with one video player or the other, never both, so
 a change between them means a full rebuild. The first build encodes every
 video at several settings, which takes about 15 minutes on 16 cores; later builds reuse
-the encodes in `build/fmv/cache` (2.2 GB). The videos add a 212 MB track to the disc,
+the encodes in `build/fmv/cache` (2.2 GB). The videos add a 186 MB track to the disc,
 and the disc runs about 56 minutes.
 
 ## Playing

@@ -263,6 +263,62 @@ static void updateInput()
         keys = IK_SELECT;
     }
 }
+
+#if defined(TEST_FLY) && !defined(HW_LOG)
+// A FLY=1 build's one chord, START held and R: flying on and off, as in a debug build (debug.cpp debugChords), and
+// without its overlay. A START let go with no R pressed meanwhile is the game's (the inventory), given as it goes
+// up. These stand where updateInput was called, so that no code the frame runs moves.
+#define FLY_CODE __attribute__((noinline, section(".fly")))
+static uint32 gFlyHeld;         // R, the chord's until it's let go
+static uint32 gFlyStart;        // updates still to give the game the START that went up alone
+
+// on either CPU: what the master's flyInputTop set, read past the cache
+FLY_CODE static void flyInput()
+{
+    updateInput();
+    if (keys & IK_SELECT) {
+        keys &= ~IK_R;          // a chord's: the slave reads the pad before the master sees it
+    }
+    keys &= ~(IK_SELECT | *(volatile uint32*)uncached(&gFlyHeld));
+    if (*(volatile uint32*)uncached(&gFlyStart)) {
+        keys |= IK_SELECT;
+    }
+}
+
+// the master's, once a frame at its top
+FLY_CODE static void flyInputTop()
+{
+    static uint32 last;
+    static bool chord;          // R pressed while START has been down
+    updateInput();
+    const uint32 rising = keys & ~last, falling = last & ~keys;
+    last = keys;
+    if (gFlyStart) {
+        gFlyStart--;
+    }
+    if (keys & IK_SELECT)
+    {
+        if (rising & IK_R)
+        {
+            gFly = !gFly;
+            chord = true;
+            gFlyHeld = IK_R;
+        }
+    }
+    else if (falling & IK_SELECT)
+    {
+        if (!chord) {
+            gFlyStart = 2;
+        }
+        chord = false;
+    }
+    gFlyHeld &= keys;
+    flyInput();
+}
+#else
+#define flyInput    updateInput
+#define flyInputTop updateInput
+#endif
 #endif
 
 // The game's ticks after this many pairs of fields. A frame is a pair at least: at 60 Hz the 30 Hz tick, at a PAL
@@ -306,7 +362,7 @@ static void nextFrame()
 #endif
 #if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
     {
-        updateInput();
+        flyInput();
 #ifdef HW_LOG
         keys = debugGameKeys(keys);
 #endif
@@ -911,7 +967,7 @@ int main()
         }
 #endif
 #else
-        updateInput();
+        flyInputTop();
 #endif
 #if defined(HW_LOG) || defined(PERF_SOAK)
         renderDrawFarStep();

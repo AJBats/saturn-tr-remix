@@ -447,6 +447,13 @@ void drawFPS()
 {
 #ifdef HW_LOG
     osDrawDebug(); // the debug menu, lines and fps, over the frame on VDP2
+#elif defined(DEBUG_ROWS)
+    if (gShowFps && inventory.state == INV_STATE_NONE)
+    {
+        char buf[16];
+        int2str(fps, buf);
+        drawText(-16, LAYOUT_HEIGHT - 16, buf, TEXT_ALIGN_RIGHT);
+    }
 #endif
 }
 

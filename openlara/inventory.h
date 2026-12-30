@@ -1562,6 +1562,12 @@ struct Inventory
             } else if (opt.str == STR_OPT_RESOLUTION) {
                 opt.value = gResolutionTall ^= 1;
                 gGraphicsChanged |= GRAPHICS_RESOLUTION;
+#ifdef DEBUG_ROWS
+            } else if (opt.str == STR_OPT_INVINCIBLE) {
+                opt.value = gInvincible ^= 1;
+            } else if (opt.str == STR_OPT_DETAIL_FPS) {
+                opt.value = gShowFps ^= 1;
+#endif
             } else {
                 opt.value = gShadowsOriginal ^= 1;
                 gGraphicsChanged |= GRAPHICS_SHADOWS;
@@ -1958,6 +1964,10 @@ struct Inventory
                     optionsHeight += 18;
                     OPTION(OPT_VALUE, STR_OPT_RESOLUTION, gResolutionTall);
                 }
+#ifdef DEBUG_ROWS
+                OPTION_SWITCH(STR_OPT_INVINCIBLE, gInvincible);
+                OPTION_SWITCH(STR_OPT_DETAIL_FPS, gShowFps);
+#endif
                 break;
             }
             default: ;

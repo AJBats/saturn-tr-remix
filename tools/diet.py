@@ -1287,7 +1287,9 @@ def tree_diet(mesh, index, atlas, width, bands, far_px):
         n = np.array(p["n"])
         v0 = mesh.vertices[mesh.faces[p["trunk"][0]][1][0]]
         nn += np.outer(n, n); nd += n * (n[0] * v0[0] + n[1] * v0[2])
-    ax, az = np.linalg.solve(nn, nd)
+    # (solved here, not by LAPACK, whose last bits are the processor's: ax may lie halfway between two units)
+    (a, b), (c, d) = nn.tolist()
+    ax, az = ((d * nd[0] - b * nd[1]) / (a * d - b * c), (a * nd[1] - c * nd[0]) / (a * d - b * c))
     ab = (B[0] - A[0], B[2] - A[2])
     along = ((ax - A[0]) * ab[0] + (az - A[2]) * ab[1]) / (ab[0] ** 2 + ab[1] ** 2)
     texel = math.hypot(*ab) / w

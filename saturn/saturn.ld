@@ -78,6 +78,7 @@ SECTIONS
                                             code every frame runs, which they don't move */
         *(.slivers)                      /* room faces seen at a low angle, as two triangles (renderer/facesroom.s) */
         *(.unpause)                      /* the inventory's opening and closing (saturn/render.cpp): moves nothing */
+        *(.fly)                          /* FLY=1 builds' own (openlara/room.h, saturn/main.cpp) */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;
     } > HWRAM

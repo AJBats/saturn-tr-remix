@@ -85,7 +85,7 @@ def fit(colours, weights, count, rounds=25):
     keep = (v * WEIGHTS).sum(1) > 0
     d = v[keep] / np.maximum(v[keep].max(1, keepdims=True), 1e-9)
     seeds = []
-    for i in np.argsort(-w[keep]):
+    for i in np.argsort(-w[keep], kind="stable"):
         if len(seeds) == count:
             break
         if not seeds or min(np.abs(d[i] - s).max() for s in seeds) >= 0.12:

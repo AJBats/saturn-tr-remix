@@ -73,9 +73,8 @@ def short(path, n=PATH_CHARS):
     return path if len(path) <= n else DOTS + path[-(n - len(DOTS)):]
 
 
-def default_out(release):
-    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
-    return os.path.join(base, f"Tomb Raider Saturn - {release}")
+def default_base():
+    return os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
 
 
 class Slot:
@@ -168,7 +167,7 @@ class App:
         self.building = False
         self.asking = False         # a Linux desktop dialog is up
         self.locked = False         # no dialog to show: the window points to the terminal instead
-        self.out = default_out(self.release)
+        self.base = default_base()  # the folder the disc's own goes in
         c = COLOURS
         root = self.root
         root.title(f"Tomb Raider Saturn - {self.release} - disc builder")
@@ -198,9 +197,17 @@ class App:
                            (48, 44, 40), c["gold"], discbuild.check_saturn, False)
         self.saturn.frame.pack(fill="x")
         self.ps1 = Slot(self, body, "PlayStation disc",
-                        f"{self.known['ps1']['name']}: optional, for its sound effects and colours",
+                        f"{self.known['ps1']['name']}: optional, for its sound effects, videos and colours",
                         (26, 26, 30), "#9aa0a6", discbuild.check_ps1, True)
         self.ps1.frame.pack(fill="x", pady=(10, 0))
+
+        self.debug = tk.BooleanVar(root, False)
+        self.debug_box = tk.Checkbutton(body, text="Debug build (fly, invincible, FPS, every level)", variable=self.debug,
+                                        command=self.show_out, font=(FONT, 9), bg=c["bg"], fg=c["text"],
+                                        activebackground=c["bg"], activeforeground=c["text"], selectcolor=c["panel"],
+                                        disabledforeground=c["muted"], relief="flat", bd=0, highlightthickness=0,
+                                        anchor="w")
+        self.debug_box.pack(fill="x", pady=(12, 0))
 
         where = tk.Frame(body, bg=c["bg"])
         where.pack(fill="x", pady=(14, 0))
@@ -259,7 +266,8 @@ class App:
         self.go.configure(state="normal" if ready else "disabled", bg=c["gold"] if ready else c["line"])
         for w in (self.saturn, self.ps1):
             w.enable(idle)
-        self.change.configure(state="normal" if idle else "disabled")
+        for w in (self.change, self.debug_box):
+            w.configure(state="normal" if idle else "disabled")
         if self.building:
             return
         if not self.saturn.ok:
@@ -267,8 +275,8 @@ class App:
         elif self.ps1.path and not self.ps1.ok:
             text = "Choose another PlayStation rip, or leave it out."
         else:
-            text = "Ready: " + ("with the PlayStation's sound effects and colours." if self.ps1.ok
-                                else "with the Saturn's own sound effects.")
+            text = "Ready: " + ("with the PlayStation's sound effects, videos and colours." if self.ps1.ok
+                                else "the Saturn disc alone.")
         self.state.configure(text=text, fg=COLOURS["muted"])
 
     def ask(self, then, title, folder=False, start=None):
@@ -325,7 +333,7 @@ class App:
                 w.configure(image=self.photo(dimmed(pictures[w].disc)))
             elif isinstance(w, (tk.Label, tk.Text)):
                 w.configure(fg=c["dim"])
-            elif isinstance(w, tk.Button):
+            elif isinstance(w, (tk.Button, tk.Checkbutton)):
                 w.configure(state="disabled", disabledforeground=c["dim"], bg=c["panel"], cursor="")
         self.head.itemconfigure(self.banner, image=self.photo(dimmed(art.banner(WIDTH, 170))))
         for item in self.head.find_all():
@@ -351,7 +359,7 @@ class App:
                            f'    --ps1 "<your PlayStation rip>.cue" \\\n'
                            f'    --out "<folder for the disc>"\n', "cmd")
         text.insert("end", "\nPut your own paths between the quotes. --ps1 is optional: leave that line out and the "
-                           "disc keeps the Saturn's own sound effects. A .zip of a rip works in place of its .cue. "
+                           "disc is made from the Saturn's alone. A .zip of a rip works in place of its .cue. "
                            "README.txt has more.\n\n")
         text.insert("end", "This window needs your desktop's file dialog (the desktop portal, zenity or kdialog), "
                            "and this system has none.", "note")
@@ -371,8 +379,16 @@ class App:
         self.ask(self.picked_out, "Where should the disc go?", folder=True, start=os.path.dirname(self.out))
 
     def picked_out(self, folder):
-        self.out = os.path.join(folder, os.path.basename(default_out(self.release)))
+        self.base = folder
+        self.show_out()
+
+    def show_out(self):
         self.where.configure(text=short(self.out))
+
+    @property
+    def out(self):
+        """The disc's folder, a debug build's its own."""
+        return os.path.join(self.base, f"Tomb Raider Saturn - {self.release}" + (" debug" if self.debug.get() else ""))
 
     def open_out(self):
         try:
@@ -391,11 +407,11 @@ class App:
         self.open.pack_forget()
         self.bar.configure(value=0)
         self.refresh()
-        self.state.configure(text="Building" + DOTS + " (a few minutes)", fg=COLOURS["text"])
+        self.state.configure(text="Building" + DOTS + (" (the PlayStation's videos take a while)" if self.ps1.ok else ""), fg=COLOURS["text"])
         threading.Thread(target=self._build, args=(self.saturn.path, self.ps1.path if self.ps1.ok else None,
-                                                   self.out), daemon=True).start()
+                                                   self.out, self.debug.get()), daemon=True).start()
 
-    def _build(self, saturn, ps1, out):
+    def _build(self, saturn, ps1, out, debug):
         log = None
         try:
             os.makedirs(out, exist_ok=True)
@@ -410,7 +426,8 @@ class App:
                 detail(text)
                 self.events.put((self.write_log, text))
 
-            cue = discbuild.build(saturn, ps1, out, say, lambda d, t: self.events.put((self.progress, d / t)), detail)
+            cue = discbuild.build(saturn, ps1, out, say, lambda d, t: self.events.put((self.progress, d / t)), detail,
+                                  debug=debug)
             self.events.put((self.finished, cue, None))
         except discbuild.Failed as e:
             self.events.put((self.finished, None, str(e)))
