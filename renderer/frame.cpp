@@ -421,6 +421,13 @@ static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const
     return end;
 }
 
+static __attribute__((section(".blockdraw"), noinline)) void frameLeadBack(int32_t &by)
+{
+    gMeshList.heads += by;
+    gMeshList.tails += by;
+    by = 0;
+}
+
 void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
 {
     if (set->back & FACE_NEAR_CUT)
@@ -1065,18 +1072,20 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     uint32_t madeEnd = 0;
     uint32_t leadEnd = 0;               // frameLead's
     int32_t lead = 0;
+    uint32_t stop = 0;                  // the draw that either ends at, whichever's first
     for (uint32_t i = 0; i < drawCount; i++)
     {
-        if (i == leadEnd)
+        if (i == stop)
         {
-            gMeshList.heads += lead;
-            gMeshList.tails += lead;
-            lead = 0;
-        }
-        if (i == madeEnd)
-        {
-            madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
-            verticesDraws(i, madeEnd, made, s.masterWait);
+            if (lead && i == leadEnd) {
+                frameLeadBack(lead);
+            }
+            if (i == madeEnd)
+            {
+                madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
+                verticesDraws(i, madeEnd, made, s.masterWait);
+            }
+            stop = lead && leadEnd < madeEnd ? leadEnd : madeEnd;
         }
         if (!slaveEnd && shared->roomsDone) {
             slaveEnd = ticksCycles(t0, ticks());
@@ -1106,12 +1115,20 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         uint32_t mode = inside ? MESH_INSIDE : 0;
         if (d.flags & (FACE_WATER | FACE_ON_TOP | FACE_GRID))
         {
-            const bool asOne = (d.flags & LEAD_FLAGS) == LEAD_ASKED;
-            if (asOne && !lead) {
-                leadEnd = frameLead(draws, drawCount, i, lead);
+            mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0);
+            if (d.flags & FACE_GRID)
+            {
+                if ((d.flags & LEAD_FLAGS) != LEAD_ASKED) {
+                    mode |= MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT;
+                }
+                else if (!lead)
+                {
+                    leadEnd = frameLead(draws, drawCount, i, lead);
+                    if (leadEnd < stop) {
+                        stop = leadEnd;
+                    }
+                }
             }
-            mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                    ((d.flags & FACE_GRID) && !asOne ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
         }
         const bool windowed = posed && d.count;     // draws.s .Ldraw gives none for the whole frame
         if (windowed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode))
@@ -1122,8 +1139,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             frameUnionMark(first, (Command*)gMeshList.cmd);
         }
     }
-    gMeshList.heads += lead;
-    gMeshList.tails += lead;
+    if (lead) {
+        frameLeadBack(lead);
+    }
     frameHintsPlace(true, s.masterWait);
     shared->hintsFree = 1;
 #ifndef RENDER_LAB
