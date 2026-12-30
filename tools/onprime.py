@@ -31,9 +31,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from maintree import MAIN, ROOT  # noqa: E402
+import homerig  # noqa: E402
 
-# by address: this PC often fails to find Prime by its name; the sign-in Windows keeps is for exactly this
-SHARE = os.environ.setdefault('PRIME_SHARE', r'\\192.168.50.27\SaturnRunner')
 THERE = 'tools/onprime_there.py'
 NM = 'toolchain/gcc-14.2.0/sh2eb-elf/bin'
 ALWAYS = ['tools/mednafen/mednafen_pgo.exe', 'tools/mednafen/src/mednafen.exe', 'build/trace_home/mednafen.cfg',
@@ -205,13 +204,16 @@ def main():
     a.command = argv[at + 1:]
     if not a.command:
         sys.exit('onprime.py: no script after --')
+    if not a.dry and not os.environ.get('PRIME_SHARE'):     # prime.py reads it too
+        # by address: this PC often fails to find Prime by its name; the sign-in Windows keeps is for exactly this
+        os.environ['PRIME_SHARE'] = homerig.setting('prime_share')
     if a.make and subprocess.run(['make', '-j4', 'disc'] + a.make.split(), cwd=ROOT).returncode:
         sys.exit('onprime.py: the build failed, nothing was sent')
     names = [n for n in a.each.split(',') if n] or ['']
     if a.dry:
         print(json.dumps(job(a, names[0]), indent=1))
         return
-    share = os.path.join(SHARE, 'prime.py')
+    share = os.path.join(os.environ['PRIME_SHARE'], 'prime.py')
     try:
         with open(share, 'rb') as f:
             text = f.read()

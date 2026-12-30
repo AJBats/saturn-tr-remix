@@ -90,5 +90,11 @@ The Saturn is still the last word on anything that ships.
     python -I tools/satqueue.py play | done                    someone is playing on the Saturn | has finished
     python -I tools/satqueue.py run [--then FOLDER]            all of them, about 3 minutes each, FOLDER's disc back on the card after
 
+Runs of every project wait in one line for the Saturn (hw.py `lock_take`, `held`), first come, first served. Each run holds it for
+itself alone, so between two of ours another project's run gets its turn. Every run copies its own disc and starts from power-off, so
+what ran in between doesn't show in its numbers. `hw.py lock` says who has it and who waits. A Saturn that is on with nobody holding
+it may be somebody's game: the line waits till it's off, unless the run that left it on is known to have died. A run that started a
+game for somebody passes its hold on with `hw.lock_hand_over`. Tests, no Saturn needed: tools/test_turns.py, test_hw.py, test_satqueue.py.
+
 VDP1's prices are 0 in satmodel.py: at the calibrated ones a list misses its vertical blank and the wait counts as
 the master's work. Compare runs at one setting only.
