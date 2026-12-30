@@ -464,6 +464,7 @@ void renderSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room
 void renderRoomSprite(int32 vx, int32 vy, int32 vz, int32 vg, int32 index, bool room) {}
 void renderObjectsRoom(int32 room) {}
 bool renderItemUnseen(int32 item) { return false; }
+void renderPickupNear(const ItemObj* item) {}
 void renderLevelLow() {}
 void renderGlyph(int32 vx, int32 vy, int32 index) {}
 void renderScreenSprite(int32 vx, int32 vy, int32 scale, int32 index, bool glyph) {}
