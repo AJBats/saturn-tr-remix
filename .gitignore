@@ -15,7 +15,7 @@ local.mk
 # Claude Code's agent worktrees
 .claude/
 # this home's machines (tools/homerig.py): lies in the user's folder, and never belongs here
-.saturn-rig.json
+.saturn-rig*
 # strays: an assembler run with no output named, a browser tool's crash log
 a.out
 debug.log

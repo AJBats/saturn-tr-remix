@@ -1,6 +1,6 @@
 """Tests the one line for the Saturn (hw.py lock_take, satqueue.py run) with real processes and no Saturn touched:
     python -I tools/test_turns.py [OLD_HW.PY]
-Everything goes on in a throwaway %LOCALAPPDATA%, so the real reservation is never read or written. OLD_HW.PY: another
+Everything goes on in a throwaway folder (SATURN_RIG, %LOCALAPPDATA%), so the real reservation is never read or written. OLD_HW.PY: another
 project's older copy, to check that it and the line get along; without it, the last one from before the line."""
 import json
 import os
@@ -13,6 +13,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = tempfile.mkdtemp(prefix='test_turns_')
 os.environ['LOCALAPPDATA'] = ROOT
+os.environ['SATURN_RIG'] = os.path.join(ROOT, 'rig.json')
 os.environ.pop('TOMB_HW_NAME', None)
 sys.path.insert(0, HERE)
 import hw  # noqa: E402
@@ -27,7 +28,7 @@ sys.path.insert(0, sys.argv[1])
 import hw
 assert hw.LOCK_FILE.startswith({ROOT!r})
 hw.LINE_GONE_S = 6
-ON = os.path.join(os.environ['LOCALAPPDATA'], 'on')
+ON = {os.path.join(ROOT, 'on')!r}
 hw.PLUG_LOOK_S = 1
 hw.status = lambda: {{'apower': 8.0 if os.path.exists(ON) else 0.0}}
 def say(text):
@@ -109,8 +110,7 @@ def job(name, seconds, wait=5, copy=HERE):
 
 
 def cli(*args, copy=HERE):
-    how = [cli_py, copy] if copy == HERE else [os.path.join(copy, 'hw.py')]
-    r = subprocess.run([sys.executable, '-I', *how, 'lock', *args], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, '-I', cli_py, copy, 'lock', *args], capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -330,8 +330,10 @@ else:
     text = subprocess.run(['git', '-C', HERE, 'show', 'db69906:tools/hw.py'], capture_output=True, check=True).stdout
     with open(os.path.join(old, 'hw.py'), 'wb') as f:
         f.write(text)
-if os.path.exists(os.path.join(HERE, 'maintree.py')):
-    shutil.copy2(os.path.join(HERE, 'maintree.py'), old)
+for needs in ('maintree.py', 'homerig.py'):
+    theirs = os.path.join(os.path.dirname(sys.argv[1]) if len(sys.argv) > 1 else HERE, needs)
+    if os.path.exists(theirs):
+        shutil.copy2(theirs, old)
 code, text = cli('OLD', '--why', 'an older copy', copy=old)
 check('an older copy takes a free Saturn', code == 0 and hw.holder_of(state()) == 'OLD', text)
 b = job('B', 0.5)
@@ -340,7 +342,7 @@ code, text = cli(copy=old)
 check('reads the hold, and leaves the line as it was', 'OLD holds' in text and [w['who'] for w in state()['line']] == ['B'], text)
 code, text = cli('OLD2', '--why', 'another', copy=old)
 check('is refused while another holds it', code == 1, text)
-subprocess.run([sys.executable, '-I', os.path.join(old, 'hw.py'), 'unlock', 'OLD'], capture_output=True)
+subprocess.run([sys.executable, '-I', cli_py, old, 'unlock', 'OLD'], capture_output=True)
 b.wait()
 check('and as it lets go, the line moves on', order(log(fresh=True)) == ['B'])
 a = job('A', 3)
@@ -348,6 +350,66 @@ until(lambda: log() == ['+A'])
 code, text = cli('OLD', '--why', 'an older copy', '--wait', '1', copy=old)
 a.wait()
 check("an older copy waits for this one's hold", code == 0 and hw.holder_of(state()) == 'OLD', text)
+hw.lock_release('OLD')
+
+
+# Windows gives an app, and all it starts, its own copy of what lies in %LOCALAPPDATA%: an older copy there
+APP = os.path.join(ROOT, 'Packages', 'an app', 'LocalCache', 'Local')
+THERE = os.path.join(APP, hw.OLD_LOCK)
+STALE = dict(who='long gone', why='a hold let go', minutes=30, until=0, since=time.time() - 4 * 86400)
+
+
+def there():
+    with open(THERE, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def put(record):
+    with open(THERE, 'w', encoding='utf-8') as f:
+        json.dump(record, f)
+
+
+def old_there(*args):
+    r = subprocess.run([sys.executable, '-I', cli_py, old, *args], capture_output=True, text=True,
+                       env=dict(os.environ, LOCALAPPDATA=APP))
+    return r.returncode, r.stdout + r.stderr
+
+
+log(fresh=True)
+os.makedirs(APP)
+for what, record in (('let go', STALE), ('past its time', dict(STALE, until=time.time() - 60)), ('no hold at all', {})):
+    put(record)
+    code, text = cli()
+    check(f'an old hold in an app\'s own copy, {what}: the Saturn is free', 'is free' in text and there() == record, (text, there()))
+    check('  and is taken', hw.lock_take('T', '', 1, 0) and hw.holder_of(there()) == 'T')
+    hw.lock_release('T')
+    check('  and let go there too', hw.holder_of(there()) is None)
+code, text = old_there('lock', 'OLD', '--why', 'x')
+check('an older copy in the app has the Saturn', code == 0, text)
+check('nobody else gets it, and its hold is left as it is', not hw.lock_take('T', '', 1, 0) and hw.holder_of(there()) == 'OLD')
+b = job('B', 4)
+in_line('B')
+code, text = old_there('lock', 'OLD', '--why', 'renewed')
+check('it can start its time again', code == 0 and hw.holder_of(state()) == 'OLD', text)
+old_there('unlock', 'OLD')
+until(lambda: log() == ['+B'])
+code, text = old_there('lock', 'OLD', '--why', 'x')
+check('once it lets go the line moves on, and it is refused in turn', code == 1 and 'B' in text, text)
+c = subprocess.Popen([sys.executable, '-I', job_py, HERE, 'C', '0.2', '5'], env=dict(os.environ, LOCALAPPDATA=APP),
+                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+in_line('C')
+b.wait(), c.wait()
+check('a run in the app stands in the same line', log(fresh=True) == ['+B', '-B', '+C', '-C'])
+hw.lock_take('T', '', 1, 0)
+with open(THERE, encoding='utf-8') as f:
+    mine = json.load(f)
+put(dict(mine, until=0))        # an older copy let go of what was taken here, under the same name
+check('let go by an older copy is let go', hw.holder_of(state()) is None)
+hw.lock_take('T', '', 1, 0)
+put(dict(STALE, who='other', since=time.time(), until=time.time() + 60))
+hw.lock_release('T')
+check("a hold of somebody else's there is not let go with ours", hw.holder_of(there()) == 'other' and hw.holder_of(state()) == 'other')
+put(STALE)
 
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f'\n{len(failures)} failed' if failures else '\nall passed')
