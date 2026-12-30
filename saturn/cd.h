@@ -31,6 +31,12 @@ int cdStreamStartFad(uint32_t fad, uint32_t sectors);
 // the stream's rest into a full buffer can wait a minute on a Saturn, and fail).
 void cdStreamStop();
 
+// After a read error (cdStatus says CD_STATUS_ERROR): the drive sent to frame address fad, where it pauses
+// (CD_STATUS_PAUSE) and a stream can start again, as Sega's developer note STN-5 has it.
+#define CD_STATUS_PAUSE     1
+#define CD_STATUS_ERROR     9
+int cdSeek(uint32_t fad);
+
 // The bytes the CD block hands over for each sector read from now on: CD_SECTOR_SIZE (the user data
 // of Mode 1 and Mode 2 Form 1 sectors), or CD_SECTOR_MODE2: a Mode 2 sector's 8-byte subheader, then
 // its 2328 bytes (in Form 2, 2324 of data and 4 of EDC). cdRead and cdFind need CD_SECTOR_SIZE.

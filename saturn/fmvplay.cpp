@@ -244,6 +244,9 @@ static const FmvMemory* gMem;
 static uint32_t gSlots;             // sectors the ring holds
 static uint32_t gArrived;           // sectors moved in, from the stream's first
 static uint32_t gSectors;           // the stream's
+static uint32_t gFad;               // its first sector's frame address
+#define SLOTS_MOST      512
+static uint8_t gDamaged[SLOTS_MOST] FMV_TABLE;      // the ring's sectors that came in wrong, or never did
 static uint32_t gDoneTo;            // stream bytes before this are used
 static FmvStats* gStats;
 
@@ -327,6 +330,49 @@ static bool sectorGood(uint32_t sector)
     return e == ((stored >> 24) | ((stored >> 8) & 0xFF00) | ((stored << 8) & 0xFF0000) | (stored << 24));
 }
 
+// A drive that gave up on a sector, or went silent: sent back to it, then further on each time nothing more
+// comes. Sectors stepped over count as arrived, damaged, so every offset in the stream holds.
+#define DRIVE_QUIET     180         // vertical blanks without a sector: a stall that long is a failure
+#define DRIVE_SEEK      30          // the most its old status may outlast a seek
+static uint32_t gHeard;             // the vertical blank of its last sector or seek
+static uint32_t gStuckAt;           // where it was last sent back to
+static uint32_t gStep;              // sectors stepped over the last time
+static bool gSeeking;
+
+static void driveCheck(uint32_t room)
+{
+    const uint32_t v = fmvHostVblanks();
+    uint32_t where;
+    const int status = cdStatus(&where);
+    if (gSeeking && status == CD_STATUS_PAUSE)
+    {
+        gSeeking = false;
+        gHeard = v;
+        cdStreamStartFad(gFad + gArrived, gSectors - gArrived);
+        return;
+    }
+    if (v - gHeard < (status != CD_STATUS_ERROR ? DRIVE_QUIET : gSeeking ? DRIVE_SEEK : 0))
+        return;
+    if (gArrived != gStuckAt) {
+        gStep = 0;
+    }
+    else
+    {
+        gStep = gStep ? gStep * 2 : 1;
+        gStep = gStep < 32 ? gStep : 32;
+        for (uint32_t i = 0; i < gStep && room && gArrived < gSectors; i++, room--) {
+            gDamaged[gArrived++ % gSlots] = 1;
+        }
+    }
+    gStuckAt = gArrived;
+    gHeard = v;
+    if (gArrived < gSectors)
+    {
+        cdSeek(gFad + gArrived);
+        gSeeking = true;
+    }
+}
+
 static void moveSectors()
 {
     gLive.where = FMV_AT_READY;
@@ -346,7 +392,15 @@ static void moveSectors()
     n = n < toEnd ? n : toEnd;
     n = n < MOVE_MOST ? n : MOVE_MOST;
     if (!n)
+    {
+        if (ready || !room || gArrived == gSectors) {
+            gHeard = fmvHostVblanks();
+        } else {
+            driveCheck(room);
+        }
         return;
+    }
+    gHeard = fmvHostVblanks();
     uint32_t t = fmvHostCycles();
     gLive.where = FMV_AT_BEGIN;
     int ret = cdTransferBegin(n);
@@ -369,7 +423,9 @@ static void moveSectors()
     cdTransferEnd();
     for (uint32_t k = 0; k < n; k++)
     {
-        if (!sectorGood(gArrived + k))
+        const bool good = sectorGood(gArrived + k);
+        gDamaged[(gArrived + k) % gSlots] = !good;
+        if (!good)
         {
             if (!gLive.edcBad++) {
                 gLive.edcFirst = gArrived + k;
@@ -410,6 +466,9 @@ static void streamCopy(void* dst, uint32_t offset, uint32_t bytes)
 #define KIND_FRAME      1
 #define KIND_SOUND      2
 #define QUEUE           256
+#ifndef FMV_PREROLL
+#define FMV_PREROLL     120         // vertical blanks of the stream in before it starts (tools/fmvpack.py's PREROLL)
+#endif
 
 struct Pending
 {
@@ -423,13 +482,32 @@ static uint32_t gQueueHead, gQueueTail;
 static uint32_t gParse;             // the next item's offset
 static bool gEnded;
 static uint32_t gSoundWr;           // CRING bytes written, unwrapped
+static uint32_t gFrames;            // the stream's
+static uint32_t gNextFrame, gNextSound;     // the numbers the next items should have
+static bool gLost;                  // the next item's place isn't known: looked for
+static bool gMute;                  // sound left out until its prediction starts afresh
+#define SOUND_RESET     11          // chunks, tools/fmvpack.py's
+#define SOUND_QUIET     2068        // bytes of a chunk of silence: 16 blocks of a zero header and 128 zeros
+#define SOUND_MOST      4200        // more than the largest chunk
+#define ITEMS_LOST      256         // more in a row than a disc loses
 
 static void doneTo()
 {
     gDoneTo = gQueueHead != gQueueTail ? gQueue[gQueueHead % QUEUE].at - ITEM : gParse;
 }
 
-// A sound chunk into the packed ring, if there's room: whether it went.
+// Whether any of these bytes of the stream lie in a damaged sector
+static bool damaged(uint32_t offset, uint32_t bytes)
+{
+    for (uint32_t s = offset / PAYLOAD; s * PAYLOAD < offset + bytes; s++)
+    {
+        if (gDamaged[s % gSlots])
+            return true;
+    }
+    return false;
+}
+
+// A sound chunk into the packed ring (offset 0: a silent one), if there's room: whether it went.
 static bool soundChunk(uint32_t offset, uint32_t bytes)
 {
     uint32_t rd = soundLong(SHARED + S_RD);
@@ -444,6 +522,14 @@ static bool soundChunk(uint32_t offset, uint32_t bytes)
         pos = 0;
     }
     volatile uint16_t* dst = soundWord(CRING + pos);
+    if (!offset)
+    {
+        for (uint32_t i = 0; i < bytes / 2; i++) {
+            dst[i] = i == 0 ? bytes : i == 1 ? bytes - 4 : 0;
+        }
+        gSoundWr += bytes;
+        bytes = 0;
+    }
     while (bytes)
     {
         uint32_t sector = offset / PAYLOAD;
@@ -462,35 +548,90 @@ static bool soundChunk(uint32_t offset, uint32_t bytes)
     return true;
 }
 
+// A frame in line, if there's room: whether it went. Without bytes: one that was lost.
+static bool queueFrame(uint32_t bytes)
+{
+    if (gQueueTail - gQueueHead == QUEUE)
+        return false;
+    Pending& p = gQueue[gQueueTail++ % QUEUE];
+    p.at = gParse + ITEM;
+    p.bytes = bytes;
+    p.number = gNextFrame++;
+    return true;
+}
+
+// Whether an item's header can be the next's, some items lost before it
+static bool plausible(const uint32_t* head)
+{
+    const uint32_t kind = head[0] >> 24, bytes = head[0] & 0xFFFFFF;
+    if (kind == KIND_FRAME)
+        return bytes && bytes <= gMem->frameBytes && head[1] < gFrames && head[1] - gNextFrame < ITEMS_LOST;
+    return kind == KIND_SOUND && bytes && bytes <= SOUND_MOST && head[1] - gNextSound < ITEMS_LOST;
+}
+
 static void parse()
 {
     while (!gEnded)
     {
-        if (arrivedBytes() < gParse + ITEM)
+        uint32_t head[2] = { KIND_END << 24, 0 };
+        if (arrivedBytes() >= gParse + ITEM)
+        {
+            if (damaged(gParse, ITEM))
+            {
+                gLost = true;
+                gParse = (gParse / PAYLOAD + 1) * PAYLOAD;
+                doneTo();
+                continue;
+            }
+            streamCopy(head, gParse, ITEM);
+            if (gLost && !plausible(head))
+            {
+                gParse += 4;
+                doneTo();
+                continue;
+            }
+            gLost = false;
+        }
+        else if (gArrived < gSectors)
             return;
-        uint32_t head[2];
-        streamCopy(head, gParse, ITEM);
-        uint32_t kind = head[0] >> 24, bytes = head[0] & 0xFFFFFF;
+        const uint32_t kind = head[0] >> 24, bytes = head[0] & 0xFFFFFF, number = head[1];
         if (kind == KIND_END)
         {
+            while (gNextFrame < gFrames)
+            {
+                if (!queueFrame(0))
+                    return;
+            }
             gEnded = true;
             return;
         }
-        if (arrivedBytes() < gParse + ITEM + bytes)
+        if (arrivedBytes() < gParse + ITEM + bytes && gArrived < gSectors)
             return;
+        const bool bad = damaged(gParse + ITEM, bytes);
         if (kind == KIND_SOUND)
         {
-            if (!soundChunk(gParse + ITEM, bytes))
+            // silence for what was lost, and on to where the prediction starts from nothing
+            while (gNextSound < number)
+            {
+                if (!soundChunk(0, SOUND_QUIET))
+                    return;
+                gNextSound++;
+                gMute = true;
+            }
+            gMute = bad || (gMute && number % SOUND_RESET);
+            if (!(gMute ? soundChunk(0, SOUND_QUIET) : soundChunk(gParse + ITEM, bytes)))
                 return;
+            gNextSound++;
         }
         else if (kind == KIND_FRAME)
         {
-            if (gQueueTail - gQueueHead == QUEUE)
+            while (gNextFrame < number)
+            {
+                if (!queueFrame(0))
+                    return;
+            }
+            if (!queueFrame(bad ? 0 : bytes))
                 return;
-            Pending& p = gQueue[gQueueTail++ % QUEUE];
-            p.at = gParse + ITEM;
-            p.bytes = bytes;
-            p.number = head[1];
         }
         gParse += ITEM + ((bytes + 3) & ~3u);
         doneTo();
@@ -507,6 +648,7 @@ struct Job
 };
 
 static Job gJob;
+static bool gHold;                  // a frame was lost: the picture stays until the next keyframe
 
 static void* book(int32_t cpu)
 {
@@ -603,16 +745,20 @@ static void prepare(const Pending& p, int32_t hiddenHalf)
     uint32_t t0 = fmvHostCycles();
     gLive.where = FMV_AT_COPY;
     streamCopy(gMem->frame, p.at, (p.bytes + 3) & ~3u);
+    gHold = !p.bytes || (gHold && gMem->frame[0]);      // a keyframe's first byte is 0
     uint32_t t1 = fmvHostCycles();
-    const int32_t split = splitAt(gMem->frame, p.bytes);
-    gJob.frame = gMem->frame;
-    gJob.bytes = p.bytes;
-    gJob.first = split;
-    fmvHostSlaveRun(slaveDecode, &gJob);
-    gLive.where = FMV_AT_DECODE;
-    decode(gMem->frame, p.bytes, 0, 0, split);
-    gLive.where = FMV_AT_SLAVE;
-    fmvHostSlaveWait();
+    if (!gHold)
+    {
+        const int32_t split = splitAt(gMem->frame, p.bytes);
+        gJob.frame = gMem->frame;
+        gJob.bytes = p.bytes;
+        gJob.first = split;
+        fmvHostSlaveRun(slaveDecode, &gJob);
+        gLive.where = FMV_AT_DECODE;
+        decode(gMem->frame, p.bytes, 0, 0, split);
+        gLive.where = FMV_AT_SLAVE;
+        fmvHostSlaveWait();
+    }
     gLive.where = FMV_AT_VRAM;
     uint32_t t2 = fmvHostCycles();
     // a line's pixels: 320 32-bit words in 24-bit (the bitmap's lines 2 KB apart), 160 in 15-bit (1 KB)
@@ -660,7 +806,10 @@ static void onVblank()
         gSounding = true;
     }
     if (gSounding) {
-        *(volatile uint32_t*)(SOUND_RAM + SHARED + S_PLAY) = (v - gKeyon) * gSamplesPer100 / 100;
+        const uint32_t play = (v - gKeyon) * gSamplesPer100 / 100;
+        *(volatile uint32_t*)(SOUND_RAM + SHARED + S_PLAY) = play;
+        // silent where the sound ran out: the slots would play their rings' old sound again
+        SCSP_MIXER = (1 << 9) | (int32_t(soundLong(SHARED + S_DECODED) - play) > 0 ? 0xF : 0);
     }
     // the one-buffer picture shows a frame once its top half went in during the field before
     if (gFlipAt >= 0 && int32_t(v - uint32_t(gFlipAt)) >= 0 && (!gRace || gTopCopied))
@@ -724,6 +873,8 @@ static uint32_t due(uint32_t k)
 {
     return gKeyon + (k * (STREAM_RATE * 100 / 15) + gSamplesPer100 - 1) / gSamplesPer100;
 }
+
+#define GIVE_UP         360         // vertical blanks with no new picture: the video ends there
 
 // --- playing ----------------------------------------------------------------------------------------------
 
@@ -789,12 +940,21 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
         return false;
 
     gSlots = mem.ringBytes / SECTOR_BYTES;
+    gSlots = gSlots < SLOTS_MOST ? gSlots : SLOTS_MOST;
     gArrived = gDoneTo = 0;
     gSectors = sectors;
     gQueueHead = gQueueTail = 0;
     gParse = HEADER;
     gEnded = false;
     gSoundWr = 0;
+    gFad = fad + first;
+    gFrames = frames;
+    gNextFrame = gNextSound = 0;
+    gLost = gMute = gHold = gSeeking = false;
+    gStuckAt = 0xFFFFFFFF;
+    for (uint32_t i = 0; i < WIDTH * lines; i++) {
+        mem.picture[i] = 0x80000000;    // black, should the first frames be lost
+    }
     gFlipAt = -1;
     gShown = -1;
     gHalf = 0;
@@ -805,11 +965,12 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
     gSamplesPer100 = VDP2_TVSTAT & TVSTAT_PAL ? SAMPLES_PAL : SAMPLES_NTSC;
     mode(int32_t(lines), tall);
     soundStart();
-    if (cdSectorBytes(CD_SECTOR_MODE2) != 0 || cdStreamStartFad(fad + first, sectors) != 0)
+    if (cdSectorBytes(CD_SECTOR_MODE2) != 0 || cdStreamStartFad(gFad, sectors) != 0)
     {
         cdSectorBytes(CD_SECTOR_SIZE);
         return false;
     }
+    gHeard = gLive.loop = fmvHostVblanks();
     fmvHostOnVblank(onVblank);
     if (gRace) {
         fmvHostOnLine(onLine, gTop + int32_t(lines) / 2 + 2);
@@ -818,6 +979,8 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
     const uint32_t start = fmvHostVblanks();
     uint32_t looked = start - 1;
     uint32_t next = 0;              // the frame to prepare next
+    int32_t shown = -1;
+    uint32_t shownAt = start;
     bool prepared = false;
     const uint32_t samples = frames * STREAM_RATE / 15;
     bool skipped = false;
@@ -825,6 +988,14 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
     {
         gLive.where = FMV_AT_LOOP;
         uint32_t v = fmvHostVblanks();
+        gLive.loop = v;
+        if (gShown != shown)
+        {
+            shown = gShown;
+            shownAt = v;
+        }
+        if (v - shownAt >= GIVE_UP)
+            break;
         if (v != looked)
         {
             looked = v;
@@ -853,7 +1024,7 @@ bool fmvPlayStream(const char* name, const FmvMemory& mem, bool skippable, int32
         {
             // a second of the stream in, the first frame ready, sound decoded ahead: the sound and the
             // first frame start together, in the next vertical blank
-            if (prepared && v - start >= 60 && soundLong(SHARED + S_DECODED) >= 8192)
+            if (prepared && v - start >= FMV_PREROLL && soundLong(SHARED + S_DECODED) >= 8192)
             {
                 gKeyon = v + (gRace ? 2 : 1);     // the one-buffer picture's top half goes in a field ahead
                 gDue = gKeyon;

@@ -11,6 +11,32 @@ EWRAM_DATA int32 dynSectorsCount;
 EWRAM_DATA int32 dynSectorsMax;
 //#endif
 
+#ifdef FLY_TEST
+#define LARA_SAFE (gFly || gInvincible)     // nothing kills her outright either (common.h FLY_TEST)
+// Set while a flying Lara moves: the CPU she moves on, so the other's reads of the rooms are as ever. Her floors
+// are then the level's own, no push block, bridge or trap door in them; the triggers on them still go off.
+EWRAM_DATA static const CpuState* gFlyPass;
+#define FLY_PASS (gFlyPass == cpuState())
+
+// The level's own sector for one a door or a block has changed (Room::modify)
+__attribute__((noinline, section(".fly"))) static const Sector* flySector(const Sector* sector)
+{
+    if (sector < dynSectors || sector >= dynSectors + dynSectorsCount)
+        return sector;
+    for (int32 i = 0; i < level.roomsCount; i++)
+    {
+        const Room* room = rooms + i;
+        if (room->sectors != room->data.sectors && sector >= room->sectors &&
+            sector < room->sectors + room->info->xSectors * room->info->zSectors) {
+            return room->data.sectors + (sector - room->sectors);
+        }
+    }
+    return sector;
+}
+#else
+#define LARA_SAFE false
+#endif
+
 const Sector* Sector::getSectorBelow(int32 posX, int32 posZ) const
 {
     if (roomBelow == NO_ROOM)
@@ -30,6 +56,11 @@ int32 Sector::getFloor(int32 x, int32 y, int32 z) const
     gLastFloorData = NULL;
 
     const Sector* lowerSector = getSectorBelow(x, z);
+#ifdef FLY_TEST
+    if (FLY_PASS) {
+        lowerSector = flySector(lowerSector);
+    }
+#endif
 
     int32 floor = lowerSector->floor << 8;
 
@@ -188,6 +219,9 @@ void Sector::getTriggerFloorCeiling(int32 x, int32 y, int32 z, int32* floor, int
 
                     if (FD_ACTION(trigger) == TRIGGER_ACTION_ACTIVATE_OBJECT)
                     {
+                    #ifdef FLY_TEST
+                        if (!FLY_PASS)
+                    #endif
                         items[FD_ARGS(trigger)].getItemFloorCeiling(x, y, z, floor, ceiling);
                     }
 

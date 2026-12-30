@@ -1432,7 +1432,7 @@ struct MidasHand : Object
         if ((lara->flags & ITEM_FLAG_GRAVITY) || lara->state != Lara::STATE_STOP)
             return;
 
-        if (abs(lara->pos.x - pos.x) < 512 && abs(lara->pos.z - pos.z) < 512)
+        if (abs(lara->pos.x - pos.x) < 512 && abs(lara->pos.z - pos.z) < 512 && !LARA_SAFE)
         {
             lara->animSet(level.models[ITEM_LARA_SPEC].animIndex + 1, false);
             lara->state = lara->goalState = Lara::STATE_DEATH_MIDAS;
@@ -2273,7 +2273,7 @@ struct TrapBoulder : Object
             lara->hit(100, pos, 0);
             bleed(lara, 1, hSpeed);
         }
-        else if (lara->health > 0)
+        else if (lara->health > 0 && !LARA_SAFE)
         {
             if (lara->room != room)
             {
@@ -2533,7 +2533,7 @@ struct HammerHandle : Object
                 Lara* lara = getLara(pos);
                 vec3i h = headPos();
                 // under the head, at any height (retail's ThorsHandleControl, 06022c3c)
-                if (frameIndex - level.anims[animIndex].frameBegin > 30 && lara->health >= 0 &&
+                if (frameIndex - level.anims[animIndex].frameBegin > 30 && lara->health >= 0 && !LARA_SAFE &&
                     abs(lara->pos.x - h.x) < 520 && abs(lara->pos.z - h.z) < 520)
                 {
                     lara->pos.y = pos.y;

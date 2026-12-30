@@ -18,11 +18,14 @@ static bool gStatsDue;          // and before that shows the finished level's st
 EWRAM_DATA LevelStats gLevelStats;
 #ifdef FLY_TEST
 bool gFly;                      // common.h: swim mode, debug builds' START+R
-#ifdef TEST_FLY
+#if defined(TEST_FLY) && !defined(DEBUG_ROWS)
 bool gInvincible = true;        // common.h: Makefile FLY=1 from the start
 #else
 bool gInvincible;
 #endif
+#endif
+#ifdef DEBUG_ROWS
+bool gShowFps;
 #endif
 
 // Attract demos (retail's StartDemo 06011d48, ProcessDemoInput 06011f48, and
