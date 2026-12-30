@@ -115,8 +115,10 @@ OPEN_EXISTING = 3
 FSCTL_LOCK_VOLUME = 0x00090018
 FSCTL_DISMOUNT_VOLUME = 0x00090020
 
-LOCK_FILE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_saturn.json')
-LOCK_GATE = LOCK_FILE + '.gate'     # held for the moment of reading and writing LOCK_FILE
+# who holds the Saturn and who waits: beside the settings file, where every program sees the same one. Beside it lies a
+# .gate, held for the moment of reading and writing
+LOCK_FILE = os.path.join(os.path.dirname(homerig.FILE), '.saturn-rig-lock.json')
+OLD_LOCK = 'tomb_hw_saturn.json'    # its name where older copies of this file keep it (old_places)
 LOCK_MINUTES = 15
 TURN_MINUTES = 12 * 60      # how long a run with nobody at the machine waits for its turn
 LINE_LOOK_S = 2             # how often one in line looks whether it's its turn
@@ -150,51 +152,126 @@ def patiently(step):
             time.sleep(0.05)
 
 
-def read_lock():
+def old_places():
+    """Where copies of this file from before the record moved keep theirs: %LOCALAPPDATA%. Windows gives some apps, and all
+    they start, a private copy of a file there: a program sees its own app's, or the real one. Each is looked for by
+    every way there is, the real one through the PC's own share too, which leads past a private copy."""
+    local = os.path.expandvars('%LOCALAPPDATA%')
+    drive, rest = os.path.splitdrive(local)
+    folders = [local]
+    if len(drive) == 2:
+        folders.append(f'\\\\localhost\\{drive[0]}${rest}')
+    paths = [os.path.join(folder, OLD_LOCK) for folder in folders]
+    return paths + glob.glob(os.path.join(glob.escape(local), 'Packages', '*', 'LocalCache', 'Local', OLD_LOCK))
+
+
+def gate_shut(gate):
+    """Holds the gate's file for this program alone."""
+    import msvcrt
+
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            gate.seek(0)
+            return msvcrt.locking(gate.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            if time.monotonic() > deadline:
+                fail('another hw.py has held the lock file for 10 s')
+            time.sleep(0.05)
+
+
+def gate_open(gate):
+    import msvcrt
+
+    gate.seek(0)
+    msvcrt.locking(gate.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+out_of_reach = set()    # old places that can't be opened: said once
+
+
+def lock_places(gates):
+    """The record's file and the old ones, each once whatever its names, their gates held till gates ends. This file
+    always takes them in this order, the new one first; older copies take only their own."""
+    places, seen = [], set()
+    for path in [LOCK_FILE] + [p for p in old_places() if p not in out_of_reach]:
+        try:
+            gate = gates.enter_context(patiently(lambda: open(path + '.gate', 'a+')))
+        except OSError as e:
+            if path == LOCK_FILE:
+                raise
+            out_of_reach.add(path)
+            print(f"hw.py: can't look for an older copy's hold on the Saturn in {path}: {e}", file=sys.stderr)
+            continue
+        which = os.fstat(gate.fileno())
+        if (which.st_dev, which.st_ino) not in seen:
+            seen.add((which.st_dev, which.st_ino))
+            gate_shut(gate)
+            gates.callback(gate_open, gate)
+            places.append(path)
+    return places
+
+
+def read_record(path):
     try:
-        with open(LOCK_FILE, encoding='utf-8') as f:
-            return f.read()
-    except FileNotFoundError:
-        return ''
+        with open(path, encoding='utf-8') as f:
+            record = json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
-def write_lock(text):
-    with open(LOCK_FILE + '.tmp', 'w', encoding='utf-8') as f:
-        f.write(text)
-    os.replace(LOCK_FILE + '.tmp', LOCK_FILE)
+def write_record(path, record):
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(record, f)
+    os.replace(path + '.tmp', path)
+
+
+def hold_in(record):
+    return {k: v for k, v in record.items() if k != 'line'}
+
+
+def one_record(records):
+    """What the records (this file's own first, then the old places') say together: the hold that is on, if any is,
+    else the last one; and everyone in line."""
+    def same(a, b):
+        return (a.get('who'), a.get('since')) == (b.get('who'), b.get('since'))
+
+    # let go in one place is let go: an older copy lets go only in its own
+    live = [r for r in records if holder_of(r) and not any(same(r, q) and not q.get('until') for q in records)]
+    if live:
+        first = records[0] if records[0] in live else max(live, key=lambda r: r['until'])
+        hold = max((r for r in live if r['who'] == first['who']), key=lambda r: r['until'])
+    else:
+        hold = max(records, key=lambda r: (r.get('since', 0), not r.get('until')))
+    line = {}
+    for w in (w for r in records for w in r.get('line', [])):
+        if w['id'] not in line or w['seen'] > line[w['id']]['seen']:
+            line[w['id']] = w
+    return dict(hold_in(hold), line=list(line.values()))
 
 
 @contextlib.contextmanager
 def lock_state():
-    """The lock's record, to read and change; it's written back as the block ends, if it changed."""
-    import msvcrt
-
+    """The lock's record, to read and change; what the block changed is written as it ends, in the old places too, so
+    that an older copy sees a hold taken here. A hold that somebody else has in an old place is left as it is."""
     if 'WindowsApps' in sys.base_prefix:
-        fail("run it with the PC's own Python: the Microsoft Store's has a %LOCALAPPDATA% to itself, and in it a lock nobody else sees")
+        fail("run it with the PC's own Python, not the Microsoft Store's: that one sees files of its own in place of the PC's")
 
-    with open(LOCK_GATE, 'a+') as gate:
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                gate.seek(0)
-                msvcrt.locking(gate.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    fail('another hw.py has held the lock file for 10 s')
-                time.sleep(0.05)
-        try:
-            text = patiently(read_lock)
-            try:
-                state = json.loads(text)
-            except ValueError:
-                state = {}
-            yield state
-            if json.dumps(state) != text:
-                patiently(lambda: write_lock(json.dumps(state)))
-        finally:
-            gate.seek(0)
-            msvcrt.locking(gate.fileno(), msvcrt.LK_UNLCK, 1)
+    with contextlib.ExitStack() as gates:
+        places = lock_places(gates)
+        records = [patiently(lambda: read_record(path)) for path in places]
+        state = one_record(records)
+        before = json.loads(json.dumps(state))
+        yield state
+        for path, record in zip(places, records):
+            changed = dict(record)
+            if hold_in(state) != hold_in(before) and (holder_of(record) or state.get('who')) in (before.get('who'), state.get('who')):
+                changed = dict(hold_in(state), line=record.get('line', []))
+            if state['line'] != before['line']:
+                changed['line'] = state['line']
+            if changed != record:
+                patiently(lambda: write_record(path, changed))
 
 
 def holder_of(state):

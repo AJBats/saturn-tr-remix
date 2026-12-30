@@ -29,7 +29,7 @@ def holder():
 
 root = tempfile.mkdtemp(prefix='test_hw_')
 hw.LOCK_FILE = os.path.join(root, 'lock.json')
-hw.LOCK_GATE = hw.LOCK_FILE + '.gate'
+hw.old_places = lambda: []
 hw.power_off = lambda: switched_off.append(holder())
 hw.status = lambda: {'apower': 0.0}
 
