@@ -52,7 +52,8 @@ needs the lock held under that name, unless test does it all for you:
 Exits with 1 if the plug doesn't answer or the reading isn't what it should
 be. The plug is a Shelly Plug US Gen4 on the home network. Windows finds its
 name (mDNS) only most of the time, so its address is kept beside the lock
-(tomb_hw_plug.json in %LOCALAPPDATA%) and checked by the plug's own id; when
+(tomb_hw_plug.json in %LOCALAPPDATA%) and checked by the plug's own id, which
+~/.saturn-rig.json gives (tools/homerig.py: never in the repository); when
 neither that address nor the name answers, the home network is searched for it,
 and a call that fails is tried again before giving up.
 OBS holds the capture card, so pictures come through its WebSocket server
@@ -83,10 +84,9 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import homerig  # noqa: E402
 import maintree  # noqa: E402
 
-PLUG = 'shellyplugusg4-e8f60a7d5608.local'
-PLUG_ID = 'shellyplugusg4-e8f60a7d5608'     # what the plug says it is (Shelly.GetDeviceInfo)
 PLUG_CACHE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_plug.json')   # its last address, for every project
 PLUG_TRIES = 4      # calls before giving up; from the third on, the plug is looked for again
 
@@ -241,14 +241,20 @@ def held(name, why, wait=TURN_MINUTES):
             print(f'hw.py: the hold under {name} lapsed: the Saturn is left as it is', file=sys.stderr)
 
 
+def plug_id():
+    """What the plug says it is (Shelly.GetDeviceInfo); its name on the network is this with .local."""
+    return homerig.setting('plug_id')
+
+
 def plug_get(host, method, query='', timeout=5):
     with urllib.request.urlopen(f'http://{host}/rpc/{method}?{query}', timeout=timeout) as r:
         return json.load(r)
 
 
 def plug_is_ours(host, timeout=5):
+    ours = plug_id()
     try:
-        return plug_get(host, 'Shelly.GetDeviceInfo', timeout=timeout).get('id') == PLUG_ID
+        return plug_get(host, 'Shelly.GetDeviceInfo', timeout=timeout).get('id') == ours
     except (urllib.error.URLError, OSError, ValueError):
         return False
 
@@ -264,7 +270,7 @@ def plug_remembered():
 def plug_remember(ip):
     try:
         with open(PLUG_CACHE + '.tmp', 'w') as f:
-            json.dump({'ip': ip, 'id': PLUG_ID, 'seen': time.time()}, f)
+            json.dump({'ip': ip, 'id': plug_id(), 'seen': time.time()}, f)
         os.replace(PLUG_CACHE + '.tmp', PLUG_CACHE)
     except OSError:
         pass
@@ -272,7 +278,7 @@ def plug_remember(ip):
 
 def plug_by_name():
     try:
-        return socket.getaddrinfo(PLUG, 80, socket.AF_INET)[0][4][0]
+        return socket.getaddrinfo(plug_id() + '.local', 80, socket.AF_INET)[0][4][0]
     except OSError:
         return None
 
@@ -332,7 +338,7 @@ def plug(method, **params):
                 errors.append(f'{host}: {e}')
                 plug_known = None
         time.sleep(1 + attempt)
-    fail(f'the plug {PLUG_ID} did not answer, {PLUG_TRIES} tries: ' + '; '.join(errors))
+    fail(f'the plug {plug_id()} did not answer, {PLUG_TRIES} tries: ' + '; '.join(errors))
 
 
 def status():
