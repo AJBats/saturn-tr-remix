@@ -84,16 +84,17 @@ struct MeshDspJob
 // shadow's slot's, its groups made each frame).
 struct MeshParts
 {
-    int32_t count;
-    int32_t price;              // its job's, as the plan predicts it
-    int32_t normals;            // its groups hold its normals
+    int16_t count;
+    int16_t normals;            // its groups hold its normals
+    uint16_t price4;            // its job's, as the plan predicts it, / 4
+    int16_t faces;              // its quads and triangles: its commands at most
     const uint8_t* shades;      // MESH_SHADES'
-    int32_t intensity;
     const uint32_t* packed;     // its groups (its record's, or a shadow's slot's)
     const int16_t* center;      // a mesh's bounding sphere, or none (a shadow)
-    int32_t radius;
-    int32_t faces;              // its quads and triangles: its commands at most
+    uint16_t intensity;
+    int16_t radius;
 };
+static_assert(sizeof(MeshParts) == 24, "one a mesh, in high work RAM");
 
 // A mesh's projection and shading, as feeding it to the DSP set them up.
 struct MeshJob
@@ -111,10 +112,9 @@ struct MeshJob
 static_assert(offsetof(MeshJob, parts) == 4 && offsetof(MeshJob, xform) == 8 &&
               offsetof(MeshJob, inside) == 12 && offsetof(MeshJob, shading) == 16 &&
               offsetof(MeshJob, far) == 20 && sizeof(MeshJob) == 24, "meshfeed.s's MeshJob");
-static_assert(offsetof(MeshParts, count) == 0 && offsetof(MeshParts, normals) == 8 &&
-              offsetof(MeshParts, shades) == 12 && offsetof(MeshParts, intensity) == 16 &&
-              offsetof(MeshParts, packed) == 20 && offsetof(MeshParts, center) == 24 &&
-              offsetof(MeshParts, radius) == 28, "meshfeed.s's MeshParts");
+static_assert(offsetof(MeshParts, count) == 0 && offsetof(MeshParts, normals) == 2 && offsetof(MeshParts, shades) == 8 &&
+              offsetof(MeshParts, packed) == 12 && offsetof(MeshParts, center) == 16 && offsetof(MeshParts, intensity) == 20 &&
+              offsetof(MeshParts, radius) == 22, "meshfeed.s's MeshParts");
 static_assert(offsetof(MeshDspJob, src) == 64 && sizeof(MeshDspJob) == 84, "meshfeed.s's MeshDspJob");
 static_assert(offsetof(DrawXform, ambient) == 48 && offsetof(DrawXform, light) == 56 &&
               offsetof(DrawXform, shadow) == 62, "meshfeed.s's DrawXform");
@@ -289,7 +289,7 @@ BODY_COLD static bool bodyJob(const DrawScene* draws, const BodyRun &b, Vertex* 
         const MeshParts &p = gParts[d[k].mesh];
         d[k].bucket = vertices;
         vertices += (p.count + 3) & ~3;
-        price += p.price - PLAN_MESH_JOB;
+        price += p.price4 * 4 - PLAN_MESH_JOB;
         given += p.faces;
     }
     if (vertices > end - out)
@@ -308,7 +308,7 @@ BODY_COLD static bool bodyJob(const DrawScene* draws, const BodyRun &b, Vertex* 
     body->stamp = gBodyStamp;
     body->parts = {};
     body->parts.count = vertices;
-    body->parts.price = price + PLAN_MESH_JOB;
+    body->parts.price4 = (price + PLAN_MESH_JOB) >> 2;
     body->parts.normals = 1;
     body->parts.center = b.pose->center;
     body->parts.radius = b.pose->radius;
@@ -321,7 +321,7 @@ BODY_COLD static bool bodyJob(const DrawScene* draws, const BodyRun &b, Vertex* 
     job.parts = &body->parts;
     job.xform = gXforms + b.first;
     out += vertices;
-    lay.predicted += body->parts.price;
+    lay.predicted += body->parts.price4 * 4;
     lay.faces += given;
     return true;
 }
@@ -384,7 +384,7 @@ void verticesDrawsSet(const DrawScene* draws, uint32_t count, const DrawXform* x
             job.parts = parts;
             job.xform = xforms + i;
             out += vertices;
-            predicted += parts->price;
+            predicted += parts->price4 * 4;
             faces += parts->faces;
         }
         if (body == bodyCount || jobs >= MAX_DRAWS)
@@ -481,8 +481,8 @@ const char* verticesInit(const VerticesLevel &level)
         bool normals = mesh[11] == MESH_LIGHT_NORMALS;
         MeshParts &p = gParts[m];
         p.count = count;
-        p.price = PLAN_MESH_JOB + PLAN_MESH_VERTEX * count +
-                  PLAN_MESH_FACE * (*(const int16_t*)(mesh + 12) + *(const int16_t*)(mesh + 14));
+        p.price4 = (PLAN_MESH_JOB + PLAN_MESH_VERTEX * count +
+                    PLAN_MESH_FACE * (*(const int16_t*)(mesh + 12) + *(const int16_t*)(mesh + 14))) >> 2;
         p.normals = normals;
         p.packed = (const uint32_t*)(mesh + 20);
         p.shades = mesh[11] == MESH_LIGHT_SHADES ? mesh + 20 + ((count + 3) >> 2) * 24 : nullptr;
@@ -498,7 +498,7 @@ const char* verticesInit(const VerticesLevel &level)
         MeshParts &p = gParts[gMeshCount + s];
         p = {};
         p.count = SHADOW_VERTICES;
-        p.price = PLAN_MESH_JOB + PLAN_MESH_VERTEX * SHADOW_VERTICES + PLAN_MESH_FACE * 3;
+        p.price4 = (PLAN_MESH_JOB + PLAN_MESH_VERTEX * SHADOW_VERTICES + PLAN_MESH_FACE * 3) >> 2;
         p.faces = 3;
         p.packed = packed;
         packed += SHADOW_VERTICES / 4 * 6;
