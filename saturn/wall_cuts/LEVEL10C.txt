@@ -1,0 +1,9 @@
+# The gate with the swinging blade (room 29): its walls 4096 and 3328 high, one quad each, so the blade, which swings
+# into the gate's thickness beside the doorway, was drawn over them, and their panels were stretched four times as tall
+# as they're wide.
+29 88
+29 94
+29 106
+29 110
+29 89
+29 97

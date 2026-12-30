@@ -25,7 +25,7 @@ distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
 the panels drawn simpler far off (renderer/types.h MeshMip); then the trees (renderer/types.h MeshPlant); then the
 statics reaching through a portal of their room (renderer/types.h MeshStore.reach); last, from a 16-byte boundary, the
 records and faces of ring's meshes (indices into meshes: those only the inventory's ring draws), which the game keeps
-away from the rest (renderer/types.h MeshStore.ring).
+away from the rest (renderer/types.h MeshStore.ring). nudges: {a mesh: its faces' nudges} (facepack.nudged).
 """
 import struct
 
@@ -81,11 +81,13 @@ def waterline_section(dry):
 
 
 def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b'',
-          reach=b'', view=b'', ring=()):
+          reach=b'', view=b'', ring=(), nudges=None):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
         faces = facepack.mesh_faces(mesh, materials)
+        if nudges and mesh in nudges:
+            faces = facepack.nudged(faces, nudges[mesh])
         records.append((bytes(mesh[:facepack.MESH_HEADER]) + groups(mesh) + shades(mesh), faces))
     material_bytes = materials.bytes()
 

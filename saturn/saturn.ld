@@ -30,7 +30,7 @@ SECTIONS
         *rooms.s.o(.text)
         /* The master's C that runs for every draw, together and in this order, at 0x300 into a 1 KB way of the
            cache (an offset in .text, which starts on a kilobyte): placed as the release measured fastest
-           (tools/relmeasure.py, the ledge; 2026-12-17). Without it each change to the renderer's C moved
+           (tools/relmeasure.py, a fight in the flooded Cistern; 2026-12-30). Without it each change to the renderer's C moved
            these and the frame's time with them, up to half a millisecond. The gap before is zeros. Testing:
            make DRAW_CODE_AT=N tries another place. */
         . += ((DEFINED(DRAW_CODE_AT) ? DRAW_CODE_AT : 0x300) - .) & 0x3FF;

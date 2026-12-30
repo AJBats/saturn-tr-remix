@@ -856,6 +856,14 @@ void flyDoors()
 #endif
 
 
+// Whether a square's floor is as high as y all over and stays (or is a wall): a slope's is its highest corner's, and one
+// that is a way down (a trap door's) isn't there
+static bool levelFloor(const Sector* sector, int32 y)
+{
+    return sector->floor == NO_FLOOR || ((sector->floor << 8) <= y && sector->roomBelow == NO_ROOM &&
+           !(sector->floorIndex && FD_FLOOR_TYPE(level.floors[sector->floorIndex]) == FLOOR_TYPE_FLOOR));
+}
+
 struct TrapDoor : Object
 {
     enum {
@@ -863,7 +871,27 @@ struct TrapDoor : Object
         STATE_OPEN
     };
 
-    TrapDoor(Room* room) : Object(room) {}
+    // headOffset: the sides of it that a floor as high hides while it's shut, a bit each: -x +x -z +z of its mesh
+    TrapDoor(Room* room) : Object(room)
+    {
+        const AABBs &box = getBoundingBox(false);
+        const int32 length = (box.maxZ - box.minZ + 512) >> 10;     // squares, from its own on
+        const int32 turn = uint16(angle.y + 0x2000) >> 14;
+        const int32 s = turn & 1 ? 2 - turn : 0, c = turn & 1 ? 0 : 1 - turn;
+        headOffset = 0;
+        for (int32 side = 0; side < 4; side++)
+        {
+            bool hidden = true;
+            for (int32 i = 0; i < (side < 2 ? length : 1); i++)
+            {
+                const int32 dx = side < 2 ? side * 2048 - 1024 : 0;
+                const int32 dz = side < 2 ? i << 10 : side == 2 ? -1024 : length << 10;
+                const int32 x = pos.x + dx * c + dz * s, z = pos.z + dz * c - dx * s;
+                hidden &= levelFloor(room->getRoom(x, pos.y - 16, z)->getSector(x, z), pos.y);
+            }
+            headOffset |= hidden << side;
+        }
+    }
 
     virtual void update()
     {
@@ -1489,7 +1517,16 @@ struct TrapFloor : Object
         STATE_DOWN
     };
 
-    TrapFloor(Room* room) : Object(room) {}
+    // headOffset: a floor as high hides its sides all round until it falls
+    TrapFloor(Room* room) : Object(room)
+    {
+        headOffset = 1;
+        for (int32 side = 0; side < 4; side++)
+        {
+            const int32 x = pos.x + (side < 2 ? side * 2048 - 1024 : 0), z = pos.z + (side < 2 ? 0 : side * 2048 - 5120);
+            headOffset &= levelFloor(room->getRoom(x, pos.y - 512 - 16, z)->getSector(x, z), pos.y - 512);
+        }
+    }
 
     virtual void update()
     {

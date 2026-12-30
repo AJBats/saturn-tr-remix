@@ -43,10 +43,13 @@ QUAD = struct.Struct('>4H2H')           # faces.h FaceQuad
 QUAD_UPRIGHT = 1        # ... its half, of a quad that is no card: its plane stands upright in the mesh
 QUAD_SIDE_SHIFT = 1     # ... and, << this, the side of the mesh's bounds it lies on: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 QUAD_LOW = 16           # ... such a quad wholly in the lower half of the mesh's height
+THIN_EDGE = 200         # thin_edges
 QUAD_ENDS_SHIFT = 5     # ... and, from this bit, two bits a corner: the corner is on the side's upright edge at the
                         # low (1) or the high (2) end of the mesh's bounds along the side
 TRIANGLE = struct.Struct('>4H2H')       # faces.h FaceTriangle
 SET = struct.Struct('>4H')              # faces.h FaceSet
+SET_GROUP, SET_MOVED, SET_MORE = 0x8000, 0x4000, 0x2000      # in its triangles; more: another set of the mesh follows
+SET_TRIANGLES = 0x7F
 
 MAT_SHADEABLE = 1           # a shaded copy of its colour table may stand in for gouraud
 TRI_PARALLELOGRAM = 1       # FaceTriangle.flags
@@ -102,6 +105,60 @@ class Materials:
         return bytes(self.data)
 
 
+def nudged(faces, nudges):
+    """A mesh's FaceSet (mesh_faces) as one for each nudge its faces have (nudges: a face's, quads first), the faces
+    that have none first: faces.h SET_MORE."""
+    quads, triangles, cards, back = SET.unpack_from(faces)
+    if cards or len(nudges) != quads + triangles:
+        raise ValueError("nudges for a mesh with other faces")
+    out, was = bytearray(), 0
+    kinds = [0] + sorted(set(nudges) - {0})
+    for nudge in kinds:
+        own = [k for k, n in enumerate(nudges) if n == nudge]
+        more = SET_GROUP | (SET_MOVED if nudge else 0) | (SET_MORE if nudge != kinds[-1] else 0) if kinds[1:] else 0
+        out += SET.pack(sum(k < quads for k in own), sum(k >= quads for k in own) | more, 0,
+                        2 * (nudge - was) & 0xFFFF if nudge else back)
+        out += b"".join(faces[SET.size + QUAD.size * k:][:QUAD.size] for k in own)
+        was = nudge
+    return bytes(out)
+
+
+def own_quads(mesh):
+    """A mesh record's vertices and its quads' corners (mesh_faces has the layout)."""
+    count, lighting = mesh[10], mesh[11]
+    quads, = struct.unpack_from('>h', mesh, 12)
+    at = MESH_HEADER + 6 * count
+    if lighting == MESH_LIGHT_NORMALS:
+        at += 4 * count
+    elif lighting == MESH_LIGHT_SHADES:
+        at += (count + 1) & ~1
+    return ([struct.unpack_from('>3h', mesh, MESH_HEADER + 6 * i) for i in range(count)],
+            [struct.unpack_from('>4B', mesh, at + 6 * k + 2) for k in range(quads)])
+
+
+def thin_edges(mesh, by):
+    """nudged()'s for a door: by for each of its quads with an edge shorter than THIN_EDGE, its edges, not its panels."""
+    own, quads = own_quads(mesh)
+    out = []
+    for q in quads:
+        short = max(q) < len(own) and min(sum((own[q[k]][n] - own[q[k - 1]][n]) ** 2 for n in range(3))
+                                          for k in range(4)) < THIN_EDGE * THIN_EDGE
+        out.append(by if short else 0)
+    return out + [0] * struct.unpack_from('>h', mesh, 14)[0]
+
+
+def on_top(mesh, by):
+    """... for a mine cart: by for each quad of what stands on a flat part of it, with quads under that and others on it."""
+    own, quads = own_quads(mesh)
+    heights = [{own[i][1] for i in q} if max(q) < len(own) else set() for q in quads]   # y runs down
+    known = [h for h in heights if h]
+    shelf = next((h for flat in known if len(flat) == 1 for h in flat
+                  if any(max(q) > h and min(q) >= h for q in known) and any(min(q) < h and max(q) <= h for q in known)
+                  and not any(min(q) < h < max(q) for q in known)), None)
+    out = [by if shelf is not None and h and max(h) <= shelf and min(h) < shelf else 0 for h in heights]
+    return out + [0] * struct.unpack_from('>h', mesh, 14)[0]
+
+
 def mesh_faces(mesh, materials):
     """A mesh as the game keeps it (tools/pack_level.py write_mesh_record:
     the header ending in how far back its parent's job lies and its cards'
@@ -152,11 +209,15 @@ def mesh_faces(mesh, materials):
             for k, i in enumerate((a, b, c, d)):
                 ends |= (1 if own[i][along] == lo else 2 if own[i][along] == hi else 0) << (QUAD_ENDS_SHIFT + 2 * k)
         return QUAD_UPRIGHT | side << QUAD_SIDE_SHIFT | low | ends
+
+    if triangles > 127:         # facesmesh.s
+        raise ValueError(f"a mesh of {triangles} triangles")
     out = bytearray(SET.pack(quads + cards, triangles, cards, SET_NEAR_CUT if near_cut else back))
     for _ in range(quads):
         flags, a, b, c, d = struct.unpack_from('>H4B', mesh, at)
         at += 6
-        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False), upright(a, b, c, d))
+        out += QUAD.pack(corner(a), corner(b), corner(c), corner(d), materials.face(flags, False),
+                         upright(a, b, c, d))
     card_at = at + 6 * triangles
     first = vcount - 4 * cards
     for k in range(cards):

@@ -39,18 +39,18 @@ enum { FACE_TYPE_SPRITE = 6, FACE_TYPE_FILL_S, FACE_TYPE_LINE_H, FACE_TYPE_LINE_
 
 void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t first, int32_t end,
                    uint16_t* heads, uint16_t* tails, const Material* materials, const uint16_t* shadeGouraud,
-                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites)
+                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites, int32_t lead)
 {
     facesListStart(list, cmds, grd, first, end);
-    list.heads = heads;
-    list.tails = tails;
+    list.heads = heads + lead;
+    list.tails = tails + lead;
     list.materials = materials;
     list.shadeGouraud = shadeGouraud;
     list.shadeLevel = shadeLevel;
     list.shade = shade;
     list.sprites = sprites;
-    memset(heads, 0, (OT_SIZE + 1) * sizeof(heads[0]));
-    memset(tails, 0, (OT_SIZE + 1) * sizeof(tails[0]));
+    memset(heads, 0, (OT_BUCKETS + 1) * sizeof(heads[0]));
+    memset(tails, 0, (OT_BUCKETS + 1) * sizeof(tails[0]));
 }
 
 #ifdef DEPTH_STUDY
@@ -718,6 +718,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         int32_t depth;
         uint32_t polygon;
         bool taken;     // held, or a fill (which stays behind everything)
+        int32_t mirrored;   // its bucket when drawn mirrored
     };
     static Made made[MAX_MADE_FACES];
     const uint32_t step = sizeof(Command) >> 3;
@@ -744,12 +745,11 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         bool fill = fate == MESH_FACE_VOID;
         if (fill && !fills)
             continue;
-        int32_t mean = int32_t(uint32_t(a->z + b->z + c->z + d->z) >> 2);
-        made[n] = { first + n * step, fill ? FAR_BUCKET : mean >> OT_SHIFT, uint32_t(i), fill };
+        made[n] = { first + n * step, fill ? FAR_BUCKET : facesFanMesh(a, c), uint32_t(i), fill, fill ? FAR_BUCKET : facesFanMesh(b, d) };
         n++;
     }
     const FaceTriangle* t = faceTriangles(set);
-    for (int32_t i = 0; quads == set->quads && i < set->triangles && n < madeCount && n < MAX_MADE_FACES; i++, t++)
+    for (int32_t i = 0; quads == set->quads && i < (set->triangles & SET_TRIANGLES) && n < madeCount && n < MAX_MADE_FACES; i++, t++)
     {
         const Vertex* a = corner(vertices, t->corners[0]);
         const Vertex* b = corner(vertices, t->corners[1]);
@@ -760,8 +760,10 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         bool fill = fate == MESH_FACE_VOID;
         if (fill && !fills)
             continue;
-        int32_t depth = fill ? FAR_BUCKET : int32_t(uint32_t(a->z + b->z + c->z + c->z) >> (2 + OT_SHIFT));
-        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill };
+        // (a parallelogram's isn't held to the frame's edge: facesmesh.s .Lparallelogram)
+        const bool whole = t->flags & TRI_PARALLELOGRAM;
+        int32_t depth = fill ? FAR_BUCKET : whole ? facesFan(a, c) : facesFanMesh(a, c);
+        made[n] = { first + n * step, depth, uint32_t(i) | HINT_TRIANGLE, fill, fill ? FAR_BUCKET : whole ? facesFan(b, c) : facesFanMesh(b, c) };
         n++;
     }
 
@@ -772,7 +774,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
             if (made[k].taken)
                 continue;
             uint32_t* cmd = commandAt(list, made[k].link);
-            if (!unlinkCommand(list, made[k].link, made[k].depth))
+            if (!unlinkCommand(list, made[k].link, made[k].depth) && !unlinkCommand(list, made[k].link, made[k].mirrored))
                 continue;
             if (hints.hidden && !(made[k].polygon & HINT_TRIANGLE))
             {
@@ -797,7 +799,7 @@ void facesMeshHinted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
                 continue;
             f.taken = true;
             uint32_t* cmd = commandAt(list, f.link);
-            if (!unlinkCommand(list, f.link, f.depth))
+            if (!unlinkCommand(list, f.link, f.depth) && !unlinkCommand(list, f.link, f.mirrored))
                 continue;
             held[count++] = { cmd, cmd[0] & 0xFFFF0000, f.link, f.depth, hints.hints[e] };
         }
@@ -828,13 +830,16 @@ void facesLinkHeld(CommandList &list, const HeldCommand &held, int32_t depth)
 #define FACE_STEPPED(flags) (((flags) & (FACE_STEPS | FACE_DETAIL_WHOLE)) == FACE_STEPS)
 #define ROOM_QUAD_FLAGS     0x00FFFFFF  // but the kept decisions
 #define ROOM_FACE_KIND      0x0003FFFF  // a room face's record's texture and kind
-#define FACE_NEAREST_KEPT   (1u << 23)  // in its record: measured by its nearest corner (facesroom.s FACE_NEAREST_BYTE)
-#define FACE_NEAREST        (1u << 28)  // ... the same in the flags it's drawn with
+#define FACE_UNDER_KEPT   (1u << 23)  // in its record: a wall under a floor (facesroom.s FACE_UNDER_BYTE)
+#define FACE_UNDER        (1u << 28)  // ... the same in the flags it's drawn with
 
-// The flags a room face is drawn with from its record's: its texture and kind, FACE_NEAREST.
+#define FACE_LID          (1u << 20)  // in both: such a one that is a hall's lid (OT_LID). Its texture is too small for the
+                                      // cache, whose flags (FACE_DETAIL) have the bit for the slot
+
+// The flags a room face is drawn with from its record's: its texture and kind, FACE_UNDER, FACE_LID.
 static inline uint32_t roomFlags(const RoomQuad &q)
 {
-    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_NEAREST_KEPT) ? FACE_NEAREST : 0);
+    return (q.flags & ROOM_FACE_KIND) | ((q.flags & FACE_UNDER_KEPT) ? FACE_UNDER | (q.flags & FACE_LID) : 0);
 }
 #define TEX_ATTR_AKILL      0x0001
 #ifdef RENDER_LAB
@@ -1064,10 +1069,14 @@ static inline int32_t zMin(const Vertex* a, const Vertex* b, const Vertex* c, co
     return min(min(a->z, b->z), min(c->z, d->z));
 }
 
-// A room face's bucket: its farthest corner's, or with FACE_NEAREST its nearest's.
+// A room face's bucket: its middle's by distance, a wall under a floor (FACE_UNDER) farther by OT_UNDER, a hall's lid
+// by OT_LID.
 static inline int32_t roomBucket(uint32_t flags, const Vertex* a, const Vertex* b, const Vertex* c, const Vertex* d)
 {
-    return (flags & FACE_NEAREST ? zMin(a, b, c, d) : zMax(a, b, c, d)) >> OT_SHIFT;
+    const int32_t bucket = facesFan(a, c);
+    if (!(flags & FACE_UNDER))
+        return bucket;
+    return (flags & (FACE_LID | FACE_DETAIL)) == FACE_LID ? min(bucket + OT_LID, OT_FAN_LIMIT) : bucket + OT_UNDER;
 }
 
 static inline int32_t span(const Vertex* a, const Vertex* b)
@@ -1402,7 +1411,6 @@ static void roomQuadCareful(const FaceRoom &room, RoomTextures &t, RoomSplit &sp
 #define TEX_NO_TILES    0x0101  // a texture's size: VDP1 takes widths by 8; a tile's texels must start on a byte
 #define CUT_MARGIN      8       // a cut piece's sides are this far off the frame (nearCut)
 #define CUT_NEAR        2       // and this near the camera
-#define CUT_BUCKET      (FAR_BUCKET - 1)    // over the fills behind everything, under all else
 
 enum NearTest { NEAR_OFF, NEAR_CLEAN, NEAR_SPLIT_AGAIN, NEAR_FLIPPED };
 
@@ -1677,12 +1685,15 @@ NEAR_CODE static bool nearTiles(const FaceRoom &room, RoomTextures &t, const Roo
         if (test == NEAR_OFF)
             continue;
         // one with a corner behind the camera or facing away is left out, as the original leaves it: held at the plane
-        // it would streak across the frame. Its place, or the one beside a corner held in sight, is filled behind all
-        // else, where the original's is black (issue 475)
-        if (test == NEAR_FLIPPED || nearShown(p[0]->v) || nearShown(p[1]->v) || nearShown(p[2]->v) || nearShown(p[3]->v)) {
-            nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p, CUT_BUCKET);
-        }
-        if (test != NEAR_FLIPPED) {
+        // it would streak across the frame. Its place is filled with the tile cut to it, where the original's shows what
+        // lies behind or black (issue 475); so is the one beside a corner held in sight, just behind the held tile
+        if (test == NEAR_FLIPPED) {
+            nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p, 0);
+        } else {
+            if (nearShown(p[0]->v) || nearShown(p[1]->v) || nearShown(p[2]->v) || nearShown(p[3]->v)) {
+                nearCut(room, split, list, t.edgeLines, w, flags, srca, size, p,
+                        roomBucket(flags, &p[0]->v, &p[1]->v, &p[2]->v, &p[3]->v) + 1);
+            }
             nearCommand(list, t.edgeLines, w, flags, srca, size, *p[0], *p[1], *p[2], *p[3]);
         }
     }
@@ -1861,7 +1872,7 @@ NEAR_CODE static void roomQuadNear(const FaceRoom &room, RoomTextures &t, const 
     }
     uint32_t* w = list.cmd;
     roomCommand(list, t, coloured ? flags : wholeTexture(t, flags, variant), a, b, c, d,
-                (flags & FACE_NEAREST ? zMin(a, b, c, d) : farthest) >> OT_SHIFT);
+                roomBucket(flags, a, b, c, d));
     if (farthest <= NO_FAST_NEAR && w != list.cmd) {
         w[1] &= ~(uint32_t(PMOD_HSS) << 16);    // as facesroom.s .Ltailed
     }
@@ -2237,7 +2248,7 @@ NEAR_CODE void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, 
             n = 4;
             if (x0 >= bx0 - MASK_SLACK && x1 <= bx1 + MASK_SLACK && y0 >= by0 - MASK_SLACK && y1 <= by1 + MASK_SLACK)
             {
-                maskCommands(list, p, n, depth >> OT_SHIFT);
+                maskCommands(list, p, n, facesFan(a, c));
                 continue;
             }
         }
@@ -2267,7 +2278,7 @@ NEAR_CODE void facesFloorMasksFlat(const FaceRoom &room, const RoomQuad* masks, 
             from = to;
             to = t;
         }
-        maskCommands(list, from, n, depth >> OT_SHIFT);
+        maskCommands(list, from, n, uint32_t(depth) * 2 * OT_FAN >> 16);
     }
 }
 
@@ -2984,10 +2995,13 @@ static_assert(sizeof(RoomMaterial) == 64 && offsetof(RoomMaterial, key) == 8 &&
 #ifdef HUE_ROWS
               offsetof(RoomRun, hue) == 368 && offsetof(RoomRun, water) == 372 &&
               offsetof(HueShading, greys) == 12 && offsetof(HueShading, levels) == 16 &&
+              offsetof(RoomRun, centre) == 376 && offsetof(RoomRun, fan) == 378 && offsetof(RoomRun, fanLimit) == 380 &&
+#else
+              offsetof(RoomRun, centre) == 368 && offsetof(RoomRun, fan) == 370 && offsetof(RoomRun, fanLimit) == 372 &&
 #endif
               sizeof(RoomBox) == 20 && offsetof(RoomBox, lo) == 8 && offsetof(RoomBox, hi) == 14 &&
               offsetof(CommandList, voidX0) == 48 &&
-              offsetof(CommandList, voidArea) == 64 && offsetof(CommandList, byDepth) == 68 &&
+              offsetof(CommandList, voidArea) == 64 &&
               offsetof(RoomMaterial, quadrant) == 30 && offsetof(RoomMaterial, quads) == 60 &&
               offsetof(FaceRoom, points) == 8 && offsetof(FaceRoom, quadsCount) == 16 &&
               offsetof(FaceRoom, facing) == 20 && offsetof(FaceRoom, camera) == 32 &&
@@ -3067,6 +3081,9 @@ void facesRoomsBegin(RoomRun &run, RoomTextures &t, RoomSplit &split, CommandLis
     run.frame = t.frame;
     run.lod = t.lod;
     run.edgeLines = t.edgeLines;
+    run.centre = -OT_CENTRE;
+    run.fan = OT_FAN;
+    run.fanLimit = OT_FAN_LIMIT;
 #ifdef SLIVER_TOGGLE
     if (t.edgeLines == EDGE_SLIVERS && *(volatile int32_t*)uncached(&gSliversOff)) {
         run.edgeLines = EDGE_ON;
@@ -3248,6 +3265,21 @@ const FaceSet* facesShadow()
 // facesother.s's layouts
 static_assert(offsetof(CommandList, sprites) == 44 && offsetof(Face, indices) == 8 && sizeof(Sprite) == 16 &&
               offsetof(Sprite, attr) == 6, "facesother.s's layouts");
+
+void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandList* list)
+{
+#ifdef DEPTH_STUDY
+    const Vertex* v = (const Vertex*)((const uint8_t*)half + face->indices[0]);
+    if (face->flags >> FACE_TYPE_SHIFT == 6 && depth > 2 && list->cmd != list->end) {
+        depthStudy(*list, v, v, v, v);
+    }
+#endif
+    // (the menus' layers, 0 to 2, as they are: a layer's step is less than a bucket's)
+    if (uint32_t(depth - 3) < OT_SIZE - 1 - 3) {
+        depth = facesFanPoint(((const Vertex*)((const uint8_t*)half + face->indices[0]))->x, depth);
+    }
+    facesOtherAsm(face, half, depth, list);
+}
 
 }
 

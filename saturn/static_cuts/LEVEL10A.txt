@@ -1,0 +1,5 @@
+# Natla's Mines' static cuts (tools/pack_level.py cut_statics): static, face, the texture rows cut at.
+#
+# The beam over a tunnel's wooden frame (static 18, rooms 10 and 17): 1521 long, over an opening 1024 wide. Its front is
+# cut where it passes the opening's edges and once more inside each, or the wall's square beside the opening drew over its end from an angle.
+18 0 11,24,40,53

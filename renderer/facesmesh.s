@@ -11,7 +11,7 @@
 ! frame. A draw under water (MESH_WATER) takes the loops built with its
 ! shading. labfaces.inc facesMeshC does the same in C.
 !
-! FaceSet: uint16 quads, triangles, cards, back; then the quads (the last
+! FaceSet: uint16 quads, triangles (with SET_GROUP: one of several of the mesh), cards, back; then the quads (the last
 ! 'cards' of them cards), then the triangles. FaceQuad: uint16 corners[4],
 ! byte offsets from the vertices given (frame.cpp frameMesh takes back off);
 ! uint16 material, half. FaceTriangle: uint16 corners[3], flags (TRI_*); uint16
@@ -30,7 +30,7 @@
 ! triangles' end (or a run of quads left out's first), +4 the mode (MESH_*),
 ! +8 the triangles, +12 a triangle's flags, +16 a parallelogram's fourth
 ! corner for its fill (a Vertex), +24 the first card, +28 the run left out's
-! end (0: none, or past it), +32 the quads' end past it. mode's high half: a
+! end (0: none, or past it), +32 the quads' end past it, +36 how far the list's heads and tails are moved for the set (with SET_MOVED). mode's high half: a
 ! run of quads left out, its first << 8 | its count (a tree's plane, frame.cpp
 ! frameMeshNearCut), 0 for none. A card is never left for its winding: one under half a
 ! pixel wide has its corners on its line, a quad of no area that VDP1 still
@@ -61,6 +61,9 @@
     .equ    TRI_PARALLELOGRAM, 1
     .equ    TRI_V0_AT_D,    2
     .equ    TRI_SWAP,       4
+    .equ    SET_BACK,       6       ! a SET_MOVED set's: its bytes of heads and tails on from the set before
+    .equ    SET_MOVED_HIGH, 0x40    ! faces.h SET_MOVED and SET_MORE, in the triangles' high byte
+    .equ    SET_MORE_HIGH,  0x20
 
 ! acc (r14) op= how far vertex v lies off the frame; r0, r6 (flush.s OFF)
     .macro  OFF v, op, inv
@@ -195,12 +198,11 @@
 1:
     .endm
 
-! r6 = the bucket of A, B, C and D (r7): their z summed >> (2 + OT_SHIFT),
-! doubled, and the command's last word: its gouraud table, and their mean z's
-! place within the bucket, doubled (the join's order inside one); r0
-    .macro  DEPTH
+! r6 = the bucket of the middle of A and C, doubled, by its distance about
+! (faces.h facesFan), and the command's last word: its gouraud table; r0, r14
+    .macro  DEPTH at
     .ifdef DEPTH_STUDY
-    mov     #72, r0
+    mov     #68, r0
     mov.l   @(r0, r13), r0      ! CommandList.study: a command at a has its corners' depths at this + (a >> 1)
     mov     r9, r14
     shlr    r14
@@ -214,23 +216,31 @@
     mov.l   @(4, r7), r0
     mov.l   r0, @(12, r14)
     .endif
+    mov.w   @r1, r6
+    mov.w   @r3, r14
+    mov.w   .LfanCentre\at, r0
+    add     r14, r6
+    add     r0, r6
     mov.w   @(4, r1), r0
-    mov     r0, r6
-    mov.w   @(4, r2), r0
-    add     r0, r6
+    muls.w  r6, r6
+    mov     r0, r14
     mov.w   @(4, r3), r0
+    sts     macl, r6
+    add     r0, r14
+    mov.w   .LfanRate\at, r0
+    shlr8   r6
     add     r0, r6
-    mov.w   @(4, r7), r0
-    add     r0, r6
-    shlr    r6
-    mov     r6, r0
-    and     #30, r0
-    or      r12, r0
-    mov.l   r0, @(28, r9)       ! w7
-    shlr    r6
-    shlr2   r6
-    shlr2   r6
+    mulu.w  r14, r6
+    mov.l   r12, @(28, r9)      ! w7
+    mov.w   .LfanLimit\at, r0
+    sts     macl, r6
+    shlr16  r6
+    cmp/hi  r0, r6
+    bf/s    1f
     add     r6, r6
+    bsr     .LfanDepth          ! a long face close by, out of the sum's reach
+    mov     r14, r6
+1:
     .endm
 
 ! the command's first word, the material's control word xored with r5,
@@ -493,7 +503,7 @@ _facesMeshAsm:
     mov.l   r13, @-r15
     mov.l   r14, @-r15
     sts.l   pr, @-r15
-    add     #-36, r15
+    add     #-40, r15
     extu.w  r6, r0
     mov.l   r0, @(4, r15)       ! mode
     mov     r5, r8
@@ -508,11 +518,10 @@ _facesMeshAsm:
     bra     .Ldone              ! no room left
     nop
 1:
+.LmeshSet:
     mov.w   @(2, r4), r0
-    extu.w  r0, r0
-    mov.l   r0, @(8, r15)       ! the triangles
+    mov.l   r0, @(8, r15)       ! the triangles, under 0 with SET_GROUP
     mov.w   @(4, r4), r0
-    extu.w  r0, r0
     mov     r0, r2
     add     r2, r2
     add     r0, r2
@@ -590,7 +599,7 @@ _facesMeshAsm:
 .LQuadMirror\sfx:
     MIRROR
 .LQuadDepth\sfx:
-    DEPTH
+    DEPTH   Q\sfx
 .LQuadLink\sfx:
     LINK
 .LQuadCorners\sfx:
@@ -603,8 +612,15 @@ _facesMeshAsm:
     bra     .LquadNext\sfx
     nop
 .LfullQuads\sfx:
-    bra     .Ldone
+    bra     .LsetFull
     nop
+.LfanLimitQ\sfx:
+    .short  1360                ! faces.h OT_FAN_LIMIT
+.LfanCentreQ\sfx:
+    .short  -352                ! ... -OT_CENTRE
+.LfanRateQ\sfx:
+    .short  1680                ! ... OT_FAN
+    .short  0
 
 .LquadsDone\sfx:
     mov.l   @(28, r15), r0
@@ -616,7 +632,7 @@ _facesMeshAsm:
     mov     #0, r0
     bra     .LquadTest\sfx
     mov.l   r0, @(28, r15)
-1:  mov.l   @(8, r15), r0
+1:  mov.b   @(11, r15), r0      ! up to 127 (tools/facepack.py)
     mov     r0, r1
     add     r1, r1
     add     r0, r1
@@ -632,8 +648,8 @@ _facesMeshAsm:
     mov.l   @r15, r0
     cmp/eq  r0, r4
     bf      .Ltri\sfx
-    bra     .Ldone
-    nop
+    bra     .LsetDone
+    mov.l   @(8, r15), r0
 .Ltri\sfx:
     mov.l   @r4, r1
     mov.l   @(4, r4), r7
@@ -650,7 +666,7 @@ _facesMeshAsm:
 1:  ! a quad A B C C
     MIRROR
 .LTriDepth\sfx:
-    DEPTH
+    DEPTH   T\sfx
 .LTriLink\sfx:
     LINK
 .LTriCorners\sfx:
@@ -663,8 +679,15 @@ _facesMeshAsm:
     bra     .LtriNext\sfx
     nop
 .LfullTris\sfx:
-    bra     .Ldone
+    bra     .LsetFull
     nop
+.LfanLimitT\sfx:
+    .short  1360                ! faces.h OT_FAN_LIMIT
+.LfanCentreT\sfx:
+    .short  -352                ! ... -OT_CENTRE
+.LfanRateT\sfx:
+    .short  1680                ! ... OT_FAN
+    .short  0
 
     ! v0 (r1), x (r2), y (r3): the parallelogram v0, x, x + y - v0, y, its v0
     ! at corner A or D
@@ -677,7 +700,20 @@ _facesMeshAsm:
 1:  mov     r3, r7
     mov     #0, r5
 .LParaDepth\sfx:
-    DEPTH                       ! v0 + x + y + y
+    DEPTH   P\sfx                       ! v0 + x + y + y
+    .ifdef DEPTH_STUDY
+    ! its record's fourth corner marked, by a shade no corner has: 0xE0, with TRI_V0_AT_D if so (tools/depthstudy.py
+    ! faces_of): the record is v0, x, y, y, not the command's corners
+    mov     #68, r0
+    mov.l   @(r0, r13), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(12, r15), r0
+    and     #TRI_V0_AT_D, r0
+    or      #0xE0, r0
+    mov.b   r0, @(14, r14)
+    .endif
 .LParaLink\sfx:
     LINK
 .LParaCorner\sfx:
@@ -731,14 +767,21 @@ _facesMeshAsm:
     bra     .LtriNext\sfx
     nop
 .LfullPara\sfx:
-    bra     .Ldone
+    bra     .LsetFull
     nop
+.LfanLimitP\sfx:
+    .short  1360                ! faces.h OT_FAN_LIMIT
+.LfanCentreP\sfx:
+    .short  -352                ! ... -OT_CENTRE
+.LfanRateP\sfx:
+    .short  1680                ! ... OT_FAN
+    .short  0
 
 .LquadVoid\sfx:
     bsr     .Lvoid
     nop
     bf      1f
-    bra     .Ldone              ! full
+    bra     .LsetFull              ! full
     nop
 1:  bra     .LquadNext\sfx
     nop
@@ -769,7 +812,7 @@ _facesMeshAsm:
 1:  bsr     .Lvoid
     nop
     bf      2f
-    bra     .Ldone              ! full
+    bra     .LsetFull              ! full
     nop
 2:  bra     .LtriNext\sfx
     nop
@@ -777,12 +820,53 @@ _facesMeshAsm:
 
     FACES   , 0
 
+    ! a set's faces drawn, r0 its triangles' word: on to the mesh's next, its faces a bucket nearer or farther than they
+    ! lie (tools/bodyorder.py), or the heads and tails back as they were
+.LsetDone:
+    cmp/pz  r0
+    bt      .Ldone              ! the mesh's only one
+    shlr8   r0
+    tst     #SET_MOVED_HIGH, r0
+    bt/s    1f
+    mov     #0, r1
+    mov.l   @(36, r15), r1
+1:  tst     #SET_MORE_HIGH, r0
+    bt      .LsetsBack
+    mov.w   @(SET_BACK, r4), r0
+    add     r0, r1
+    mov.l   r1, @(36, r15)
+    mov.l   @(20, r13), r1
+    add     r0, r1
+    mov.l   r1, @(20, r13)
+    mov.l   @(24, r13), r1
+    add     r0, r1
+    mov.l   r1, @(24, r13)
+    bra     .LmeshSet
+    mov     #0, r6              ! no run of quads left out
+
+    ! full in a set's midst
+.LsetFull:
+    mov.l   @(8, r15), r0
+    cmp/pz  r0
+    bt      .Ldone
+    shlr8   r0
+    tst     #SET_MOVED_HIGH, r0
+    bt      .Ldone
+    mov.l   @(36, r15), r1
+.LsetsBack:
+    mov.l   @(20, r13), r0
+    sub     r1, r0
+    mov.l   r0, @(20, r13)
+    mov.l   @(24, r13), r0
+    sub     r1, r0
+    mov.l   r0, @(24, r13)
+
 .Ldone:
     mov.l   r9, @r13
     mov.l   r10, @(8, r13)
     mov.l   r11, @(12, r13)
     mov.l   r12, @(16, r13)
-    add     #36, r15
+    add     #40, r15
     lds.l   @r15+, pr
     mov.l   @r15+, r14
     mov.l   @r15+, r13
@@ -792,6 +876,14 @@ _facesMeshAsm:
     mov.l   @r15+, r9
     rts
     mov.l   @r15+, r8
+
+! r6 a long face's bucket, doubled, from its A's and C's z summed there: by its depth alone
+.LfanDepth:
+    shlr2   r6
+    shlr2   r6
+    shlr    r6
+    rts
+    add     r6, r6
 
     ! offFrame(A) + offFrame(D) > offFrame(B) + offFrame(C): the corners
     ! swapped to B A D C, r5 the control word's flip; r0, r6, r14
@@ -811,8 +903,69 @@ _facesMeshAsm:
     mov     r0, r7
     mov     #16, r5
     shll16  r5                  ! CMD_FLIP_H << 16
-1:  rts
+1:
+    ! ... and DEPTH's work, past which this returns: the middle no farther to the side than the frame's edge
+    ! (faces.h facesFanMesh). A face wholly on the frame has it there anyway, and never comes here
+    .ifdef DEPTH_STUDY
+    mov     #68, r0
+    mov.l   @(r0, r13), r0
+    mov     r9, r14
+    shlr    r14
+    add     r0, r14
+    mov.l   @(4, r1), r0
+    mov.l   r0, @r14
+    mov.l   @(4, r2), r0
+    mov.l   r0, @(4, r14)
+    mov.l   @(4, r3), r0
+    mov.l   r0, @(8, r14)
+    mov.l   @(4, r7), r0
+    mov.l   r0, @(12, r14)
+    .endif
+    mov.w   @r1, r6
+    mov.w   @r3, r14
+    mov.w   .LfanCentreM, r0
+    add     r14, r6
+    sub     r0, r6              ! twice the middle's x from the frame's
+    cmp/pz  r6
+    bt      2f
+    neg     r6, r6
+2:  cmp/gt  r0, r6
+    bf      3f
+    mov     r0, r6
+3:  mulu.w  r6, r6
+    mov.w   @(4, r1), r0
+    mov     r0, r14
+    mov.w   @(4, r3), r0
+    add     r0, r14
+    sts     macl, r6
+    shlr8   r6
+    mov.w   .LfanRateM, r0
+    add     r0, r6
+    mulu.w  r14, r6
+    mov.l   r12, @(28, r9)      ! w7
+    mov.w   .LfanLimitM, r0
+    sts     macl, r6
+    shlr16  r6
+    cmp/hi  r0, r6
+    bf      4f
+    extu.w  r14, r6             ! a long face close by, out of the sum's reach
+    shlr2   r6
+    shlr2   r6
+    shlr    r6
+4:  add     r6, r6
+    mov.w   .LdepthBytes, r0
+    sts     pr, r14
+    add     r14, r0
+    jmp     @r0
     nop
+.LfanCentreM:
+    .short  352                 ! OT_CENTRE
+.LfanRateM:
+    .short  1680                ! OT_FAN
+.LfanLimitM:
+    .short  1360                ! OT_FAN_LIMIT
+.LdepthBytes:                   ! DEPTH's, which MIRROR's return stands before (the triangles' is as long)
+    .short  .LQuadLink - .LQuadDepth
 
 ! shade entry v (faces.cpp rebaseDeep) to the steps it takes off; r0
     .macro  STEPS_OFF v

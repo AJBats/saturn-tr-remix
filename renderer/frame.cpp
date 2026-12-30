@@ -33,8 +33,8 @@ TextureQueue gFrameTextures;
 RoomSplit gSplit;
 RoomRun gRoomRun;
 
-static uint16_t gHeads[2][OT_SIZE + 1] __attribute__((aligned(4)));
-static uint16_t gTails[2][OT_SIZE + 1] __attribute__((aligned(4)));
+static uint16_t gHeads[2][OT_BUCKETS + 1] __attribute__((aligned(4)));
+static uint16_t gTails[2][OT_BUCKETS + 1] __attribute__((aligned(4)));
 static FrameLevel gLevel;
 static Command gClear;          // the list's first command, jumping to the first bucket's
 
@@ -113,11 +113,9 @@ void frameTexturesShifted(const uint16_t* ranges)
 void frameLists()
 {
     facesListInit(gRoomList, gFrameCmds, gFrameGrd, 1, gMeshFirst, gHeads[0], gTails[0], gLevel.materials,
-                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[1], gLevel.sprites);
+                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[1], gLevel.sprites, OT_LEAD);
     facesListInit(gMeshList, gFrameCmds, gFrameGrd, gMeshFirst, MAX_CMDS - 1, gHeads[1], gTails[1], gLevel.materials,
-                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[0], gLevel.sprites);
-    gRoomList.byDepth = 0;
-    gMeshList.byDepth = gLevel.meshesByDepth;
+                  gLevel.shadeGouraud, gLevel.shadeLevel, gLevel.shade[0], gLevel.sprites, OT_MESH_LEAD);
 #ifdef RENDER_LAB
     gSplit.top = MAX_VERTICES;
     gSplit.bottom = roomsBottom();
@@ -406,6 +404,30 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
     return true;
 }
 
+// Lara's draws, all of them nearer by one number: the list's heads moved on for the run of them that draw i is in, its
+// end returned; moved back there (by: how far they are).
+#define LEAD_FLAGS  (FACE_GRID | FACE_ON_TOP | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_AS_ONE)
+#define LEAD_ASKED  (FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE)
+
+static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by)
+{
+    uint32_t end = i + 1;
+    while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
+        end++;
+    }
+    by = MESH_SORTED_BUCKETS;
+    gMeshList.heads -= by;
+    gMeshList.tails -= by;
+    return end;
+}
+
+static __attribute__((section(".blockdraw"), noinline)) void frameLeadBack(int32_t &by)
+{
+    gMeshList.heads += by;
+    gMeshList.tails += by;
+    by = 0;
+}
+
 void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
 {
     if (set->back & FACE_NEAR_CUT)
@@ -429,7 +451,7 @@ void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t 
         return;
     if (mode & MESH_GRID)
     {
-        facesMeshBlock(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
+        facesMeshSorted(set, vertices, plain, &gMeshList, verticesFlagsOf(i));
         return;
     }
     facesMeshAsm(set, vertices, plain, &gMeshList);
@@ -1048,12 +1070,22 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
     uint32_t madeEnd = 0;
+    uint32_t leadEnd = 0;               // frameLead's
+    int32_t lead = 0;
+    uint32_t stop = 0;                  // the draw that either ends at, whichever's first
     for (uint32_t i = 0; i < drawCount; i++)
     {
-        if (i == madeEnd)
+        if (i == stop)
         {
-            madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
-            verticesDraws(i, madeEnd, made, s.masterWait);
+            if (lead && i == leadEnd) {
+                frameLeadBack(lead);
+            }
+            if (i == madeEnd)
+            {
+                madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
+                verticesDraws(i, madeEnd, made, s.masterWait);
+            }
+            stop = lead && leadEnd < madeEnd ? leadEnd : madeEnd;
         }
         if (!slaveEnd && shared->roomsDone) {
             slaveEnd = ticksCycles(t0, ticks());
@@ -1067,10 +1099,10 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             // a sprite's face or a run of rectangles: the draw list's made, or given
             if (posed) {
                 for (int32_t f = d.first, end = d.first + d.count; f < end; f++) {
-                    facesOtherAsm(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
+                    facesOtherFan(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
                 }
             } else {
-                facesOtherAsm(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
+                facesOtherFan(given->copies + d.first, given->copyVertices, d.bucket, &gMeshList);
             }
             continue;
         }
@@ -1083,8 +1115,20 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         uint32_t mode = inside ? MESH_INSIDE : 0;
         if (d.flags & (FACE_WATER | FACE_ON_TOP | FACE_GRID))
         {
-            mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0) |
-                    (d.flags & FACE_GRID ? MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT : 0);
+            mode |= (d.flags & FACE_WATER ? MESH_WATER : 0) | (d.flags & FACE_ON_TOP ? MESH_ON_TOP : 0);
+            if (d.flags & FACE_GRID)
+            {
+                if ((d.flags & LEAD_FLAGS) != LEAD_ASKED) {
+                    mode |= MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT;
+                }
+                else if (!lead)
+                {
+                    leadEnd = frameLead(draws, drawCount, i, lead);
+                    if (leadEnd < stop) {
+                        stop = leadEnd;
+                    }
+                }
+            }
         }
         const bool windowed = posed && d.count;     // draws.s .Ldraw gives none for the whole frame
         if (windowed && !frameWindow(d, i, set, const_cast<Vertex*>(vertices), mode))
@@ -1094,6 +1138,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         if (windowed && gUnionClip) {
             frameUnionMark(first, (Command*)gMeshList.cmd);
         }
+    }
+    if (lead) {
+        frameLeadBack(lead);
     }
     frameHintsPlace(true, s.masterWait);
     shared->hintsFree = 1;
