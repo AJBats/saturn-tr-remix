@@ -383,19 +383,19 @@
     mov.l   @(4, r7), r0
     mov.l   r0, @(12, r14)
     .endif
-    mov.w   @r1, r6
+    mov.w   @r1, r6             ! (no word used right after its load: a cycle each)
     mov.w   @r3, r14
-    add     r14, r6
     mov.w   @(RUN_CENTRE, gbr), r0
+    add     r14, r6
     add     r0, r6              ! twice the middle's x from the frame's
-    muls.w  r6, r6
     mov.w   @(4, r1), r0
+    muls.w  r6, r6
     mov     r0, r14
     mov.w   @(4, r3), r0
-    add     r0, r14
     sts     macl, r6
-    shlr8   r6
+    add     r0, r14
     mov.w   @(RUN_FAN, gbr), r0
+    shlr8   r6
     add     r0, r6
     mulu.w  r14, r6
     mov.w   @(RUN_LIMIT, gbr), r0
@@ -434,19 +434,19 @@
     mov.l   @(4, r7), r0
     mov.l   r0, @(12, r14)
     .endif
-    mov.w   @r1, r6
+    mov.w   @r1, r6             ! (no word used right after its load: a cycle each)
     mov.w   @r3, r14
-    add     r14, r6
     mov.w   @(RUN_CENTRE, gbr), r0
+    add     r14, r6
     add     r0, r6              ! twice the middle's x from the frame's
-    muls.w  r6, r6
     mov.w   @(4, r1), r0
+    muls.w  r6, r6
     mov     r0, r14
     mov.w   @(4, r3), r0
-    add     r0, r14
     sts     macl, r6
-    shlr8   r6
+    add     r0, r14
     mov.w   @(RUN_FAN, gbr), r0
+    shlr8   r6
     add     r0, r6
     mulu.w  r14, r6
     mov.w   @(RUN_LIMIT, gbr), r0

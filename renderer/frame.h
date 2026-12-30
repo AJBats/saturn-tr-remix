@@ -95,7 +95,6 @@ struct FrameLevel
     uint32_t roomTextures;
     Command clear;
     Vertex* vertices;
-    uint32_t meshesByDepth;
     uint32_t itemsAnywhere;
 };
 void frameInit(const FrameLevel &level);

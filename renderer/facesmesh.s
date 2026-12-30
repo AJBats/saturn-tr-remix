@@ -202,7 +202,7 @@
 ! (faces.h facesFan), and the command's last word: its gouraud table; r0, r14
     .macro  DEPTH at
     .ifdef DEPTH_STUDY
-    mov     #72, r0
+    mov     #68, r0
     mov.l   @(r0, r13), r0      ! CommandList.study: a command at a has its corners' depths at this + (a >> 1)
     mov     r9, r14
     shlr    r14
@@ -221,15 +221,15 @@
     mov.w   .LfanCentre\at, r0
     add     r14, r6
     add     r0, r6
-    muls.w  r6, r6
-    sts     macl, r6
-    shlr8   r6
-    mov.w   .LfanRate\at, r0
-    add     r0, r6
     mov.w   @(4, r1), r0
+    muls.w  r6, r6
     mov     r0, r14
     mov.w   @(4, r3), r0
+    sts     macl, r6
     add     r0, r14
+    mov.w   .LfanRate\at, r0
+    shlr8   r6
+    add     r0, r6
     mulu.w  r14, r6
     mov.l   r12, @(28, r9)      ! w7
     mov.w   .LfanLimit\at, r0
@@ -704,7 +704,7 @@ _facesMeshAsm:
     .ifdef DEPTH_STUDY
     ! its record's fourth corner marked, by a shade no corner has: 0xE0, with TRI_V0_AT_D if so (tools/depthstudy.py
     ! faces_of): the record is v0, x, y, y, not the command's corners
-    mov     #72, r0
+    mov     #68, r0
     mov.l   @(r0, r13), r0
     mov     r9, r14
     shlr    r14
@@ -907,7 +907,7 @@ _facesMeshAsm:
     ! ... and DEPTH's work, past which this returns: the middle no farther to the side than the frame's edge
     ! (faces.h facesFanMesh). A face wholly on the frame has it there anyway, and never comes here
     .ifdef DEPTH_STUDY
-    mov     #72, r0
+    mov     #68, r0
     mov.l   @(r0, r13), r0
     mov     r9, r14
     shlr    r14

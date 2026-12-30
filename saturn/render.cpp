@@ -2470,7 +2470,6 @@ void renderLevelInit()
     f.clear = clearCommand();
     f.vertices = gVertices;
     extern bool isCutsceneLevel();      // level.h
-    f.meshesByDepth = isCutsceneLevel();
     f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
 #ifndef HUE_ROWS

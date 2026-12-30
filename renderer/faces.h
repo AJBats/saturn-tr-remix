@@ -261,9 +261,8 @@ struct CommandList
     const Sprite* sprites;  // +44 the level's, for a sprite's face
     int32_t voidX0, voidY0, voidX1, voidY1; // +48 the box round this frame's fills so far, x0 > x1 none
     int32_t voidArea;       // +64 ... and their areas added up
-    uint32_t byDepth;       // +68 the meshes' list: the join orders a bucket's commands by their places in it
 #ifdef DEPTH_STUDY
-    uintptr_t study;        // +72 a command at address a has its corners' depths at study + (a >> 1)
+    uintptr_t study;        // +68 a command at address a has its corners' depths at study + (a >> 1)
 #endif
 };
 
@@ -729,11 +728,10 @@ void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandL
 
 // The rooms' list's buckets and the meshes' joined far to near (facesjoin.s), a range of
 // their buckets' pairs (nearest << 16 | farthest) from the link field field
-// on: the link field the next chain goes into. Inside a bucket the commands go by their places
-// within it (the low bits of their last words: faces.cpp depthKey), the farthest first; of one
-// place, the rooms' before the meshes', each list's as made, the last made on top. linkBase: where the link
-// field of the command VDP1 would link to as 0 lies.
+// on: the link field the next chain goes into. Inside a bucket the rooms' go before the meshes', each list's as made,
+// the last made on top. linkBase: where the link field of the command VDP1 would link to as 0 lies.
 #define JOIN_PAIRS  ((OT_BUCKETS + 1) / 2)
+static_assert(JOIN_PAIRS % 4 == 0 && OT_LEAD == 22 && OT_MESH_LEAD == 14, "facesjoin.s: two pairs at a time in each half, and its leads");
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
 

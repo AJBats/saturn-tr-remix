@@ -559,18 +559,18 @@ _facesShimmersDrawAsm:
     PROJECT r14, .Lskip
     ! its distance, about, as faces.h facesFan: z / 16 by its x's rate. Past 1024 on the frame it's some other x's.
     mov     r4, r0
-    shlr2   r0
     mov.l   .LfanRatesAt, r2
+    shlr2   r0
     and     #0xFE, r0
-    mov.w   @(r0,r2), r0
-    mulu.w  r0, r8
-    sts     macl, r8
-    shll    r8
-    shlr16  r8
+    mov.w   @(r0,r2), r2
     mov.b   @(L_LEVEL,r14), r0
+    mulu.w  r2, r8
     shll2   r0
     mov     r0, r6
+    sts     macl, r8
     mov.b   @(L_PIECE,r14), r0
+    shll    r8
+    shlr16  r8
     extu.b  r0, r2
     mov.l   @(S_PIECES,gbr), r0
     add     r0, r2                  ! the piece
