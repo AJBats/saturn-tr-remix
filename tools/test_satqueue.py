@@ -25,6 +25,7 @@ root = tempfile.mkdtemp(prefix='test_satqueue_')
 hw.LOCK_FILE = os.path.join(root, 'lock.json')
 hw.LOCK_GATE = hw.LOCK_FILE + '.gate'
 hw.power_off = lambda: events.append('off')
+hw.status = lambda: {'apower': 0.0}
 hw.deploy = lambda folder, out: events.append(f'deploy {os.path.basename(folder)}')
 q.QUEUE = os.path.join(root, 'queue')
 q.HOUSEKEEP = os.path.join(root, 'housekeep.py')
