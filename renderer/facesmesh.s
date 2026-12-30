@@ -1640,6 +1640,7 @@ _facesMeshCardsAsm:
     add     #1, r14             ! M
     RES     RES_LOW8
     mov     #-32, r13
+    RES     RES_SIGN
     extu.b  r13, r13            ! FRAME_HEIGHT
     sub     r14, r13
     sub     r14, r13            ! FRAME_HEIGHT - 2M
@@ -1844,6 +1845,7 @@ _facesMeshCardsAsm:
     shll2   r1                  ! FRAME_WIDTH
     RES     RES_LOW8
     mov     #-32, r2
+    RES     RES_SIGN
     extu.b  r2, r2              ! FRAME_HEIGHT
     cmp/hi  r1, r0
     bt      1f

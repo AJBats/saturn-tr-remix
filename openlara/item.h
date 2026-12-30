@@ -1872,6 +1872,9 @@ void ItemObj::collideRoom(int32 height, int32 yOffset) const
     cinfo.setSide(CollisionInfo::ST_RIGHT, floor, ceiling);
 
 // static objects
+#ifdef FLY_TEST
+    if (!FLY_PASS)
+#endif
     room->collideStatic(cinfo, p, height);
 
 // check middle

@@ -2597,7 +2597,7 @@ struct Rex : Enemy
             case STATE_BITE:
             {
                 nextState = STATE_WALK;
-                if (hitMask & HIT_MASK)
+                if ((hitMask & HIT_MASK) && !LARA_SAFE)
                 {
                     Lara* lara = (Lara*)tinfo.target;
                     laraKilledBy(lara, this, 1);
@@ -4374,7 +4374,7 @@ struct Adam : Enemy
             {
                 // it takes her in its hand and crushes her: her extra model's
                 // first animation, the camera in to 2 sectors
-                if ((hitMask & HIT_MASK_RIGHT) || lara->health <= 0)
+                if (((hitMask & HIT_MASK_RIGHT) || lara->health <= 0) && !LARA_SAFE)
                 {
                     laraKilledBy(lara, this, 0);
                     lara->extraL->camera.targetDist = 2048;

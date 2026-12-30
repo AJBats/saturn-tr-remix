@@ -4,15 +4,19 @@ it (power on|off|cycle, card pc|saturn, deploy, boot, record) takes --as NAME, y
 needs the lock held under that name, unless test does it all for you:
 
     hw.py test FOLDER --as NAME --why "what for" [--settle S] [--shots N] [--every S] [--out PREFIX] [--wait MIN]
-        a whole run with nobody at the machine: waits up to --wait minutes for the lock (default 0: says
-        who has it and stops), takes it, deploys, lets the game run --settle seconds after its first
+        a whole run with nobody at the machine: waits in line up to --wait minutes for the lock (default 0:
+        says who has it and stops), takes it, deploys, lets the game run --settle seconds after its first
         picture (the disc must get itself there: no pad), saves --shots pictures --every seconds apart
-        (build/hw_test_1.png ...), lets the lock go
-    hw.py lock
-        who holds the Saturn, what for and until when
-    hw.py lock NAME --why "what for" [--minutes N] [--wait MIN]
+        (build/hw_test_1.png ...), switches it off and lets the lock go
+    hw.py lock, or hw.py lock status
+        who holds the Saturn, what for, and who waits in line; takes nothing
+    hw.py lock NAME --why "what for" [--minutes N] [--wait MIN] [--left-on]
         takes it for N minutes (default 15; each command under it starts the time again, so a session
-        that dies only blocks the others that long); held by another, says so and exits with 1
+        that dies only blocks the others that long); held by another, or others in line, says so and exits
+        with 1 once --wait is over. Every project waits in the one line, first come, first served. Hold it for
+        one run, not a batch: line up again for the next, and others get their turn in between. A Saturn that is
+        on with nobody holding it may be somebody's game, and is nobody's to take till it's off; --left-on takes
+        it, for when whoever played has said they're done
     hw.py unlock NAME
         lets it go; only the holder can
     hw.py power
@@ -52,7 +56,8 @@ needs the lock held under that name, unless test does it all for you:
 Exits with 1 if the plug doesn't answer or the reading isn't what it should
 be. The plug is a Shelly Plug US Gen4 on the home network. Windows finds its
 name (mDNS) only most of the time, so its address is kept beside the lock
-(tomb_hw_plug.json in %LOCALAPPDATA%) and checked by the plug's own id; when
+(tomb_hw_plug.json in %LOCALAPPDATA%) and checked by the plug's own id, which
+~/.saturn-rig.json gives (tools/homerig.py: never in the repository); when
 neither that address nor the name answers, the home network is searched for it,
 and a call that fails is tried again before giving up.
 OBS holds the capture card, so pictures come through its WebSocket server
@@ -83,10 +88,9 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import homerig  # noqa: E402
 import maintree  # noqa: E402
 
-PLUG = 'shellyplugusg4-e8f60a7d5608.local'
-PLUG_ID = 'shellyplugusg4-e8f60a7d5608'     # what the plug says it is (Shelly.GetDeviceInfo)
 PLUG_CACHE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_plug.json')   # its last address, for every project
 PLUG_TRIES = 4      # calls before giving up; from the third on, the plug is looked for again
 
@@ -114,7 +118,11 @@ FSCTL_DISMOUNT_VOLUME = 0x00090020
 LOCK_FILE = os.path.expandvars(r'%LOCALAPPDATA%\tomb_hw_saturn.json')
 LOCK_GATE = LOCK_FILE + '.gate'     # held for the moment of reading and writing LOCK_FILE
 LOCK_MINUTES = 15
-TURN_MINUTES = 60   # how long a run with nobody at the machine waits for its turn
+TURN_MINUTES = 12 * 60      # how long a run with nobody at the machine waits for its turn
+LINE_LOOK_S = 2             # how often one in line looks whether it's its turn
+LINE_GONE_S = 30            # one in line that hasn't looked for this long has died, and holds up nobody
+PLUG_LOOK_S = 15            # how often the plug is asked whether a Saturn left on is off by now
+GIVEN_NAME = 'TOMB_HW_NAME'     # in the environment: the name satqueue.py holds the Saturn under for the run it starts
 SATURN_WRITES_S = 20    # after power-on, how long the Satiator's menu may be writing to the card
 BOOT_S = 30             # from power-on to the game's first picture
 BOOT_TRIES = 6          # the Satiator missing at power-on, how many times before giving up
@@ -130,10 +138,39 @@ def fail(message):
     sys.exit(1)
 
 
+def patiently(step):
+    """What step() returns, tried for a while: a virus scanner may have the lock's file open for a moment."""
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            return step()
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+def read_lock():
+    try:
+        with open(LOCK_FILE, encoding='utf-8') as f:
+            return f.read()
+    except FileNotFoundError:
+        return ''
+
+
+def write_lock(text):
+    with open(LOCK_FILE + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(LOCK_FILE + '.tmp', LOCK_FILE)
+
+
 @contextlib.contextmanager
 def lock_state():
-    """The lock's record, to read and change; it's written back as the block ends."""
+    """The lock's record, to read and change; it's written back as the block ends, if it changed."""
     import msvcrt
+
+    if 'WindowsApps' in sys.base_prefix:
+        fail("run it with the PC's own Python: the Microsoft Store's has a %LOCALAPPDATA% to itself, and in it a lock nobody else sees")
 
     with open(LOCK_GATE, 'a+') as gate:
         deadline = time.monotonic() + 10
@@ -147,15 +184,14 @@ def lock_state():
                     fail('another hw.py has held the lock file for 10 s')
                 time.sleep(0.05)
         try:
+            text = patiently(read_lock)
             try:
-                with open(LOCK_FILE, encoding='utf-8') as f:
-                    state = json.load(f)
-            except (OSError, ValueError):
+                state = json.loads(text)
+            except ValueError:
                 state = {}
             yield state
-            with open(LOCK_FILE + '.tmp', 'w', encoding='utf-8') as f:
-                json.dump(state, f)
-            os.replace(LOCK_FILE + '.tmp', LOCK_FILE)
+            if json.dumps(state) != text:
+                patiently(lambda: write_lock(json.dumps(state)))
         finally:
             gate.seek(0)
             msvcrt.locking(gate.fileno(), msvcrt.LK_UNLCK, 1)
@@ -168,28 +204,115 @@ def holder_of(state):
 
 def held_text(state):
     left = (state['until'] - time.time()) / 60
-    return f"{state['who']} holds the Saturn: {state.get('why') or 'no reason given'}; {left:.0f} min left unless it's refreshed"
+    return (f"{state['who']} holds the Saturn: {state.get('why') or 'no reason given'}; it lets go when it's done, or if "
+            f'it has died, in {left:.0f} min')
 
 
-def lock_take(name, why, minutes, wait):
-    """Takes the lock, waiting up to wait minutes for it; False if it can't."""
+def place(waiter):
+    """Two that come at the same instant still have one order: without it each would wait for the other."""
+    return waiter['since'], waiter['id']
+
+
+def line_of(state):
+    """Those waiting for the Saturn, the next one first. Kept in the lock's record, which older copies of this file in
+    other projects write back whole: they don't stand in line, but don't break it either."""
+    return sorted((w for w in state.get('line', []) if abs(time.time() - w['seen']) < LINE_GONE_S), key=place)
+
+
+def state_text(state):
+    text = held_text(state) if holder_of(state) else 'the Saturn is free'
+    line = line_of(state)
+    return text + (f'; in line: {", ".join(w["who"] for w in line)}' if line else '')
+
+
+def unattended():
+    """Why a Saturn that nobody holds is left alone all the same, or ''."""
+    try:
+        watts = status()['apower']
+    except SystemExit:
+        return "its plug doesn't answer, so there's no telling whether it's on"
+    return f'it is on ({watts} W) and somebody may be playing' if watts >= OFF_WATTS else ''
+
+
+def died_on_it(state):
+    """Whether the last hold was a run's that never let go: what it left on is nobody's game. Bound to the name, since
+    older copies of this file change the other fields and leave this one."""
+    return state.get('until', 0) > 0 and holder_of(state) is None and state.get('run') == state.get('who')
+
+
+def lock_take(name, why, minutes, wait, person=False, left_on=False, run=False, give_up=None):
+    """Takes the lock, waiting in line up to wait minutes for it; False if it can't, or once give_up() says so. Under the
+    name that holds it already, starts its time again. A Saturn that is on though nobody holds it may be somebody's game:
+    it's waited for as if it were held, till it's off. person: somebody about to play, who goes ahead of the line, and
+    whose Saturn may be on. left_on: whoever left it on is known to be done. run: a run with nobody at the machine;
+    should it die, the next to take the Saturn switches it off."""
     deadline = time.monotonic() + wait * 60
+    me = dict(id=f'{os.getpid()} {time.time_ns()}', who=name, why=why, since=0 if person else time.time())
     told = None
-    while True:
-        with lock_state() as state:
-            who = holder_of(state)
-            if who is None or who == name:
-                state.update(who=name, why=why or state.get('why', ''), minutes=minutes, since=time.time(),
-                             until=time.time() + minutes * 60)
+    waited = False
+    try:
+        while True:
+            over = time.monotonic() >= deadline or bool(give_up and give_up())
+            blocked, checked = '', person or left_on
+            while True:
+                with lock_state() as state:
+                    who = holder_of(state)
+                    others = [w for w in line_of(state) if w['id'] != me['id']]
+                    ahead = [w['who'] for w in others if place(w) < place(me)]
+                    # a hold under this name found on arriving is ours, to start again; one that began meanwhile is another's
+                    ours = who == name and not waited
+                    free = who is None and not ahead
+                    dead = died_on_it(state) and blocked.startswith('it is on')
+                    if ours or (free and checked and not (blocked and not dead)):
+                        state.update(who=name, why=why or state.get('why', ''), minutes=minutes, since=time.time(),
+                                     until=time.time() + minutes * 60, line=others)
+                        if run:
+                            state['run'] = name
+                        waited = False
+                        break
+                    if not over:
+                        seen = [w['seen'] for w in state.get('line', []) if w['id'] == me['id']]
+                        if not seen or time.time() - seen[0] > LINE_GONE_S / 3:
+                            seen = [time.time()]
+                        state['line'] = others + [dict(me, seen=seen[0])]
+                        waited = True
+                    text = state_text(dict(state, line=others))
+                if checked or not free:
+                    ours = None
+                    break
+                blocked, checked = unattended(), True       # asked of the plug with the lock's file free for others
+            if ours is not None:
+                if blocked and not ours:
+                    print(f'the run that died left the Saturn on ({state.get("run")}): switching it off', flush=True)
+                    try:
+                        power_off()
+                    except BaseException:
+                        lock_release(name)
+                        raise
                 return True
-            text = held_text(state)
-        if time.monotonic() >= deadline:
-            print(text, file=sys.stderr)
-            return False
-        if who != told:
-            print(f'{text}; waiting', flush=True)
-            told = who
-        time.sleep(5)
+            if free and blocked:
+                text = (f'nobody holds the Saturn, but {blocked}: left alone till it\'s off. If nobody is: '
+                        'hw.py lock NAME --why "..." --left-on, then power off')
+            if over:
+                print(text, file=sys.stderr)
+                return False
+            if (who, ahead, blocked) != told:
+                print(f'{text}; waiting, {len(ahead)} ahead in line', flush=True)
+                told = who, ahead, blocked
+            time.sleep(PLUG_LOOK_S if free and blocked else LINE_LOOK_S)
+    finally:
+        if waited:
+            with lock_state() as state:
+                state['line'] = [w for w in line_of(state) if w['id'] != me['id']]
+
+
+def lock_hand_over(name, to, why, minutes):
+    """The hold passes from name to another, in one step that nobody in line can get between: to a person about to play
+    what a run has started, say. held() then leaves the Saturn on."""
+    with lock_state() as state:
+        if holder_of(state) != name:
+            fail(f'{name} has no hold to hand over: {state_text(state)}')
+        state.update(who=to, why=why, minutes=minutes, since=time.time(), until=time.time() + minutes * 60, handed=[name, to])
 
 
 def lock_release(name):
@@ -216,8 +339,9 @@ def lock_needed(name):
 
 
 def run_name(tool, tag):
-    """A run's own name to hold the Saturn under: two runs never share one, so the lock keeps them apart."""
-    return f'{tool} {tag} pid {os.getpid()}'
+    """A run's own name to hold the Saturn under: two runs never share one, so the lock keeps them apart. A run that
+    satqueue.py starts goes on under the hold satqueue.py stood in line for."""
+    return os.environ.get(GIVEN_NAME) or f'{tool} {tag} pid {os.getpid()}'
 
 
 @contextlib.contextmanager
@@ -225,20 +349,27 @@ def held(name, why, wait=TURN_MINUTES):
     """The Saturn held under name from the block's start to its end, then switched off and let go however the
     block ends (a 30 year old machine is never left on). One hold for the whole run, so no other run gets in
     between its steps. A step that waits calls lock_needed(name) as it goes, which keeps the hold from lapsing."""
-    if not lock_take(name, why, LOCK_MINUTES, wait):
+    if not lock_take(name, why, LOCK_MINUTES, wait, run=True):
         fail(f'no turn on the Saturn in {wait:.0f} min')
     try:
         yield
     finally:
         with lock_state() as state:
-            ours = holder_of(state) == name
-        if ours:
+            who = holder_of(state)
+        if who == name:
             try:
                 power_off()
             finally:
                 lock_release(name)
+        elif who and state.get('handed') == [name, who]:
+            print(f'handed over, and left on: {held_text(state)}')
         else:
             print(f'hw.py: the hold under {name} lapsed: the Saturn is left as it is', file=sys.stderr)
+
+
+def plug_id():
+    """What the plug says it is (Shelly.GetDeviceInfo); its name on the network is this with .local."""
+    return homerig.setting('plug_id')
 
 
 def plug_get(host, method, query='', timeout=5):
@@ -247,8 +378,9 @@ def plug_get(host, method, query='', timeout=5):
 
 
 def plug_is_ours(host, timeout=5):
+    ours = plug_id()
     try:
-        return plug_get(host, 'Shelly.GetDeviceInfo', timeout=timeout).get('id') == PLUG_ID
+        return plug_get(host, 'Shelly.GetDeviceInfo', timeout=timeout).get('id') == ours
     except (urllib.error.URLError, OSError, ValueError):
         return False
 
@@ -264,7 +396,7 @@ def plug_remembered():
 def plug_remember(ip):
     try:
         with open(PLUG_CACHE + '.tmp', 'w') as f:
-            json.dump({'ip': ip, 'id': PLUG_ID, 'seen': time.time()}, f)
+            json.dump({'ip': ip, 'id': plug_id(), 'seen': time.time()}, f)
         os.replace(PLUG_CACHE + '.tmp', PLUG_CACHE)
     except OSError:
         pass
@@ -272,7 +404,7 @@ def plug_remember(ip):
 
 def plug_by_name():
     try:
-        return socket.getaddrinfo(PLUG, 80, socket.AF_INET)[0][4][0]
+        return socket.getaddrinfo(plug_id() + '.local', 80, socket.AF_INET)[0][4][0]
     except OSError:
         return None
 
@@ -332,7 +464,7 @@ def plug(method, **params):
                 errors.append(f'{host}: {e}')
                 plug_known = None
         time.sleep(1 + attempt)
-    fail(f'the plug {PLUG_ID} did not answer, {PLUG_TRIES} tries: ' + '; '.join(errors))
+    fail(f'the plug {plug_id()} did not answer, {PLUG_TRIES} tries: ' + '; '.join(errors))
 
 
 def status():
@@ -745,9 +877,7 @@ def boot(out):
 def test(folder, name, why, settle, shots, every, out, wait):
     disc_files(folder)      # a bad folder, or no backup, is refused before anyone waits for the Saturn
     backup_needed()
-    if not lock_take(name, why, LOCK_MINUTES, wait):
-        sys.exit(1)
-    try:
+    with held(name, why, wait):
         deploy(folder, f'{out}_boot.png')
         lock_needed(name)
         time.sleep(settle)
@@ -755,8 +885,6 @@ def test(folder, name, why, settle, shots, every, out, wait):
             if i:
                 time.sleep(every)
             shot(f'{out}_{i + 1}.png')
-    finally:
-        lock_release(name)
 
 
 def main():
@@ -776,6 +904,7 @@ def main():
     p.add_argument('--why', default='')
     p.add_argument('--minutes', type=float, default=LOCK_MINUTES)
     p.add_argument('--wait', type=float, default=0)
+    p.add_argument('--left-on', action='store_true')
     p = sub.add_parser('unlock')
     p.add_argument('name')
     p = sub.add_parser('power')
@@ -799,14 +928,16 @@ def main():
     p.add_argument('--as', dest='name')
     args = ap.parse_args()
     if args.command == 'lock':
-        if args.name:
-            if not lock_take(args.name, args.why, args.minutes, args.wait):
+        if args.name and args.name != 'status':
+            if not lock_take(args.name, args.why, args.minutes, args.wait, left_on=args.left_on):
                 sys.exit(1)
         with lock_state() as state:
-            print(held_text(state) if holder_of(state) else 'the Saturn is free')
+            print(state_text(state))
         return
     if args.command == 'unlock':
         lock_release(args.name)
+        if left := unattended():
+            print(f'but {left}: runs wait till it is off')
         return
     if args.command == 'test':
         test(args.folder, args.name, args.why, args.settle, args.shots, args.every, args.out, args.wait)

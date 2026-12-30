@@ -179,6 +179,7 @@
 
     #include <stdint.h>
     extern "C" int32_t gFrameHeight;
+    extern bool gPal;               // a 50 Hz Saturn (saturn/system.h)
 #else
     #error unsupported platform
 #endif
@@ -503,6 +504,9 @@ extern uint8* vramPtr;
     #define FLY_TEST
 extern bool gFly;
 extern bool gInvincible;
+#endif
+#ifdef DEBUG_ROWS       // the disc builder's debug build (Makefile DEBUG_BUILD=1): rows of the Graphics item
+extern bool gShowFps;
 #endif
 
 #define MAX_SAMPLES         180
@@ -2527,6 +2531,9 @@ enum StringID {
     , STR_OPT_DETAIL_ANTI_CRUNCH
 #ifdef HUE_ROWS
     , STR_OPT_DETAIL_HUE
+#endif
+#ifdef DEBUG_ROWS
+    , STR_OPT_INVINCIBLE
 #endif
     , STR_OPT_DETAIL_SHADOWS
     , STR_OPT_DETAIL_WATER

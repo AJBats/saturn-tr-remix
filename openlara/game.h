@@ -18,11 +18,14 @@ static bool gStatsDue;          // and before that shows the finished level's st
 EWRAM_DATA LevelStats gLevelStats;
 #ifdef FLY_TEST
 bool gFly;                      // common.h: swim mode, debug builds' START+R
-#ifdef TEST_FLY
+#if defined(TEST_FLY) && !defined(DEBUG_ROWS)
 bool gInvincible = true;        // common.h: Makefile FLY=1 from the start
 #else
 bool gInvincible;
 #endif
+#endif
+#ifdef DEBUG_ROWS
+bool gShowFps;
 #endif
 
 // Attract demos (retail's StartDemo 06011d48, ProcessDemoInput 06011f48, and
@@ -656,6 +659,10 @@ void gameLoadLevel(const void* data)
     gLaraNavCells = cells + MAX_ENEMIES * level.boxesCount;
     void renderLevelLow();      // saturn/render.cpp: the renderer's own, the items' eased light
     renderLevelLow();
+#ifdef PAL_BLEND
+    void tweenLevel();         // saturn/tween.h
+    tweenLevel();
+#endif
     dynSectorsCount = 0;
     dynSectorsMax = int32(osLowLeft() / sizeof(Sector));
     dynSectors = (Sector*)osLowAlloc(dynSectorsMax * sizeof(Sector));
@@ -868,12 +875,23 @@ void soundSources()
 #ifdef HW_LOOK
 uint32_t debugLookTick(uint32_t pressed);     // saturn/debug.cpp: a tick's keys, a test disc looking by itself
 #endif
+#ifdef PAL_BLEND
+#include "tween.h"
+#endif
 void gameUpdateItems(int32 frames)
 {
+#ifdef PAL_BLEND
+    tweenBegin();
+#endif
     for (int32 i = 0; i < frames; i++)
     {
         if (gDemo && !demoTick())
             break;
+#ifdef PAL_BLEND
+        if (i == frames - 1) {
+            tweenNote();
+        }
+#endif
 #ifdef HW_LOOK
         keys = debugLookTick(keys);
 #endif
@@ -885,6 +903,9 @@ void gameUpdateItems(int32 frames)
     updateLevel(frames);
     soundLoopsEnd();
     soundSlotsUpdate();
+#ifdef PAL_BLEND
+    tweenView();
+#endif
 }
 
 // What the menus read the pad through: Lara, or with none (a cutscene's end)

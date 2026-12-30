@@ -8,7 +8,8 @@ there with one command, and its results land in this checkout as if it had run h
 Its files, whatever its arguments name in the checkout, and the emulators are found and sent by themselves; `--with` adds
 others, `--make` builds the disc first, `--each A,B` sends a job for each name, `--env MEDNAFEN_EXE=...` picks another
 emulator. `--dry` shows the job. The script and every file it reads must lie in the checkout (put a scratch script in `build/`).
-Prime's queue and its limits are in `prime.py` in its share.
+Prime's queue and its limits are in `prime.py` in its share. Where that share is, `~/.saturn-rig.json` says, which is on this PC only
+and never in the repository (`tools/homerig.py` shows how it is written).
 
 - **Joysticks:** under Prime's background account Windows' own DirectInput ends any program that opens it, so a stand-in that
   says there is none goes beside the emulators there (`tools/prime_dinput/dinput.c`). Never put it beside an emulator here:

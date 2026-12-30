@@ -263,6 +263,62 @@ static void updateInput()
         keys = IK_SELECT;
     }
 }
+
+#if defined(TEST_FLY) && !defined(HW_LOG)
+// A FLY=1 build's one chord, START held and R: flying on and off, as in a debug build (debug.cpp debugChords), and
+// without its overlay. A START let go with no R pressed meanwhile is the game's (the inventory), given as it goes
+// up. These stand where updateInput was called, so that no code the frame runs moves.
+#define FLY_CODE __attribute__((noinline, section(".fly")))
+static uint32 gFlyHeld;         // R, the chord's until it's let go
+static uint32 gFlyStart;        // updates still to give the game the START that went up alone
+
+// on either CPU: what the master's flyInputTop set, read past the cache
+FLY_CODE static void flyInput()
+{
+    updateInput();
+    if (keys & IK_SELECT) {
+        keys &= ~IK_R;          // a chord's: the slave reads the pad before the master sees it
+    }
+    keys &= ~(IK_SELECT | *(volatile uint32*)uncached(&gFlyHeld));
+    if (*(volatile uint32*)uncached(&gFlyStart)) {
+        keys |= IK_SELECT;
+    }
+}
+
+// the master's, once a frame at its top
+FLY_CODE static void flyInputTop()
+{
+    static uint32 last;
+    static bool chord;          // R pressed while START has been down
+    updateInput();
+    const uint32 rising = keys & ~last, falling = last & ~keys;
+    last = keys;
+    if (gFlyStart) {
+        gFlyStart--;
+    }
+    if (keys & IK_SELECT)
+    {
+        if (rising & IK_R)
+        {
+            gFly = !gFly;
+            chord = true;
+            gFlyHeld = IK_R;
+        }
+    }
+    else if (falling & IK_SELECT)
+    {
+        if (!chord) {
+            gFlyStart = 2;
+        }
+        chord = false;
+    }
+    gFlyHeld &= keys;
+    flyInput();
+}
+#else
+#define flyInput    updateInput
+#define flyInputTop updateInput
+#endif
 #endif
 
 // The game's ticks after this many pairs of fields. A frame is a pair at least: at 60 Hz the 30 Hz tick, at a PAL
@@ -306,19 +362,24 @@ static void nextFrame()
 #endif
 #if !defined(TICK_REPLAY) || defined(REPLAY_TAKEOVER)
     {
-        updateInput();
+        flyInput();
 #ifdef HW_LOG
         keys = debugGameKeys(keys);
 #endif
         // The clock is read partway through a frame, so two frames can read the
         // same tick, or skip one. Each still runs a tick at least; one run ahead
         // of the clock is taken off the next frame's.
-        const uint32 tick = pairTicks(gVblankCount >> 1);
+        const uint32 pairs = gVblankCount >> 1;
+        const uint32 tick = pairTicks(pairs);
         delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
         gNextTick += delta;
         if (int32(tick - gNextTick) > 0) {
             gNextTick = tick;       // more than a frame runs at most: the rest is dropped
         }
+#ifdef PAL_BLEND
+        // the frame's own time is 6/5 of its pairs: so far from the tick before the last to the last
+        tweenSet(gPal ? int32(pairs % 5) + 5 * int32(tick - gNextTick) : 5);
+#endif
     }
 #endif
     gameUpdateItems(delta);
@@ -696,6 +757,11 @@ static void frameUpdate(int32 delta, uint32 tick)
     gNextDone = false;
     levelCommit();
     uint32 starts = gLevelStarts;
+#ifdef PAL_BLEND
+    if (!done) {
+        tweenSet(5);
+    }
+#endif
     gameUpdate(delta, !done);
     if (gLevelStarts != starts) {
         // a load took seconds: the clock starts again from now, one tick to
@@ -901,7 +967,7 @@ int main()
         }
 #endif
 #else
-        updateInput();
+        flyInputTop();
 #endif
 #if defined(HW_LOG) || defined(PERF_SOAK)
         renderDrawFarStep();
@@ -963,7 +1029,8 @@ int main()
             tracePlace(uint32(lara->room - rooms), lara->pos.x, lara->pos.y, lara->pos.z, uint16(lara->angle.y));
         }
 #endif
-        renderLines(gResolutionTall ? SCREEN_LINES_TALL : SCREEN_LINES_LOW);   // the Graphics item's Resolution
+        // the Graphics item's Resolution; a PAL Saturn has none, its choice only kept in the save
+        renderLines(gPal ? SCREEN_LINES_PAL : gResolutionTall ? SCREEN_LINES_TALL : SCREEN_LINES_LOW);
         uint32 t1 = timerTicks();
         traceEndAt(TRACE_MASTER, t1, TR_UPDATE);
         traceBeginAt(TRACE_MASTER, t1, TR_RENDER);

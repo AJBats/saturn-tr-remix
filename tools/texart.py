@@ -96,7 +96,7 @@ def kmeans_colors(rgb, slots, iters=12):
         return np.zeros((slots, 3))
     uniq = np.unique(np.round(pts), axis=0)
     n = min(slots, len(uniq))
-    order = np.argsort((uniq * WEIGHTS).sum(axis=1))
+    order = np.argsort((uniq * WEIGHTS).sum(axis=1), kind="stable")     # (equals otherwise come in the processor's own order)
     centres = uniq[order][np.linspace(0, len(uniq) - 1, n).astype(int)].astype(np.float64)
     for _ in range(iters):
         d = (((pts[:, None, :] - centres[None, :, :]) ** 2) * WEIGHTS).sum(axis=-1)

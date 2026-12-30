@@ -156,6 +156,7 @@ typedef struct {
 
 #define TVMD_DISP       0x8000
 #define TVMD_VRES_240   0x0010
+#define TVMD_VRES_256   0x0020  /* PAL alone */
 #define TVMD_HRES_352   0x0001
 #define TVSTAT_VBLANK   0x0008
 #define TVSTAT_PAL      0x0001

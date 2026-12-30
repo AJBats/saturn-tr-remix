@@ -247,12 +247,13 @@ static int32 targetSquare;  // the chase's distance on the ground, squared
 
 // The view, its x row scaled (2^14) to a focal length of scale / 64 px, its
 // y row the same at 224 lines; at 240 the 224 lines' view spread over them,
-// 240 / 224 times it (the Graphics item's Resolution)
+// 240 / 224 times it (the Graphics item's Resolution); at a PAL Saturn's 256
+// the same again, the lines more of the view, as retail's PAL version
 static void viewScaled(const vec3i &pos, int32 angleX, int32 angleY, int32 scale)
 {
     matrixSetView(pos, angleX, angleY);
     Matrix &m = matrixGet();
-    const int32 scaleY = X_MAX(scale, X_MIN(scale * FRAME_HEIGHT / 224, 32767));  // the rows are 16 bits
+    const int32 scaleY = gPal ? scale : X_MAX(scale, X_MIN(scale * FRAME_HEIGHT / 224, 32767));  // the rows are 16 bits
     m.e00 = m.e00 * scale >> 14;
     m.e01 = m.e01 * scale >> 14;
     m.e02 = m.e02 * scale >> 14;

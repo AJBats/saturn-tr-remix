@@ -443,6 +443,7 @@
     add     r0, r1                  ! x + FRAME_WIDTH / 2
     RES     RES_HALF8
     mov     #112, r0
+    RES     RES_SIGN
     add     r0, r4                  ! y + FRAME_HEIGHT / 2
     mov     r1, r2
     sub     r7, r2                  ! rMinX
@@ -1541,7 +1542,9 @@
     add     r0, r6
     RES     RES_HALF8
     mov     #112, r0
+    RES     RES_SIGN
     add     r0, r5
+    RES     RES_SIGN
     add     r0, r7
     ! off its room's viewport, an item's or effect's off the frame (retail's
     ! S_DrawSprite tests the screen alone), or empty

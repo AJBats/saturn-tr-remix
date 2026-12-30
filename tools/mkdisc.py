@@ -32,8 +32,11 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import housekeep  # noqa: E402
 import links  # noqa: E402
+try:
+    import housekeep
+except ModuleNotFoundError:
+    housekeep = None            # the player's disc builder (builder/release.py): no checkout to keep in order
 
 SECTOR = 2048
 SYSTEM_AREA = 16
@@ -374,7 +377,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     track1 = f"{args.name}_track01.iso"
     write_new(os.path.join(args.out, track1), image)
-    compress(os.path.join(args.out, track1))
+    if housekeep:
+        compress(os.path.join(args.out, track1))
 
     cue_dir = os.path.dirname(os.path.abspath(args.cue))
     blocks = re.split(r'(?m)^(?=FILE )', open(args.cue).read())
@@ -411,7 +415,8 @@ def main():
                  f"{mmss(RING_CAP)}: a real drive would boot it as a music CD (RING_CAP)")
     with open(os.path.join(args.out, f"{args.name}.cue"), "w", newline="\n") as f:
         f.write("".join(out))
-    housekeep.record_disc(args.out)
+    if housekeep:
+        housekeep.record_disc(args.out)
 
     print(f"{args.name}.cue: data track {total} sectors ({lba} used), {len(file_lba)} files, "
           f"{len(blocks) - 1} audio tracks; the disc runs {mmss(disc_lba)}, {mmss(RING_CAP - disc_lba)} short of "
