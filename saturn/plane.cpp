@@ -606,7 +606,7 @@ void planeLoaded(uint32_t cellBytes, uint32_t nameBytes)
     gColoursScale = 0;
     if (gInfo.lineSteps)
     {
-        gWordsBelow = SCREEN_LINES_TALL;   // both heights' lines: a switch leaves them as they are
+        gWordsBelow = gPal ? SCREEN_LINES_PAL : SCREEN_LINES_TALL;   // every height's lines: a switch leaves them as they are
         lineWordsWrite(0);
         VDP2_LCTAU = LCTAU_BY_LINE | (LINE_WORDS_AT >> 17);
         VDP2_LCTAL = (LINE_WORDS_AT >> 1) & 0xFFFF;

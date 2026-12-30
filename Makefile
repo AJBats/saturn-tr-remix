@@ -99,6 +99,13 @@ else ifneq ($(PAL_SPEED),full)
 $(error PAL_SPEED is full or slow, not $(PAL_SPEED))
 endif
 
+# PAL_BLEND: at that full speed each PAL frame is drawn between the last two ticks (saturn/tween.h), and the pads are
+# read a field later; 0 leaves both out. Nothing to a 60 Hz Saturn.
+PAL_BLEND ?= 1
+ifeq ($(PAL_BLEND),1)
+CFLAGS  += -DPAL_BLEND
+endif
+
 # HUE_ROWS=1: the experimental Multiply Light choice under Remix (openlara/common.h gHueWanted), its code and a
 # fourth set of levels (build/data_hue); 0 leaves out both, and the program is as if it had never been there
 HUE_ROWS ?= 1

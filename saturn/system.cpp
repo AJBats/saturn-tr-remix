@@ -48,8 +48,9 @@
 #define EWRR_FRAME  ((SCREEN_WIDTH / 8) << 9 | (SCREEN_HEIGHT - 1))
 #define SWEEP_LINES 185     // its reach at 352 x 224, the Saturn's: about 65,000 pixels a vblank
 #define SWEEP_LINES_TALL 105    // ... at 352 x 240, a blank of 23 lines, not 39: the VDP1 manual's 37,260 pixels (Table 4.5)
-#define TVMD_LINES(lines) (TVMD_HRES_352 | ((lines) > SCREEN_LINES_LOW ? TVMD_VRES_240 : 0))
-#define LINES_BLANK_BOTH 256    // a line counter past it is in the blank at either height
+#define SWEEP_LINES_PAL 240     // ... at 352 x 256, a PAL blank of 57 lines: past 256 by the same table, less a margin
+#define TVMD_LINES(lines) (TVMD_HRES_352 | ((lines) > SCREEN_LINES_TALL ? TVMD_VRES_256 : (lines) > SCREEN_LINES_LOW ? TVMD_VRES_240 : 0))
+#define LINES_BLANK_BOTH 256    // a line counter from it on is in the blank at any height
 #define PLOT_FIRST_LINE 1   // the buffers change 335-540 cycles after the counter reads line 0; a line is 1,817
 
 // VDP1 frame sequencing (after libyaul's variable-interval mode): a plot is
@@ -557,7 +558,7 @@ void systemLines(int32_t lines)
     }
     VDP2_TVMD = TVMD_DISP | TVMD_LINES(lines);
     gFrameHeight = lines;
-    gSweepLines = lines > SCREEN_LINES_LOW ? SWEEP_LINES_TALL : SWEEP_LINES;
+    gSweepLines = lines > SCREEN_LINES_TALL ? SWEEP_LINES_PAL : lines > SCREEN_LINES_LOW ? SWEEP_LINES_TALL : SWEEP_LINES;
     gSwept = false;     // the last erase reached the other height's lines: the next list's opening takes the frame
     VDP1_EWRR = EWRR_FRAME;
     asm volatile("ldc %0, sr" : : "r"(sr));

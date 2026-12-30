@@ -179,6 +179,7 @@
 
     #include <stdint.h>
     extern "C" int32_t gFrameHeight;
+    extern bool gPal;               // a 50 Hz Saturn (saturn/system.h)
 #else
     #error unsupported platform
 #endif

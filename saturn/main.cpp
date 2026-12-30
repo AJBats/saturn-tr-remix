@@ -369,12 +369,17 @@ static void nextFrame()
         // The clock is read partway through a frame, so two frames can read the
         // same tick, or skip one. Each still runs a tick at least; one run ahead
         // of the clock is taken off the next frame's.
-        const uint32 tick = pairTicks(gVblankCount >> 1);
+        const uint32 pairs = gVblankCount >> 1;
+        const uint32 tick = pairTicks(pairs);
         delta = X_MAX(X_MIN(int32(tick - gNextTick), MAX_UPDATE_FRAMES), 1);
         gNextTick += delta;
         if (int32(tick - gNextTick) > 0) {
             gNextTick = tick;       // more than a frame runs at most: the rest is dropped
         }
+#ifdef PAL_BLEND
+        // the frame's own time is 6/5 of its pairs: so far from the tick before the last to the last
+        tweenSet(gPal ? int32(pairs % 5) + 5 * int32(tick - gNextTick) : 5);
+#endif
     }
 #endif
     gameUpdateItems(delta);
@@ -752,6 +757,11 @@ static void frameUpdate(int32 delta, uint32 tick)
     gNextDone = false;
     levelCommit();
     uint32 starts = gLevelStarts;
+#ifdef PAL_BLEND
+    if (!done) {
+        tweenSet(5);
+    }
+#endif
     gameUpdate(delta, !done);
     if (gLevelStarts != starts) {
         // a load took seconds: the clock starts again from now, one tick to
@@ -1019,7 +1029,8 @@ int main()
             tracePlace(uint32(lara->room - rooms), lara->pos.x, lara->pos.y, lara->pos.z, uint16(lara->angle.y));
         }
 #endif
-        renderLines(gResolutionTall ? SCREEN_LINES_TALL : SCREEN_LINES_LOW);   // the Graphics item's Resolution
+        // the Graphics item's Resolution; a PAL Saturn has none, its choice only kept in the save
+        renderLines(gPal ? SCREEN_LINES_PAL : gResolutionTall ? SCREEN_LINES_TALL : SCREEN_LINES_LOW);
         uint32 t1 = timerTicks();
         traceEndAt(TRACE_MASTER, t1, TR_UPDATE);
         traceBeginAt(TRACE_MASTER, t1, TR_RENDER);

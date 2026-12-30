@@ -67,7 +67,8 @@ Up and down pick a row, left and right change it.
 
 - Gamma.
 - Shadows: Mesh, or Original for the Saturn's solid black.
-- Resolution: the original's 224 lines, or 240.
+- Resolution: the original's 224 lines, or 240. Not on PAL Saturns, which
+  always show 256.
 
 With the PlayStation disc there are also these. The next level you load has the
 change, and it's saved with your game.

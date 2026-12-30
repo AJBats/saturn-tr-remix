@@ -189,9 +189,16 @@ void drawSprite(const ItemObj* item)
 
 // The renderer tests the model's sphere, poses and lights it, and draws its
 // shadow if it is shown.
+#ifdef PAL_BLEND
+void renderModelTween(const ItemObj* item);     // saturn/render.cpp
+#endif
 void drawModel(const ItemObj* item)
 {
+#ifdef PAL_BLEND
+    renderModelTween(item);
+#else
     renderModel(item);
+#endif
     if (item->type <= ITEM_TRAP_SWORD && kShadowSize[item->type]) {
         drawShadow(item, kShadowSize[item->type] + 1);
     }

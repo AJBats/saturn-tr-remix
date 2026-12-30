@@ -25,6 +25,7 @@
 #include "slave.h"
 #include "system.h"
 #include "trace.h"
+#include "tween.h"
 #include "vram.h"
 
 static_assert(FRAME_WIDTH == SCREEN_WIDTH, "OpenLara frame size must match the display mode");
@@ -259,6 +260,18 @@ void renderModel(const ItemObj* item)
         c->flags |= FACE_GRID | blockFaces(item);
     }
 }
+
+#ifdef PAL_BLEND
+// renderModel, between two ticks (tween.h)
+__attribute__((noinline, section(".itemsight"))) void renderModelTween(const ItemObj* item)
+{
+    const int32 at = gItemCount;
+    renderModel(item);
+    if (gTweenOn && int32(gItemCount) > at) {
+        tweenItem(gItems[at]);
+    }
+}
+#endif
 
 void renderModelUnder(const ItemObj* item)
 {
@@ -829,6 +842,11 @@ __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* ca
 // lighter. Only frames with a room fading look.
 __attribute__((noinline, section(".itemsight"))) void render::poseUseDoors(const DrawList &list)
 {
+#ifdef PAL_BLEND
+    for (uint32 i = 0; gTweenOn && i < list.itemCount; i++) {
+        tweenPose(const_cast<PoseItem&>(list.items[i]));
+    }
+#endif
     poseUse(list);
     const uint8_t* fades = roomsFades();
     const uint8* store = (const uint8*)osMeshStore();
@@ -3042,21 +3060,29 @@ void clear()
 }
 
 // --- the frame's lines --------------------------------------------------------
-// 224, as the original shows, or 240 (the Graphics item's Resolution). The
+// 224, as the original shows, or 240 (the Graphics item's Resolution); on a PAL Saturn 256. The
 // assembly is built for 224: its places that hold the height, recorded with
 // their kinds (renderer/resfix.inc), are rewritten for the other.
 
 extern "C" const uint32 _resfix_start[], _resfix_end[];     // saturn.ld's __resfix_start, __resfix_end
-enum { RES_HALF8 = 1, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
-       RES_EDGE, RES_HALF_HIGH, RES_CENTRE };
+enum { RES_HALF7, RES_HALF8, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
+       RES_EDGE, RES_HALF_HIGH, RES_CENTRE, RES_SIGN, RES_BRANCH, RES_SHIFT, RES_DOUBLED8 };
+
+// what the instruction kinds change in one at 256 lines
+static uint32 resFlip(uint32 kind)
+{
+    return kind == RES_SIGN ? 0x0004 : kind == RES_BRANCH ? 0x0200 : kind == RES_SHIFT ? 0x0018 : 0;
+}
 
 static uint32 resValue(uint32 kind, uint32 h)
 {
     switch (kind)
     {
+        case RES_HALF7:     return X_MIN(h / 2, 127);
         case RES_HALF8:     return h / 2;
+        case RES_DOUBLED8:  return h < 256 ? h / 2 : 1;
         case RES_QUARTER8:  return h / 4;
-        case RES_LOW8:      return h & 0xFF;
+        case RES_LOW8:      return h < 256 ? h : 1;
         case RES_HALF4_8:   return h / 2 - 4;
         case RES_LAST8:     return (h - 1) & 0xFF;
         case RES_WORD:      return h;
@@ -3072,12 +3098,15 @@ static uint32 resValue(uint32 kind, uint32 h)
 // each task starts, slave.cpp)
 static void codeLines(uint32 h)
 {
+    const bool flips = (h >= 256) != (FRAME_HEIGHT >= 256);
     for (const uint32* r = _resfix_start; r < _resfix_end; r++)
     {
         const uint32 kind = *r >> 28;
         uint8* at = uncached((uint8*)(*r & 0x0FFFFFFF));
         const uint32 v = resValue(kind, h);
-        if (kind <= RES_LAST8) {
+        if (resFlip(kind)) {
+            *(uint16*)at ^= flips ? resFlip(kind) : 0;
+        } else if (kind <= RES_LAST8 || kind == RES_DOUBLED8) {
             at[1] = uint8(v);   // an instruction's immediate, its low byte
         } else if (kind <= RES_HOLD_WORD) {
             *(uint16*)at = uint16(v);
@@ -3096,7 +3125,19 @@ static void codeLinesCheck()
     {
         const uint32 kind = *r >> 28;
         const uint8* at = (const uint8*)(*r & 0x0FFFFFFF);
-        const uint32 held = kind <= RES_LAST8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
+        if (const uint32 flip = resFlip(kind))
+        {
+            const uint32 op = *(const uint16*)at;
+            const bool ok = kind == RES_SIGN ? (op & 0xB) == 8 : kind == RES_BRANCH ? op >> 8 == 0x8D : (op & 0xF0FF) == 0x4000;
+            if (!ok)
+            {
+                static const char* const labels[] = { "AT", "FLIP", "HOLDS" };
+                const uint32_t values[] = { *r & 0x0FFFFFFF, flip, op };
+                crashReport(RGB(12, 0, 0), "A FRAME HEIGHT RECORD", labels, values, 3);
+            }
+            continue;
+        }
+        const uint32 held = kind <= RES_LAST8 || kind == RES_DOUBLED8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
         if (held != resValue(kind, SCREEN_LINES_LOW))
         {
             static const char* const labels[] = { "AT", "KIND", "HOLDS" };
@@ -3151,7 +3192,7 @@ void renderInit()
 #endif
 }
 
-// The frame's lines, 224 or 240, between frames: the slave idle, no rooms
+// The frame's lines, 224, 240 or 256, between frames: the slave idle, no rooms
 // projected ahead, the last list on screen; the paused scene behind the
 // inventory drawn again at the new height.
 void renderLines(int32 lines)
@@ -3179,7 +3220,7 @@ void renderLines(int32 lines)
         const bool running = traceText() != nullptr;
         traceStop();
         volatile uint32* tail = (volatile uint32*)VDP2_BITMAP_TAIL(SCREEN_LINES_LOW);
-        for (int32 i = 0; screenOverlayFree() && i < (SCREEN_LINES_TALL - SCREEN_LINES_LOW) * 1024 / 4; i++) {
+        for (int32 i = 0; screenOverlayFree() && i < ((gPal ? SCREEN_LINES_PAL : SCREEN_LINES_TALL) - SCREEN_LINES_LOW) * 1024 / 4; i++) {
             tail[i] = 0;
         }
         traceMove((const void*)VDP2_BITMAP_TAIL(lines), (const void*)VDP2_BANK_B);
