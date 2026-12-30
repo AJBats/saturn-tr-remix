@@ -1,4 +1,4 @@
-"""Saturn runs lined up while someone plays on it, run back to back with nobody at the machine once it's free.
+"""Saturn runs lined up while someone plays on it, run one after another with nobody at the machine once it's free.
 
     python -I tools/satqueue.py add FOLDER TAG --why "..." [--kind measure|trace] [--expect NAME] [--times N] [--first]
         FOLDER: a built disc and its program (build/X with disc/ and 0MAIN.elf, or the two side by side). The disc is
@@ -13,12 +13,13 @@
         the disc on the card, copied to a new folder, card_NAME in the main checkout's build/, with nothing written to
         the card, compared with the card and marked KEEP, which also holds each file's checksum
     python -I tools/satqueue.py run --then FOLDER [--until HH:MM]
-        every waiting run in turn, each by its own tool, which holds the Saturn from the deploy to the power-off;
+        every waiting run in turn, each by its own tool, which holds the Saturn from the deploy to the power-off. Each
+        run waits in hw.py's line for its own turn, so another project's run that waits goes between two of these;
         one that fails is tried once more and the rest go on. --then: this disc, a `backup` of the one being played, goes
         back on the card at the end, the Saturn left off; nothing is written to the card unless it is whole. --until: no run starts
-        after that time. Refuses while the Saturn is held
+        after that time. Refuses while someone is playing (`play`)
     python -I tools/satqueue.py play      someone is playing: no run by any session starts till `done`
-    python -I tools/satqueue.py done
+    python -I tools/satqueue.py done      they have finished: the Saturn is switched off, and the runs go on
     python -I tools/satqueue.py stop      `run` ends after the run it is in
     python -I tools/satqueue.py tidy [--dry-run]
         the disc copies of the runs whose result is recorded, cleared (`run` does it after each run by itself). Its
@@ -26,6 +27,7 @@
 
 The queue is the main checkout's build/satqueue, one for every worktree. Results: each run's result.json there."""
 import argparse
+import contextlib
 import datetime
 import glob
 import json
@@ -45,6 +47,8 @@ QUEUE = os.path.join(maintree.MAIN, 'build', 'satqueue')
 PLAYER = 'someone playing'
 PLAY_MINUTES = 7 * 24 * 60
 HOUSEKEEP = os.path.join(maintree.MAIN, 'tools', 'housekeep.py')
+TURN_DAYS = 7        # how long a run waits in line; the queue's own stops (playing, stop, --until) end the wait
+RUN_MINUTES = 30     # a run started longer ago than this without an end has died: its turn comes again
 QUEUE_MAX_GB = 2     # of disc copies waiting: 8 to 24 runs
 SLIP_MS, SLIP_SPARE_MS = 1.0, 3.4
 SLIPPED = 'out of step with VDP1'
@@ -62,8 +66,10 @@ def read_job(path):
 
 
 def next_job():
-    """The waiting run whose turn it is, those added with --first before the rest; None with none left."""
-    waiting = [p for p in job_paths() if read_job(p)['state'] == 'waiting']
+    """The waiting run whose turn it is, those added with --first before the rest; None with none left. One that
+    another `run` is in the middle of isn't waiting."""
+    waiting = [p for p in job_paths() if (j := read_job(p))['state'] == 'waiting'
+               and time.time() - j.get('started', 0) > RUN_MINUTES * 60]
     return min(waiting, key=lambda p: (not read_job(p).get('first'), p), default=None)
 
 
@@ -132,7 +138,7 @@ def show(_):
         print(f'{os.path.basename(os.path.dirname(p)):32} {j["state"]:8} {j["kind"]:8} {j["why"]}'
               + (f'  [{j["note"]}]' if j.get('note') else ''))
     with hw.lock_state() as state:
-        print(hw.held_text(state) if hw.holder_of(state) else 'the Saturn is free')
+        print(hw.state_text(state))
 
 
 def check(job, result):
@@ -209,6 +215,33 @@ def backup(a):
     print(f'{a.folder}: {len(names)} files, all equal to the card')
 
 
+def someone_plays():
+    with hw.lock_state() as state:
+        return hw.holder_of(state) == PLAYER
+
+
+@contextlib.contextmanager
+def turn(why, give_up):
+    """The Saturn held from its turn in line on, for one run: whatever tool the block starts goes on under this hold and
+    lets it go as it ends. False if give_up() ended the wait."""
+    name = hw.run_name('satqueue', why)
+    if not hw.lock_take(name, why, hw.LOCK_MINUTES, TURN_DAYS * 24 * 60, run=True, give_up=give_up):
+        yield False
+        return
+    os.environ[hw.GIVEN_NAME] = name
+    try:
+        yield True
+    finally:
+        del os.environ[hw.GIVEN_NAME]
+        with hw.lock_state() as state:
+            left = hw.holder_of(state) == name
+        if left:        # the tool never took it over, or died with it
+            try:
+                hw.power_off()
+            finally:
+                hw.lock_release(name)
+
+
 def run(a):
     stop = os.path.join(QUEUE, 'stop')
     asked = os.path.getmtime(stop) if os.path.exists(stop) else 0
@@ -221,27 +254,38 @@ def run(a):
         until = datetime.datetime.combine(datetime.date.today(), at)
         if until < datetime.datetime.now():
             until += datetime.timedelta(days=1)
-    with hw.lock_state() as state:
-        if hw.holder_of(state):
-            sys.exit(hw.held_text(state))
+    if someone_plays():
+        sys.exit('someone is playing: satqueue.py done once they have finished')
+
+    def over():
+        if someone_plays():
+            return 'someone is playing'
+        if os.path.exists(stop) and os.path.getmtime(stop) > asked:
+            return 'asked to stop'
+        return f'it is past {a.until}' if until and datetime.datetime.now() >= until else ''
+
     done = bad = 0
     ended = ''
-    while path := next_job():       # looked up each time: runs may be added while others go
-        where, job = os.path.dirname(path), read_job(path)
-        with hw.lock_state() as state:
-            playing = hw.holder_of(state) == PLAYER
-        if playing:
-            ended = 'someone is playing'
-        elif os.path.exists(stop) and os.path.getmtime(stop) > asked:
-            ended = 'asked to stop'
-        elif until and datetime.datetime.now() >= until:
-            ended = f'it is past {a.until}'
-        elif wrong := hw.backup_wrong(a.then):
+    while next_job():
+        ended = over()
+        if not ended and (wrong := hw.backup_wrong(a.then)):
             ended = f'the backup is no longer whole ({wrong})'
         if ended:
             break
-        job['tries'] += 1
-        result, wrong = run_job(where, job)
+        with turn("Tomb Raider's next run", over) as ours:
+            path = ours and next_job()      # looked up now: another `run` may have made the last, or one been added
+            if path:
+                where, job = os.path.dirname(path), read_job(path)
+                job['tries'] += 1
+                job['started'] = time.time()
+                write_job(path, job)
+                result, wrong = run_job(where, job)
+                del job['started']
+        if not ours:
+            ended = over()
+            break
+        if not path:
+            continue
         if result and job['kind'] == 'measure':
             wrong = check(job, result)
         if result:
@@ -257,16 +301,15 @@ def run(a):
         write_job(path, job)
         print(f'{os.path.basename(where)}: {job["state"]} {job.get("note", "")}', flush=True)
         tidy(path)
-    with hw.lock_state() as state:
-        playing = hw.holder_of(state) == PLAYER
-    if playing:
-        print('the played disc not put back: someone has the Saturn', flush=True)
-    elif wrong := hw.backup_wrong(a.then):
-        sys.exit(f'THE PLAYED DISC IS NOT BACK ON THE CARD: {a.then} is no longer whole ({wrong})')
-    else:
-        with hw.held(hw.run_name('satqueue', 'put back'), 'the played disc back on the card'):
-            hw.deploy(a.then, os.path.join(QUEUE, 'put_back.png'))
-        print(f'{a.then} is on the card again, the Saturn off', flush=True)
+    with turn('the played disc back on the card', someone_plays) as ours:
+        if not ours:
+            print('the played disc not put back: someone has the Saturn', flush=True)
+        elif wrong := hw.backup_wrong(a.then):
+            sys.exit(f'THE PLAYED DISC IS NOT BACK ON THE CARD: {a.then} is no longer whole ({wrong})')
+        else:
+            with hw.held(hw.run_name('satqueue', 'put back'), 'the played disc back on the card'):
+                hw.deploy(a.then, os.path.join(QUEUE, 'put_back.png'))
+            print(f'{a.then} is on the card again, the Saturn off', flush=True)
     print(f'{done} runs done, {bad} bad' + (f'; ended early: {ended}' if ended else ''), flush=True)
 
 
@@ -333,7 +376,7 @@ def tidy_all(a):
 
 
 def play(_):
-    if not hw.lock_take(PLAYER, 'a person is playing on it', PLAY_MINUTES, 0):
+    if not hw.lock_take(PLAYER, 'a person is playing on it', PLAY_MINUTES, 0, person=True):
         sys.exit(1)
     print('held for playing: no run starts till satqueue.py done')
 
@@ -361,6 +404,8 @@ def main():
         sub.add_parser(name)
     a = p.parse_args()
     if a.cmd == 'done':
+        if someone_plays():
+            hw.power_off()      # left on, it would look like somebody still playing
         hw.lock_release(PLAYER)
     elif a.cmd == 'stop':
         os.makedirs(QUEUE, exist_ok=True)
