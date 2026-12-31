@@ -752,6 +752,7 @@ files (and PC TR1, which TRX plays) still have.
 - Seen, final build, Mednafen, both lightings: the three Caves tunnel places are the same to the pixel as at 20,480; Folly 13 pixels off in additive (16 of 255 at most), Mines 6.
 - Cost, slowed Mednafen, the line alone changed, 30 fps in all: ledge master 25.58 to 25.78 ms, slave +0.15, VDP1 +0.52; Mines two places +0.01; Folly 0 (16,896 there costs 4.6 ms: a room of statics). LEVEL2, 3B, 7B and 10C, one spot each: 0, 30 fps (at the 7B and 10C spots the farther line drew nothing more).
 - Left: the Cistern stays at 17,408 (17 squares, the PS1 20): beside the PS1, 2026-12-28, both lightings, Alan saw no difference in distance; 17,920 costs its room 99 0.8 ms of master work for those 18 pixels. Places in flipped rooms weren't looked at. The Saturn not run.
+
 ### 490. Items too dark with Multiply Light, and Atlantis's red pyramid door in Remix too
 *Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation) - Fix: on branch `door-light` (2026-12-27), in the level data; not merged, not run on the Saturn*
 
@@ -765,13 +766,13 @@ files (and PC TR1, which TRX plays) still have.
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
 
 - Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL1 room 21 (the pillared hall), Lara about 7680, 3840, 57177 facing 0x8000. The far floor tiles are speckled and lighter, with a hard edge to the next ones.
-- **Cause:** a dark corner moves its texels down their colour row, and those that reach the row's first entry stay there: too bright, or black on a row that ends in black. 488's and 491's fixes were for the coarse rows only; most faces are on the fine ones, whose steps are half as long.
-- **Fix (faces.h HUE_REACH):** the packer gives each room texture one of four limits, how low a corner's red may go on the fine rows, by the least error over the texture's own faces in the level (`huerows.reaches`). A face past its limit takes a darker strength instead. This replaces 488's HUE_ROOM and 491's ROOM_LOSS. The levels must be packed again.
+- **Cause:** a dark corner moves its texels down their colour row, and those that reach the row's first entry stay there: too bright, or black on a row that ends in black. 488's and 498's fixes were for the coarse rows only; most faces are on the fine ones, whose steps are half as long.
+- **Fix (faces.h HUE_REACH):** the packer gives each room texture one of four limits, how low a corner's red may go on the fine rows, by the least error over the texture's own faces in the level (`huerows.reaches`). A face past its limit takes a darker strength instead. This replaces 488's HUE_ROOM and 498's ROOM_LOSS. The levels must be packed again.
 - Every dry quad of the 16 levels, modelled (94317): off by more than 15% at a corner, 6.9% before, 3.0% after; by more than 25%, 1.1% and 0.5%; 0.7% of them more than 8 points worse than before.
-- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone in three views; 508 views in 15 levels, the area of texels run out to black 46% less, more of it in 52 views, nothing wrong to see in the eight of those looked at; the lava room of 491, 756 views, less black than with 491's own fix.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone in three views; 508 views in 15 levels, the area of texels run out to black 46% less, more of it in 52 views, nothing wrong to see in the eight of those looked at; the lava room of 498, 756 views, less black than with 498's own fix.
 - Cost, Mednafen with the caches modelled, 9 spots in the Caves and Atlantis: no lower frame rate; the slave -0.5 to +0.5 ms, +1.0 ms at one (LEVEL10B room 9 at 60928, 10240, 36352, facing 0x4000, the master +0.9 ms there).
 
-### 491. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
+### 498. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
 
 - Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL10B room 87 with the pillars out (room 88's switch pulled), Lara at 50308, -5120, 44544 looking at the wall by the pillar. The strip comes and goes as the camera tilts.
