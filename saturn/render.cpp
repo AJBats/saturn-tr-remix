@@ -486,6 +486,13 @@ static FLOOR_CODE int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to
     }
     const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
     const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
+    // where her floor slopes, a piece higher up it can be the nearer one
+    int32 up = 0;
+    if (item->type == ITEM_LARA)
+    {
+        floorAt(item, floor, px, pz);
+        up = gLastFloorSlant ? gCameraViewPos.y - floor : 0;
+    }
     int32 nearest = -0x7FFFFFFF;
     for (int32 size = 1024; size >= 512; size >>= 1)
     {
@@ -497,7 +504,10 @@ static FLOOR_CODE int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to
         for (int32 i = 0; i < 4; i++)
         {
             const int32 x = mx + (i & 1 ? dx : 0), z = mz + (i & 2 ? dz : 0);
-            const int32 towards = (x - px) * cx + (z - pz) * cz;
+            int32 towards = (x - px) * cx + (z - pz) * cz;
+            if (up) {
+                towards += (floorAt(item, floor, x, z) - floor) * up;
+            }
             if (towards <= nearest)
                 continue;
             // a square her floor goes on into, not a step's: as high where it's nearest to her
