@@ -345,6 +345,21 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         facesMeshPartly(set, vertices, mode, list, flags);
         return;
     }
+    if (flags & MESH_ON_PLACE)
+    {
+        // Lara's shadow, whole in one bucket: its corners' depths have no more use
+        Vertex* v = const_cast<Vertex*>(vertices);
+        for (uint32_t i = 0; i < 8; i++) {
+            v[i].z = 0;
+        }
+        const int32_t to = int32_t(flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - OT_MESH_LEAD;
+        list->heads += to;
+        list->tails += to;
+        facesMeshAsm(set, vertices, mode, list);
+        list->heads -= to;
+        list->tails -= to;
+        return;
+    }
     int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
     if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF)
     {

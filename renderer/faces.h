@@ -357,7 +357,11 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
 #define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
 #define MESH_AS_ONE         8u      // ... that for all her parts by one number, the list's heads moved once for the run
-                                    // of them (frame.cpp frameLead): her feet stand on the shadow, the rest goes along
+                                    // of them (frame.cpp frameLead)
+#define MESH_ON_PLACE       4u      // ... with MESH_SORTED_NEAR, Lara and her shadow: from MESH_ON_FLOOR_SHIFT up, 10 bits, the bucket of the
+                                    // floor's face she stands on, as the rooms' list has it (saturn/render.cpp floorPlace). The shadow goes
+                                    // right after it, her boots and shins no farther than right after the shadow
+#define MESH_PLACE_BITS     0x3FF
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
 #define BEHIND_BELOW        2

@@ -421,6 +421,26 @@ static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const
     return end;
 }
 
+// Lara's shins and boots (her model's joints 2, 3, 5, 6): none of a mesh's corners farther than right after the floor she
+// stands on (faces.h MESH_ON_PLACE), or the floor's near half, sorted by its middle, would be drawn over them. Their
+// depths have no other use once projected.
+#define FEET_JOINTS 0x6Cu
+
+static __attribute__((section(".blockdraw"), noinline)) void frameFeet(Vertex* v, int32_t count, uint32_t flags)
+{
+    // facesFan backwards, at the first corner's place across the frame
+    int32_t x = 2 * v->x - OT_CENTRE;
+    x = x < -OT_CENTRE || x > OT_CENTRE ? OT_CENTRE : x;
+    const uint32_t place = (flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - (OT_MESH_LEAD - MESH_SORTED_BUCKETS);
+    const int32_t most = int32_t((place << 15) / (OT_FAN + (uint32_t(x * x) >> 8)));
+    for (; count > 0; count--, v++)
+    {
+        if (v->z > most) {
+            v->z = int16_t(most);
+        }
+    }
+}
+
 static __attribute__((section(".blockdraw"), noinline)) void frameLeadBack(int32_t &by)
 {
     gMeshList.heads += by;
@@ -1070,7 +1090,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
     uint32_t madeEnd = 0;
-    uint32_t leadEnd = 0;               // frameLead's
+    uint32_t leadStart = 0, leadEnd = 0;    // frameLead's
     int32_t lead = 0;
     uint32_t stop = 0;                  // the draw that either ends at, whichever's first
     for (uint32_t i = 0; i < drawCount; i++)
@@ -1121,8 +1141,15 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                 if ((d.flags & LEAD_FLAGS) != LEAD_ASKED) {
                     mode |= MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT;
                 }
-                else if (!lead)
+                else if (lead)
                 {
+                    if (d.flags & MESH_ON_PLACE && i - leadStart < 7 && FEET_JOINTS >> (i - leadStart) & 1) {
+                        frameFeet(const_cast<Vertex*>(vertices), verticesCountOf(i), d.flags);
+                    }
+                }
+                else
+                {
+                    leadStart = i;
                     leadEnd = frameLead(draws, drawCount, i, lead);
                     if (leadEnd < stop) {
                         stop = leadEnd;
