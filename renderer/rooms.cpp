@@ -98,7 +98,7 @@ static uint8_t gReach[MAX_LEVEL_ROOMS];
 static uint8_t gFaded[MAX_LEVEL_ROOMS];
 static uint8_t gShown[MAX_LEVEL_ROOMS];
 
-void roomsInit(const RoomsLevel &level)
+LEVEL_START void roomsInit(const RoomsLevel &level)
 {
     gCtx.level = level.level;
     gCtx.portals = level.portals;
@@ -719,6 +719,20 @@ VIEW_CODE bool viewItemUnseen(uint32_t item, const int32_t camera[3])
         }
     }
     return false;
+}
+
+VIEW_CODE uint32_t viewEgg(uint32_t item, const int32_t camera[3])
+{
+    const ViewFaces* v = *uncached(&gViewFaces);
+    const uint32_t now = v && v->eggsAt ? viewSector(v, camera) : NO_VIEW;
+    if (now == NO_VIEW)
+        return 0;
+    for (const uint8_t* egg = (const uint8_t*)v + v->eggsAt; *(const uint16_t*)egg != 0xFFFF; egg += 2 + 8 * v->nx)
+    {
+        if (*(const uint16_t*)egg == item)
+            return egg[2 + (now >> 1)] >> (now & 1 ? 0 : 4) & 15;
+    }
+    return 0;
 }
 
 // A room's copy marked with what shows from neither sector.

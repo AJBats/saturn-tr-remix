@@ -1259,6 +1259,8 @@ struct FixedCamera {
 #define ITEM_FLAG_MASK              (ITEM_FLAGS_MASK_ALL << ITEM_FLAGS_MASK_SHIFT)
 #define ITEM_FLAG_REVERSE           (1 << 14)
 
+#define MUTANT_EGG_WHOLE            0xFF0001FF  // the visibleMask of an egg till it hatches: the pieces its shell breaks into left out
+
 struct ItemObjInfo {
     uint8 type;
     uint8 roomIndex;
@@ -1457,11 +1459,11 @@ struct Lara;
     E( MUTANT_EGG_BIG        ) \
     E( BOAT                  ) \
     E( EARTHQUAKE            ) \
-    E( UNUSED_18             ) \
-    E( UNUSED_19             ) \
-    E( UNUSED_20             ) \
-    E( UNUSED_21             ) \
-    E( UNUSED_22             ) \
+    E( MUTANT_EGG_STILL      ) /* a small egg that waits, whole in one mesh: the packer's (tools/diet.py egg_still) */ \
+    E( MUTANT_EGG_PART_1     ) /* what of it can show from some places: as many as saturn/view_faces has for the level */ \
+    E( MUTANT_EGG_PART_2     ) \
+    E( MUTANT_EGG_PART_3     ) \
+    E( MUTANT_EGG_PART_4     ) \
     E( LARA_BRAID            ) \
     E( GLYPHS                )
 
@@ -1786,10 +1788,11 @@ struct ExtraInfoEnemy
 };
 
 #define ENEMIES_EXTRA_BYTES (((MAX_ENEMIES * sizeof(ExtraInfoEnemy)) + 15) & ~15u)
-#define LOW_RAM_TOP         (0x00300000 - 256)  // the trace's header above (saturn/trace.cpp)
+#define LOW_CODE_BYTES      0x800               // saturn.ld LWCODE
+#define LOW_RAM_TOP         (0x00300000 - 256 - LOW_CODE_BYTES)     // the trace's header above (saturn/trace.cpp)
 
-// Low work RAM from the top down: the trace's header, the creatures' AI
-// slots, the saved game's file (SAVE_AREA_ADDR: written as the game saves,
+// Low work RAM from the top down: the trace's header, the code seldom run
+// (saturn.ld .lowcode), the creatures' AI slots, the saved game's file (SAVE_AREA_ADDR: written as the game saves,
 // read as it loads, kept through the level's load between; a demo's input
 // while one plays), then what the level's pack and texture set leave
 // (osLowAlloc), up to LOW_LEVEL_TOP. The save library's own 24 KB are
@@ -2230,6 +2233,11 @@ struct CollisionInfo
     bool stopOnLava;
 
     void setSide(SideType st, int32 floor, int32 ceiling);
+
+    X_INLINE bool isSteep() const
+    {
+        return abs(slantX) > 2 || abs(slantZ) > 2;
+    }
 
     X_INLINE void setAngle(int16 value)
     {

@@ -22,6 +22,19 @@
 #define LEVEL_ADDR  ((uint8*)0x00200000)
 #define LEVEL_MAX   (LOW_LEVEL_TOP - uint32(LEVEL_ADDR))
 
+// Code only the inventory runs goes to low work RAM (saturn.ld .lowcode) from where the BIOS put it, over the start of
+// .bss, which is then cleared: before main and every other constructor.
+extern "C" uint32 _low_code_start[], _low_code_end[], _low_code_load[];
+__attribute__((constructor(101), section(".unpause"), optimize("Os"))) static void lowCodeMove()
+{
+    volatile uint32* from = _low_code_load;
+    for (volatile uint32* to = _low_code_start; to != _low_code_end; from++)
+    {
+        *to++ = *from;
+        *from = 0;
+    }
+}
+
 static uint8* gLowFree;     // the low work RAM the level leaves, from here to LOW_LEVEL_TOP
 
 void* osLowAlloc(uint32 bytes)
@@ -156,17 +169,13 @@ bool osCheckSave()
     return backupExists(SAVE_FILE);
 }
 
-bool osSaveGame()
+extern uint8 gFinished;     // game.h (not in common.h: the packer reads that)
+#define SAVED_FINISHED  7   // its bit of the saved game's shadows byte
+
+// The file whose first `used` bytes are in the saved game's area: packed, the
+// rest to SAVE_FILE_BYTES zeros, and written.
+static bool saveAreaWrite(uint32 used)
 {
-    // the file: the game's header and progress, then its items, there
-    // already (gSaveData), packed, the rest to SAVE_FILE_BYTES zeros
-    uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
-    gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
-#ifdef HUE_ROWS
-    gProgress.ps1Colours |= gHueWanted << 2;
-#endif
-    gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1);
-    memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
     // moved to the buffer's end, and packed from there to its start
     uint8* area = (uint8*)SAVE_AREA_ADDR;
     uint8* top = area + SAVEGAME_SIZE;
@@ -176,6 +185,50 @@ bool osSaveGame()
         return false;
     memset(area + used, 0, SAVE_FILE_BYTES - used);
     return backupWrite(SAVE_FILE, SAVE_COMMENT, (const void*)SAVE_AREA_ADDR, SAVE_FILE_BYTES);
+}
+
+// The saved game's file read into its area, unpacked.
+static bool saveAreaRead()
+{
+    if (!backupRead(SAVE_FILE, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE))
+        return false;
+    uint8* area = (uint8*)SAVE_AREA_ADDR;
+    if (*area)      // packed (a plain file, from an older build, is as it is)
+    {
+        uint8* top = area + SAVEGAME_SIZE;
+        memmove(top - SAVE_FILE_BYTES, area, SAVE_FILE_BYTES);
+        saveUnpack(top - SAVE_FILE_BYTES, top, area);
+    }
+    return true;
+}
+
+bool osSaveGame()
+{
+    // the file: the game's header and progress, then its items, there
+    // already (gSaveData)
+    uint32 used = sizeof(SaveFile) + gSaveGame.dataSize;
+    gProgress.ps1Colours = uint8(gPs1ColoursWanted | gAntiCrunchWanted << 1);
+#ifdef HUE_ROWS
+    gProgress.ps1Colours |= gHueWanted << 2;
+#endif
+    gProgress.shadows = uint8(gShadowsOriginal | gResolutionTall << 1 | gFinished << SAVED_FINISHED);
+    memcpy((void*)SAVE_AREA_ADDR, &gSaveFile, sizeof(SaveFile));
+    return saveAreaWrite(used);
+}
+
+// The game finished, and "Save Game?" answered No: the saved game, if there is
+// one, keeps that alone, so the title offers New Game+ after a power-off. Its
+// level, position and choices stay as they were saved. In the file's area
+// only: the game being played isn't touched.
+void osMarkFinished()
+{
+    if (!osCheckSave() || !saveAreaRead())
+        return;
+    SaveFile* file = (SaveFile*)SAVE_AREA_ADDR;
+    if (file->progress.shadows >> SAVED_FINISHED)
+        return;
+    file->progress.shadows |= 1 << SAVED_FINISHED;
+    saveAreaWrite(sizeof(SaveFile) + file->game.dataSize);
 }
 
 BackupState osBackupState(int32 device, uint32* blocks)
@@ -214,16 +267,11 @@ bool osLoadGame()
 // left in low work RAM (gSaveData) for the load.
 bool osReadSave()
 {
-    if (!backupRead(SAVE_FILE, (void*)SAVE_AREA_ADDR, SAVEGAME_SIZE))
+    if (!saveAreaRead())
         return false;
-    uint8* area = (uint8*)SAVE_AREA_ADDR;
-    if (*area)      // packed (a plain file, from an older build, is as it is)
-    {
-        uint8* top = area + SAVEGAME_SIZE;
-        memmove(top - SAVE_FILE_BYTES, area, SAVE_FILE_BYTES);
-        saveUnpack(top - SAVE_FILE_BYTES, top, area);
-    }
-    memcpy(&gSaveFile, area, sizeof(SaveFile));
+    memcpy(&gSaveFile, (const void*)SAVE_AREA_ADDR, sizeof(SaveFile));
+    // a finished game's save, or any made since; one from before the bit was kept has the bonus game alone
+    gFinished |= gProgress.bonus | gProgress.shadows >> SAVED_FINISHED;
     return true;
 }
 
@@ -306,7 +354,10 @@ static void playVideos(LevelID id)
     {
         gGameComplete = false;
         fmvPlay("END", false);
-        fmvPicture("CRED224", 352, 900);     // 352 wide (BINDATA/CRED224.BIN, 157696 bytes)
+        // as the PlayStation's (80028ad0): "THE END" (tools/ps1picture.py: not on a disc made without the
+        // PlayStation's), then the credits, each 5 s after its fade up; retail Saturn has the credits alone, 15 s
+        fmvPicture("THEEND", 352, 30 + 300);
+        fmvPicture("CRED224", 352, 30 + 300);
         fmvPlay("CORELOGO", false);
         fmvPlay("CAFE");
         return;

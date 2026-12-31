@@ -6,6 +6,7 @@ ENTRY(start)
 MEMORY
 {
     HWRAM (rwx) : ORIGIN = 0x06004000, LENGTH = 0x000FC000
+    LWCODE (rwx) : ORIGIN = 0x002FF700, LENGTH = 0x800      /* common.h LOW_CODE_BYTES, under the trace's header */
 }
 
 SECTIONS
@@ -77,6 +78,7 @@ SECTIONS
         *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
                                             code every frame runs, which they don't move */
         *(.slivers)                      /* room faces seen at a low angle, as two triangles (renderer/facesroom.s) */
+        *(.eggstill)                     /* a waiting mutant egg's one mesh (saturn/render.cpp itemDrawn) */
         *(.unpause)                      /* the inventory's opening and closing (saturn/render.cpp): moves nothing */
         *(.fly)                          /* FLY=1 builds' own (openlara/room.h, saturn/main.cpp) */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
@@ -90,6 +92,7 @@ SECTIONS
     .init_array : {
         . = ALIGN(4);
         __init_array_start = .;
+        KEEP(*(.ctors.65434))           /* priority 101: os.cpp lowCodeMove, before all others */
         KEEP(*(SORT(.init_array.*)))
         KEEP(*(.init_array))
         KEEP(*(.ctors))
@@ -106,10 +109,22 @@ SECTIONS
         __resfix_end = .;
     } > HWRAM
 
+    /* Code that only the inventory runs, in low work RAM: slower to fetch, and there is room. The BIOS loads it where
+       .bss starts, and it is moved before anything uses that (os.cpp lowCodeMove) */
+    .lowcode : AT(__resfix_end) {
+        __low_code_start = .;
+        *(.lowcode)
+        . = ALIGN(4);
+        __low_code_end = .;
+    } > LWCODE
+    __low_code_load = LOADADDR(.lowcode);
+    ASSERT(__init_array_end - __init_array_start >= 8, "lowCodeMove isn't among the constructors")
+
     /* what lives from boot to power-off; the renderer's buffers come last, in .levelbss */
     .bss (NOLOAD) : {
         . = ALIGN(4);
         __bss_start = .;
+        __bss_clear = . + SIZEOF(.lowcode);     /* crt0 clears from here, lowCodeMove the rest */
         *(.bss._ZN6render12gStreamStatsE)      /* test builds' numbers, kept as the next level starts */
         EXCLUDE_FILE(*renderer/*.cpp.o) *(.bss .bss.*)
         *(COMMON)

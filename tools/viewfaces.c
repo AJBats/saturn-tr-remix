@@ -15,9 +15,12 @@ int __stdcall SetProcessInformation(void*,int,void*,unsigned);void*__stdcall Get
 #endif
 #define EDGE 1.1f
 #define ON -1e-4f       // a pixel's middle on an edge is in the faces on both sides
+// solid: 1 hides others, 0 is only looked for; and + 2 * a group's number (from 1), a thing's own faces: they hide
+// one another alone, and are looked for behind all the solid ones
 typedef struct{int n,solid;float p[4][3];float nn[3];}F;
 typedef struct{float near;int face,m;float p[12][3];}G;     // a face on a side: x, y in pixels, 1/z
 static float zb[N*N]__attribute__((aligned(32))),far[N/T*N/T];static int ib[N*N]__attribute__((aligned(32)));
+static float zb0[N*N],far0[N/T*N/T];
 static int order(const void*a,const void*b){const G*p=*(G**)a,*q=*(G**)b;return p->near<q->near?1:p->near>q->near?-1:p->face-q->face;}
 static int draw(const G*g,int solid){int some=0;
  for(int j=1;j+1<g->m;j++){const float*A=g->p[0],*B=g->p[j],*D=g->p[j+1];
@@ -83,10 +86,19 @@ for(int k=0;k<nc;k++){float*o=C+3*k;long long*se=see+(size_t)nf*O[k];memset(now,
    e->m=m;e->face=i;s[ng++]=e;}
   // the nearest first, and what is seen through after all that hides it
   qsort(s,ng,sizeof(G*),order);
-  for(int i=0;i<ng;i++)if(F_[s[i]->face].solid)draw(s[i],1);
+  for(int i=0;i<ng;i++)if(F_[s[i]->face].solid==1)draw(s[i],1);
   for(int i=0;i<ng;i++)if(!F_[s[i]->face].solid)now[s[i]->face]+=draw(s[i],0);
   for(int i=0;i<N*N;i+=8){const __m256i x=_mm256_load_si256((__m256i*)(ib+i)),e=_mm256_cmpeq_epi32(x,_mm256_set1_epi32(ib[i]));
-   if(_mm256_movemask_epi8(e)==-1)now[ib[i]]+=8;else for(int k=0;k<8;k++)now[ib[i+k]]++;}}
+   if(_mm256_movemask_epi8(e)==-1)now[ib[i]]+=8;else for(int k=0;k<8;k++)now[ib[i+k]]++;}
+  // a group at a time, over the depths the solid faces left
+  for(int i=0,had=0;i<ng;i++){int w=F_[s[i]->face].solid>>1;if(!w)continue;
+   for(int j=0;j<i&&w;j++)if(F_[s[j]->face].solid>>1==w)w=0;
+   if(!w)continue;
+   if(!had++){memcpy(zb0,zb,sizeof zb);memcpy(far0,far,sizeof far);}else{memcpy(zb,zb0,sizeof zb);memcpy(far,far0,sizeof far);}
+   memset(ib,-1,sizeof ib);
+   for(int j=i;j<ng;j++)if(F_[s[j]->face].solid==2*w+1)draw(s[j],1);
+   for(int j=i;j<ng;j++)if(F_[s[j]->face].solid==2*w)now[s[j]->face]+=draw(s[j],0);
+   for(int k=0;k<N*N;k++)if(ib[k]>=0)now[ib[k]]++;}}
  // and a face that comes so near counts as seen
  for(int h=0;h<nt;h++){F*q=F_+to[h];float r=0;for(int j=0;j<3;j++){float a=1e30f,b=-1e30f;for(int k=0;k<q->n;k++){a=fminf(a,q->p[k][j]);b=fmaxf(b,q->p[k][j]);}
    float e=fmaxf(0,fmaxf(a-o[j],o[j]-b));r+=e*e;}if(r<4*CUT*CUT)now[to[h]]++;}

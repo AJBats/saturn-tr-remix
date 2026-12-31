@@ -1,5 +1,5 @@
 // The inventory ring's frames' draws (ring.h). Placed after the code other frames run, which it doesn't move
-// (saturn.ld .blockdraw).
+// (saturn.ld .lowcode, in low work RAM).
 
 #include "ring.h"
 
@@ -12,7 +12,7 @@
 
 namespace render {
 
-#define RING_CODE       __attribute__((section(".blockdraw"), noinline, optimize("Os")))
+#define RING_CODE       __attribute__((section(".lowcode"), noinline, optimize("Os")))
 #define RING_BATCH      32      // draws whose vertices are asked for at once
 #define RING_BEHIND     3       // no item's bucket is nearer: the pages' text and panels go there (openlara/inventory.h)
 #define RING_PARTS      8       // an item's meshes at most (tools/ringorder.py)

@@ -95,6 +95,7 @@ struct FrameLevel
     uint32_t roomTextures;
     Command clear;
     Vertex* vertices;
+    uint32_t meshesByDepth;     // a cutscene: the meshes' faces of a bucket in the order of their depths
     uint32_t itemsAnywhere;
 };
 void frameInit(const FrameLevel &level);
