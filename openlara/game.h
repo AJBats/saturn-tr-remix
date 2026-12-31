@@ -268,6 +268,8 @@ static bool statsBeforeCutscene(LevelID id)
     return id == LVL_TR1_10A;
 }
 
+uint8 gFinished;    // the game has been finished: by a save read or in this sitting. Every save holds it (os.cpp)
+
 void nextLevel(LevelID next)
 {
     // a level's end: what she takes into the next level she plays (retail's
@@ -290,10 +292,12 @@ void nextLevel(LevelID next)
     }
 
     // the Pyramid finished: the bonus game from now, offered to save
-    // (retail's stats screen sets the flag, then the save prompt)
+    // (retail's stats screen sets the flag, then the save prompt), and the
+    // title's New Game+
     if (gLevelID == LVL_TR1_10C && next > gLevelID && next < LVL_LOAD)
     {
         gProgress.bonus = 1;
+        gFinished = 1;
         gProgress.position = 0;
         gSavePromptDue = true;
     }
@@ -329,9 +333,17 @@ void nextLevel(LevelID next)
 }
 
 // A level started afresh from what she reached it with (the passport's
-// Restart Level, Start Game, or a level from its Load Game list).
+// Restart Level, Start Game, or a level from its Load Game list). In the bonus
+// game with every gun, the Caves too: the PlayStation gives them to every level
+// as the Pyramid is finished (its statistics, 80028228), retail Saturn only to
+// one reached from the level before, which the Caves never are.
+void startInfoModify(LevelID id);   // inventory.h (not in common.h: the packer reads that, and would pack every level again)
+
 void gameStartLevel(LevelID id)
 {
+    if (gProgress.bonus && isPlayLevel(id)) {
+        startInfoModify(id);
+    }
     gSavePromptDue = false;
     gStatsDue = false;
     gNextLevel = id;
