@@ -617,6 +617,16 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** `tools/mesh_edits/LEVEL10B/lava.json` and `LEVEL10C/lava.json`: each side two plain triangles, split at the front's own corner (no new vertices), which both draws them as triangles and keeps a near one off the screen. Two faces more for each block of lava. Of all the levels' packed files only those two levels' .PKD and .MSH change; .MSH 48 bytes more in LEVEL10C, 112 in LEVEL10B, the textures the same.
 - Seen, Mednafen: Lara running the whole corridor, every vertical blank, main beside this: no square, no sweep. Atlantis's lava (LEVEL10B room 71) looks the same before and after from the front, its sides being against the walls.
 - Not touched: ADAM's meshes 183, 187 and 189 have triangles with the same missing cut, 16 x 16. Not looked at in the game.
+### 491. Atlantis: Lara slides off a shut trap door as off a slope
+*Severity: gameplay - Confidence: confirmed (ours, retail Saturn and PlayStation) - Fix: done on branch `trapdoor-slide`, waiting for Alan's OK; not run on the Saturn*
+
+- Alan, 2026-12-27, playing on the Saturn: LEVEL10B's throne room (47) has two wall switches with a trap door before each. Lara can't stand on the left one (item 102), so its switch can't be thrown. The right one (item 103) is fine, and both ways lead to the same place.
+- **Cause:** ours. The floor of the shaft 2,816 under trap door 102 slopes by 3, a steep one, and Lara was given that slope on the lid. Under 103 it slopes by 2.
+- **Retail:** GetTiltType (`0600e8f0`) answers no tilt when the floor is more than 512 below her, and TestLaraSlide (`0601e404`) and LaraSlideSlope (`0601d658`) read that. The same walk in Mednafen: retail Saturn and the PlayStation's stand on 102, ours stopped at its edge.
+- **Where else:** no other trap door in the game has a steep floor under it.
+- **Fix:** `collideRoom` (`openlara/item.h`) has retail's test, and both slide checks (`openlara/lara.h`) read the tilt.
+- Mednafen: she stands on both, throws both switches, both open under her, and she slides on the steep floor below 102.
+- The rest of the game, host builds with and without the fix: the bot's 15 levels played to their ends (1,215,004 ticks) and 492 random players of up to 1,500 ticks let loose along them all came out the same.
 
 ### 489. Atlantis: pulling an underwater lever plays its sound twice
 *Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*
