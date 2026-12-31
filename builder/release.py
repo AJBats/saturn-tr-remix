@@ -113,7 +113,7 @@ def candidates():
     the game's source."""
     for f in run(["git", "ls-files", "tools", "saturn", "renderer", "openlara"], quiet=True).splitlines():
         folder, name = os.path.split(f)
-        if folder == "tools" and name.endswith(".py") and name not in NOT_TOOLS:
+        if folder == "tools" and name.endswith((".py",) + TEXT) and name not in NOT_TOOLS:
             yield f
         elif (folder.startswith("tools/mesh_edits") or not folder.startswith("tools")) and name.endswith(TEXT):
             yield f
