@@ -147,10 +147,11 @@ def stage(release, saturn, ps1):
                     files={p: discbuild.sha1(d) for p, d in sorted(files.items())}),
         ps1=dict(name="Tomb Raider (USA) (Rev 1)",
                  files={f"PSXDATA/{lv}.PSX": discbuild.sha1(psx[f"PSXDATA/{lv}.PSX"])
-                        for lv in discbuild.LEVELS if f"PSXDATA/{lv}.PSX" in psx},
+                        for lv in discbuild.LEVELS if f"PSXDATA/{lv}.PSX" in psx}
+                 | {discbuild.PS1_END: discbuild.sha1(psx[discbuild.PS1_END])},
                  videos={v: discbuild.sha1(d) for v, d in sorted(videos.items())}))
     write_known(known)
-    print(f"staged: {len(files)} Saturn files, {len(known['ps1']['files'])} PlayStation levels, {len(videos)} videos, "
+    print(f"staged: {len(files)} Saturn files, {len(known['ps1']['files'])} PlayStation files, {len(videos)} videos, "
           f"commit {commit}")
     return known
 

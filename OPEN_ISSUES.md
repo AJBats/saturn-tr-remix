@@ -4801,6 +4801,8 @@ lever · Audit: CAM-13*
 ### 165. The ending sequence differs
 *Closed 2026-11-17: 7d97d09, 99f7f6a (the credits' width). Seen in Mednafen: END (no skipping), the credits 15 s, CORELOGO, CAFE, then the title.*
 
+*2026-12-27, Alan's call: the PlayStation's ending pictures. THE END (its DELDATA/END.RAW, `tools/ps1picture.py`), then the credits, 5 s each at full after 30 vblanks up (`80028ad0`, `800551b0`), in place of retail Saturn's credits alone for 15 s; CORELOGO and CAFE still follow. A disc made without the PlayStation's has the credits alone, 5 s. Seen in Mednafen, both discs: 301 vblanks at full a picture. Not run on the Saturn.*
+
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: INV-28*
 
 - **Retail:** `060163d8` case 15, and the ending (`06016bac`).

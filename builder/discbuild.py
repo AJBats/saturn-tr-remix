@@ -10,7 +10,7 @@ text files) and discs.json, which release.py writes from the reference rips:
 
     saturn.files    SHA-1 of every file on the Saturn disc's data track, and its IP.BIN
     saturn.tracks   the disc's track count
-    ps1.files       SHA-1 of each PlayStation file the build reads (PSXDATA/*.PSX)
+    ps1.files       SHA-1 of each PlayStation file the build reads (PSXDATA/*.PSX, DELDATA/END.RAW)
     ps1.videos      and of each of its videos, whole sectors (FMV/*.FMV)
     results         SHA-1 of the tracks we make, with and without the PlayStation disc, as a release or a debug
                     build: the data track, and the videos' track with the PlayStation disc
@@ -63,6 +63,7 @@ SETS = [("DATA", "pack_level.py", dict(ALL_SETS, OBJECT_ART="0", PS1_PALETTE="0"
 PS1_DATA_SECTORS = 50000        # the Makefile's GAME_DATA_SECTORS with the PlayStation's videos
 # the Makefile's PICTURES, VIDEOS and DEMOS: taken from the retail disc as they are
 PICTURES = "USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224".split()
+PS1_END = "DELDATA/END.RAW"      # the PlayStation's "THE END" picture, before the credits
 VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".split()
 DEMOS = "LEVEL2 LEVEL3A".split()     # the Makefile's: the attract demos' pad input
 LEVEL_WEIGHT = 4        # a level's packing in the progress bar, a 12-frame group of video being 1
@@ -282,7 +283,7 @@ def check_ps1(path):
     wrong = [p for p, h in known["files"].items() if p not in files or sha1(files[p]) != h]
     if wrong:
         raise Failed(f"This isn't {known['name']} for the PlayStation, or the rip is damaged: {len(wrong)} of "
-                     f"its {len(known['files'])} level files differ ({', '.join(wrong[:3])}).")
+                     f"its {len(known['files'])} files differ ({', '.join(wrong[:3])}).")
     if rip.tracks[0]["mode"] != "MODE2/2352":
         raise Failed(f"The PlayStation rip's first track is {rip.tracks[0]['mode']}. Its videos need a raw rip "
                      f"(MODE2/2352).")
@@ -377,6 +378,8 @@ def write_disc(rip, work, sets, ps1, debug, out):
     if debug:       # its list of levels at Start Game
         entries.append("DATA/STARTS.DAT=" + os.path.join(PAYLOAD, "STARTS.DAT"))
     entries += [f"BINDATA/{p}.BIN=" + os.path.join(work, "disc", "BINDATA", p + ".BIN") for p in PICTURES]
+    if ps1:
+        entries.append("BINDATA/THEEND.BIN=" + os.path.join(work, "THEEND.BIN"))
     entries += [f"DEMODATA/{d}.DEM=" + os.path.join(work, "disc", "DEMODATA", d + ".DEM") for d in DEMOS]
     if ps1:
         entries.append("FMV/INDEX.BIN=" + os.path.join(fmv, "INDEX.BIN"))
@@ -443,6 +446,8 @@ def build(saturn, ps1, out, say=print, step=lambda done, total: None, detail=Non
             say("Reading the PlayStation disc")
             ps1_rip, files = check_ps1(ps1)
             write_files(files, os.path.join(work, "ps1"))
+            with open(os.path.join(work, "THEEND.BIN"), "wb") as f:
+                f.write(tool("ps1picture").saturn_picture(files[PS1_END]))
             del files
             psx_dir = os.path.join(work, "ps1", "PSXDATA")
             track = ps1_rip.raw_track(work)
