@@ -3052,7 +3052,7 @@ struct MutantEgg : Object
         headOffset = creature ? uint16(creature - items) + 1 : 0;
 
         flags &= ~ITEM_FLAG_MASK;
-        visibleMask = 0xFF0001FF;
+        visibleMask = MUTANT_EGG_WHOLE;
     }
 
     virtual void collide(Lara* lara, CollisionInfo* cinfo)
