@@ -26,6 +26,7 @@
 #include "slave.h"
 #include "system.h"
 #include "trace.h"
+#include "tween.h"
 #include "vram.h"
 
 static_assert(FRAME_WIDTH == SCREEN_WIDTH, "OpenLara frame size must match the display mode");
@@ -121,6 +122,7 @@ void setSceneClear(bool clear)
 }
 
 uint32 blockFaces(const ItemObj* item);     // blocks.cpp
+void blockMiddle(const ItemObj* item, const AABBs &box, int32 &x, int32 &z);
 
 // --- things under the floor on VDP2, named by hand ------------------------------
 
@@ -232,6 +234,115 @@ static __attribute__((noinline)) bool underThing(const ItemObj* item, const Unde
     return underBox(lo, hi, t.first, t.count);
 }
 
+// Whether a push block stands between the camera and Lara, by her: her head start would draw her over it.
+static __attribute__((section(".blockdraw"), noinline)) bool behindBlock(const ItemObj* lara)
+{
+    int32 lx = lara->pos.x, lz = lara->pos.z;
+    if (uint32(lara->state - 36) < 2) {     // lara.h STATE_BLOCK_PUSH, STATE_BLOCK_PULL
+        blockMiddle(lara, lara->getBoundingBox(false), lx, lz);
+    }
+    const int32 cx = gCameraViewPos.x - lx, cz = gCameraViewPos.z - lz;
+    for (const ItemObj* item = lara->room->firstItem; item; item = item->nextItem)
+    {
+        if (uint32(item->type - ITEM_BLOCK_1) > ITEM_BLOCK_4 - ITEM_BLOCK_1)
+            continue;
+        // from her: the block, near enough for the head start to matter
+        int32 x, z;
+        blockMiddle(item, item->getBoundingBox(false), x, z);
+        x -= lx;
+        z -= lz;
+        if (uint32(x + 1400) > 2800 || uint32(z + 1400) > 2800)
+            continue;
+        // no side of it that shows has her before it (one seen edge on doesn't count), nor its top her on it. Her hands
+        // are in the side she pushes
+        if ((cx > x + 640 && x + 384 < 0) || (cx < x - 640 && x - 384 > 0) || (cz > z + 640 && z + 384 < 0) ||
+            (cz < z - 640 && z - 384 > 0) || lara->pos.y <= item->pos.y - 1024 + 16)
+            continue;
+        // and it is as near the line of sight as half its width from there and half hers
+        const int32 across = (abs(cx) + abs(cz)) * ((512 + 112) >> 4);
+        if (abs(cx * (z >> 4) - cz * (x >> 4)) < across)
+            return true;
+    }
+    return false;
+}
+
+// The flags of an item's kind: a push block's sides, or how the renderer sorts it beside the rooms (faces.h
+// MESH_SORTED_NEAR). After the code every frame runs, which it doesn't move.
+static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const ItemObj* item)
+{
+    switch (item->type)
+    {
+        case ITEM_BLOCK_1:
+        case ITEM_BLOCK_2:
+        case ITEM_BLOCK_3:
+        case ITEM_BLOCK_4:
+            return FACE_GRID | blockFaces(item);
+        case ITEM_TRAP_DOOR_1:
+        case ITEM_TRAP_DOOR_2:
+            // shut, from above: the floor round it hides its sides, whatever their depths (object.h TrapDoor)
+            if (item->animIndex == level.models[item->type].animIndex && gCameraViewPos.y < item->pos.y)
+                return FACE_GRID | item->headOffset;
+            // open, it hangs down the side of the floor it's hinged to, 512 behind its place: from over that floor, farther
+            if (item->animIndex != level.models[item->type].animIndex && gCameraViewPos.y < item->pos.y &&
+                (gCameraViewPos.x - item->pos.x) * sinRetail(item->angle.y) + (gCameraViewPos.z - item->pos.z) * cosRetail(item->angle.y) < -(512 << FIXED_SHIFT))
+                return FACE_GRID | MESH_SORTED_FAR | MESH_BEHIND;
+            break;
+        case ITEM_LARA:
+            return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR | MESH_AS_ONE);
+        case ITEM_KEYHOLE_1:
+        case ITEM_KEYHOLE_2:
+        case ITEM_KEYHOLE_3:
+        case ITEM_KEYHOLE_4:
+        case ITEM_PUZZLEHOLE_1:
+        case ITEM_PUZZLEHOLE_2:
+        case ITEM_PUZZLEHOLE_3:
+        case ITEM_PUZZLEHOLE_4:
+        case ITEM_PUZZLEHOLE_DONE_1:
+        case ITEM_PUZZLEHOLE_DONE_2:
+        case ITEM_PUZZLEHOLE_DONE_3:
+        case ITEM_PUZZLEHOLE_DONE_4:
+            // on its wall, as near as she stands to it: as Lara, or she shows over it from behind
+            return FACE_GRID | MESH_SORTED_NEAR;
+        case ITEM_TRAP_FLOOR:
+        case ITEM_TRAP_FLOOR_LOD:
+            // whole, from above: the floor round it hides its sides (object.h TrapFloor)
+            return FACE_GRID | MESH_SORTED_NEAR |
+                   (item->headOffset && item->animIndex == level.models[item->type].animIndex && gCameraViewPos.y < item->pos.y - 512 ? MESH_FLAT : 0);
+        case ITEM_TRAP_SPIKES:
+            // under a crumbling floor still whole, from above: not drawn (renderModel's call is the last). Through one
+            // that lies there: before it, and it is sorted nearer than the floor
+            for (const ItemObj* over = item->room->firstItem; over; over = over->nextItem)
+            {
+                if (over->type != ITEM_TRAP_FLOOR || ((over->pos.x ^ item->pos.x) >> 10) || ((over->pos.z ^ item->pos.z) >> 10))
+                    continue;
+                if (over->state >= 2)
+                    return FACE_GRID | MESH_SORTED_NEAR | 2 * MESH_SORTED_BUCKETS << MESH_ON_FLOOR_SHIFT;
+                if (over->headOffset && over->state == 0 && gCameraViewPos.y < over->pos.y - 512)
+                {
+                    gItemCount--;
+                    gCallCount--;
+                    break;
+                }
+            }
+            break;
+        case ITEM_TRAP_SLAM:
+            // in the thickness of the wall beside its doorway, up to 352 behind the wall's face
+            return FACE_GRID | MESH_SORTED_FAR | MESH_BEHIND;
+        case ITEM_DOOR_1:
+        case ITEM_DOOR_2:
+        case ITEM_DOOR_3:
+        case ITEM_DOOR_4:
+        case ITEM_DOOR_5:
+        case ITEM_DOOR_6:
+        case ITEM_DOOR_7:
+        case ITEM_DOOR_8:
+            // sorted by their level's data alone (tools/pack_level.py nudge_parts)
+            return 0;
+    }
+    extern bool isCutsceneLevel();      // level.h
+    return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots
+}
+
 void renderModel(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS)
@@ -256,10 +367,20 @@ void renderModel(const ItemObj* item)
         // is above it seen from under it (renderer/vertices.h FACE_WATERLINE)
         c->flags = (c->flags & ~FACE_WOBBLE) | (gCameraWater ? 0 : FACE_WOBBLE) | FACE_WATERLINE;
     }
-    if (item->type >= ITEM_BLOCK_1 && item->type <= ITEM_BLOCK_4) {
-        c->flags |= FACE_GRID | blockFaces(item);
+    c->flags |= itemFlags(item);
+}
+
+#ifdef PAL_BLEND
+// renderModel, between two ticks (tween.h)
+__attribute__((noinline, section(".itemsight"))) void renderModelTween(const ItemObj* item)
+{
+    const int32 at = gItemCount;
+    renderModel(item);
+    if (gTweenOn && int32(gItemCount) > at) {
+        tweenItem(gItems[at]);
     }
 }
+#endif
 
 void renderModelUnder(const ItemObj* item)
 {
@@ -320,6 +441,62 @@ void renderMeshSwap(int32 a, int32 b)
     gMeshIndex[b] = t;
 }
 
+// How many buckets nearer than a thing's Lara's shadow, or a pickup, is sorted (faces.h MESH_ON_FLOOR_SHIFT): before the middle of the
+// nearest of the floor's squares it lies on, which it would be cut off by, whole or in the four pieces a near one is
+// drawn in (faces.h NEAR_SPLIT).
+static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(const ItemObj* item, int32 floor)
+{
+    enum { REACH = 170, STEP = 128, SLOPE = 512 };
+    int32 px = item->pos.x, pz = item->pos.z;
+    if (item->type == ITEM_LARA && uint32(item->state - 36) < 2) {     // lara.h STATE_BLOCK_PUSH, STATE_BLOCK_PULL: her body's away from her place
+        blockMiddle(item, item->getBoundingBox(false), px, pz);
+    }
+    const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
+    const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
+    if (!length)
+        return 0;
+    int32 nearest = 0;
+    for (int32 size = 1024; size >= 512; size >>= 1)
+    {
+        // the middle of hers, and the ones beside it that the shadow reaches into on the camera's side
+        const int32 half = size >> 1;
+        const int32 sx = (px & -size) + half - px, sz = (pz & -size) + half - pz;
+        const int32 dx = cx > 0 ? (sx + half < REACH ? size : 0) : (sx - half > -REACH ? -size : 0);
+        const int32 dz = cz > 0 ? (sz + half < REACH ? size : 0) : (sz - half > -REACH ? -size : 0);
+        for (int32 i = 0; i < 4; i++)
+        {
+            const int32 x = sx + (i & 1 ? dx : 0), z = sz + (i & 2 ? dz : 0);
+            const int32 towards = x * cx + z * cz;
+            if (towards <= nearest)
+                continue;
+            const int32 wx = px + x, wz = pz + z;
+            if (((wx ^ px) | (wz ^ pz)) >> 10)
+            {
+                // a square her floor goes on into, not a step's
+                const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
+                if (sector->floor == NO_FLOOR || abs((sector->floor << 8) - floor) > (sector->floorIndex ? SLOPE : STEP))
+                    continue;
+            }
+            nearest = towards;
+        }
+    }
+    // 19.5 units a bucket; 5 for its own faces' middles, past the head start every thing has
+    const int32 buckets = (nearest / length * 105 >> 11) + 5 - (OT_LEAD - OT_MESH_LEAD);
+    return buckets > MESH_SORTED_BUCKETS ? buckets << MESH_ON_FLOOR_SHIFT : 0;
+}
+
+// A pickup's sprite, the last call made: before the middle of its square of the floor as Lara's shadow is, or the
+// near half of the square covers what of it hangs below its place. Seen from under that floor, which then isn't
+// drawn, it goes farther instead: behind the front of the ledge it lies on.
+__attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const ItemObj* item)
+{
+    if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
+        return;
+    enum { UNDER_FARTHER = 120 };
+    gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER
+        : -20 * int32(shadowBuckets(item, item->pos.y) >> MESH_ON_FLOOR_SHIFT);    // 19.5 units a bucket
+}
+
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
 {
     // its model's call is the last
@@ -327,6 +504,17 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         return;
     if (render::CallRecord* c = call(render::CALL_SHADOW, gItemCount - 1))
     {
+        // sorted as what casts it
+        c->flags |= c[-1].flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR) ? c[-1].flags & (FACE_GRID | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_BEHIND) : 0;
+        if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
+            // before the floor's near squares: looked up every other frame. Her boots go before it by her model's own
+            // data (tools/faceorder.txt)
+            static uint32 turn, by;
+            if (++turn & 1) {
+                by = shadowBuckets(item, floor);
+            }
+            c->flags |= by;
+        }
         c->args[0] = floor;
         c->args[1] = size;
     }
@@ -830,6 +1018,11 @@ __attribute__((noinline, section(".itemsight"))) Room** renderWalkDoors(Room* ca
 // lighter. Only frames with a room fading look.
 __attribute__((noinline, section(".itemsight"))) void render::poseUseDoors(const DrawList &list)
 {
+#ifdef PAL_BLEND
+    for (uint32 i = 0; gTweenOn && i < list.itemCount; i++) {
+        tweenPose(const_cast<PoseItem&>(list.items[i]));
+    }
+#endif
     poseUse(list);
     const uint8_t* fades = roomsFades();
     const uint8* store = (const uint8*)osMeshStore();
@@ -2017,22 +2210,24 @@ static void crystalLevel(const uint8* store, uint32 offset);
 // By half sectors, the farther of what the bot's play of the level needs to look as it does at DRAW_FAR
 // (tools/picsoak.py) and what the light and the open space let be seen from anywhere she can stand (tools/fogsight.py,
 // its worst places looked at). The Colosseum has none: from its stands the arena's sand and pillars show to DRAW_FAR.
+// Nor does the PlayStation show anything past a line that would be missed, either way of lighting ours: its own pictures
+// with the line moved (issue 494) set LEVEL1's, 4's and 10A's. The Cistern's is Alan's choice, a few pixels short.
 // None is nearer than FOG_MIN (renderer/vertices.h VERTICES_FAR_FIRST).
 static const struct { LevelID level; int32 far; } gFogLines[] = {
-    { LVL_TR1_1,   17408 },
-    { LVL_TR1_2,   17408 },
+    { LVL_TR1_1,   19456 },
+    { LVL_TR1_2,   17664 },
     { LVL_TR1_3A,  19968 },
-    { LVL_TR1_3B,  17408 },
-    { LVL_TR1_4,   16384 },
+    { LVL_TR1_3B,  17664 },
+    { LVL_TR1_4,   16640 },
     { LVL_TR1_6,   18432 },
     { LVL_TR1_7A,  17408 },
-    { LVL_TR1_7B,  17408 },
+    { LVL_TR1_7B,  17664 },
     { LVL_TR1_8A,  18944 },
     { LVL_TR1_8B,  17920 },
     { LVL_TR1_8C,  19968 },
-    { LVL_TR1_10A, 17408 },
+    { LVL_TR1_10A, 18432 },
     { LVL_TR1_10B, 16896 },
-    { LVL_TR1_10C, 16896 },
+    { LVL_TR1_10C, 17664 },
 };
 
 int32 renderDrawFar(LevelID level)
@@ -2294,7 +2489,6 @@ void renderLevelInit()
     f.clear = clearCommand();
     f.vertices = gVertices;
     extern bool isCutsceneLevel();      // level.h
-    f.meshesByDepth = isCutsceneLevel();
     f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
 #ifndef HUE_ROWS
@@ -3043,21 +3237,29 @@ void clear()
 }
 
 // --- the frame's lines --------------------------------------------------------
-// 224, as the original shows, or 240 (the Graphics item's Resolution). The
+// 224, as the original shows, or 240 (the Graphics item's Resolution); on a PAL Saturn 256. The
 // assembly is built for 224: its places that hold the height, recorded with
 // their kinds (renderer/resfix.inc), are rewritten for the other.
 
 extern "C" const uint32 _resfix_start[], _resfix_end[];     // saturn.ld's __resfix_start, __resfix_end
-enum { RES_HALF8 = 1, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
-       RES_EDGE, RES_HALF_HIGH, RES_CENTRE };
+enum { RES_HALF7, RES_HALF8, RES_QUARTER8, RES_LOW8, RES_HALF4_8, RES_LAST8, RES_WORD, RES_HALF_WORD, RES_HOLD_WORD,
+       RES_EDGE, RES_HALF_HIGH, RES_CENTRE, RES_SIGN, RES_BRANCH, RES_SHIFT, RES_DOUBLED8 };
+
+// what the instruction kinds change in one at 256 lines
+static uint32 resFlip(uint32 kind)
+{
+    return kind == RES_SIGN ? 0x0004 : kind == RES_BRANCH ? 0x0200 : kind == RES_SHIFT ? 0x0018 : 0;
+}
 
 static uint32 resValue(uint32 kind, uint32 h)
 {
     switch (kind)
     {
+        case RES_HALF7:     return X_MIN(h / 2, 127);
         case RES_HALF8:     return h / 2;
+        case RES_DOUBLED8:  return h < 256 ? h / 2 : 1;
         case RES_QUARTER8:  return h / 4;
-        case RES_LOW8:      return h & 0xFF;
+        case RES_LOW8:      return h < 256 ? h : 1;
         case RES_HALF4_8:   return h / 2 - 4;
         case RES_LAST8:     return (h - 1) & 0xFF;
         case RES_WORD:      return h;
@@ -3073,12 +3275,15 @@ static uint32 resValue(uint32 kind, uint32 h)
 // each task starts, slave.cpp)
 static void codeLines(uint32 h)
 {
+    const bool flips = (h >= 256) != (FRAME_HEIGHT >= 256);
     for (const uint32* r = _resfix_start; r < _resfix_end; r++)
     {
         const uint32 kind = *r >> 28;
         uint8* at = uncached((uint8*)(*r & 0x0FFFFFFF));
         const uint32 v = resValue(kind, h);
-        if (kind <= RES_LAST8) {
+        if (resFlip(kind)) {
+            *(uint16*)at ^= flips ? resFlip(kind) : 0;
+        } else if (kind <= RES_LAST8 || kind == RES_DOUBLED8) {
             at[1] = uint8(v);   // an instruction's immediate, its low byte
         } else if (kind <= RES_HOLD_WORD) {
             *(uint16*)at = uint16(v);
@@ -3097,7 +3302,19 @@ static void codeLinesCheck()
     {
         const uint32 kind = *r >> 28;
         const uint8* at = (const uint8*)(*r & 0x0FFFFFFF);
-        const uint32 held = kind <= RES_LAST8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
+        if (const uint32 flip = resFlip(kind))
+        {
+            const uint32 op = *(const uint16*)at;
+            const bool ok = kind == RES_SIGN ? (op & 0xB) == 8 : kind == RES_BRANCH ? op >> 8 == 0x8D : (op & 0xF0FF) == 0x4000;
+            if (!ok)
+            {
+                static const char* const labels[] = { "AT", "FLIP", "HOLDS" };
+                const uint32_t values[] = { *r & 0x0FFFFFFF, flip, op };
+                crashReport(RGB(12, 0, 0), "A FRAME HEIGHT RECORD", labels, values, 3);
+            }
+            continue;
+        }
+        const uint32 held = kind <= RES_LAST8 || kind == RES_DOUBLED8 ? at[1] : kind <= RES_HOLD_WORD ? *(const uint16*)at : *(const uint32*)at;
         if (held != resValue(kind, SCREEN_LINES_LOW))
         {
             static const char* const labels[] = { "AT", "KIND", "HOLDS" };
@@ -3152,7 +3369,7 @@ void renderInit()
 #endif
 }
 
-// The frame's lines, 224 or 240, between frames: the slave idle, no rooms
+// The frame's lines, 224, 240 or 256, between frames: the slave idle, no rooms
 // projected ahead, the last list on screen; the paused scene behind the
 // inventory drawn again at the new height.
 void renderLines(int32 lines)
@@ -3180,7 +3397,7 @@ void renderLines(int32 lines)
         const bool running = traceText() != nullptr;
         traceStop();
         volatile uint32* tail = (volatile uint32*)VDP2_BITMAP_TAIL(SCREEN_LINES_LOW);
-        for (int32 i = 0; screenOverlayFree() && i < (SCREEN_LINES_TALL - SCREEN_LINES_LOW) * 1024 / 4; i++) {
+        for (int32 i = 0; screenOverlayFree() && i < ((gPal ? SCREEN_LINES_PAL : SCREEN_LINES_TALL) - SCREEN_LINES_LOW) * 1024 / 4; i++) {
             tail[i] = 0;
         }
         traceMove((const void*)VDP2_BITMAP_TAIL(lines), (const void*)VDP2_BANK_B);

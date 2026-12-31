@@ -433,6 +433,7 @@ try:
 
     # build/housekeep.lean: large results and discs nobody marked hold a merged tree for a day, a dated KEEP till its day.
     lean = {n: trees[n] for n in ('shots', 'capture', 'nobranch', 'keep')}
+    write(os.path.join(lean['shots'], 'build', 'look', 'hall.tga'), 'a picture no rule for captures takes')
     lean['strange'], lean['marked'] = tree('strange'), tree('marked')
     disc(os.path.join(lean['strange'], 'build', 'copied', 'disc'), recorded=False)
     for n, day in (('keep', '2001-01-01'), ('marked', '2999-01-01')):
@@ -456,7 +457,29 @@ try:
         check(f'lean: {n} goes after it', not os.path.exists(lean[n]) or print(went.stdout[-3000:], went.stderr))
     check('lean: one marked to a day to come stays', os.path.exists(lean['marked']))
     note = os.path.join(b, 'worktree_leftovers', 'hka_shots', 'not_kept.txt')
-    check('what it did not keep is written down', os.path.exists(note) and 'hall.png' in open(note).read())
+    check('what it did not keep is written down', os.path.exists(note) and 'hall.tga' in open(note).read())
+
+    # done: a test's captures at once, from any checkout, only there, and only once the rules are switched on
+    test, other = os.path.join(b, 'my_test'), os.path.join(b, 'other_test', 'a.png')
+    now = time.time()
+    for path in (os.path.join(test, 'run1', 'a.png'), os.path.join(test, 'table.txt'), other):
+        write(path, 'x', now)
+    check('done only lists without housekeep.lean', 'would clear' in run('done', test).stdout and os.path.exists(os.path.join(test, 'run1', 'a.png')))
+    write(os.path.join(b, 'housekeep.lean'))
+    check('done has a dry run', 'would clear' in run('done', test, '--dry-run').stdout and os.path.exists(os.path.join(test, 'run1', 'a.png')))
+    using = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'build/my_test/run1'])
+    check('done leaves what another program names', 'a running program names it' in run('done', test).stdout and os.path.exists(os.path.join(test, 'run1', 'a.png')))
+    using.kill()
+    using.wait()
+    # called from a script whose own command line names the test
+    call = 'import subprocess, sys; r = subprocess.run(sys.argv[1:6], capture_output=True, text=True); print(r.stdout)'
+    ended = subprocess.run([sys.executable, '-c', call, sys.executable, '-I', os.path.join(repo, 'tools', 'housekeep.py'), 'done',
+                            'build/my_test'], capture_output=True, text=True, cwd=repo)
+    check('done clears the captures of its test alone', 'cleared' in ended.stdout and not os.path.exists(os.path.join(test, 'run1', 'a.png'))
+          and os.path.exists(os.path.join(test, 'table.txt')) and os.path.exists(other))
+    check('done is logged', 'test done' in open(os.path.join(b, 'housekeep.log')).read())
+    check('done takes no folder but a test\'s', all(run('done', p).returncode for p in (b, repo, os.path.join(b, 'disc'), root, os.path.join(b, 'none'))))
+    os.remove(os.path.join(b, 'housekeep.lean'))
     check('and its small results are kept', os.path.exists(os.path.join(b, 'worktree_leftovers', 'hka_capture', 'build', 'notes.txt')))
 
     # Files shared read-only: what's dropped or cleared leaves the other names as they are.

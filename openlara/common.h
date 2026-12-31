@@ -179,6 +179,7 @@
 
     #include <stdint.h>
     extern "C" int32_t gFrameHeight;
+    extern bool gPal;               // a 50 Hz Saturn (saturn/system.h)
 #else
     #error unsupported platform
 #endif
@@ -503,6 +504,9 @@ extern uint8* vramPtr;
     #define FLY_TEST
 extern bool gFly;
 extern bool gInvincible;
+#endif
+#ifdef DEBUG_ROWS       // the disc builder's debug build (Makefile DEBUG_BUILD=1): rows of the Graphics item
+extern bool gShowFps;
 #endif
 
 #define MAX_SAMPLES         180
@@ -2528,6 +2532,9 @@ enum StringID {
 #ifdef HUE_ROWS
     , STR_OPT_DETAIL_HUE
 #endif
+#ifdef DEBUG_ROWS
+    , STR_OPT_INVINCIBLE
+#endif
     , STR_OPT_DETAIL_SHADOWS
     , STR_OPT_DETAIL_WATER
     , STR_OPT_DETAIL_VSYNC
@@ -2875,8 +2882,8 @@ extern uint8 gAntiCrunchWanted;
 #ifdef HUE_ROWS
 // Multiply Light, an experiment: the Remix levels on hue rows (tools/huerows.py), whose light multiplies their
 // colours as the PlayStation's does, where the disc has them (osHueRows): the Graphics item's choice, saved with
-// the game, which the next Remix level loaded takes. A level has Anti-Crunch or this, so one turned on turns the
-// other off. Make's HUE_ROWS=0 leaves all of it out, code and levels.
+// the game, which the next Remix level loaded takes. With Anti-Crunch On too, the
+// levels are a set with both. Make's HUE_ROWS=0 leaves all of it out, code and levels.
 extern uint8 gHueWanted;
 #endif
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it

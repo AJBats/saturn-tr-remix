@@ -280,7 +280,9 @@ int cdStatus(uint32_t* fad)
 // before the sector, which comes in late by as much, its end lost.
 int cdTransferBegin(uint32_t sectors)
 {
-    int ret = cmdChecked(EHST, 0x6300, 0, 0, sectors); // get then delete sector data
+    // get then delete sector data; the drive's own status isn't looked at: what it read before it gave up is good
+    CdRegs in = { 0x6300, 0, 0, uint16_t(sectors) };
+    int ret = cdCommand(EHST, in, NULL);
     return ret ? ret : waitHirq(DRDY);
 }
 
@@ -442,6 +444,15 @@ void cdStreamStop()
             break;
     }
     cmdResetSelector(0, 0);     // what it read meanwhile dropped
+}
+
+int cdSeek(uint32_t fad)
+{
+    // A get sent as the drive gave up may have opened a transfer, and with one open no other get is taken.
+    // The answers' own status is still ERROR here: not checked.
+    cmdEndTransfer();
+    CdRegs in = { uint16_t(0x1180 | (fad >> 16)), uint16_t(fad), 0, 0 };
+    return cdCommand(0, in, NULL);
 }
 
 static uint32_t be32(const uint8_t* p)

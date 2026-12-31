@@ -82,6 +82,7 @@ struct FmvLive
     uint32_t edcBad;        // sectors whose EDC (the disc's own check) or subheader came out wrong
     uint32_t edcFirst;      // the first of them, from the stream's first sector
     uint32_t edcLast;
+    uint32_t loop;          // the vertical blank its main loop last went round in
 };
 enum { FMV_AT_LOOP = 1, FMV_AT_READY, FMV_AT_BEGIN, FMV_AT_DMA, FMV_AT_END, FMV_AT_PARSE, FMV_AT_COPY,
        FMV_AT_DECODE, FMV_AT_SLAVE, FMV_AT_VRAM, FMV_AT_REST };

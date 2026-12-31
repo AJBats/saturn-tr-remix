@@ -5,11 +5,13 @@
 #include <stdint.h>
 
 // Display mode: 352 dots, non-interlaced, 224 lines as the original shows
-// (systemInit) or 240 (systemLines), the Graphics item's Resolution.
+// (systemInit) or 240 (systemLines), the Graphics item's Resolution; on a PAL
+// Saturn 256.
 #define SCREEN_WIDTH    352
 #define SCREEN_LINES_LOW    224
 #define SCREEN_LINES_TALL   240
-extern "C" int32_t gFrameHeight;    // the lines shown: 224 or 240
+#define SCREEN_LINES_PAL    256     // a PAL Saturn's, always (gPal), as the original's PAL version shows
+extern "C" int32_t gFrameHeight;    // the lines shown: 224, 240 or 256
 #define SCREEN_HEIGHT   gFrameHeight
 
 // Counts vblank-ins once systemInit has installed the interrupt.

@@ -97,6 +97,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
+import faceorder  # noqa: E402
 import itemtables  # noqa: E402
 import lightfix  # noqa: E402
 import sfx  # noqa: E402
@@ -113,7 +114,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FACE_TYPE_F, FACE_TYPE_FT, FACE_TYPE_FTA = 1, 2, 3
 FACE_TYPE_SHIFT = 14
-FACE_NEAREST_KEPT = 1 << 23     # a room face measured by its nearest corner (renderer/faces.cpp)
+FACE_UNDER_KEPT = 1 << 23       # a wall under a floor, sorted farther (renderer/faces.cpp)
+FACE_LID = 1 << 20              # ... such a one that is the lid over a hall open to the sky (sky_lid)
 TEX_ATTR_AKILL = 1
 TEX_ATTR_SPARSE = 2     # see-through and at least this much of it empty: dropped when large (faces.cpp)
 TEX_ATTR_UNLIT = facepack.TEX_ATTR_UNLIT    # drawn as its texels are, no light (the crystal's faces)
@@ -314,14 +316,88 @@ def room_quad_facing(packed, quad):
     return None
 
 
-def sort_room_quads(packed, quads):
+UNDER_GAP = 512    # a wall's top at most so far under the floor over it
+
+
+def under_floors(lvl, room):
+    """The room's walls that lie under a floor of a room beside it (through one of its ways out), facing into the
+    space under it: their corners. Wherever such a floor shows, the wall is behind it, but their middles' distances
+    tie with the camera near the wall's plane, and its pitch decides (the Obelisk's ledges, in a jump)."""
+    floors = getattr(lvl, "floor_squares", None)
+    if floors is None:
+        floors = lvl.floor_squares = {}
+        for r in lvl.rooms:
+            local = [v[:3] for v in r.vertices]
+            for q in r.quads:
+                f = room_quad_facing(local, q)
+                if f is None or f[0] != 2:      # seen from above
+                    continue
+                xs, zs = [local[i][0] + r.x for i in q[:4]], [local[i][2] + r.z for i in q[:4]]
+                for x in range(min(xs) >> 10, (max(xs) + 1023) >> 10):
+                    for z in range(min(zs) >> 10, (max(zs) + 1023) >> 10):
+                        floors.setdefault((x, z), []).append((f[1], r.index))
+    beside = {p[0] for p in room.portals} | {r.index for r in lvl.rooms if any(p[0] == room.index for p in r.portals)}
+    local, out = [v[:3] for v in room.vertices], set()
+    for q in room.quads:
+        f = room_quad_facing(local, q)
+        if f is None or f[0] in (2, 3):
+            continue
+        p = [local[i] for i in q[:4]]
+        middle = [sum(c[a] for c in p) // 4 for a in range(3)]
+        middle[f[0] >> 1] += -512 if f[0] & 1 == 0 else 512
+        top = min(c[1] for c in p)
+        square = (middle[0] + room.x) >> 10, (middle[2] + room.z) >> 10
+        if any(r in beside and 0 <= top - y <= UNDER_GAP for y, r in floors.get(square, ())):
+            out.add(tuple(q[:4]))
+    return out
+
+
+EGGS = 163, 181         # the mutants' eggs' items, the small and the big
+EGG_MIDDLE = 400        # one's middle, over its place
+EGG_REACH = 1100        # as far as its arms go from there, about
+
+
+BLADE = 36              # TRAP_SWING_BLADE: its blade's middle over its place and before it, in its own space
+BLADE_MIDDLE = (-900, -472)
+BLADE_IN = 100          # it may swing this deep in the wall it's hung on (the Great Pyramid's gate) and is seen all the same
+
+
+def hanging_walls(lvl, room):
+    """The room's walls an egg or a swinging blade hangs before, on the side they show: their corners. Such a wall never
+    hides it, but a tall one comes towards a camera that looks down or up at it, and its middle is nearer than the egg
+    (Atlantis's lava hall)."""
+    hung = [((i["x"], i["y"] - EGG_MIDDLE, i["z"]), 0, None) for i in lvl.items if i["type"] in EGGS]
+    for i in lvl.items:
+        if i["type"] == BLADE:
+            turn = i["rotation"] * math.pi / 32768
+            up, before = BLADE_MIDDLE
+            hung.append(((i["x"] + before * math.sin(turn), i["y"] + up, i["z"] + before * math.cos(turn)), BLADE_IN,
+                         (math.sin(turn), math.cos(turn))))     # it swings across this: only a wall along its swing is behind it
+    out = set()
+    for q in room.quads if hung else ():
+        p = [(room.vertices[i][0] + room.x, room.vertices[i][1], room.vertices[i][2] + room.z) for i in q[:4]]
+        e1, e2 = [[p[k][a] - p[0][a] for a in range(3)] for k in (1, 2)]
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        size = sum(c * c for c in n) ** 0.5
+        if not size or abs(n[1]) > size / 2:
+            continue
+        for at, inside, across in hung:
+            if across and abs(n[0] * across[0] + n[2] * across[1]) < size * 0.9:
+                continue
+            before = -sum(n[a] * (at[a] - p[0][a]) for a in range(3)) / size      # its normal points away from who sees it
+            if -inside < before < EGG_REACH and all(min(c[a] for c in p) - EGG_REACH < at[a] < max(c[a] for c in p) + EGG_REACH for a in range(3)):
+                out.add(tuple(q[:4]))
+    return out
+
+
+def sort_room_quads(packed, quads, apart=()):
     """The quads facing +x, -x, +y, -y, +z and -z, each run sorted by its
-    plane's coordinate, then the rest; with the six runs' lengths."""
+    plane's coordinate, then the rest, those of apart too; with the six runs' lengths."""
     runs = [[] for _ in range(6)]
     rest = []
     for q in quads:
         f = room_quad_facing(packed, q)
-        if f is None:
+        if f is None or tuple(q[:4]) in apart:
             rest.append(q)
         else:
             runs[f[0]].append((f[1], q))
@@ -456,6 +532,11 @@ def sky_lid(room, y, x0, x1, z0, z1, size=4096):
             for x in range(x0, x1, size) for z in range(z0, z1, size)]
 
 
+# The lids over halls open to the sky: faces so wide that by their middles they'd cover the tops of the walls under them.
+# Nothing lies behind them.
+SKY_LIDS = {"LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
+                        *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048)]}
+
 # LEVEL8C rooms 21 and 53 (the same room, dry and flooded): the sectors its ceiling leaves open, x and z.
 SANCTUARY_CEILING = [((26624, 27648), (44032, 45056)), ((28672, 29696), (47104, 48128)), ((29696, 30720), (46080, 47104)),
                      ((32768, 33792), (43008, 44032)), ((33792, 34816), (44032, 45056)), ((34816, 35840), (45056, 47104)),
@@ -481,8 +562,7 @@ BLACK_GAPS = {
                 *((9, gap_face("x", 19456, (-512, 1280), (z, z + 1024), 1)) for z in (20480, 21504)),     # a doorway
                 *((8, gap_face("x", 44032, (-3584, -3072), (z, z + 1024), -1)) for z in (15360, 19456, 25600)),
                 *((room, gap_face("z", 33792, (44032, 45056), (-6912, -5376), 1)) for room in (25, 28))],
-    "LEVEL8C": [*sky_lid(3, -13056, 35840, 54272, 39936, 57344), *sky_lid(11, -13056, 35840, 54272, 57344, 60416),
-                *sky_lid(15, -13312, 43008, 53248, 32768, 39936, 2048),
+    "LEVEL8C": [*SKY_LIDS["LEVEL8C"],
                 *((15, gap_face("z", 39936, x, (-13312, -13056), -1)) for x in ((43008, 47104), (47104, 51200), (51200, 53248))),
                 (15, gap_face("x", 53248, (-13312, -12544), (35840, 39936), -1)),
                 (11, ((52224, -12544, 58368), (53248, -12544, 58368), (53248, -12032, 59392), (52224, -12032, 59392))),
@@ -828,10 +908,7 @@ def cut_walls(lvl):
 # colour tables and mip levels the parent's, whatever the art passes make of the parent. A strip's texture must
 # leave the game's near split (2x2, then 2x2 again) tiles 8 texels wide, VDP1's least: its full-res width (the cut
 # axis u) at least 32. The quad keeps its number as the first strip; the others go after the room's last quad.
-# A line "room quad near" leaves the quad whole and has the game measure it by its nearest corner, not its farthest
-# (FACE_NEAREST_KEPT in its flags): for a face whose far corner reaches past a face it stands in front of from every
-# view that sees it (the Cistern hall's arch slopes, over the walls beside them). Only a quad that lies square to no
-# axis can be marked: the game tests the mark in that run alone (renderer/facesroom.s FACES).
+# A line "room quad near" was the farthest corner's order's (the Cistern hall's arch slopes): checked, and left at that.
 FACE_SPLIT_MIN = 32
 
 
@@ -873,8 +950,7 @@ def split_faces(lvl):
             if room_quad_facing([v[:3] for v in room.vertices], quad) is not None:
                 raise ValueError(f"{lvl.name} room {index} quad {number}: square to an axis, can't be measured by its "
                                  f"nearest corner")
-            room.nearest = getattr(room, "nearest", []) + [tuple(room.vertices[i][:3] for i in quad[:4])]
-            nearest += 1
+            nearest += 1    # not under the distance order
             continue
         tex, transparent = quad[4], quad[5]
         if tex in animated or transparent:
@@ -923,7 +999,7 @@ def split_faces(lvl):
         room.quads.extend(pieces[1:])
         made += parts - 1
     print(f"{lvl.name}: {len(splits) - nearest} faces split, {made} quads more, {len(derived)} textures derived; "
-          f"{nearest} measured by the nearest corner")
+          f"{nearest} 'near' lines passed over")
 
 
 def derive_texture(lvl, parent, axis, parts, part):
@@ -1040,6 +1116,62 @@ def trim_statics(lvl, meshes):
         placed["mesh_id"] = copies[key]
     print(f"{lvl.name}: {len(trims)} static placements with a face trimmed, {len(copies)} mesh copies, "
           f"{len(tops)} textures of top rows")
+
+
+# Statics with a long face cut in pieces: saturn/static_cuts/<level>.txt, a line "static face row[,row...]": the face of
+# the static's mesh (its number in the disc mesh, a textured quad whose texture runs down from A and B to D and C) cut
+# across at those rows of its texture, everywhere the static stands. The pieces draw the texture's own texels, so no
+# texture memory. For a face longer than a square of the wall it hangs on: it sorts by its middle, and seen from an angle
+# a square beside it is nearer and drew over its end (Natla's Mines, the beams over the tunnels).
+def static_cuts(name):
+    out = []
+    for words in level_lines("static_cuts", name):
+        if len(words) != 3:
+            raise ValueError(f"{name}: static cut {words}: 'static face row[,row...]'")
+        out.append((int(words[0]), int(words[1]), [int(r) for r in words[2].split(",")]))
+    return out
+
+
+def cut_statics(lvl, meshes):
+    """The level's static cuts made (static_cuts), in the meshes: each piece's texture an object texture of its own,
+    rows of the face's ('part_of' it, from its row 'first')."""
+    for static, face, rows in static_cuts(lvl.name):
+        where = f"{lvl.name}: static {static} face {face}"
+        base = next(s for s in lvl.static_meshes if s["id"] == static)
+        mesh = meshes[base["mesh"]]
+        kind, idx, flags = mesh.faces[face]
+        if kind not in (trsat.MESH_R_TEX, trsat.MESH_R_TRANSP) or not mesh.intensities:
+            raise ValueError(f"{where} isn't a textured quad, unflipped, of a mesh lit by intensities")
+        tex = flags >> 4
+        t = lvl.object_textures[tex]
+        at = [0, *rows, t["h"]]
+        if at != sorted(set(at)):
+            raise ValueError(f"{where}: rows {rows} of {t['h']}")
+        mesh.vertices, mesh.intensities, mesh.faces = list(mesh.vertices), list(mesh.intensities), list(mesh.faces)
+        ends = [tuple(idx[:2])]     # the corners along each cut: A's side, B's
+        for row in rows:
+            for upper, lower in ((idx[0], idx[3]), (idx[1], idx[2])):
+                p, q = mesh.vertices[upper], mesh.vertices[lower]
+                mesh.vertices.append(tuple(round(a + (b - a) * row / t["h"]) for a, b in zip(p, q)))
+                la, lb = mesh.intensities[upper], mesh.intensities[lower]
+                mesh.intensities.append(round(la + (lb - la) * row / t["h"]))
+            ends.append((len(mesh.vertices) - 2, len(mesh.vertices) - 1))
+        ends.append((idx[3], idx[2]))
+        for k, (first, last) in enumerate(zip(at, at[1:])):
+            skip, part = divmod(first * t["w"] // 2, 8)
+            if part:
+                raise ValueError(f"{where}: row {first} of texture {tex} ({t['w']} wide) isn't on 8 bytes")
+            # a texture's colour table is told from its texels' place
+            piece = dict(t, h=last - first, tile=t["tile"] + skip, clut=(t["clut"] - skip) & 0xFFFF, part_of=tex,
+                         first=first)
+            made = (kind, (*ends[k], ends[k + 1][1], ends[k + 1][0]),
+                    (len(lvl.object_textures) << 4) | (flags & 15))
+            lvl.object_textures.append(piece)
+            if k == 0:
+                mesh.faces[face] = made
+            else:
+                mesh.faces.append(made)
+        print(f"{where}: cut in {len(rows) + 1}")
 
 
 # Statics that hang from their room into another: saturn/static_parts/<level>.txt, a line
@@ -1434,6 +1566,8 @@ def close_black_gaps(lvl):
         room.vertices += [(x - room.x, y, z - room.z, BLACK_CORNER) for x, y, z in corners]
         if len(corners) == 4:
             room.quads.append((*at, black, False))
+            if (index, corners) in SKY_LIDS.get(lvl.name, ()):
+                room.lids = getattr(room, "lids", set()) | {tuple(at)}
         else:
             room.triangles.append((*at, black))
 
@@ -2068,6 +2202,9 @@ class TextureTable:
                 pix = (e[0] << 3) - VRAM_TEX_BASE
                 t = self.lvl.object_textures[key[1]]
                 h = self.lvl.object_textures[t["top_of"]]["h"] if "top_of" in t else e[2] & 0xFF    # a trim's top rows
+                if "part_of" in t:      # a cut's rows: with the whole texture
+                    pix -= t["first"] * t["w"] // 2
+                    h = self.lvl.object_textures[t["part_of"]]["h"]
                 blocks.setdefault((pix, (e[2] >> 8) * 8, h, self.sources[i][2]), []).append(i)
             elif key[0] == "turned":
                 t = self.lvl.object_textures[key[1]]
@@ -2320,6 +2457,10 @@ GLASSES_NORMALS = 0.4
 GLASSES_COLOURS = {0x8C83: ((5, 5, 5), (8, 8, 8)), 0x8C49: ((10, 2, 4), (13, 4, 7))}
 
 
+DOOR_EDGE_BUCKETS = 14
+CART_TOP_BUCKETS = 6            # no more than types.h OT_MESH_LEAD
+
+
 class Packer:
     def __init__(self, lvl, sounds, object_art=False, ps1_art=None):
         self.lvl = lvl
@@ -2329,7 +2470,13 @@ class Packer:
         self.object_art = object_art
         self.ps1_art = ps1_art      # the PlayStation level whose colours to take (PS1_PALETTE=1), or None
         self.face_colour = {}       # a face colour as that switch and PS1_LIGHTING leave it
+        self.nudges = {}            # mesh_record's: a record's faces' (facepack.nudged)
         self.meshes = trsat.meshes(lvl)
+        ordered = faceorder.apply(self.meshes)
+        if ordered:
+            print(f"{lvl.name}: {ordered} meshes' faces in the order of tools/faceorder.txt")
+        faceorder.lengthen(lvl, self.meshes, TRIANGLE_VARIANT)
+        cut_statics(lvl, self.meshes)
         trim_statics(lvl, self.meshes)
         part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
@@ -2404,7 +2551,9 @@ class Packer:
             masks = getattr(room, "masks", 0)
             dip_quads = getattr(room, "dip_quads", [])
             dip_triangles = getattr(room, "dip_triangles", [])
-            room_quads, facing = sort_room_quads(packed, [q for q in room.quads[:len(room.quads) - masks] if q not in dip_quads])
+            lids = getattr(room, "lids", set())
+            under = under_floors(lvl, room) | hanging_walls(lvl, room) | lids
+            room_quads, facing = sort_room_quads(packed, [q for q in room.quads[:len(room.quads) - masks] if q not in dip_quads], under)
             room_quads = room_quads + list(dip_quads) + room.quads[len(room.quads) - masks:]
 
             # corners as byte offsets into the room's projected vertices
@@ -2412,21 +2561,13 @@ class Packer:
             if len(room.vertices) * VERTEX_SIZE > 0x10000:
                 raise ValueError(f"room {room.index}: too many vertices for 16-bit corner offsets")
             quads = out.align4()
-            nearest = set(getattr(room, "nearest", ()))
             rest = range(sum(facing), len(room_quads) - len(dip_quads) - masks)     # the run facesroom.s tests it in
-            marked = 0
             for i, (v0, v1, v2, v3, tex, transp) in enumerate(room_quads):
                 ftype = FACE_TYPE_FTA if transp else FACE_TYPE_FT
                 flags = (ftype << FACE_TYPE_SHIFT) | self.textures.room(tex, transp)
-                if tuple(room.vertices[v][:3] for v in (v0, v1, v2, v3)) in nearest:
-                    if i not in rest:
-                        raise ValueError(f"room {room.index}: a face measured by its nearest corner outside the run "
-                                         f"that tests for it")
-                    flags |= FACE_NEAREST_KEPT
-                    marked += 1
+                if i in rest and (v0, v1, v2, v3) in under:
+                    flags |= FACE_UNDER_KEPT | (FACE_LID if (v0, v1, v2, v3) in lids else 0)
                 out.pack("I4H", flags, v0 * VERTEX_SIZE, v1 * VERTEX_SIZE, v2 * VERTEX_SIZE, v3 * VERTEX_SIZE)
-            if marked != len(nearest):
-                raise ValueError(f"room {room.index}: {len(nearest)} faces to measure by the nearest corner, {marked} found")
 
             triangles = out.align4()
             for v0, v1, v2, tex in [t for t in room.triangles if t not in dip_triangles] + list(dip_triangles):
@@ -2580,6 +2721,10 @@ class Packer:
         out = Out()
         write_mesh_record(out, f"mesh {index}", mesh.center, mesh.radius, mesh.vertices, mesh.normals or None,
                           mesh.intensities or None, quads, tris)
+        # not in a cutscene, whose actors' faces are to be sorted among themselves exactly
+        if getattr(mesh, "nudges", None) and faces and not self.lvl.name.startswith("CUT"):
+            by_kind = [[n for f, n in zip(faces, mesh.nudges) if len(f[1]) == c] for c in (4, 3)]
+            self.nudges[bytes(out.b)] = by_kind[0] + by_kind[1]
         return bytes(out.b)
 
     def turn_textures(self, simplified):
@@ -2624,7 +2769,24 @@ class Packer:
             if i not in diet_records and src_offset not in originals:
                 originals[src_offset] = self.mesh_record(i, mesh)
             records.append(diet_records[i] if i in diet_records else originals[src_offset])
+        self.nudge_parts(records)
         return records
+
+    def nudge_parts(self, records):
+        """The parts of doors and mine carts sorted apart from the rest (facepack.nudged), as Lara's are, so the game
+        does nothing for them: a door's thin edges farther, as it hangs in the thickness of its wall and open, its far
+        edge stands behind the wall's corner; the tub on a cart nearer, as it hides the platform it stands on."""
+        if self.lvl.name.startswith("CUT"):
+            return
+        for m in self.lvl.models:
+            door = m["type"] in [ITEM[f"DOOR_{i}"] for i in range(1, 9)]
+            if not door and m["type"] != ITEM["MOVING_OBJECT"]:
+                continue
+            for i in range(m["start"], m["start"] + m["count"]):
+                record = records[i]
+                nudges = facepack.thin_edges(record, DOOR_EDGE_BUCKETS) if door else facepack.on_top(record, -CART_TOP_BUCKETS)
+                if any(nudges):
+                    self.nudges[record] = nudges
 
     # --- panels drawn simpler far off (saturn/mips) -------------------------
 
@@ -3606,7 +3768,7 @@ def ring_meshes(lvl):
 
 
 def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), view=b"", ring=(),
-               doors=()):
+               doors=(), nudges=None):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -3621,7 +3783,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
     (Packer.reach: room << 8 | index and the room beyond, a count first) and the doors that do (doors_reach_out, their
     count second, their pairs after); view: viewfaces.section's; ring: ring_meshes',
-    whose records go last unless something else draws them too."""
+    whose records go last unless something else draws them too; nudges: Packer.nudges."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -3651,7 +3813,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     alone = {index[i] for i in ring} - drawn
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
                            crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out, view,
-                           alone)
+                           alone, nudges)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -3925,7 +4087,7 @@ def main():
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
-                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl))
+                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl), packer.nudges)
     with trsat.write_new(os.path.splitext(out_path)[0] + ".MSH") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

@@ -1,14 +1,18 @@
-"""What tools/housekeep.py clears of the tests' output, so that ordinary work stays level (Alan's rules, 2026-12-25):
+"""What tools/housekeep.py clears of the tests' output, so that ordinary work stays level (Alan's rules, 2026-12-25 and 28):
 
-  - A raw capture goes DAYS after the last file was written in its folder: save states, pictures, frame dumps,
-    recordings and logs over BIG_TEXT. Scripts, notes, tables and small results stay.
+  - A raw capture goes when its test is done: save states, pictures, frame dumps, recordings and logs over BIG_TEXT.
+    Scripts, notes, tables and small results stay. Done is what its session says with `housekeep.py done build/NAME`,
+    or no file written for HOURS anywhere in build/NAME (a file straight in build/ counts by itself), or for DAYS in the
+    capture's own folder. A table over BIG_TEXT goes only by that last one.
   - A test disc anywhere under build/, the PlayStation's too: one that a build tool recorded an hour after its last
     write, any other after DAYS. Only the disc's own files go; what else lies in the folder stays.
   - A Mednafen home (build/.../NAME_home) loses its settings and BIOS a day after its last run (tools/medhome.py);
     what the user saved in one, states and all, stays. The BIOS files in the others become links to one copy.
 
 To hold something longer: a file KEEP in its folder or in one above it, its first line `until 2027-01-31: why`. A KEEP
-without a date holds for UNDATED_DAYS in a worktree, and until it is given a date in the main checkout.
+without a date holds for UNDATED_DAYS in a worktree, and until it is given a date in the main checkout. Captures it holds
+for HOLD_DAYS from when it was written, whatever its date: write it again if they are still needed. What is Alan's own it
+holds to its date: its first line says "Alan's". `done` goes by those and by an undated one in the main checkout alone.
 
 Never touched: anything last written before SINCE (the older references are Alan's to judge), what the notes name
 (OPEN_ISSUES.md, docs/ and the project's memory), files and folders called user* or alan*, and the folders in LEAVE.
@@ -24,17 +28,21 @@ import links
 import medhome
 
 SINCE = time.mktime((2026, 12, 22, 16, 0, 0, 0, 0, -1))
+HOURS = 12
 DAYS = 3
+HOLD_DAYS = 3
 UNDATED_DAYS = 14
 QUIET = 3600
 MB = 1024 ** 2
 BIG_TEXT = MB
 RAW = {'.mcs', '.npz', '.png', '.bmp', '.ppm', '.mkv', '.avi', '.rgb', '.wav', '.counts', '.pickle', '.pkl'} | {f'.mc{i}' for i in range(10)}
-TEXT = {'.txt', '.log', '.csv', '.jsonl', '.json'}
-LEAVE = {'disc', 'data', 'data_ps1', 'data_anti', 'data_hue', 'gen', 'obj', 'planes', 'shared', 'fmv', 'video', 'satqueue', 'made_discs',
+TEXT = {'.txt', '.log'}
+TABLES = {'.csv', '.jsonl', '.json'}
+LEAVE = {'disc', 'data', 'data_ps1', 'data_anti', 'data_hue', 'data_both', 'gen', 'obj', 'planes', 'shared', 'fmv', 'video', 'satqueue', 'made_discs',
          'usage', 'worktree_leftovers', 'card_before_1221', 're_study', 'save_states', 'curves', 'release', 'builder_venv'}
 DATA_TRACK = re.compile(r'(_track0?1|\(track 0?1\))\.(iso|bin)$', re.I)
 THEIRS = re.compile(r'(^|/)(user|alan)', re.I)       # what Alan saved or a session put aside for him
+OWN = re.compile(r"\balan['\u2019]s\b", re.I)      # a KEEP that holds what is Alan's own
 TRACK = re.compile(r'(_track\d+|\(track \d+\))\.(iso|bin)$', re.I)
 SEEDS = {'mednafen_home', 'trace_home', 'lab_home'}     # the homes others are copied from
 # what a run's own command line leaves in the settings
@@ -46,24 +54,28 @@ def is_link(st):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, 'st_file_attributes', 0) & 0x400)
 
 
-def held(folder, build, in_main, now):
-    """Whether a KEEP in folder or above it, up to build/, still holds it."""
+def held(folder, build, in_main, now, captures=False, done=False):
+    """Whether a KEEP in folder or above it, up to build/, still holds it, or the captures in it, or those of a test that is done."""
     while True:
         mark = os.path.join(folder, 'KEEP')
         if os.path.isfile(mark):
             try:
                 with open(mark, encoding='utf-8', errors='replace') as f:
-                    until = re.match(r'\s*until (\d{4})-(\d\d)-(\d\d)', f.readline(200))
+                    line = f.readline(200)
+                written = os.path.getmtime(mark)
             except OSError:
                 return True
-            if until:
+            until = re.match(r'\s*until (\d{4})-(\d\d)-(\d\d)', line)
+            if captures and not OWN.search(line) and (until or not in_main) and (done or now >= written + HOLD_DAYS * 86400):
+                pass
+            elif until:
                 try:
                     end = datetime.date(*map(int, until.groups())) + datetime.timedelta(days=1)
                     if now < time.mktime(end.timetuple()):
                         return True
                 except ValueError:
                     return True
-            elif in_main or now < os.path.getmtime(mark) + UNDATED_DAYS * 86400:
+            elif in_main or now < written + UNDATED_DAYS * 86400:
                 return True
         if os.path.normcase(folder) == os.path.normcase(build) or len(folder) <= len(build):
             return False
@@ -138,11 +150,31 @@ class Expiry:
         if not os.path.isdir(build) or is_link(os.lstat(build)):
             return
         in_main = os.path.normcase(tree) == os.path.normcase(self.main)
-        for folder, files in folders(build):
+        found = list(folders(build))
+        self.written = {}               # when each build/NAME was last written in
+        for folder, files in found:
+            top = self.top(folder, build)
+            self.written[top] = max([self.written.get(top, 0)] + [st.st_mtime for n, st in files if n != 'KEEP'])
+        for folder, files in found:
             try:
                 self.folder(folder, build, in_main, files)
             except OSError:             # another session's program took something away meanwhile
                 pass
+
+    @staticmethod
+    def top(folder, build):
+        return os.path.join(build, os.path.relpath(folder, build).split(os.sep)[0])
+
+    def done(self, tree, test):
+        """Clears the captures of a test that is done, build/NAME or a folder in it, whatever their age. What it left and why."""
+        build = os.path.join(tree, 'build')
+        in_main = os.path.normcase(tree) == os.path.normcase(self.main)
+        left = []
+        for folder, files in folders(test):
+            rel = os.path.relpath(folder, build).replace(os.sep, '/')
+            if files and not any(p.endswith('_home') or p == 'home' for p in rel.split('/')):
+                left += self.captures(folder, build, rel, in_main, files, True)
+        return left
 
     def folder(self, folder, build, in_main, files):
         rel = os.path.relpath(folder, build).replace(os.sep, '/')
@@ -156,19 +188,31 @@ class Expiry:
             if any(DATA_TRACK.search(n) for n, _ in files):
                 self.disc(folder, build, rel, in_main, files)
 
-    def captures(self, folder, build, rel, in_main, files):
+    def captures(self, folder, build, rel, in_main, files, done=False):
+        """Clears the captures lying in folder that are due, or all of them if their test is done. What it left and why."""
         newest = max(st.st_mtime for _, st in files)
-        if newest > self.now - DAYS * 86400:
-            return
-        old = []
+        top = self.top(folder, build)
+        long_ago = newest <= self.now - DAYS * 86400
+        over = done or long_ago or rel != '.' and self.written[top] <= self.now - HOURS * 3600
+        old, theirs = [], 0
         for name, st in files:
             ext = os.path.splitext(name)[1].lower()
             path = name if rel == '.' else f'{rel}/{name}'
-            if (st.st_mtime >= SINCE and (ext in RAW or ext in TEXT and st.st_size > BIG_TEXT) and not THEIRS.search(path)
-                    and not is_cited(path, self.cited)):
+            if st.st_mtime < SINCE or not (ext in RAW or ext in TEXT | TABLES and st.st_size > BIG_TEXT):
+                continue
+            if not (long_ago if ext in TABLES else over or rel == '.' and st.st_mtime <= self.now - HOURS * 3600):
+                continue
+            if THEIRS.search(path) or is_cited(path, self.cited):
+                theirs += 1
+            elif rel != '.' or not self.named(os.path.join(folder, name)):
                 old.append((name, st.st_size))
-        if not old or held(folder, build, in_main, self.now) or rel != '.' and self.named(folder):
-            return
+        left = [f"{rel}: {theirs} are Alan's or named in the notes"] if theirs else []
+        if not old:
+            return left
+        if held(folder, build, in_main, self.now, True, done):
+            return left + [f'{rel}: a KEEP holds it']
+        if rel != '.' and (self.named(folder) or self.named(top)):
+            return left + [f'{rel}: a running program names it']
         size = count = 0
         for name, n in old:
             try:
@@ -178,7 +222,8 @@ class Expiry:
             except OSError:
                 pass
         if count:
-            self.gone(folder, size, f'{count} captures {DAYS} days old')
+            self.gone(folder, size, f'{count} captures, test done' if done else f'{count} captures, untouched {HOURS} h')
+        return left + ([f'{rel}: {len(old) - count} are open in a program'] if count < len(old) else [])
 
     def disc(self, folder, build, rel, in_main, files):
         ours = self.recorded(folder)

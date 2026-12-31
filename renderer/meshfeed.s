@@ -10,8 +10,8 @@
 !
 ! MeshJob (vertices.cpp): +4 parts, +8 xform, +12 inside, +16 shading,
 ! +20 far; 24 bytes.
-! MeshParts (vertices.cpp): +0 count, +8 normals, +12 shades, +16 intensity,
-! +20 packed, +24 center, +28 radius.
+! MeshParts (vertices.cpp): +0 count (int16), +2 normals (int16), +8 shades,
+! +12 packed, +16 center, +20 intensity (uint16), +22 radius (int16); 24 bytes.
 ! DrawXform (scene.h): +0 m (rows m0 m1 m2 t), +48 ambient, +52 range,
 ! +56 light (int16 x3), +62 shadow (int16 x, z, half sizes x, z).
 ! MeshDspJob (vertices.cpp): +0 k (16), +64 src, +68 groups, +72 entry,
@@ -29,12 +29,12 @@
     .equ    J_FAR,          20
     .equ    MESH_JOB,       24
     .equ    P_COUNT,        0
-    .equ    P_NORMALS,      8
-    .equ    P_SHADES,       12
-    .equ    P_INTENSITY,    16
-    .equ    P_PACKED,       20
-    .equ    P_CENTER,       24
-    .equ    P_RADIUS,       28
+    .equ    P_NORMALS,      2
+    .equ    P_SHADES,       8
+    .equ    P_INTENSITY,    20
+    .equ    P_PACKED,       12
+    .equ    P_CENTER,       16
+    .equ    P_RADIUS,       22
     .equ    X_AMBIENT,      48
     .equ    X_RANGE,        52
     .equ    X_LIGHT,        56
@@ -189,7 +189,8 @@ _verticesFeedAsm:
 
     ! far: the sphere might reach past 30000 in z, either way
     mov.l   @(J_PARTS, r4), r13
-    mov.l   @(P_RADIUS, r13), r13
+    mov.w   @(P_RADIUS, r13), r0
+    mov     r0, r13
     mov     r12, r14
     add     r13, r14            ! cz + radius
     mov     r12, r9
@@ -281,7 +282,7 @@ _verticesFeedAsm:
     neg     r14, r14
     mov.l   @(X_AMBIENT, r8), r9
     mov.l   @(J_PARTS, r4), r0
-    mov.l   @(P_NORMALS, r0), r0
+    mov.w   @(P_NORMALS, r0), r0
     tst     r0, r0
     bt      .LnoNormals
     tst     r13, r13
@@ -365,7 +366,8 @@ _verticesFeedAsm:
 
 .Lflat:                         ! one shade for all, in quarter levels: clamp(int16((intensity + ambient) >> 6), 0, 127) << 6
     mov.l   @(J_PARTS, r4), r0
-    mov.l   @(P_INTENSITY, r0), r0
+    mov.w   @(P_INTENSITY, r0), r0
+    extu.w  r0, r0
     add     r0, r9
     shlr2   r9
     shlr2   r9
@@ -402,13 +404,13 @@ _verticesFeedAsm:
     mov.l   .Lphysical, r0
     and     r0, r1
     shlr2   r1
-    mov.l   @(P_COUNT, r3), r2
+    mov.w   @r3, r2
     add     #3, r2
     shlr2   r2
     add     #64, r6
     mov.l   r1, @r6
     mov.l   r2, @(4, r6)
-    mov.l   @(P_NORMALS, r3), r0
+    mov.w   @(P_NORMALS, r3), r0
     tst     r0, r0
     bt      1f
     mov.l   @(12, gbr), r0

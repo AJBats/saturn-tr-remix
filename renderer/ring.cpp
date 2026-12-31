@@ -14,7 +14,7 @@ namespace render {
 #define RING_CODE       __attribute__((section(".blockdraw"), noinline))
 #define RING_BATCH      32      // draws whose vertices are asked for at once
 #define RING_BEHIND     3       // no item's bucket is nearer: the pages' text and panels go there (openlara/inventory.h)
-#define RING_FRONT      44      // the item in front lies in this bucket or a nearer one, and is sorted every frame
+#define RING_FRONT      36      // the item in front lies in this bucket or a nearer one, and is sorted every frame
 #define RING_CYCLES_FRONT   450000  // into the ring's draws (16 ms) nothing more is sorted: the frame has two fields for all
 #define RING_CYCLES_BACK    250000  // ... nor from here (9 ms) an item round the back, while the one in front is to come
 #define RING_ITEM       0x52494E47      // ^ its first mesh: whose order is kept, and no other data
@@ -251,7 +251,15 @@ RING_CODE static void ringItem(RingSort &sort, RingItem &item, uint32_t number)
             kept.count = count;
             kept.key = item.key;
         }
-        const int32_t bucket = depth >> (2 + OT_SHIFT);
+        // by its middle's distance, as every face's bucket
+        int32_t left = 0x7FFF, right = -0x8000;
+        for (int32_t i = 0; i < count; i++)
+        {
+            const int32_t x = sort.faces[i].v[0].x;
+            left = x < left ? x : left;
+            right = x > right ? x : right;
+        }
+        const int32_t bucket = facesFanPoint((left + right) >> 1, depth >> (2 + OT_SHIFT));
         kept.bucket = bucket < RING_BEHIND ? RING_BEHIND : bucket > OT_SIZE - 2 ? OT_SIZE - 2 : bucket;
     }
     // the nearest made first: a bucket's chain draws the last made first
@@ -302,7 +310,7 @@ RING_CODE void ringDraws(const DrawList &list, const uint8_t* sets, uint32_t &wa
             stepMark(1, gMeshList, STEP_DRAW | d.type << 16 | d.mesh);
 #endif
             for (int32_t f = d.first, end = d.first + d.count; f < end; f++) {
-                facesOtherAsm(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
+                facesOtherFan(list.faces + f, list.vertices + 2 * f, d.bucket, &gMeshList);
             }
             continue;
         }

@@ -255,6 +255,7 @@
     RES     RES_HALF8
     mov     #112, r0
     cmp/pz  r2
+    RES     RES_BRANCH
     bt/s    10f
     mov     r0, r2
     neg     r0, r2
@@ -313,8 +314,9 @@
     mov     #88, r0
     shll2   r0
     .else
-    RES     RES_HALF8
+    RES     RES_DOUBLED8
     mov     #112, r0
+    RES     RES_SHIFT
     shll    r0
     .endif
     .endm
@@ -515,7 +517,9 @@
     add     r0, r5
     RES     RES_HALF8
     mov     #112, r0                ! FRAME_HEIGHT / 2
+    RES     RES_SIGN
     add     r0, r6
+    RES     RES_SIGN
     add     r0, r7
     mov     r4, r1
     mov.l   @(0,r10), r0
@@ -560,12 +564,14 @@
     sub     r1, r0
     mov.l   r0, @(F_X0,r15)
     mov.l   @(12,r7), r0
+    RES     RES_SIGN
     sub     r2, r0
     mov.l   r0, @(F_Y0,r15)
     mov.l   @(0,r7), r0
     sub     r1, r0
     mov.l   r0, @(F_X1,r15)
     mov.l   @(4,r7), r0
+    RES     RES_SIGN
     sub     r2, r0
     mov.l   r0, @(F_Y1,r15)
     mov     #0, r10
@@ -610,12 +616,14 @@
 2:  cmp/gt  r3, r4
     bf      .Lnofill
     mov.l   @(F_Y0,r15), r5
+    RES     RES_SIGN
     add     r2, r5
     mov.l   @(4,r7), r0
     cmp/gt  r5, r0
     bf      3f
     mov     r0, r5
 3:  mov.l   @(F_Y1,r15), r6
+    RES     RES_SIGN
     add     r2, r6
     mov.l   @(12,r7), r0
     cmp/gt  r0, r6
@@ -652,6 +660,7 @@
     .endr
     .irp    f, F_Y0, F_Y1
     mov.l   @(\f,r15), r0
+    RES     RES_SIGN
     add     r2, r0
     mov.l   r0, @(\f,r15)
     .endr
@@ -1370,8 +1379,9 @@ _roomsSeenAsm:
     mov     r0, r4
     mov     #88, r1
     shll2   r1                      ! FRAME_WIDTH
-    RES     RES_HALF8
+    RES     RES_DOUBLED8
     mov     #112, r2
+    RES     RES_SHIFT
     shll    r2                      ! FRAME_HEIGHT
     mov     #0, r3
 .Lreset:
@@ -1469,6 +1479,7 @@ _roomsSeenAsm:
     sts     mach, r1
     RES     RES_HALF8
     mov     #112, r0
+    RES     RES_SIGN
     add     r0, r1
     mov     r6, r0
     add     #32, r0
@@ -1529,8 +1540,9 @@ _roomsSeenAsm:
     bt      3f
     mov     #0, r5
 3:
-    RES     RES_HALF8
+    RES     RES_DOUBLED8
     mov     #112, r0
+    RES     RES_SHIFT
     shll    r0                      ! FRAME_HEIGHT
     mov     r4, r7
     cmp/gt  r0, r7

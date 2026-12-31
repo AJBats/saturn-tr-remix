@@ -8,6 +8,9 @@
                    main, and untracked files too big to keep aside go with it (named in the log)
         --branch   its branch goes too, if merged (git branch -d); an unmerged branch stays: deleting
                    one is git branch -D, which nothing here runs (git safety, the user's rule)
+    python -I tools/housekeep.py done DIR     a test in build/ is done: its captures go now, whatever their age. Its scripts,
+                                              notes, tables, discs and saved homes stay, and so does what is Alan's own.
+                                              Every session's last step with a test (Alan's rule, 2026-12-28)
     python -I tools/housekeep.py usage        what every checkout takes on the drive now, measured afresh
     python -I tools/housekeep.py made DIR     records DIR as a disc a build tool just made: only such a disc may ever go
     python -I tools/housekeep.py check        exit 1 if the project is at its limit, a warning from WARN_GB on and for
@@ -90,7 +93,7 @@ LEFTOVER_MAX_MB = 10
 RESULTS = {'.py', '.sh', '.c', '.cpp', '.patch', '.diff', '.md', '.html', '.json', '.jsonl', '.csv', '.txt', '.log', '.rpl',
            '.route', '.mcs', '.bkr'} | {f'.mc{i}' for i in range(10)}     # under build/, what a build can't make again
 RESULT_MAX_MB = 2
-NOT_RESULTS = {'obj', 'gen', 'data', 'data_ps1', 'data_anti', 'data_hue', 'planes', 'site-packages', '__pycache__'}
+NOT_RESULTS = {'obj', 'gen', 'data', 'data_ps1', 'data_anti', 'data_hue', 'data_both', 'planes', 'site-packages', '__pycache__'}
 DISC_FILES = {'.iso', '.bin', '.cue', '.elf', '.map'}
 RETAIL_CUE = ('external_resources', 'tomb_raider_usa', 'Tomb Raider (USA).cue')
 MAX_NAMES = 1023                # names NTFS allows one file
@@ -120,12 +123,16 @@ def worktrees():
     return trees
 
 
-def running_commands():
+def running_commands(but_callers=False):
     """(all running programs' command lines as one text, the files log watchers follow), or None if they can't be read.
     The text is lowercase with forward slashes, and leaves out the log watchers (see the docstring at the top) and this
-    tool's own lines, which name what it's asked to drop."""
+    tool's own lines, which name what it's asked to drop. but_callers: and those of the programs that started this one."""
     if os.name == 'nt':
         cmd = ['powershell', '-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }']
+        if but_callers:
+            cmd[-1] = ('$all = Get-CimInstance Win32_Process; $by = @{}; $all | ForEach-Object { $by[[int]$_.ProcessId] = $_ }; '
+                       '$mine = @{}; $i = [int]$PID; while ($by[$i] -and -not $mine[$i]) { $mine[$i] = 1; $i = [int]$by[$i].ParentProcessId }; '
+                       '$all | Where-Object { -not $mine[[int]$_.ProcessId] } | ForEach-Object { $_.CommandLine }')
     else:
         cmd = ['ps', '-eo', 'args']
     try:
@@ -992,6 +999,35 @@ def drop(name, asked=False, branch_too=False, own_accord=False):
         f.write(line + '\n')
 
 
+def test_is_done(name, dry):
+    """Clears the captures of a test, by the rules of tools/expire.py."""
+    trees = worktrees()
+    main, path = trees[0][0], os.path.abspath(name)
+    build = next((b for b in (os.path.join(t, 'build') for t, _, _ in trees)
+                  if os.path.normcase(path).startswith(os.path.normcase(b) + os.sep)), None)
+    if not build or not os.path.isdir(path):
+        sys.exit(f'housekeep: {path} is no folder in a checkout\'s build/')
+    parts = os.path.relpath(path, build).split(os.sep)
+    if parts[0].lower() in expire.LEAVE or any(is_link(os.lstat(os.path.join(build, *parts[:n]))) for n in range(len(parts) + 1)):
+        sys.exit(f'housekeep: {path} is not a test\'s folder')
+    running, queued = running_commands(True), queued_sources(main)
+    if running is None or queued is None:
+        sys.exit('housekeep: could not read what is running or queued, so nothing was cleared')
+    if not all(os.path.exists(os.path.join(main, 'build', f)) for f in ('housekeep.on', LEAN)):
+        dry = True
+    sizes = []
+
+    def gone(folder, size, why):
+        sizes.append(size)
+        if not dry:
+            with open(os.path.join(main, 'build', 'housekeep.log'), 'a') as f:
+                f.write(f'{time.strftime("%Y-%m-%d %H:%M")}  {size / MB:6.0f} MB  {why}  {folder}\n')
+    expiry = expire.Expiry(main, not dry, lambda f: named_by(running[0], f) or win_path(f) in queued, is_recorded, gone)
+    for line in expiry.done(os.path.dirname(build), path):
+        print(f'  stays: {line}')
+    print(f'housekeep: {"would clear" if dry else "cleared"} {sum(sizes) / MB:.0f} MB of captures in {len(sizes)} folders of {path}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dry-run', action='store_true')
@@ -1001,7 +1037,7 @@ def main():
     ap.add_argument('--branch', action='store_true')
     ap.add_argument('--adds', type=float, default=DISC_GB)
     ap.add_argument('--over')
-    ap.add_argument('command', nargs='?', choices=['drop', 'usage', 'check', 'made'])
+    ap.add_argument('command', nargs='?', choices=['drop', 'done', 'usage', 'check', 'made'])
     ap.add_argument('name', nargs='?')
     args = ap.parse_args()
     if args.command == 'drop':
@@ -1010,6 +1046,14 @@ def main():
         if args.dry_run:
             ap.error('drop has no dry run')
         drop(args.name, args.asked, args.branch)
+        return
+    if args.command == 'done':
+        if not args.name:
+            ap.error("done needs the test's folder")
+        mains = os.path.join(worktrees()[0][0], 'tools', 'housekeep.py')
+        if os.path.exists(mains) and not os.path.samefile(mains, os.path.abspath(__file__)) and 'test_is_done' in open(mains, encoding='utf-8').read():
+            sys.exit(subprocess.run([sys.executable, '-I', mains, 'done', os.path.abspath(args.name)] + ['--dry-run'] * args.dry_run).returncode)
+        test_is_done(args.name, args.dry_run)
         return
     if args.command == 'made':
         if not args.name:

@@ -69,9 +69,13 @@ FPS = 15
 RATE = 22254
 SECTOR = 2324
 TRACK_LEAD = 150
-DRIVE = 2324 * 150          # Form 2 at 2x
+# A burned disc reads worse than the drive's best (docs/burned-disc.md): planned for four fifths of Form 2 at 2x,
+# every item in RESERVE seconds before it is needed.
+DRIVE = 2324 * 150 * 4 // 5
+RESERVE = 1.0
 BUFFER = 1024 * 1024        # the RAM ring and the CD block's sectors
-PREROLL = 1.0
+PREROLL = 2.0               # saturn/fmvplay.cpp's FMV_PREROLL
+SOUND_RESET = 11            # chunks, about half a second: the sound decodes afresh from each such (fmvplay.cpp's)
 HEADER = 64
 ITEM = 8
 KIND_END, KIND_FRAME, KIND_SOUND = 0, 1, 2
@@ -160,7 +164,7 @@ def sound_of(ffdir, cpk, frames):
     full = np.zeros((want, 2), np.int16)
     n = min(want, len(pcm))
     full[:n] = pcm[:n]
-    enc = lossless.encode(full)
+    enc = lossless.encode(full, SOUND_RESET)
     out, p = [], 0
     while p < len(enc):
         size = struct.unpack_from('>H', enc, p)[0]
@@ -198,7 +202,7 @@ def plan_video(sizes, chunk_sizes):
     fmvplan.SETTINGS[:] = LADDER
     items = {s: [item_bytes(b) for b in sizes[s]] for s in LADDER}
     sound = [item_bytes(b) for b in chunk_sizes]
-    level = fmvplan.plan(items, sound, DRIVE, BUFFER - HEADER)
+    level = fmvplan.plan(items, sound, DRIVE, BUFFER - HEADER, RESERVE)
     if level is None:
         sys.exit('fmvpack: late even all at the lowest setting')
     return level
@@ -313,21 +317,23 @@ def keyframe_whole(frame, height):
 
 
 def drive_late(items, deadlines):
-    """Items late when the drive reads the stream from its first sector into BUFFER, sector by sector (fmvplan's
-    model over the real byte layout): (how many are late, the buffer's fullest)."""
+    """Items not in RESERVE before they are due when the drive, at DRIVE, reads the stream from its first sector
+    into BUFFER, a 150th of a second at a time (fmvplan's model over the real byte layout): (how many are late, the
+    buffer's fullest)."""
     ends = [e for e, _, _, _ in items]
     assert all(a <= b for a, b in zip(deadlines, deadlines[1:])), 'the stream is not in deadline order'
-    arrived, freed, step, i, late, fullest = 0, 0, 0, 0, 0, 0
+    arrived, freed, step, i, k, late, fullest = 0, 0, 0, 0, 0, 0, 0
     n = len(items)
     while i < n:
         t = step / 150
-        while i < n and deadlines[i] <= t:
-            if arrived < ends[i]:
-                late += 1
-            freed = ends[i]
+        while i < n and deadlines[i] - RESERVE <= t:
+            late += arrived < ends[i]
             i += 1
-        if i < n and arrived < ends[-1] and arrived - freed + SECTOR <= BUFFER:
-            arrived += SECTOR
+        while k < n and deadlines[k] <= t:
+            freed = ends[k]
+            k += 1
+        if i < n and arrived < ends[-1] and arrived - freed + DRIVE / 150 <= BUFFER:
+            arrived += DRIVE / 150
             fullest = max(fullest, arrived - freed)
         step += 1
     return late, fullest
@@ -343,6 +349,7 @@ def check_video(job):
     if (head[2], head[3], head[5], head[6]) != (w, h, frames_n, chunks_n):
         problems.append('header and index differ')
 
+    cinepak.H = h       # the decoder's picture, and the crop's: a worker's last video may have had another
     # the planned frames, as ffmpeg decodes each setting's encode
     cache = os.path.join(out, 'cache')
     pipes = {}
@@ -355,7 +362,6 @@ def check_video(job):
         source = ['-f', 'psxstr', '-i', os.path.join(cache, f'{name}.str'), '-an', '-vf', cinepak.picture_crop(name)]
     ps1 = subprocess.Popen([ff(ffdir), '-v', 'error'] + source + ['-fps_mode', 'passthrough', '-f', 'rawvideo',
                             '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
-    cinepak.H = h       # the decoder's picture
     dec = cinepak.Decoder()
     dec.pic = np.zeros((h, w, 3), np.int32)
     frame_bytes = w * h * 3
@@ -414,7 +420,7 @@ def cmd_check(args):
         for name, frames, chunks, psnr, fullest, problems in pool.map(check_video, jobs):
             bad += bool(problems)
             print(f'{name:9s} {frames:5d} frames, {chunks:4d} sound chunks, luma {psnr:5.2f} dB against the PS1, '
-                  f'buffer at most {fullest // 1024} KB: {"ok" if not problems else "; ".join(problems)}', flush=True)
+                  f'buffer at most {int(fullest) // 1024} KB: {"ok" if not problems else "; ".join(problems)}', flush=True)
     print('all ok' if not bad else f'{bad} videos with problems')
     return 1 if bad else 0
 

@@ -11,6 +11,9 @@
 // User's Manual, the multi controller), so it plays as in its digital mode.
 
 #include "input.h"
+#ifdef PAL_BLEND
+#include "platform.h"
+#endif
 #include "hw.h"
 #include "system.h"
 
@@ -30,6 +33,9 @@
 
 static bool gPending;
 static uint32_t gIssued;    // smpcCommands() when the pending request was made
+#ifdef PAL_BLEND
+static volatile uint32_t gReads;     // begun
+#endif
 static volatile uint16_t gButtons;
 static volatile uint16_t gDebugButtons;
 static volatile bool gPresent = true;   // till a read says otherwise: none has come back at boot
@@ -94,6 +100,9 @@ static void padRead()
         gPending = false;
     }
 
+#ifdef PAL_BLEND
+    gReads = gReads + 1;
+#endif
     SMPC_SF = 1;
     SMPC_IREG(0) = 0x00;
     SMPC_IREG(1) = IREG1_PEN;
@@ -110,6 +119,19 @@ void padInit()
 
 uint16_t padButtons()
 {
+#ifdef PAL_BLEND
+    // a PAL Saturn's: the read this field began, if it is done, not the last field's. Either CPU asks; the interrupt
+    // beginning another meanwhile, that one's (the last) are taken.
+    if (gPal && *uncached(&gPending) && !(SMPC_SF & 1))
+    {
+        const uint32_t reads = *uncached(&gReads);
+        uint16_t buttons = 0;
+        int32_t next;
+        const bool there = padPort(0, true, buttons, next);
+        if (there && *uncached(&gReads) == reads && *uncached(&gIssued) == smpcCommands() && !(SMPC_SF & 1))
+            return buttons;
+    }
+#endif
     return gButtons;
 }
 

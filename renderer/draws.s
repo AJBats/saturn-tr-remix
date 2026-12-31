@@ -443,6 +443,7 @@
     add     r0, r1                  ! x + FRAME_WIDTH / 2
     RES     RES_HALF8
     mov     #112, r0
+    RES     RES_SIGN
     add     r0, r4                  ! y + FRAME_HEIGHT / 2
     mov     r1, r2
     sub     r7, r2                  ! rMinX
@@ -1541,7 +1542,9 @@
     add     r0, r6
     RES     RES_HALF8
     mov     #112, r0
+    RES     RES_SIGN
     add     r0, r5
+    RES     RES_SIGN
     add     r0, r7
     ! off its room's viewport, an item's or effect's off the frame (retail's
     ! S_DrawSprite tests the screen alone), or empty
@@ -1611,14 +1614,18 @@
     mov     r6, r10
     mov.l   r7, @-r15               ! b
     mov.l   r1, @-r15               ! the shade
+    .ifdef DEPTH_STUDY
+    mov.l   r2, @-r15
+    .endif
     ! a room's drawn in front of the geometry it stands on, max(0, z - 128)
-    ! >> 4; an item's or effect's at its own depth
+    ! >> 4; an effect's at its own depth; an item's as much nearer as the call's args[5] has it
     mov     r2, r6
     mov.b   @(C_ROOM,r14), r0
     tst     r0, r0
-    bt      3f
+    bf/s    1f
     mov     #-128, r0
-    add     r0, r6
+    mov.l   @(C_ARGS+20,r14), r0
+1:  add     r0, r6
     cmp/pz  r6
     bt      3f
     mov     #0, r6
@@ -1636,6 +1643,10 @@
     shll    r0                      ! FACE_TYPE_SPRITE << FACE_TYPE_SHIFT
     bsr     .Lcopy
     or      r0, r5
+    .ifdef DEPTH_STUDY
+    mov.l   @r15+, r0
+    mov.w   r0, @(4,r7)             ! its depth (faces.cpp facesOtherFan)
+    .endif
     mov.l   @r15+, r1
     mov.l   @r15+, r2
     mov.w   r8, @r7

@@ -13,8 +13,8 @@ to differ from the retail game or to be broken.
 
 ## Just want to play?
 
-Check out the [Releases](https://github.com/AJBats/saturn-tr-remix/releases) section
-for engineering samples if you want to try it out for yourself.
+The [Releases](https://github.com/AJBats/saturn-tr-remix/releases) have a program for
+Windows and Linux that builds the disc from your own rips.
 
 ## What you need
 
@@ -111,9 +111,9 @@ and stays so.
 
 An experimental row under that, Multiply Light, has the levels a fourth time: light multiplies
 their colours, as the PlayStation's does, where the Saturn's shading adds to them, which turns
-its walls yellower (`tools/huerows.py`). It is the Remix levels' alone too, Off at first, and
-On turns Anti-Crunch Off. It takes 5 KB of the program, 15 KB more of work RAM in the levels
-played with it, and two and a half minutes of the disc. `make disc HUE_ROWS=0` leaves out its
+its walls yellower (`tools/huerows.py`). It is the Remix levels' alone too, and Off at first.
+With Anti-Crunch On as well the levels are a fifth set, with both. It takes 5 KB of the program, 15 KB more of work RAM in the levels
+played with it, and five minutes of the disc. `make disc HUE_ROWS=0` leaves out its
 code, its levels and its row.
 
 Every level has all its sounds either way. A few cutscene sounds stay the Saturn's in
@@ -127,7 +127,7 @@ Makefile); make stops if it can't find it. `make disc FMV=saturn` keeps the reta
 videos instead. The game is built with one video player or the other, never both, so
 a change between them means a full rebuild. The first build encodes every
 video at several settings, which takes about 15 minutes on 16 cores; later builds reuse
-the encodes in `build/fmv/cache` (2.2 GB). The videos add a 212 MB track to the disc,
+the encodes in `build/fmv/cache` (2.2 GB). The videos add a 186 MB track to the disc,
 and the disc runs about 56 minutes.
 
 ## Playing

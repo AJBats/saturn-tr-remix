@@ -64,6 +64,7 @@ FACE_ROOM_BYTES = 112
 OT_SHIFT, OT_LAST = 4, 1279
 CLIP_UNSURE = 0xE0      # a corner nearer than the plane, behind the camera, or held near the frame: not where its depth says
 COORD_UNSURE = 1000     # ... or clamped to VDP1's coordinates
+PARALLELOGRAM, V0_AT_D = 0xE0, 2    # a fourth corner's shade that marks a triangle's record (renderer/facesmesh.s)
 CLASSES = ('room over room', 'room over object', 'object over room', 'object, its own faces', 'object over object')
 
 
@@ -317,6 +318,17 @@ def faces_of(cap, v):
                    c[7 + 2 * i] - 65536 if c[7 + 2 * i] & 0x8000 else c[7 + 2 * i]) for i in range(4)]
             sure = [not clip[i] & CLIP_UNSURE and z[i] > 0 and abs(xy[i][0]) < COORD_UNSURE and abs(xy[i][1]) < COORD_UNSURE
                     for i in range(4)]
+            mark = int(rec[3]) >> 8 & 0xFF
+            if mark >= PARALLELOGRAM:       # kept as v0, x, y, y; drawn x, p, y, v0 or v0, x, p, y (facesmesh.s)
+                v0, x, y = z[:3]
+                a, b, c = clip[:3]
+                fourth = max(1, x + y - v0)
+                if mark & V0_AT_D:
+                    z, clip = [x, fourth, y, v0], [b, CLIP_UNSURE, c, a]
+                else:
+                    z, clip = [v0, x, fourth, y], [a, b, CLIP_UNSURE, c]
+                sure = [not clip[i] & CLIP_UNSURE and z[i] > 0 and abs(xy[i][0]) < COORD_UNSURE
+                        and abs(xy[i][1]) < COORD_UNSURE for i in range(4)]
             face['zs'] = z
             face['xy'] = xy
             good = [z[i] for i in range(4) if sure[i]]

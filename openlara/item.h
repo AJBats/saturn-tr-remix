@@ -1542,10 +1542,19 @@ ITEM_SIGHT static void drawModelSeen(const ItemObj* item)
     }
 }
 
+#ifdef __SATURN__
+void renderPickupNear(const ItemObj* item);     // saturn/render.cpp
+#endif
+
 ITEM_SIGHT static void drawSpriteSeen(const ItemObj* item)
 {
     if (gCameraViewPos.y <= item->pos.y || !floorHides(item)) {
         drawSprite(item);
+#ifdef __SATURN__
+        if (item->type >= ITEM_PISTOLS && item->type <= ITEM_SCION_HOLDER) {
+            renderPickupNear(item);
+        }
+#endif
     }
 }
 
@@ -1863,6 +1872,9 @@ void ItemObj::collideRoom(int32 height, int32 yOffset) const
     cinfo.setSide(CollisionInfo::ST_RIGHT, floor, ceiling);
 
 // static objects
+#ifdef FLY_TEST
+    if (!FLY_PASS)
+#endif
     room->collideStatic(cinfo, p, height);
 
 // check middle
@@ -1963,11 +1975,13 @@ void ItemObj::meshSwap(ItemType type, uint32 mask)
 
 // The item's own object; in the bonus game a creature has twice its hit
 // points (retail's InitialiseItem doubles every item's before its own
-// initialise, which puts Lara's back to 1000).
+// initialise, which puts Lara's back to 1000). Not in an attract demo: its recorded
+// input knows the wolves of the first game (retail doubles them there too, and
+// its demos go wrong; TRX leaves them).
 ItemObj* ItemObj::init(Room* room)
 {
     ItemObj* item = create(room);
-    if (gProgress.bonus && item->health > 0 && type != ITEM_LARA) {
+    if (gProgress.bonus && !gDemo && item->health > 0 && type != ITEM_LARA) {
         item->health *= 2;
     }
     return item;

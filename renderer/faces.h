@@ -176,11 +176,23 @@ extern "C" void rebaseDeepSteps(uint32_t* cmd, uint32_t* grd, const int32_t* ste
 // A segment joined to its parent (tools/diet.py join_rings) has corners on its
 // parent's vertices, whose job lies back bytes before its own: its corners
 // count from there, its own vertices from back on.
+//
+// Lara's hips, a door and a mine cart are two sets, one after the other, both with SET_GROUP in triangles: SET_MORE
+// where another follows, and SET_MOVED where its faces go nearer or farther than they lie, by back, there how many
+// bytes of the list's heads on from the set before (tools/bodyorder.py; tools/pack_level.py nudge_parts). facesMeshAsm
+// draws them all; what else reads a set's faces (a hinted mesh's, a near cut one's, a block's: none of these) sees the
+// first alone.
 struct FaceSet
 {
     uint16_t quads, triangles;
     uint16_t cards, back;
 };
+
+#define SET_GROUP   0x8000
+#define SET_MOVED   0x4000
+#define SET_MORE    0x2000
+#define SET_TRIANGLES 0x7F      // how many
+#define MESH_NUDGE  1
 
 // In FaceSet.back: a see-through mesh whose near quads are left out (frame.cpp), which has nothing back.
 #define FACE_NEAR_CUT   0x8000
@@ -249,9 +261,8 @@ struct CommandList
     const Sprite* sprites;  // +44 the level's, for a sprite's face
     int32_t voidX0, voidY0, voidX1, voidY1; // +48 the box round this frame's fills so far, x0 > x1 none
     int32_t voidArea;       // +64 ... and their areas added up
-    uint32_t byDepth;       // +68 the meshes' list: the join orders a bucket's commands by their places in it
 #ifdef DEPTH_STUDY
-    uintptr_t study;        // +72 a command at address a has its corners' depths at study + (a >> 1)
+    uintptr_t study;        // +68 a command at address a has its corners' depths at study + (a >> 1)
 #endif
 };
 
@@ -304,7 +315,7 @@ inline void stepMark(int32_t list, const CommandList &l, uint32_t who)
 // tails of OT_SIZE.
 void facesListInit(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_t first, int32_t end,
                    uint16_t* heads, uint16_t* tails, const Material* materials, const uint16_t* shadeGouraud,
-                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites);
+                   const uint8_t* shadeLevel, ShadeCache* shade, const Sprite* sprites, int32_t lead);
 
 // A list on to slots first .. end for a frame, its buckets as the last
 // join left them: empty.
@@ -336,6 +347,17 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 // out over it.
 #define MESH_OVER           (MESH_HIDDEN_BITS + 12)
 #define MESH_BLOCK_BITS     (MESH_OVER + 4)
+// ... or none of a block's: a thing of a kind sorted MESH_SORTED_BUCKETS nearer than the others (Lara, or the
+// floor cuts off her boots; a floor that falls, as it lies in the floor) or farther (a slamming door, as the walls hide its sides).
+#define MESH_SORTED_NEAR    (1u << 25)
+#define MESH_SORTED_FAR     (1u << 26)
+#define MESH_SORTED_BUCKETS 5
+#define MESH_BEHIND         2u      // ... with MESH_SORTED_FAR: MESH_BEHIND_BUCKETS farther in its place (Lara, a push block before her)
+#define MESH_BEHIND_BUCKETS 12
+#define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
+#define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
+#define MESH_AS_ONE         8u      // ... that for all her parts by one number, the list's heads moved once for the run
+                                    // of them (frame.cpp frameLead): her feet stand on the shadow, the rest goes along
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
 #define BEHIND_BELOW        2
@@ -380,6 +402,8 @@ bool facesUnlink(CommandList &list, uint32_t link, int32_t depth);
 #endif
 // A push block's faces: hidden, its draw's flags (saturn/blocks.cpp blockFaces: MESH_BLOCK_BITS bits).
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden);
+// ... or a thing's sorted nearer or farther than the others (MESH_SORTED_NEAR), by its draw's flags.
+void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags);
 
 // The shadows' faces: an octagon's three quads.
 const FaceSet* facesShadow();
@@ -455,6 +479,38 @@ struct RoomSplit
 };
 
 struct RoomRun;
+
+// A face's bucket: the middle of its corners A and C by its distance from the camera, about: its depth and
+// what the square of how far it lies to the side adds, 19.5 units a bucket.
+#define OT_FAN      1680
+#define OT_CENTRE   352     // twice the frame's middle: FRAME_WIDTH
+#define OT_FAN_LIMIT    1360
+#define OT_UNDER    13      // a wall under a floor's, farther: a quarter of a square, 254 units (facesroom.s has it too)
+#define OT_LID      105     // ... the black lid over a hall open to the sky, in faces four squares wide: half of that
+inline int32_t facesFan(const Vertex* a, const Vertex* c)
+{
+    // To the bit what facesroom.s BUCKET and facesmesh.s DEPTH work out in 16 bits, as a hint finds a face by it. A
+    // long face close by can lie past the sum's reach, and the table's: by its depth alone.
+    const int32_t x = int16_t(a->x + c->x - OT_CENTRE);
+    const uint32_t z = uint16_t(a->z + c->z), bucket = z * uint16_t(OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
+    return bucket > OT_FAN_LIMIT ? z >> 5 : bucket;
+}
+// ... a mesh's face's: no farther to the side than the frame's edge (facesmesh.s .Lmirror). A door or Lara right beside
+// the camera reaches so far past the edge that its distance would put it behind what stands past it.
+inline int32_t facesFanMesh(const Vertex* a, const Vertex* c)
+{
+    int32_t x = a->x + c->x - OT_CENTRE;
+    x = x < 0 ? -x : x;
+    x = x > OT_CENTRE ? OT_CENTRE : x;
+    const uint32_t z = uint16_t(a->z + c->z), bucket = z * uint16_t(OT_FAN + (uint32_t(x * x) >> 8)) >> 16;
+    return bucket > OT_FAN_LIMIT ? z >> 5 : bucket;
+}
+// ... a point's, x on the frame, its depth in 16ths
+inline int32_t facesFanPoint(int32_t x, int32_t depth)
+{
+    x = 2 * x - OT_CENTRE;
+    return depth * (OT_FAN + (x * x >> 8)) >> 11;
+}
 
 // A solid box over a room's window (facesRoom, from a BoxSeen): its rectangle, and where a
 // face's corners must lie to be behind it, in the coordinates of the room's points:
@@ -635,6 +691,10 @@ struct RoomRun
     const HueShading* hue;      // +368 &gHue on a level on hue rows, else none
     int32_t water;              // +372 below 0 under water
 #endif
+    int16_t centre;             // +368 (hue rows: +376) -OT_CENTRE: facesFan's
+    int16_t fan;                // +370 (hue rows: +378) OT_FAN
+    int16_t fanLimit;           // +372 (hue rows: +380) OT_FAN_LIMIT
+    int16_t fanPad;
 #ifdef FINE_COMPACT
     const int8_t* compact;      // +376 gRebaseCompact: by class, the steps off for shades 128 .. 255
     const uint16_t* conv;       // +380 a gouraud entry by steps off (-18 .. 47), at 0
@@ -662,14 +722,16 @@ extern "C" void facesRoomNear();    // facesroom.s's, as it calls it
 // a fill's, a void's: render.cpp faceCommand), its corners in half, into
 // bucket depth (facesother.s).
 extern "C" void facesOtherAsm(const Face* face, const Vertex* half, int32_t depth, CommandList* list);
+// ... its depth in 16ths, turned into its bucket by where it lies on the frame. Out of the draws' loop, whose code
+// has to stay as small as it is to fit the cache.
+void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandList* list);
 
 // The rooms' list's buckets and the meshes' joined far to near (facesjoin.s), a range of
 // their buckets' pairs (nearest << 16 | farthest) from the link field field
-// on: the link field the next chain goes into. Inside a bucket the commands go by their places
-// within it (the low bits of their last words: faces.cpp depthKey), the farthest first; of one
-// place, the rooms' before the meshes', each list's as made, the last made on top. linkBase: where the link
-// field of the command VDP1 would link to as 0 lies.
-#define JOIN_PAIRS  ((OT_SIZE + 1) / 2)
+// on: the link field the next chain goes into. Inside a bucket the rooms' go before the meshes', each list's as made,
+// the last made on top. linkBase: where the link field of the command VDP1 would link to as 0 lies.
+#define JOIN_PAIRS  ((OT_BUCKETS + 1) / 2)
+static_assert(JOIN_PAIRS % 4 == 0 && OT_LEAD == 22 && OT_MESH_LEAD == 14, "facesjoin.s: two pairs at a time in each half, and its leads");
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
 

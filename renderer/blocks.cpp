@@ -11,6 +11,11 @@ namespace render {
 #define CLIP_DISCARD    0x3E    // facesmesh.s's
 #define CLIP_PLANE      0x20
 
+static inline int32_t min(int32_t a, int32_t b)
+{
+    return a < b ? a : b;
+}
+
 static inline int32_t max(int32_t a, int32_t b)
 {
     return a > b ? a : b;
@@ -19,6 +24,18 @@ static inline int32_t max(int32_t a, int32_t b)
 static inline const Vertex* corner(const Vertex* vertices, uint32_t offset)
 {
     return (const Vertex*)((const uint8_t*)vertices + offset);
+}
+
+#ifdef DEPTH_STUDY
+int32_t gStudyKey[4] = { 1, 8, 0, 0 };
+#endif
+// The bucket of a point at x on the frame, z deep, as a room's face with its middle there has it.
+static int32_t away(int32_t x, int32_t z)
+{
+    Vertex p;
+    p.x = int16_t(x);
+    p.z = int16_t(z);
+    return facesFan(&p, &p);
 }
 
 // A push block's mesh (faces.h MESH_GRID): a set of the quads that show, made in one go; then, from copies of their
@@ -129,7 +146,8 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
         Material cuts[BLOCK_APART];
         const Vertex* foot = nullptr;       // of the side's edge at that end: its lowest corner on the frame, its highest
         const Vertex* top = nullptr;
-        int32_t far = 0, near = 0x7FFF;
+        int32_t far = 0, near = 0x7FFF, left = 0x7FFF, right = -0x8000;
+        int32_t bucket = 0;     // what it is sorted behind, in the rooms' buckets
         n = 0;
         for (uint32_t i = 0; i < asides && n < BLOCK_APART; i++)
         {
@@ -152,6 +170,9 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
                     continue;       // sorted as it lies
                 far = max(far, v->z);
                 near = v->z < near ? v->z : near;
+                left = v->x < left ? v->x : left;
+                right = max(right, v->x);
+                bucket = max(bucket, facesFan(v, v));
                 if (QUAD_END(ends, 0) == end)
                 {
                     foot = !foot || v->y > foot->y ? v : foot;
@@ -176,19 +197,19 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
             const int32_t zf = foot->z, zt = top->z, up = zt - zf;
             if (why == BEHIND_WEB) {
                 // the web's own middle: three quarters of a side over this one's, and up to 98 along it
-                far = ((far + near) >> 1) + (3 * up >> 2) + 96;
+                bucket = away((left + right) >> 1, ((far + near) >> 1) + (3 * up >> 2) + 96);
             }
             else
             {
                 // the wall's farthest corner lies on the edge's line, as far past the block as the block is tall
-                far = max(zf, zf - up);
+                bucket = away(foot->x, max(zf, zf - up));
                 if (why & BEHIND_ABOVE) {
-                    far = max(far, max(zt, zt + up));
+                    bucket = max(bucket, away(top->x, max(zt, zt + up)));
                 }
             }
         }
         // the ledge's farthest corner is one of the edge it shares with the top: the upper corners of the side there
-        far = isTop ? 0 : far;
+        bucket = isTop ? 0 : bucket;
         for (uint32_t i = 0; isTop && i < count; i++)
         {
             const FaceQuad &q = quads[i];
@@ -196,15 +217,28 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
             if (!(over << 1 >> s & 1) || q.half & QUAD_LOW)
                 continue;
             // an upper quad's A and B are its upper corners, in every level's block
-            far = max(far, max(corner(vertices, q.corners[0])->z, corner(vertices, q.corners[1])->z));
+            for (uint32_t c = 0; c < 2; c++)
+            {
+                const Vertex* v = corner(vertices, q.corners[c]);
+                bucket = max(bucket, facesFan(v, v));
+            }
         }
-        // a bucket on, and the room's own corner may round half a bucket farther. The slope before a side near enough
-        // is in pieces as wide as the side's quads (NEAR_SPLIT), each sorted by its own farthest corner: the quads too
-        const int32_t past = (1 << OT_SHIFT) + (1 << OT_SHIFT >> 1);
+        // a bucket on, past the head start the meshes have. The slope before a side near enough is in pieces as wide
+        // as the side's quads (NEAR_SPLIT), each sorted by its own middle: the quads by their own farthest corner too
         const bool pieces = why == BEHIND_FOOT && far < NEAR_SPLIT;
         const auto push = [&](Vertex* v)
         {
-            const int32_t z = past + (pieces ? max(max(v[0].z, v[1].z), max(v[2].z, v[3].z)) : far);
+#ifdef DEPTH_STUDY
+            if (*(volatile int32_t*)(uintptr_t(gStudyKey + 1) | 0x20000000) == 0)
+                return;
+#endif
+            int32_t to = pieces ? max(max(facesFan(v, v), facesFan(v + 1, v + 1)), max(facesFan(v + 2, v + 2), facesFan(v + 3, v + 3))) : bucket;
+            to = to + OT_LEAD - OT_MESH_LEAD + 1;
+            // the depth that facesFanMesh makes that bucket of, at the quad's place on the frame
+            int32_t x = max(-OT_CENTRE, int32_t(v[0].x + v[2].x - OT_CENTRE));
+            x = x > OT_CENTRE ? OT_CENTRE : x;
+            const uint32_t fan = uint16_t(OT_FAN + (uint32_t(x * x) >> 8));
+            const int32_t z = int32_t(((uint32_t(to < OT_FAN_LIMIT ? to : OT_FAN_LIMIT) << 16) / fan >> 1) + 1);
             for (uint32_t c = 0; c < 4 && !isCut; c++) {
                 v[c].z = int16_t(max(int32_t(v[c].z), z));
             }
@@ -222,7 +256,7 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
             uint32_t* const at = (uint32_t*)(list->study + (uintptr_t(before.cmd) >> 1));
             memcpy(own, at, sizeof(own));
             const Vertex* v = corners + 4 * i;
-            if (drawn && !facesUnlink(*list, before.link, uint32_t(v[0].z + v[1].z + v[2].z + v[3].z) >> (2 + OT_SHIFT)))
+            if (drawn && !facesUnlink(*list, before.link, facesFanMesh(v, v + 2)))
                 continue;       // a plane's fill: left as it is
             *list = before;
             push(corners + 4 * i);
@@ -241,6 +275,96 @@ void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, C
         facesMeshAsm(&kept.set, corners, mode, list);
         list->materials = materials;
     }
+}
+
+// The quads that don't stand upright and the triangles, which a crumbling floor's flat faces are (its sides are quads).
+BLOCK_CODE
+static void facesMeshFlat(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list)
+{
+    struct { FaceSet set; uint32_t faces[3 * 16]; } __attribute__((aligned(4))) kept;
+    static_assert(sizeof(FaceQuad) == 12 && sizeof(FaceTriangle) == 12, "copied as longwords");
+    typedef uint32_t __attribute__((may_alias)) Longword;
+    const FaceQuad* const quads = faceQuads(set);
+    const Longword* from = (const Longword*)quads;
+    Longword* to = kept.faces;
+    uint32_t n = 0, flat = 0;
+    for (uint32_t i = 0; i < uint32_t(set->quads) + set->triangles && n < 16; i++, from += 3)
+    {
+        if (i < set->quads)
+        {
+            if (quads[i].half & QUAD_UPRIGHT)
+                continue;
+            flat++;
+        }
+        to[0] = from[0];
+        to[1] = from[1];
+        to[2] = from[2];
+        to += 3;
+        n++;
+    }
+    kept.set = { uint16_t(flat), uint16_t(n - flat), 0, 0 };
+    facesMeshAsm(&kept.set, vertices, mode, list);
+}
+
+// A thing's flat faces alone, nearer or farther (MESH_FLAT).
+BLOCK_CODE
+static void facesMeshPartly(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
+{
+    const int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
+    list->heads += by;
+    list->tails += by;
+    facesMeshFlat(set, vertices, mode, list);
+    list->heads -= by;
+    list->tails -= by;
+}
+
+// ... so many buckets nearer, but no farther than the lists reach: a shadow's eight corners' nearest bucket on from
+// their start.
+BLOCK_CODE
+static int32_t bucketsReached(const Vertex* vertices, int32_t on)
+{
+    int32_t first = on;
+    for (uint32_t i = 0; i < 8; i++) {
+        const int32_t to = facesFan(vertices + i, vertices + i) + OT_MESH_LEAD - MESH_NUDGE;
+        first = to < first ? to : first;
+    }
+    return max(first, MESH_SORTED_BUCKETS);
+}
+
+// Lara's parts come here each frame, so it is short, and apart from the others' work and their stack.
+BLOCK_CODE
+void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
+{
+    if (!(flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR)))
+    {
+        facesMeshBlock(set, vertices, mode, list, flags);
+        return;
+    }
+    if (flags & MESH_FLAT)
+    {
+        facesMeshPartly(set, vertices, mode, list, flags);
+        return;
+    }
+    int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
+    if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF)
+    {
+        // a corner this deep lies that far on from the lists' start wherever it is on the frame: 19.5 units a bucket or fewer
+        const int32_t deep = on * 20;
+        by = -max(on, MESH_SORTED_BUCKETS);
+        for (const Vertex* v = vertices; v != vertices + 8; v++)
+        {
+            if (v->z < deep)
+            {
+                by = -bucketsReached(vertices, on);
+                break;
+            }
+        }
+    }
+    list->heads += by;
+    list->tails += by;
+    facesMeshAsm(set, vertices, mode, list);
+    list->heads -= by;
+    list->tails -= by;
 }
 
 }
