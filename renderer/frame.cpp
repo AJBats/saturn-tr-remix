@@ -416,6 +416,8 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 // depths have no other use once projected.
 #define FEET_JOINTS 0x6Cu
 #define FEET_END    7
+// ... and at their own depth among the room's faces: what every mesh, and she, is drawn nearer by, taken back
+#define FEET_BACK   uint32_t(OT_LEAD - OT_MESH_LEAD + MESH_SORTED_BUCKETS)
 
 // The draws whose vertices are projected before their faces are made: each
 // half's code then stays in the 4 KB cache from draw to draw, where a draw's
@@ -449,12 +451,12 @@ static __attribute__((section(".floorsquare"), noinline)) void frameFeet()
         int32_t x = 2 * v->x - OT_CENTRE;
         x = x < -OT_CENTRE || x > OT_CENTRE ? OT_CENTRE : x;
         const uint32_t place = (flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - (OT_MESH_LEAD - MESH_SORTED_BUCKETS);
-        const int32_t most = int32_t((place << 15) / (OT_FAN + (uint32_t(x * x) >> 8)));
+        const uint32_t rate = OT_FAN + (uint32_t(x * x) >> 8);
+        const int32_t most = int32_t((place << 15) / rate), back = int32_t((FEET_BACK << 15) / rate);
         for (int32_t k = verticesCountOf(i); k > 0; k--, v++)
         {
-            if (v->z > most) {
-                v->z = int16_t(most);
-            }
+            const int32_t z = v->z + back;
+            v->z = int16_t(z < most ? z : most);
         }
     }
 }
