@@ -464,8 +464,12 @@ void renderMeshSwap(int32 a, int32 b)
     gMeshIndex[b] = t;
 }
 
+// Lara's floor square's code and numbers, after all the others': no address that every frame runs or reads moves
+#define FLOOR_CODE  __attribute__((section(".floorsquare"), noinline, cold))
+#define FLOOR_KEPT  __attribute__((section(".blockbss,\"aw\",@nobits!")))
+
 // The floor at x, z round the item, seen from 'floor'.
-static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorAt(const ItemObj* item, int32 floor, int32 x, int32 z)
+static FLOOR_CODE int32 floorAt(const ItemObj* item, int32 floor, int32 x, int32 z)
 {
     return item->room->getRoom(x, floor - 16, z)->getSector(x, z)->getFloor(x, floor - 16, z);
 }
@@ -473,7 +477,7 @@ static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorAt(cons
 // The middle of the nearest to the camera of the floor's squares Lara's shadow, or a pickup, lies on,
 // whole or in the four pieces a near one is drawn in (faces.h NEAR_SPLIT): sorted by it, that square would be drawn over
 // the thing. Returns how much nearer to the camera along the floor it is, 0 if none is.
-static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
+static FLOOR_CODE int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
 {
     enum { REACH = 170, STEP = 128 };
     int32 px = item->pos.x, pz = item->pos.z;
@@ -497,8 +501,7 @@ static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorNearest
             if (towards <= nearest)
                 continue;
             // a square her floor goes on into, not a step's: as high where it's nearest to her
-            const int32 height = floorAt(item, floor, X_CLAMP(px, x & ~1023, x | 1023), X_CLAMP(pz, z & ~1023, z | 1023));
-            if (i && abs(height - floor) > STEP)
+            if (((x ^ px) | (z ^ pz)) >> 10 && abs(floorAt(item, floor, X_CLAMP(px, x & ~1023, x | 1023), X_CLAMP(pz, z & ~1023, z | 1023)) - floor) > STEP)
                 continue;
             nearest = towards;
             to.x = x;
@@ -525,11 +528,11 @@ static inline uint32 floorPlace(const vec3i &to)
 
 // Lara's shadow's call c, and her model's before it, given her floor's bucket. Its square is looked up every other frame,
 // its place every frame. Not for her boots when she's off the floor: they may hang behind a ledge between it and the camera.
-static __attribute__((section(".blockdraw"), noinline, cold)) void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
+static FLOOR_CODE void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
 {
     enum { OFF_FLOOR = 192 };
-    static uint32 turn;
-    static vec3i to;
+    static uint32 turn FLOOR_KEPT;
+    static vec3i to FLOOR_KEPT;
     if (++turn & 1)
     {
         floorNearest(item, floor, to);

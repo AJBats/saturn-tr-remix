@@ -79,6 +79,7 @@ SECTIONS
         *(.slivers)                      /* room faces seen at a low angle, as two triangles (renderer/facesroom.s) */
         *(.eggstill)                     /* a waiting mutant egg's one mesh (saturn/render.cpp itemDrawn) */
         *(.unpause)                      /* the inventory's opening and closing (saturn/render.cpp): moves nothing */
+        *(.floorsquare)                  /* the floor square Lara stands on (saturn/render.cpp, renderer/frame.cpp): moves nothing */
         *(.fly)                          /* FLY=1 builds' own (openlara/room.h, saturn/main.cpp) */
         KEEP(*(.measure .measure.*))     /* MEASURE=1 builds' own (saturn/measure): after all the code */
         __text_end = .;
