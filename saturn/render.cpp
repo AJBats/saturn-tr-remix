@@ -440,10 +440,16 @@ void renderMeshSwap(int32 a, int32 b)
     gMeshIndex[b] = t;
 }
 
+// The floor at x, z round the item, seen from 'floor'.
+static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorAt(const ItemObj* item, int32 floor, int32 x, int32 z)
+{
+    return item->room->getRoom(x, floor - 16, z)->getSector(x, z)->getFloor(x, floor - 16, z);
+}
+
 // The middle, from the item's place, of the nearest to the camera of the floor's squares Lara's shadow, or a pickup, lies on,
 // whole or in the four pieces a near one is drawn in (faces.h NEAR_SPLIT): sorted by it, that square would be drawn over
 // the thing. Returns how much nearer to the camera along the floor it is, 0 if none is.
-static __attribute__((section(".blockdraw"), noinline)) int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
+static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
 {
     enum { REACH = 170, STEP = 128 };
     int32 px = item->pos.x, pz = item->pos.z;
@@ -473,11 +479,7 @@ static __attribute__((section(".blockdraw"), noinline)) int32 floorNearest(const
             if (((wx ^ px) | (wz ^ pz)) >> 10)
             {
                 // a square her floor goes on into, not a step's: as high where it's nearest to her
-                const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
-                if (sector->floor == NO_FLOOR)
-                    continue;
-                const int32 height = !sector->floorIndex ? sector->floor << 8
-                    : sector->getFloor(X_CLAMP(px, wx & ~1023, wx | 1023), floor - 16, X_CLAMP(pz, wz & ~1023, wz | 1023));
+                const int32 height = floorAt(item, floor, X_CLAMP(px, wx & ~1023, wx | 1023), X_CLAMP(pz, wz & ~1023, wz | 1023));
                 if (abs(height - floor) > STEP)
                     continue;
             }
@@ -491,7 +493,7 @@ static __attribute__((section(".blockdraw"), noinline)) int32 floorNearest(const
 
 // The bucket of the floor's face that Lara stands on, as the rooms' list has it (renderer/faces.h facesFan, MESH_ON_PLACE):
 // from its middle, 'to' from the floor at her place. 0: behind the camera, or past what the flags hold.
-static __attribute__((section(".blockdraw"), noinline)) uint32 floorPlace(const ItemObj* item, int32 floor, const vec3i &to)
+static __attribute__((section(".blockdraw"), noinline, cold)) uint32 floorPlace(const ItemObj* item, int32 floor, const vec3i &to)
 {
     const int32 dx = item->pos.x + to.x - gCameraViewPos.x, dy = floor + to.y - gCameraViewPos.y, dz = item->pos.z + to.z - gCameraViewPos.z;
     const int16* v = gViewRotation;
@@ -506,7 +508,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 floorPlace(const 
 
 // Lara's shadow's call c, and her model's before it, given her floor's bucket. Its square is looked up every other frame,
 // its place every frame. Not for her boots when she's off the floor: they may hang behind a ledge between it and the camera.
-static __attribute__((section(".blockdraw"), noinline)) void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
+static __attribute__((section(".blockdraw"), noinline, cold)) void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
 {
     enum { OFF_FLOOR = 192 };
     static uint32 turn;
@@ -514,14 +516,8 @@ static __attribute__((section(".blockdraw"), noinline)) void laraPlace(const Ite
     if (++turn & 1)
     {
         floorNearest(item, floor, to);
-        // its middle's height, where it slopes
-        const int32 x = item->pos.x + to.x, z = item->pos.z + to.z;
-        const Sector* sector = item->room->getRoom(x, floor - 16, z)->getSector(x, z);
-        if (sector->floorIndex)
-        {
-            const int32 height = sector->getFloor(x, floor - 16, z);
-            to.y = abs(height - floor) <= 512 ? height - floor : 0;
-        }
+        const int32 rise = floorAt(item, floor, item->pos.x + to.x, item->pos.z + to.z) - floor;
+        to.y = abs(rise) <= 512 ? rise : 0;     // its middle, where it slopes
     }
     const uint32 place = floorPlace(item, floor, to);
     c->flags |= place;

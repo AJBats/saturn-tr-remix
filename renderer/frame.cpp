@@ -432,7 +432,7 @@ struct FeetDraws
 };
 static FeetDraws gFeet;
 
-static __attribute__((section(".blockdraw"), noinline)) void frameFeet()
+static __attribute__((section(".blockdraw"), noinline, cold)) void frameFeet()
 {
     for (uint32_t joint = 0; joint < FEET_END; joint++)
     {
@@ -458,7 +458,7 @@ static __attribute__((section(".blockdraw"), noinline)) void frameFeet()
 }
 
 // verticesDraws, and her shins and boots among them where her run goes on into these.
-static __attribute__((section(".blockdraw"), noinline)) void frameDrawsMade(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait)
+static __attribute__((section(".blockdraw"), noinline, cold)) void frameDrawsMade(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait)
 {
     verticesDraws(from, to, made, wait);
     gFeet.made = made;
