@@ -289,9 +289,11 @@ template <class CodeOf> static void hueRow(HueRow* row, int32_t r, int32_t n, ui
     const int32_t b = r ? r - 1 : 0;
     uint16_t* words = (uint16_t*)(row + 1);
     row->delta = fine;
-    row->limit = -1;
+    row->next = r + 1 < HUE_ROWS_EACH ? uint32_t(HUE_ROW_BYTES(n)) : 0;
     row->fine = uint32_t(sizeof(HueRow) + n * 2);
-    row->flat = 2;
+    for (int32_t k = 0; k <= HUE_REACH; k++) {
+        row->limit[k] = 0;
+    }
     for (int32_t i = 0; i < n; i++)
     {
         // the entries from the strength's light to the code's, rounded; black stays black
@@ -300,8 +302,11 @@ template <class CodeOf> static void hueRow(HueRow* row, int32_t r, int32_t n, ui
         const int32_t steps = ((q * HUE_FINE + 512 + (1024 << 10)) >> 10) - 1024;
         words[i] = uint16_t(rest | (c == HUE_CODES - 1 ? 0 : max(0, min(31, 16 + ((q + 2 + 1024) >> 2) - 256))));
         words[n + i] = uint16_t(rest | max(0, min(31, 16 + steps)));
-        if (fine && c != HUE_CODES - 1 && steps >= -16) {
-            row->limit = i;
+        for (int32_t k = 0; k <= HUE_REACH; k++)
+        {
+            if (c != HUE_CODES - 1 && 16 + steps >= HUE_LEAST_RED(k)) {
+                row->limit[k] = uint8_t(i);
+            }
         }
     }
 }
@@ -947,7 +952,7 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         shading = SHADE_FAR;    // its mean colour alone, a palette number: as in the dry
     }
     if (gHue.byShade && shading == SHADE_WATER) {
-        w[1] = (w[1] & ~HUE_ROOM) + ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
+        w[1] = (w[1] & ~HUE_REACH) + ((const uint32_t*)gHue.byShade - HUE_HEADER)[0];    // the water's tint adds to the colours: their RGB copy
     }
     if (gHue.byShade && shading != SHADE_WATER)
     {
@@ -958,29 +963,37 @@ static void roomCorners(CommandList &list, uint32_t flags, const Vertex* a, cons
         const HueRow* const* rows = gHue.byShade;
 #endif
         const int32_t darkest = max(max(a->g, b->g), max(c->g, d->g));
-        const HueRow* of = rows[min(min(a->g, b->g), min(c->g, d->g))];
+        const int32_t brightest = min(min(a->g, b->g), min(c->g, d->g));
+        const HueRow* of = rows[brightest];
         const uint16_t* row = (const uint16_t*)(of + 1);
         const bool textured = w[1] & (PMOD_LUT16 << 16);    // else its mean colour alone, on the coarse rows
         int32_t flat = textured ? 1 : -1;
-        const int32_t room = textured ? 16 + (w[1] & HUE_ROOM) * 4 : 0;
-        if (textured) {
-            w[1] &= ~HUE_ROOM;
-        }
-        if (textured && darkest <= of->limit)
+        if (textured)
         {
-            w[1] += of->delta;
-            row = (const uint16_t*)((const uint8_t*)of + of->fine);
-            flat = of->flat;
-        }
-        else if (textured)
-        {
-            const int32_t brightest = min(min(a->g, b->g), min(c->g, d->g));
-            while ((row[darkest] & 31) <= HUE_DARK_RED && ((row[brightest] >> 10) & 31) != 16 + HUE_STRENGTHS - 1)
+            const int32_t reach = w[1] & HUE_REACH;
+            w[1] &= ~HUE_REACH;
+            const auto fineOf = [](const HueRow* r) { return (const uint16_t*)((const uint8_t*)r + r->fine); };
+            const auto after = [](const HueRow* r) { return (const HueRow*)((const uint8_t*)r + r->next); };
+            const HueRow* fine = of;
+            while (fine && darkest > fine->limit[reach]) {
+                fine = fine->next && (fineOf(after(fine))[brightest] & 31) <= HUE_FINE_RED ? after(fine) : nullptr;
+            }
+            if (fine)
             {
-                const uint16_t* next = row + of->fine - sizeof(HueRow) / 2;     // the row after, as long
-                if ((next[brightest] & 31) > room)
-                    break;
-                row = next;
+                w[1] += fine->delta;
+                row = fineOf(fine);
+                flat = HUE_FINE_FLAT;
+            }
+            else
+            {
+                while (of->next && (row[darkest] & 31) <= HUE_DARK_RED)
+                {
+                    const uint16_t* next = (const uint16_t*)(after(of) + 1);
+                    if ((next[brightest] & 31) > HUE_COARSE_RED)
+                        break;
+                    of = after(of);
+                    row = next;
+                }
             }
         }
         uint32_t e[4] = { row[a->g], row[b->g], row[c->g], row[d->g] };

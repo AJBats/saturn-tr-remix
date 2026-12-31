@@ -739,6 +739,7 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+<<<<<<< HEAD
 ### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
 *Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
 
@@ -759,6 +760,25 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** the door keeps 216 in Remix, by hand (`tools/itemlight.py --fit` keeps lines marked "by hand"). Multiply Light's levels leave 446's lights out (`tools/pack_hue.py`). No game code changed.
 - **Multiply Light over the 656 items with a light of their own** (worked out from the level data, near, mean brightness against the PlayStation's): 117 were more than 8 of 255 off, the worst 33 (the red door's line already at 216); now none, 1.0 off on average, the worst 5.4. The same door in pictures at four lights is within 2.2 of the PlayStation's.
 - Retail Saturn draws this door brighter than the PlayStation does; not looked into.
+=======
+### 495. With Multiply Light, single walls and floors shaded wrong: a speckled bright strip of floor in the Caves
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL1 room 21 (the pillared hall), Lara about 7680, 3840, 57177 facing 0x8000. The far floor tiles are speckled and lighter, with a hard edge to the next ones.
+- **Cause:** a dark corner moves its texels down their colour row, and those that reach the row's first entry stay there: too bright, or black on a row that ends in black. 488's and 491's fixes were for the coarse rows only; most faces are on the fine ones, whose steps are half as long.
+- **Fix (faces.h HUE_REACH):** the packer gives each room texture one of four limits, how low a corner's red may go on the fine rows, by the least error over the texture's own faces in the level (`huerows.reaches`). A face past its limit takes a darker strength instead. This replaces 488's HUE_ROOM and 491's ROOM_LOSS. The levels must be packed again.
+- Every dry quad of the 16 levels, modelled (94317): off by more than 15% at a corner, 6.9% before, 3.0% after; by more than 25%, 1.1% and 0.5%; 0.7% of them more than 8 points worse than before.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone in three views; 508 views in 15 levels, the area of texels run out to black 46% less, more of it in 52 views, nothing wrong to see in the eight of those looked at; the lava room of 491, 756 views, less black than with 491's own fix.
+- Cost, Mednafen with the caches modelled, 9 spots in the Caves and Atlantis: no lower frame rate; the slave -0.5 to +0.5 ms, +1.0 ms at one (LEVEL10B room 9 at 60928, 10240, 36352, facing 0x4000, the master +0.9 ms there).
+
+### 491. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL10B room 87 with the pillars out (room 88's switch pulled), Lara at 50308, -5120, 44544 looking at the wall by the pillar. The strip comes and goes as the camera tilts.
+- **Cause:** what 488's fix left. The wall's texture was given room for 1 strength, as 24% of its texels are past full at 2 and 12% was the most allowed; the face needs 2.
+- **Fix (ROOM_LOSS, `tools/pack_hue.py`):** the room goes by the light lost, no more than one entry (a tenth) a texel on average at the brightest corner. Data only: the levels must be packed again, no code changed.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone; 756 views from the ledge and a pillar, black added on the turning crystal alone in the worst four; 508 views in 15 levels, 456 the same to the pixel, no face with more black, 62 views with less.
+>>>>>>> black-rows
 
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*

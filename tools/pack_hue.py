@@ -332,32 +332,26 @@ def drop_unread_on_rows(self):
           f"{len(WET_COLR)} of them with their own colours too")
 
 
-ROOM_OVER = 0.12            # of a texture's texels, how many may be cut at full
-
-
-def room_up(self, i, table):
-    """0 .. 3: the most fours of entries room texture i's colours go up with no more than ROOM_OVER of its texels past
-    where a row's colours are cut at full."""
-    pixels = self.sources[i][0]
-    if pixels is None:
-        return 0
-    b = np.frombuffer(bytes(pixels), np.uint8)
-    counts = np.bincount(np.concatenate([b >> 4, b & 15]), minlength=16)
-    entries = np.array(struct.unpack_from(">16H", self.blob, table)) & 31
-    return max(n for n in range(4) if not n or counts[entries + 4 * n > self.hue.high].sum() <= ROOM_OVER * counts.sum())
+def room_shade(room, vertex):
+    """A room vertex's shade as pack_level.py writes it, a quarter of a light."""
+    light = getattr(room, "fine", {}).get(tuple(vertex), 31 - pack_level.shade_from_color16(vertex[3]))
+    return max(0, min(124, round((31 - light) * 4)))
 
 
 def pack_on_rows(self):
     """A room texture's mean colour, a face without its texture, as its palette number; in its colour table's address
-    how far its colours may go up their rows (renderer/faces.h HUE_ROOM)."""
+    how low a corner's red may take them on the fine rows (renderer/faces.h HUE_REACH)."""
     out = bytearray(pack(self))
+    table_of = lambda i: (struct.unpack_from(">H", out, i * 16 + 2)[0] << 3) - pack_level.VRAM_TEX_BASE
+    reach = huerows.reaches(self.lvl, self, self.hue, table_of, room_shade)
+    print(f"{self.lvl.name}: room textures by reach: {[reach.count(k) for k in range(huerows.REACHES)]}")
     for i in range(len(self.lvl.room_textures)):
         mean, = struct.unpack_from(">H", out, i * 16 + 8)
         struct.pack_into(">H", out, i * 16 + 8, self.hue.word(mean))
         colr, = struct.unpack_from(">H", out, i * 16 + 2)
         if colr & 3:
             raise ValueError(f"room texture {i}: its colour table at {colr:04x} isn't on 32 bytes")
-        struct.pack_into(">H", out, i * 16 + 2, colr | room_up(self, i, (colr << 3) - pack_level.VRAM_TEX_BASE))
+        struct.pack_into(">H", out, i * 16 + 2, colr | reach[i])
     return bytes(out)
 
 
