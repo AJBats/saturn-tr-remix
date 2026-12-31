@@ -38,7 +38,7 @@ BIG_TEXT = MB
 RAW = {'.mcs', '.npz', '.png', '.bmp', '.ppm', '.mkv', '.avi', '.rgb', '.wav', '.counts', '.pickle', '.pkl'} | {f'.mc{i}' for i in range(10)}
 TEXT = {'.txt', '.log'}
 TABLES = {'.csv', '.jsonl', '.json'}
-LEAVE = {'disc', 'data', 'data_ps1', 'data_anti', 'data_hue', 'gen', 'obj', 'planes', 'shared', 'fmv', 'video', 'satqueue', 'made_discs',
+LEAVE = {'disc', 'data', 'data_ps1', 'data_anti', 'data_hue', 'data_both', 'gen', 'obj', 'planes', 'shared', 'fmv', 'video', 'satqueue', 'made_discs',
          'usage', 'worktree_leftovers', 'card_before_1221', 're_study', 'save_states', 'curves', 'release', 'builder_venv'}
 DATA_TRACK = re.compile(r'(_track0?1|\(track 0?1\))\.(iso|bin)$', re.I)
 THEIRS = re.compile(r'(^|/)(user|alan)', re.I)       # what Alan saved or a session put aside for him

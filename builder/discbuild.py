@@ -59,8 +59,9 @@ REMIX = dict(ALL_SETS, PS1_PALETTE="1", PS1_LIGHTING="1")
 SETS = [("DATA", "pack_level.py", dict(ALL_SETS, OBJECT_ART="0", PS1_PALETTE="0", PS1_LIGHTING="0"), "Original"),
         ("PS1DATA", "pack_level.py", REMIX, "Remix"),
         ("ANTIDATA", "pack_level.py", dict(REMIX, CRUNCH_LAB="1"), "Anti-Crunch"),
-        ("HUEDATA", "pack_hue.py", dict(REMIX, HUE_CURVE="ps1"), "Multiply Light")]
-PS1_DATA_SECTORS = 50000        # the Makefile's GAME_DATA_SECTORS with the PlayStation's videos
+        ("HUEDATA", "pack_hue.py", dict(REMIX, HUE_CURVE="ps1"), "Multiply Light"),
+        ("BOTHDATA", "pack_hue.py", dict(REMIX, CRUNCH_LAB="1", HUE_CURVE="ps1"), "both of those")]
+PS1_DATA_SECTORS = 62000        # the Makefile's GAME_DATA_SECTORS with the PlayStation's videos
 # the Makefile's PICTURES, VIDEOS and DEMOS: taken from the retail disc as they are
 PICTURES = "USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224".split()
 VIDEOS = "CORELOGO CAFE MANSION SNOW LIFT VISION CANYON PYRAMID PRISON END".split()

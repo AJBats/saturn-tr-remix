@@ -391,7 +391,7 @@ void progressGraphics()
 #ifdef HUE_ROWS
     if (!(gGraphicsChanged & GRAPHICS_HUE))
         gHueWanted = (gProgress.ps1Colours >> 2) & 1;
-    gHueWanted &= gPs1ColoursWanted & ~gAntiCrunchWanted;
+    gHueWanted &= gPs1ColoursWanted;
 #endif
     if (!(gGraphicsChanged & GRAPHICS_SHADOWS))
         gShadowsOriginal = gProgress.shadows & 1;

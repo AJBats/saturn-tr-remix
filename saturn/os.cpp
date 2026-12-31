@@ -50,6 +50,7 @@ uint32 osLowLeft()
 #define ANTI_DIR    "ANTIDATA/"
 #ifdef HUE_ROWS
 #define HUE_DIR     "HUEDATA/"  // the second set again on hue rows (tools/pack_hue.py)
+#define BOTH_DIR    "BOTHDATA/" // ... and the third
 #endif
 static const char* gLevelDir;   // the set the level loaded came from
 
@@ -440,7 +441,7 @@ const void* osLoadLevel(LevelID id)
     gLevelDir = !gPs1Colours ? "DATA/" : gAntiCrunchWanted && osAntiCrunch() ? ANTI_DIR : PS1_DIR;
 #ifdef HUE_ROWS
     if (gPs1Colours && gHueWanted && osHueRows()) {
-        gLevelDir = HUE_DIR;
+        gLevelDir = gLevelDir == ANTI_DIR ? BOTH_DIR : HUE_DIR;
     }
 #endif
 
