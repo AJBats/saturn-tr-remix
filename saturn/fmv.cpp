@@ -324,7 +324,7 @@ static uint32_t gStillSince;
 #endif
 
 // A video's tables (saturn.ld's .fmvbss), then its picture as it's decoded, go over the renderer's buffers
-// (.levelbss) and the high work RAM the level takes past them, all free while a video plays
+// (.levelbss) and the high work RAM the level takes past them, all free while a video plays, after the player's code (videoCodeStore)
 #define MASTER_STACK        (8 * 1024)      // as os.cpp keeps
 extern "C" uint8_t _levelbss_start[], _bss_end[], _fmvbss_end[], _stack_top[];     // saturn.ld's
 
@@ -748,20 +748,40 @@ static_assert(STREAM_LOW + STREAM_RING_BYTES + STREAM_FRAME_BYTES <= LOW_LEVEL_T
 asm(".global __fmv_picture_bytes\n.set __fmv_picture_bytes, 320 * 208 * 4");
 static uint8_t gStreamBooks[2 * FMV_BOOK_BYTES] FMV_TABLE __attribute__((aligned(16)));    // the CPUs' codebooks
 
+// The player's code (fmvplay.cpp, cinepak.cpp and VIDEO_CODE's) is linked over the renderer's buffers (saturn.ld
+// .fmvcode) and waits in low work RAM, for a level has none of it in high work RAM: put there from where the BIOS
+// loaded it, over the start of .bss, before main and every other constructor, and copied up for each video.
+#define VIDEO_CODE  __attribute__((noinline, section(".fmvcode")))
+#define VIDEO_STORE ((volatile uint32_t*)LOW_RAM_TOP)
+#define VIDEO_STR2(x) #x
+#define VIDEO_STR(x) VIDEO_STR2(x)
+asm(".global __fmv_store_bytes\n.set __fmv_store_bytes, " VIDEO_STR(LOW_CODE_BYTES));
+extern "C" uint32_t _fmv_code_start[], _fmv_code_end[], _fmv_code_load[];
+
+__attribute__((constructor(101), optimize("Os"))) static void videoCodeStore()
+{
+    volatile uint32_t* to = VIDEO_STORE;
+    for (volatile uint32_t* from = _fmv_code_load; to != VIDEO_STORE + (_fmv_code_end - _fmv_code_start); from++)
+    {
+        *to++ = *from;
+        *from = 0;
+    }
+}
+
 #define SMPC_SNDON          0x06
 #define SMPC_SNDOFF         0x07
 #define SOUND_SHARED        0x25A0F000      // fmvsound.68k's shared words
 
-uint32_t fmvHostVblanks() { return gVblankCount; }
-void fmvHostSlaveRun(void (*fn)(void*), void* arg) { slaveRun(fn, arg); }
-void fmvHostSlaveWait() { slaveWait(); }
-void fmvHostSoundCpu(bool run) { smpcCommand(run ? SMPC_SNDON : SMPC_SNDOFF); }
-bool fmvHostSkip() { return skipPressed(); }
-uint32_t fmvHostCycles() { return timerTicks() * 128; }
+VIDEO_CODE uint32_t fmvHostVblanks() { return gVblankCount; }
+VIDEO_CODE void fmvHostSlaveRun(void (*fn)(void*), void* arg) { slaveRun(fn, arg); }
+VIDEO_CODE void fmvHostSlaveWait() { slaveWait(); }
+VIDEO_CODE void fmvHostSoundCpu(bool run) { smpcCommand(run ? SMPC_SNDON : SMPC_SNDOFF); }
+VIDEO_CODE bool fmvHostSkip() { return skipPressed(); }
+VIDEO_CODE uint32_t fmvHostCycles() { return timerTicks() * 128; }
 
 // CORELOGO's picture goes in a half at a time behind the beam, from the line
 // interrupt the pads otherwise read in (it can't be skipped)
-void fmvHostOnLine(void (*fn)(), int32_t line)
+VIDEO_CODE void fmvHostOnLine(void (*fn)(), int32_t line)
 {
     if (fn) {
         onLine(uint32_t(line - 1), fn);     // onLine counts from the display's first line
@@ -772,7 +792,7 @@ void fmvHostOnLine(void (*fn)(), int32_t line)
 
 static void (*volatile gVideoVblank)();
 
-static void videoStood()
+VIDEO_CODE static void videoStood()
 {
     SCSP_MASTER = 1 << 9;       // silent: the slots loop what's left in their rings
     const volatile FmvLive* l = (const volatile FmvLive*)(uintptr_t(fmvLive()) | 0x20000000);
@@ -797,7 +817,7 @@ static void videoStood()
     crashReport(RGB(0, 12, 0), title, labels, values, int32_t(sizeof(values) / sizeof(values[0])));
 }
 
-static void videoVblank()
+VIDEO_CODE static void videoVblank()
 {
     gVideoVblank();
     if (gVblankCount - fmvLive()->loop >= VIDEO_STILL_BLANKS) {
@@ -805,14 +825,14 @@ static void videoVblank()
     }
 }
 
-void fmvHostOnVblank(void (*fn)())
+VIDEO_CODE void fmvHostOnVblank(void (*fn)())
 {
     gVideoVblank = fn;
     onVblank(fn ? videoVblank : nullptr);
 }
 
 // The PlayStation's video name, from its Form 2 track.
-static void playStream(const char* name)
+VIDEO_CODE static void playStream(const char* name)
 {
     if (!fmvHas(name))
         videoFailed(name, WHY_NOT_ON_DISC);
@@ -851,6 +871,9 @@ void fmvPlay(const char* name, bool skippable)
     renderLines(SCREEN_LINES_LOW);
     renderStop();       // the renderer's buffers are the video's
 #ifdef FMV_PS1
+    for (int32_t i = 0; i < _fmv_code_end - _fmv_code_start; i++) {
+        _fmv_code_start[i] = VIDEO_STORE[i];
+    }
     playStream(name);
 #else
     playFilm(name);

@@ -10,7 +10,7 @@ start:
     mov     #0x11, r0
     mov.b   r0, @r1
 
-    ! zero .bss
+    ! zero .bss, past the code waiting at its start (fmv.cpp videoCodeStore)
     mov.l   bss_start, r1
     mov.l   bss_end, r2
     mov     #0, r0
@@ -44,7 +44,7 @@ start:
     .align 2
 stack_top:  .long __stack_top
 ccr:        .long 0xFFFFFE92
-bss_start:  .long __bss_start
+bss_start:  .long __bss_clear
 bss_end:    .long __bss_end
 cpu_state:  .long _gMasterState
 init_start: .long __init_array_start
