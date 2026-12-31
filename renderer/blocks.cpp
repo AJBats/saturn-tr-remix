@@ -318,6 +318,61 @@ static void facesMeshPartly(const FaceSet* set, const Vertex* vertices, uint32_t
     list->tails -= by;
 }
 
+// A cutscene's actor's mesh (MESH_EXACT): each face sorted by the middle of all its corners' depths, not of two, with
+// one place to the side for the whole actor, and its place within the bucket kept for the join (facesJoinPairsByDepth):
+// so the actor's own faces go strictly by depth. A call a face: up to 5 ms with three actors on screen, where 20 are spare.
+BLOCK_CODE
+static void facesMeshExact(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t side)
+{
+    typedef uint32_t __attribute__((may_alias)) Longword;
+    struct { FaceSet set; Longword face[3]; } one;
+    static_assert(sizeof(FaceQuad) == 12 && sizeof(FaceTriangle) == 12, "copied as longwords");
+    const uint32_t count = uint32_t(set->quads) + set->triangles, rate = OT_FAN + 2 * side;
+    const Longword* from = (const Longword*)faceQuads(set);
+    for (uint32_t i = 0; i < count; i++, from += 3)
+    {
+        const bool quad = i < set->quads;
+        const bool card = quad && i >= uint32_t(set->quads - set->cards);
+        const uint16_t* c = (const uint16_t*)from;
+        const Vertex* a = corner(vertices, c[0]);
+        const Vertex* b = corner(vertices, c[1]);
+        const Vertex* to = corner(vertices, c[2]);
+        // facesmesh.s BACKFACE, first: half the faces go here, before the call
+        if (!card && int16_t(b->x - a->x) * int16_t(to->y - a->y) <= int16_t(b->y - a->y) * int16_t(to->x - a->x))
+            continue;
+        one.set = { uint16_t(quad), uint16_t(!quad), uint16_t(card), 0 };
+        one.face[0] = from[0];
+        one.face[1] = from[1];
+        one.face[2] = from[2];
+        // A and C as facesmesh.s DEPTH takes them; a triangle's last corner counts twice, as retail's
+        if (!quad && (c[3] & TRI_PARALLELOGRAM) && (c[3] & TRI_SWAP))
+        {
+            const Vertex* swap = b;
+            b = to;
+            to = swap;
+        }
+        const Vertex* d = quad ? corner(vertices, c[3]) : to;
+        // ... and what tools/facepack.py read_face_depths adds
+        const int32_t farther = card ? 0 : quad ? int8_t(c[5] >> QUAD_DEPTH_SHIFT) : int8_t(c[5]);
+        const uint32_t depth = max(((a->z + b->z + to->z + d->z) >> 1) + 2 * farther, 0), sum = depth * rate;
+        const bool past = (sum >> 16) > OT_FAN_LIMIT;
+        const int32_t by = int32_t(past ? depth >> 5 : sum >> 16) - facesFanMesh(a, to) - MESH_SORTED_BUCKETS;
+        uint8_t* const cmd = (uint8_t*)list->cmd;
+        list->heads += by;
+        list->tails += by;
+        facesMeshAsm(&one.set, vertices, mode, list);
+        list->heads -= by;
+        list->tails -= by;
+        if ((uint8_t*)list->cmd != cmd) {
+            *(uint16_t*)(cmd + 30) = uint16_t((past ? 0 : sum >> 12 & 15) << 1
+#ifdef DEPTH_STUDY
+                                              | (i + 1) << 5    // which face, for the tools
+#endif
+                                              );
+        }
+    }
+}
+
 // Lara's parts come here each frame, so it is short, and apart from the others' work and their stack.
 BLOCK_CODE
 void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
@@ -325,6 +380,11 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
     if (!(flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR)))
     {
         facesMeshBlock(set, vertices, mode, list, flags);
+        return;
+    }
+    if (flags & MESH_EXACT)
+    {
+        facesMeshExact(set, vertices, mode, list, flags >> MESH_ON_FLOOR_SHIFT & 0xFF);
         return;
     }
     if (flags & MESH_FLAT)

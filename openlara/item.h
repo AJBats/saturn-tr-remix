@@ -1806,8 +1806,15 @@ void ItemObj::collideRoom(int32 height, int32 yOffset) const
     CHECK_HEIGHT(p);
 
     cinfo.trigger = gLastFloorData;
-    cinfo.slantX = FD_SLANT_X(gLastFloorSlant);
-    cinfo.slantZ = FD_SLANT_Z(gLastFloorSlant);
+    // a floor more than 512 below her has no tilt (retail's GetTiltType, 0600e8f0): on a shut trapdoor the shaft's
+    // floor isn't what she stands on
+    if (pos.y + 512 < (gFloorSector->floor << 8)) {
+        cinfo.slantX = 0;
+        cinfo.slantZ = 0;
+    } else {
+        cinfo.slantX = FD_SLANT_X(gLastFloorSlant);
+        cinfo.slantZ = FD_SLANT_Z(gLastFloorSlant);
+    }
 
     cinfo.setSide(CollisionInfo::ST_MIDDLE, floor, ceiling);
 

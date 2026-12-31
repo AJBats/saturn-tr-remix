@@ -78,7 +78,7 @@ static void shadowsOf(uint32_t first, uint32_t end, uint32_t &from, uint32_t &to
     }
 }
 
-void poseInit(const PoseLevel &level)
+LEVEL_START void poseInit(const PoseLevel &level)
 {
     gCtx.sines = level.sines;
     gCtx.divTable = divTable;

@@ -432,9 +432,28 @@ int32_t verticesInsideOf(uint32_t draw)
     return gJobs[gJobOfDraw[draw] & (BODY_PIECE - 1)].inside;
 }
 
+// A cutscene's actor's (MESH_EXACT), or a push block's with that bit: the actor's with its place to the side.
+static __attribute__((section(".blockdraw"), noinline)) uint32_t actorFlags(uint32_t draw)
+{
+    const uint32_t flags = gDraws[draw].flags;
+    if (!(flags & MESH_SORTED_NEAR))
+        return flags;
+    // an actor's first draw, its root: the item's draws follow one another
+    while (draw && gDraws[draw - 1].flags == flags) {
+        draw--;
+    }
+    const int32_t* root = gXforms[draw].m;
+    const int32_t z = root[11] >> FIXED_SHIFT;
+    // twice how far from the frame's middle (faces.h facesFan's x), no farther than its edge
+    int32_t x = z > 0 ? (root[3] >> FIXED_SHIFT) * 512 / z : 0;
+    x = x < -352 ? -352 : x > 352 ? 352 : x;
+    return (flags & ~(0xFFu << MESH_ON_FLOOR_SHIFT)) | uint32_t(x * x) >> 9 << MESH_ON_FLOOR_SHIFT;
+}
+
 uint32_t verticesFlagsOf(uint32_t draw)
 {
-    return gDraws[draw].flags;
+    const uint32_t flags = gDraws[draw].flags;
+    return flags & MESH_EXACT ? actorFlags(draw) : flags;
 }
 
 int32_t verticesCountOf(uint32_t draw)
@@ -458,7 +477,7 @@ void* verticesRoomsRoom(uint32_t &bytes)
     return gRoomRotated;
 }
 
-const char* verticesInit(const VerticesLevel &level)
+LEVEL_START const char* verticesInit(const VerticesLevel &level)
 {
     gStore = (const uint8_t*)level.store;
     gMeshCount = level.store->recordCount;

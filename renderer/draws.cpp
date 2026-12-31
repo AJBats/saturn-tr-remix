@@ -84,7 +84,7 @@ void drawsRun(DrawsContext &c, DrawList &l, int32_t fills)
     l.meshCount = c.givenCount;
 }
 
-void drawsInit(const DrawsLevel &level)
+LEVEL_START void drawsInit(const DrawsLevel &level)
 {
     gCtx.anims = level.anims;
     gCtx.frames = level.frames;

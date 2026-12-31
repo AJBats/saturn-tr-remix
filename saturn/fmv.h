@@ -8,7 +8,7 @@
 void fmvPlay(const char* name, bool skippable = true);
 
 // Shows BINDATA/<name>.BIN for up to the given number of frames, or until
-// START is pressed.
+// START is pressed. Nothing if the disc hasn't it.
 void fmvPicture(const char* name, int width, int frames);
 
 #endif

@@ -339,7 +339,31 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
             return 0;
     }
     extern bool isCutsceneLevel();      // level.h
-    return isCutsceneLevel() ? FACE_GRID | MESH_SORTED_NEAR : 0;     // the actors, as Lara: or the floor cuts off their boots
+    if (!isCutsceneLevel())
+        return 0;
+    // the actors, as near as Lara or the floor cuts off their boots; those with a body, exactly among their own faces
+    enum { BODY_MESHES = 15 };
+    return FACE_GRID | MESH_SORTED_NEAR |
+           (item->type != ITEM_MUTANT_EGG_SMALL && level.models[item->type].count >= BODY_MESHES ? MESH_EXACT | uint32((item - items) & 0xFF) << MESH_ON_FLOOR_SHIFT : 0);
+}
+
+// The item as the renderer draws it. A mutant egg that waits holds its first frame: it is drawn whole in one mesh
+// (tools/diet.py egg_still), where its own model takes ten, or in one of what can show from the camera's sector.
+static __attribute__((noinline, section(".eggstill"))) void itemDrawn(render::GameItem* to, const ItemObj* item)
+{
+    memcpy(to, item, sizeof(*to));
+    if (item->type != ITEM_MUTANT_EGG_SMALL || item->visibleMask != MUTANT_EGG_WHOLE)
+        return;
+    const int32_t camera[3] = { gCameraViewPos.x, gCameraViewPos.y, gCameraViewPos.z };
+    const uint32 type = ITEM_MUTANT_EGG_STILL + render::viewEgg(uint32(item - items), camera);
+    const Model &still = level.models[type];
+    if (still.count > 0 && item->animIndex == level.models[ITEM_MUTANT_EGG_SMALL].animIndex &&
+        item->frameIndex == level.anims[item->animIndex].frameBegin)
+    {
+        to->type = type;
+        to->animIndex = still.animIndex;
+        to->visibleMask = 1;
+    }
 }
 
 void renderModel(const ItemObj* item)
@@ -356,7 +380,7 @@ void renderModel(const ItemObj* item)
     if (!c)
         return;
     render::ItemRecord &r = gItems[gItemCount++];
-    memcpy(&r.item, item, sizeof(r.item));
+    itemDrawn(&r.item, item);
     r.room = uint16(item->room - rooms);
     r.index = uint16(item - items);
     c->args[0] = item - items;
@@ -1477,7 +1501,7 @@ static bool seenAtFloor(uint32 t)
 // Where a room's brightest vertex has reached the fog's floor (shade 31, one
 // step a 256 units from FOG_MIN), water's caustics lifting it up to 3 steps;
 // no such place for a room with a face that shows there.
-static uint16 roomBlack(const Room &room)
+LEVEL_START static uint16 roomBlack(const Room &room)
 {
     for (int32 k = 0; k < room.info->quadsCount; k++)
     {
@@ -1538,7 +1562,7 @@ static bool roomsSwapped()
 static bool gTablesSwapped;     // as the rooms stood when the tables were made
 
 // The rooms' tables from rooms[] as they stand.
-static void roomTables()
+LEVEL_START static void roomTables()
 {
     gTablesSwapped = roomsSwapped();
     uint32 portals = 0, lights = 0;
@@ -1731,7 +1755,7 @@ static int32 ps1Channel(int32 v, int32 l)
 // The steps off at light 0 .. PS1_BASE for a texture of these colours used counts[c] times: the least
 // squared difference from the PlayStation's brightness as the eye sees it (luma, 77 150 29 of 256), texel
 // by texel with its dither, never lighter as the light falls (tools/planepack.py rebase_curve, the same).
-static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const uint32* counts, uint8* curve)
+LEVEL_START static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const uint32* counts, uint8* curve)
 {
     static const int32 luma[3] = { 77, 150, 29 };
     uint32 total = 0;
@@ -1785,7 +1809,7 @@ static void rebaseCurve(const uint16 (*ps1)[32], const uint16* colours, const ui
 #define TEX_ATTR_DARK_ROCK  0x0800
 #define ROCK_BASE           16
 
-static void rockCurve(const uint16* colours, const uint32* counts, int8* curve)
+LEVEL_START static void rockCurve(const uint16* colours, const uint32* counts, int8* curve)
 {
     static const int32 luma[3] = { 77, 150, 29 };
     static const int8 dither[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };
@@ -1855,7 +1879,7 @@ static uint32 pickDark(const uint32* counts, int32 k, int32 hi)
 }
 
 // The table for each darkest corner: the larger of the two errors the least.
-static void rebasePicks(const uint32* counts, uint8* picks)
+LEVEL_START static void rebasePicks(const uint32* counts, uint8* picks)
 {
     int32 k = 0;
     for (int32 i = 0; i < REBASE_PICKS; i++)
@@ -1884,7 +1908,7 @@ RebaseReport gRebaseReport;
 #else
 #define REBASE_REPORT(field) ((void)0)
 #endif
-static void rebaseInit(uint32 count)
+LEVEL_START static void rebaseInit(uint32 count)
 {
 #ifdef VRAM_STUDY
     memset(&gRebaseReport, 0, sizeof(gRebaseReport));
@@ -2125,7 +2149,7 @@ static void hueCapture(uint16_t* pixels, uint32_t count)
     asm volatile("bra 1f\n\tnop\n\t.space %O0\n1:" : : "n"(HUE_CAPTURE_PAD));
 }
 
-static void hueInit()
+LEVEL_START static void hueInit()
 {
     const bool on = gHueLoaded.on && (!planeLevel() || planeHue());
     uint8* const memory = on ? (uint8*)highAlloc(((HUE_BYTES + 3) & ~3) + sizeof(gShadeGouraud)) : nullptr;
@@ -2181,7 +2205,7 @@ static int32 hueShaded(int32 level, int32 shade)
 }
 
 #endif
-static void roomsDarkInit(uint32 count)
+LEVEL_START static void roomsDarkInit(uint32 count)
 {
     for (uint32 i = 0; i < count; i++)
     {
@@ -2310,7 +2334,7 @@ void renderFogLineSet(bool on)
 }
 #endif
 
-void renderLevelInit()
+LEVEL_START void renderLevelInit()
 {
     // Lost Valley stands open to the sky, where no face covers the frame and the
     // buffer has to be clear, and a floor on VDP2 shows only where it's clear. So
@@ -2513,10 +2537,11 @@ void renderLevelInit()
     // Palace Midas's garden (OPEN_ISSUES 437). Tihocan leaves out the faces edge on alone: a thin strip there is the
     // statues' platform's top. Every other level draws every face, and the test costs it nothing.
     // Tihocan's slivers are drawn as two triangles: the fight at its end, seen from the water
+    // Atlantis as Tihocan: its first hall, the six eggs in view
 #if defined(SLIVERS) && SLIVERS > 0
     f.edges = SLIVERS >> gLevelID & 1;      // testing
 #else
-    f.edges = gLevelID == LVL_TR1_6 ? 2 : gLevelID == LVL_TR1_7B;
+    f.edges = gLevelID == LVL_TR1_6 ? 2 : gLevelID == LVL_TR1_7B || gLevelID == LVL_TR1_10B;
 #endif
     for (int32 l = 0; l < 3; l++) {
         f.pools[l] = gDetailPoolVram[l];
@@ -2526,6 +2551,7 @@ void renderLevelInit()
     f.clear = clearCommand();
     f.vertices = gVertices;
     extern bool isCutsceneLevel();      // level.h
+    f.meshesByDepth = isCutsceneLevel();
     f.itemsAnywhere = isCutsceneLevel();    // retail draws every room's objects in a cutscene (draw.h drawCinematicRooms)
     render::frameInit(f);
 #ifndef HUE_ROWS

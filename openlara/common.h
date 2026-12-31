@@ -1259,6 +1259,8 @@ struct FixedCamera {
 #define ITEM_FLAG_MASK              (ITEM_FLAGS_MASK_ALL << ITEM_FLAGS_MASK_SHIFT)
 #define ITEM_FLAG_REVERSE           (1 << 14)
 
+#define MUTANT_EGG_WHOLE            0xFF0001FF  // the visibleMask of an egg till it hatches: the pieces its shell breaks into left out
+
 struct ItemObjInfo {
     uint8 type;
     uint8 roomIndex;
@@ -1457,11 +1459,11 @@ struct Lara;
     E( MUTANT_EGG_BIG        ) \
     E( BOAT                  ) \
     E( EARTHQUAKE            ) \
-    E( UNUSED_18             ) \
-    E( UNUSED_19             ) \
-    E( UNUSED_20             ) \
-    E( UNUSED_21             ) \
-    E( UNUSED_22             ) \
+    E( MUTANT_EGG_STILL      ) /* a small egg that waits, whole in one mesh: the packer's (tools/diet.py egg_still) */ \
+    E( MUTANT_EGG_PART_1     ) /* what of it can show from some places: as many as saturn/view_faces has for the level */ \
+    E( MUTANT_EGG_PART_2     ) \
+    E( MUTANT_EGG_PART_3     ) \
+    E( MUTANT_EGG_PART_4     ) \
     E( LARA_BRAID            ) \
     E( GLYPHS                )
 
@@ -2231,6 +2233,11 @@ struct CollisionInfo
 
     void setSide(SideType st, int32 floor, int32 ceiling);
 
+    X_INLINE bool isSteep() const
+    {
+        return abs(slantX) > 2 || abs(slantZ) > 2;
+    }
+
     X_INLINE void setAngle(int16 value)
     {
         angle = value;
@@ -2882,8 +2889,8 @@ extern uint8 gAntiCrunchWanted;
 #ifdef HUE_ROWS
 // Multiply Light, an experiment: the Remix levels on hue rows (tools/huerows.py), whose light multiplies their
 // colours as the PlayStation's does, where the disc has them (osHueRows): the Graphics item's choice, saved with
-// the game, which the next Remix level loaded takes. A level has Anti-Crunch or this, so one turned on turns the
-// other off. Make's HUE_ROWS=0 leaves all of it out, code and levels.
+// the game, which the next Remix level loaded takes. With Anti-Crunch On too, the
+// levels are a set with both. Make's HUE_ROWS=0 leaves all of it out, code and levels.
 extern uint8 gHueWanted;
 #endif
 extern uint8 gShadowsOriginal;      // the Graphics item's Shadows: retail's solid black, not every other pixel of it

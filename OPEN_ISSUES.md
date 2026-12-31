@@ -43,7 +43,7 @@ free number. A fixed issue moves to "Closed" at the bottom, with its commit.
 | 174-195 | Audio |
 | 196-204 | Numeric primitives and timing |
 | 380-382 | Audio (2026-11-29) |
-| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466, 473 | Scene look: lighting and effects |
+| 205-218, 389, 392, 395, 426-428, 439, 441, 446, 448, 462, 464, 466, 473, 490 | Scene look: lighting and effects |
 | 219-247, 251-255, 342, 379, 399, 429, 440 | Rendering: the new renderer's open work |
 | 273-279 | Production code: clean-up |
 | 402-422 | PS1 gaps (PlayStation release differences; older issues tagged too) |
@@ -617,6 +617,16 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** `tools/mesh_edits/LEVEL10B/lava.json` and `LEVEL10C/lava.json`: each side two plain triangles, split at the front's own corner (no new vertices), which both draws them as triangles and keeps a near one off the screen. Two faces more for each block of lava. Of all the levels' packed files only those two levels' .PKD and .MSH change; .MSH 48 bytes more in LEVEL10C, 112 in LEVEL10B, the textures the same.
 - Seen, Mednafen: Lara running the whole corridor, every vertical blank, main beside this: no square, no sweep. Atlantis's lava (LEVEL10B room 71) looks the same before and after from the front, its sides being against the walls.
 - Not touched: ADAM's meshes 183, 187 and 189 have triangles with the same missing cut, 16 x 16. Not looked at in the game.
+### 491. Atlantis: Lara slides off a shut trap door as off a slope
+*Severity: gameplay - Confidence: confirmed (ours, retail Saturn and PlayStation) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
+
+- Alan, 2026-12-27, playing on the Saturn: LEVEL10B's throne room (47) has two wall switches with a trap door before each. Lara can't stand on the left one (item 102), so its switch can't be thrown. The right one (item 103) is fine, and both ways lead to the same place.
+- **Cause:** ours. The floor of the shaft 2,816 under trap door 102 slopes by 3, a steep one, and Lara was given that slope on the lid. Under 103 it slopes by 2.
+- **Retail:** GetTiltType (`0600e8f0`) answers no tilt when the floor is more than 512 below her, and TestLaraSlide (`0601e404`) and LaraSlideSlope (`0601d658`) read that. The same walk in Mednafen: retail Saturn and the PlayStation's stand on 102, ours stopped at its edge.
+- **Where else:** no other trap door in the game has a steep floor under it.
+- **Fix:** `collideRoom` (`openlara/item.h`) has retail's test, and both slide checks (`openlara/lara.h`) read the tilt.
+- Mednafen: she stands on both, throws both switches, both open under her, and she slides on the steep floor below 102.
+- The rest of the game, host builds with and without the fix: the bot's 15 levels played to their ends (1,215,004 ticks) and 492 random players of up to 1,500 ticks let loose along them all came out the same.
 
 ### 489. Atlantis: pulling an underwater lever plays its sound twice
 *Severity: audible · Confidence: confirmed (ours, retail Saturn and PlayStation) · Fix: done on branch `atlantis-lever`, the lever's own sounds dropped as issue 400's were; on main 2026-12-26, Alan's OK; not run on the Saturn*
@@ -742,6 +752,32 @@ files (and PC TR1, which TRX plays) still have.
 - Cost, slowed Mednafen, the line alone changed, 30 fps in all: ledge master 25.58 to 25.78 ms, slave +0.15, VDP1 +0.52; Mines two places +0.01; Folly 0 (16,896 there costs 4.6 ms: a room of statics). LEVEL2, 3B, 7B and 10C, one spot each: 0, 30 fps (at the 7B and 10C spots the farther line drew nothing more).
 - Left: the Cistern stays at 17,408 (17 squares, the PS1 20): beside the PS1, 2026-12-28, both lightings, Alan saw no difference in distance; 17,920 costs its room 99 0.8 ms of master work for those 18 pixels. Places in flipped rooms weren't looked at. The Saturn not run.
 
+### 490. Items too dark with Multiply Light, and Atlantis's red pyramid door in Remix too
+*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation) - Fix: on main (2026-12-31, Alan's OK), in the level data; not run on the Saturn*
+
+- Alan, 2026-12-27, from a picture of the shut red door by the pyramid pool (LEVEL10B item 46): its texture looks different in ours; the tan swirls at the lower right are almost black.
+- **Cause:** 446's lights (`saturn/item_lights/`) make an item darker or brighter so that the steps the additive light takes off bring it near the PlayStation's colours. The door's went from 216 to 226, darker; its mesh is darkest at that corner, so the dim swirls fell to black. Multiply Light's levels took the same lights, though the light multiplies there as on the PlayStation.
+- **Fix:** the door keeps 216 in Remix, by hand (`tools/itemlight.py --fit` keeps lines marked "by hand"). Multiply Light's levels leave 446's lights out (`tools/pack_hue.py`). No game code changed.
+- **Multiply Light over the 656 items with a light of their own** (worked out from the level data, near, mean brightness against the PlayStation's): 117 were more than 8 of 255 off, the worst 33 (the red door's line already at 216); now none, 1.0 off on average, the worst 5.4. The same door in pictures at four lights is within 2.2 of the PlayStation's.
+- Retail Saturn draws this door brighter than the PlayStation does; not looked into.
+### 495. With Multiply Light, single walls and floors shaded wrong: a speckled bright strip of floor in the Caves
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL1 room 21 (the pillared hall), Lara about 7680, 3840, 57177 facing 0x8000. The far floor tiles are speckled and lighter, with a hard edge to the next ones.
+- **Cause:** a dark corner moves its texels down their colour row, and those that reach the row's first entry stay there: too bright, or black on a row that ends in black. 488's and 498's fixes were for the coarse rows only; most faces are on the fine ones, whose steps are half as long.
+- **Fix (faces.h HUE_REACH):** the packer gives each room texture one of four limits, how low a corner's red may go on the fine rows, by the least error over the texture's own faces in the level (`huerows.reaches`). A face past its limit takes a darker strength instead. This replaces 488's HUE_ROOM and 498's ROOM_LOSS. The levels must be packed again.
+- Every dry quad of the 16 levels, modelled (94317): off by more than 15% at a corner, 6.9% before, 3.0% after; by more than 25%, 1.1% and 0.5%; 0.7% of them more than 8 points worse than before.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone in three views; 508 views in 15 levels, the area of texels run out to black 46% less, more of it in 52 views, nothing wrong to see in the eight of those looked at; the lava room of 498, 756 views, less black than with 498's own fix.
+- Cost, Mednafen with the caches modelled, 9 spots in the Caves and Atlantis: no lower frame rate; the slave -0.5 to +0.5 ms, +1.0 ms at one (LEVEL10B room 9 at 60928, 10240, 36352, facing 0x4000, the master +0.9 ms there).
+
+### 498. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
+
+- Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL10B room 87 with the pillars out (room 88's switch pulled), Lara at 50308, -5120, 44544 looking at the wall by the pillar. The strip comes and goes as the camera tilts.
+- **Cause:** what 488's fix left. The wall's texture was given room for 1 strength, as 24% of its texels are past full at 2 and 12% was the most allowed; the face needs 2.
+- **Fix (ROOM_LOSS, `tools/pack_hue.py`):** the room goes by the light lost, no more than one entry (a tenth) a texel on average at the brightest corner. Data only: the levels must be packed again, no code changed.
+- Seen, Mednafen, New Order 5 against the same with the fix: the strip gone; 756 views from the ledge and a pillar, black added on the turning crystal alone in the worst four; 508 views in 15 levels, 456 the same to the pixel, no face with more black, 62 views with less.
+
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
 
@@ -817,6 +853,15 @@ files (and PC TR1, which TRX plays) still have.
 - 67 of the 68 crystals from up to 8 sides, 275 views, computed: against the PlayStation's way, contrast with what is behind them off by 4.5 before, 3.1 after; in the 77 darkest views 3.3 before, 2.0 after.
 - In the game beside the PlayStation: LEVEL8C rooms 40, 15 and 21, LEVEL6 room 7, LEVEL5 room 27, and LEVEL8B room 59 for a bright one.
 - Still dark: LEVEL8C room 21, as on the PlayStation, and room 15, where the PlayStation's has brighter glints.
+### 496. The last cutscene with Natla: her clothes flicker
+*Severity: visible - Confidence: confirmed (Mednafen; Alan saw it on the Saturn) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
+
+- Alan, 2026-12-28, New Order 5 on the Saturn: the cutscene after Atlantis (CUT4), "a flickering mess on her clothing".
+- **Cause:** the new order's. It sorts a face by two of its corners, into buckets 19.5 units deep, and had dropped main's order by depth inside a bucket: her skirt's, sleeves' and fringe's faces swapped from frame to frame.
+- **Fix:** in cutscenes, characters with a body (15 meshes or more; not the egg or the altars) have their own faces sorted exactly, by the middle of all corners (`facesMeshExact`, `renderer/blocks.cpp`), and each face up to 96 units farther or nearer than that, as fitted offline to the scene's own frames (`tools/facedepths.py`, `saturn/face_depths/`). It sits in unused bits of the face records.
+- Pixels off a frame, Natla, her two worst shots: the new order 286 and 404, main's rule on the same frames 146 and 295, now 123 and 156. Lara and Natla over the whole scene: 259 to 131. The other cutscenes' characters: CUT1 585 to 321, CUT2 57 to 30, CUT3 99 to 70, against the new order's rule worked out on the same frames.
+- What is left: the skirt and her thighs run through each other, which no order of whole faces draws right.
+- Cost, Mednafen slowed to the Saturn: at most some 5 ms of the slave in CUT4 (camera frame 1191), 30 fps, with 12 ms or more idle on both; CUT1, the heaviest, 30 fps at four places. The other levels' data doesn't change; their speed wasn't measured.
 
 ### 481. Red shadows under water
 *Merged b784896 (2026-12-26), Alan chose the milder strength: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*
@@ -4791,6 +4836,8 @@ lever · Audit: CAM-13*
 ### 165. The ending sequence differs
 *Closed 2026-11-17: 7d97d09, 99f7f6a (the credits' width). Seen in Mednafen: END (no skipping), the credits 15 s, CORELOGO, CAFE, then the title.*
 
+*2026-12-27, Alan's call: the PlayStation's ending pictures. THE END (its DELDATA/END.RAW, `tools/ps1picture.py`), then the credits, 5 s each at full after 30 vblanks up (`80028ad0`, `800551b0`), in place of retail Saturn's credits alone for 15 s; CORELOGO and CAFE still follow. A disc made without the PlayStation's has the credits alone, 5 s. Seen in Mednafen, both discs: 301 vblanks at full a picture. Not run on the Saturn.*
+
 *Severity: visible · Confidence: confirmed · Fix: small · Audit: INV-28*
 
 - **Retail:** `060163d8` case 15, and the ending (`06016bac`).
@@ -5257,6 +5304,8 @@ SND-10*
 
 ### 156. The bonus game after finishing is missing
 *Closed 2026-11-17: as retail, e77434b; checked in the host through the Pyramid's end into a bonus Vilcabamba.*
+
+*2026-12-28, Alan's asks, on main 2026-12-31: every gun from the Caves on, as the PlayStation (its statistics, 80028228, redo levels 1-15 once the Pyramid is finished; retail Saturn's 06016558 only sets the flag, so its Caves stay pistols only). The title's Start Game page has New Game+ on up and down once the game has been finished, with an arrow beside the name; Start Game is always a normal game. Finished is bit 7 of the save's `shadows` byte, in every save made since, and an older save with the bonus game counts. Mednafen, over a power-off: a New Game+ save, a normal save made after finishing, an older finished save, and an unfinished one (no choice shown). "Save Game?" answered No at the end: the save already there gets that bit alone (osMarkFinished), its level and position kept; with no save nothing is written. Mednafen, down the Pyramid's real last slope and over a power-off: No with a crystal save (position and health as saved, New Game+ offered), No with a level-end save, No with none, and Yes. The prompt comes after the statistics, before the film, as retail's; at a level's end it ignores A for its first second (SAVE_WAIT), as a second quick press for the statistics answered it Yes unseen; with no backup memory chosen at boot it does not come.*
 
 *Severity: gameplay · Confidence: confirmed (decoded) · Fix: medium · Audit:
 INV-19*

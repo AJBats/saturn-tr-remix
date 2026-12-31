@@ -124,17 +124,23 @@ extern uint8_t gRebasePicks[REBASE_CLASSES][REBASE_PICKS] asm("_gRebasePicks");
 struct HueRow
 {
     uint32_t delta;                 // +0 the fine tables' distance from the coarse, in 8 bytes
-    int32_t limit;                  // +4 the darkest corner's shade or code still fine (-1: none)
+    uint32_t next;                  // +4 the row of the next strength, from this (0: the last)
     uint32_t fine;                  // +8 the fine words, from this
-    int32_t flat;                   // +12 fine corners at most this many entries apart draw their mean through a
-                                    //     copy of the colour table (coarse: 1)
+    uint8_t limit[4];               // +12 by HUE_REACH: the darkest corner's shade or code still fine
 };
-// A room texture's colour table address on a hue level holds in its low 2 bits, which are 0 otherwise, how far its
-// colours may go up their rows before they are cut at full: HUE_ROOM x 4 entries, a strength each (tools/pack_hue.py).
-// On the coarse words, with the darkest corner's red at HUE_DARK_RED or less, where texels would run out below their row's
-// first entry and go black, the face takes that many strengths darker and its brightest corner moves them up.
-#define HUE_ROOM        3
-#define HUE_DARK_RED    8       // of gouraud's 16 for none
+// Texels a corner's red would take below their row's first entry stay on it: too bright, or black on a row that ends
+// there. So a room texture's colour table address on a hue level holds in its low 2 bits, 0 otherwise, how low the red may
+// go on the fine words: HUE_LEAST_RED(reach) (tools/pack_hue.py picks it, huerows.py face_words goes by these rules too).
+// A face whose darkest corner's is lower takes darker strengths until it isn't, its brightest corner moving the
+// texels up instead, to HUE_FINE_RED at most; if that isn't enough, the coarse words, where it takes darker strengths while
+// the darkest corner's red is HUE_DARK_RED or less and the brightest's stays within HUE_COARSE_RED.
+#define HUE_REACH       3
+#define HUE_LEAST_RED(reach)    (1 + 4 * (reach))   // of gouraud's 16 for none
+#define HUE_FINE_RED    28
+#define HUE_COARSE_RED  24
+#define HUE_DARK_RED    8
+#define HUE_FINE_FLAT   2       // fine corners at most this many entries apart draw their mean through a copy of the
+                                // colour table (coarse: 1)
 #define HUE_ROW_BYTES(n)    (sizeof(render::HueRow) + (n) * 2 * 2)
 #define HUE_BYTES       (HUE_ROWS_EACH * (HUE_ROW_BYTES(HUE_CODES) + HUE_ROW_BYTES(ROOM_SHADES)) + \
                          (HUE_CODES + ROOM_SHADES + 2 * HUE_HEADER) * 4 + ROOM_SHADES)
@@ -206,6 +212,8 @@ struct FaceSet
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 #define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 #define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
+#define QUAD_DEPTH_SHIFT    5       // ... or, of a cutscene's actor's, how much farther than its middle it is sorted, a signed
+                                    // byte (facesMeshExact; a triangle's in FaceTriangle.spare)
 #define QUAD_END(half, corner)  (((half) >> (5 + 2 * (corner))) & 3)    // ... and whether a corner is on the side's upright
                                     // edge at the low (1) or high (2) end of the mesh's bounds along the side
 
@@ -362,6 +370,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
                                     // floor's face she stands on, as the rooms' list has it (saturn/render.cpp floorPlace). The shadow goes
                                     // right after it, her boots and shins no farther than right after the shadow
 #define MESH_PLACE_BITS     0x3FF
+#define MESH_EXACT          16u     // ... a cutscene's actor, whose faces are sorted among themselves exactly (facesMeshExact): in the
+                                    // 8 bits its item, for the faces half of what its place to the side adds to OT_FAN (verticesFlagsOf)
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
 #define BEHIND_BELOW        2
@@ -736,6 +746,10 @@ void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandL
 // the last made on top. linkBase: where the link field of the command VDP1 would link to as 0 lies.
 #define JOIN_PAIRS  ((OT_BUCKETS + 1) / 2)
 static_assert(JOIN_PAIRS % 4 == 0 && OT_LEAD == 22 && OT_MESH_LEAD == 14, "facesjoin.s: two pairs at a time in each half, and its leads");
+// ... or, in a cutscene (FrameLevel.meshesByDepth), the meshes' faces of a bucket by their places in it, the low bits of
+// their commands' last words (facesMeshExact).
+extern "C" uint16_t* facesJoinPairsByDepth(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
+                                           uint32_t pairs);
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
 
