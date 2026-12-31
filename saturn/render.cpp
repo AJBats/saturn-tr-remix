@@ -10,7 +10,7 @@
 #include "platform.h"
 #include "pose.h"
 #include "rooms.h"
-#include "ringsort.h"
+#include "ring.h"
 #include "roomstream.h"
 #include "textures.h"
 #include "vertices.h"
@@ -382,6 +382,37 @@ __attribute__((noinline, section(".itemsight"))) void renderModelTween(const Ite
 }
 #endif
 
+// The place in the level's orders (tools/ringorder.py section) of the one for the item under the matrix on top, or 0:
+// by its frame once it opens, else by which eighth of a turn round it the camera is in.
+static const uint16* gRingTable;    // in VDP2's VRAM with the ring's meshes: read here before they're copied (ringCopy)
+
+static __attribute__((section(".blockdraw"), noinline, optimize("Os"))) int32 ringOrder(const ItemObj* item)
+{
+    const uint16* at = gRingTable;
+    for (int32 left = at ? *at++ : 0; left; left--)
+    {
+        const int32 opens = at[0] & 0xFF;
+        const uint16* const open = at + 9;
+        if (at[0] >> 8 != item->type)
+        {
+            at = open + 2 * opens;
+            continue;
+        }
+        const int32 frame = item->frameIndex - level.anims[item->animIndex].frameBegin;
+        for (int32 i = 0; frame && i < opens; i++)
+        {
+            if (frame <= open[2 * i])
+                return open[2 * i + 1];
+        }
+        const Matrix &m = matrixGet();
+        // its first two rows 0.82 long (the focal length's), so half as much again
+        const int32 tx = (m.e03 + (m.e03 >> 1)) >> FIXED_SHIFT, ty = (m.e13 + (m.e13 >> 1)) >> FIXED_SHIFT, tz = m.e23 >> FIXED_SHIFT;
+        const int32 x = -(m.e00 * tx + m.e10 * ty + m.e20 * tz), z = -(m.e02 * tx + m.e12 * ty + m.e22 * tz);
+        return at[1 + ((x < 0) | (z < 0) << 1 | ((x < 0 ? -x : x) < (z < 0 ? -z : z)) << 2)];
+    }
+    return 0;
+}
+
 void renderModelUnder(const ItemObj* item)
 {
     if (gItemCount == MAX_DRAW_ITEMS || gGivenCount == MAX_GIVEN)
@@ -400,7 +431,7 @@ void renderModelUnder(const ItemObj* item)
     l.view[0] = int16(gLightView.x);
     l.view[1] = int16(gLightView.y);
     l.view[2] = int16(gLightView.z);
-    l.pad = 0;
+    l.pad = ringOrder(item);
     c->args[0] = -1;
     c->args[1] = ++gGivenCount;
 }
@@ -2605,18 +2636,19 @@ static void ringLevel(uint8* store)
     const render::MeshStore* s = (const render::MeshStore*)store;
     gRing = osRingMeshes(gRingBytes);
     gRingIn = false;
-    render::gRingSorts = true;
+    gRingTable = !s->ring ? nullptr : gRing ? (const uint16*)gRing : (const uint16*)(store + s->ring);
+    render::gRingOrders = (const uint8*)gRingTable;
     if (!gRing)
         return;
     uint32_t room;
     const uint32 at = uint32(render::verticesRoomsRoom(room));
-    render::gRingSorts = gRingBytes + sizeof(render::RingSort) <= room;     // the ring's frames sort in its end
     if (gRingBytes > room)
     {
         crashLog("RING", gRingBytes);
         while (1);  // TODO error screen
     }
     ringCopy();
+    render::gRingOrders = (const uint8*)at;
     // an offset from the store, past its end or before its start
     const uint32 move = at - (uint32(store) + s->ring);
     uint32* records = (uint32*)(store + s->records);

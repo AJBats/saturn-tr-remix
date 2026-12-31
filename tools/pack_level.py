@@ -98,6 +98,7 @@ import crystalart  # noqa: E402
 import diet  # noqa: E402
 import facepack  # noqa: E402
 import faceorder  # noqa: E402
+import ringorder  # noqa: E402
 import itemtables  # noqa: E402
 import lightfix  # noqa: E402
 import sfx  # noqa: E402
@@ -3767,8 +3768,22 @@ def ring_meshes(lvl):
     return mine - others
 
 
+def ring_orders(lvl, meshes):
+    """The orders the faces of the inventory's items are drawn in (ringorder.section)."""
+    names = {t: n for n, t in ITEM.items() if n.startswith("INV_") and n not in ringorder.NEVER}
+    items = [(m["type"], meshes[m["start"]:m["start"] + m["count"]]) for m in lvl.models if m["type"] in names]
+    if not items:
+        return b""
+    out, without = ringorder.section(items)
+    if without:
+        raise ValueError(f"{lvl.name}: no order in tools/ringorder.txt for {', '.join(names[t] for t in without)}: "
+                         "python -I tools/ringorder.py")
+    print(f"{lvl.name}: {len(out)} bytes of orders for {len(items)} items of the inventory's")
+    return out
+
+
 def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=(), reach=(), view=b"", ring=(),
-               doors=(), nudges=None):
+               doors=(), nudges=None, orders=b""):
     """The packed level's meshes as the renderer reads them (meshstore.py):
     records, each level mesh's in order (Packer.mesh_records), each different
     one once, with the level's mesh indices to them; crystal: what makes the
@@ -3783,7 +3798,8 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     MeshPlant: a count and a pad, then each one's); reach: the statics reaching through a portal of their room
     (Packer.reach: room << 8 | index and the room beyond, a count first) and the doors that do (doors_reach_out, their
     count second, their pairs after); view: viewfaces.section's; ring: ring_meshes',
-    whose records go last unless something else draws them too; nudges: Packer.nudges."""
+    whose records go last unless something else draws them too; nudges: Packer.nudges; orders:
+    ring_orders'."""
     counts = struct.unpack_from(">I14H", data, 0)[1:]
     offsets = struct.unpack_from(">35I", data, 32)
     place = {}
@@ -3813,7 +3829,7 @@ def mesh_store(data, records, crystal=None, far=(), dry=None, mips=(), plants=()
     alone = {index[i] for i in ring} - drawn
     return meshstore.build(list(place), index, textures, palette, TEXTURE_PMOD,
                            crystal(index, data) if crystal else b"", bodies, by_record, panels, small, out, view,
-                           alone, nudges)
+                           alone, nudges, orders)
 
 
 def write_mesh_record(out, name, center, radius, vertices, normals, intensities, quads, tris, cards=(), back=0,
@@ -4087,7 +4103,8 @@ def main():
     for row in report or ():
         print("waterline: %s joint %d, mesh %d: %d points, %d above the water, %d that cross it" % row)
     store = mesh_store(data, packer.records, packer.crystal_section, packer.far, dry, packer.mips, packer.plants,
-                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl), packer.nudges)
+                       packer.reach, packer.view_faces, ring_meshes(lvl), doors_reach_out(lvl), packer.nudges,
+                       ring_orders(lvl, packer.meshes))
     with trsat.write_new(os.path.splitext(out_path)[0] + ".MSH") as f:
         f.write(store)
     print(f"{name}: {len(data)} bytes -> {out_path}, {len(packer.textures.blob)} bytes -> {tex_path}, "

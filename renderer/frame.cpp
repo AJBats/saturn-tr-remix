@@ -5,7 +5,7 @@
 #include "bodies.h"
 #include "pose.h"
 #include "rooms.h"
-#include "ringsort.h"
+#include "ring.h"
 #include "vertices.h"
 #include "dsp.h"
 #include "hw.h"
@@ -1041,9 +1041,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     if (posed && calls->inventory)
     {
         gMeshList.shade = nullptr;
-        if (gRingSorts)
+        if (gRingOrders)
         {
-            ringDraws(list, sets, s.masterWait);
+            ringDraws(list, calls->matrixLights, sets, s.masterWait);
             drawCount = 0;
         }
     }
