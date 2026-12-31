@@ -212,6 +212,8 @@ struct FaceSet
 #define QUAD_UPRIGHT        1       // a quad that is no card: its plane stands upright in its mesh
 #define QUAD_SIDE(half)     (((half) >> 1) & 7)     // ... on this side of the mesh's bounds: 1 -x, 2 +x, 3 -z, 4 +z (0 none)
 #define QUAD_LOW            16      // ... such a quad wholly in the lower half of the mesh's height
+#define QUAD_DEPTH_SHIFT    5       // ... or, of a cutscene's actor's, how much farther than its middle it is sorted, a signed
+                                    // byte (facesMeshExact; a triangle's in FaceTriangle.spare)
 #define QUAD_END(half, corner)  (((half) >> (5 + 2 * (corner))) & 3)    // ... and whether a corner is on the side's upright
                                     // edge at the low (1) or high (2) end of the mesh's bounds along the side
 
@@ -364,6 +366,8 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
 #define MESH_AS_ONE         8u      // ... that for all her parts by one number, the list's heads moved once for the run
                                     // of them (frame.cpp frameLead): her feet stand on the shadow, the rest goes along
+#define MESH_EXACT          16u     // ... a cutscene's actor, whose faces are sorted among themselves exactly (facesMeshExact): in the
+                                    // 8 bits its item, for the faces half of what its place to the side adds to OT_FAN (verticesFlagsOf)
 #define BEHIND_FOOT         1
 #define BEHIND_HIGH         1
 #define BEHIND_BELOW        2
@@ -738,6 +742,10 @@ void facesOtherFan(const Face* face, const Vertex* half, int32_t depth, CommandL
 // the last made on top. linkBase: where the link field of the command VDP1 would link to as 0 lies.
 #define JOIN_PAIRS  ((OT_BUCKETS + 1) / 2)
 static_assert(JOIN_PAIRS % 4 == 0 && OT_LEAD == 22 && OT_MESH_LEAD == 14, "facesjoin.s: two pairs at a time in each half, and its leads");
+// ... or, in a cutscene (FrameLevel.meshesByDepth), the meshes' faces of a bucket by their places in it, the low bits of
+// their commands' last words (facesMeshExact).
+extern "C" uint16_t* facesJoinPairsByDepth(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
+                                           uint32_t pairs);
 extern "C" uint16_t* facesJoinPairs(CommandList* rooms, CommandList* meshes, uint8_t* linkBase, uint16_t* field,
                                     uint32_t pairs);
 

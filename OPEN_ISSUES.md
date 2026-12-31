@@ -739,7 +739,6 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
-<<<<<<< HEAD
 ### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
 *Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
 
@@ -761,7 +760,6 @@ files (and PC TR1, which TRX plays) still have.
 - **Fix:** the door keeps 216 in Remix, by hand (`tools/itemlight.py --fit` keeps lines marked "by hand"). Multiply Light's levels leave 446's lights out (`tools/pack_hue.py`). No game code changed.
 - **Multiply Light over the 656 items with a light of their own** (worked out from the level data, near, mean brightness against the PlayStation's): 117 were more than 8 of 255 off, the worst 33 (the red door's line already at 216); now none, 1.0 off on average, the worst 5.4. The same door in pictures at four lights is within 2.2 of the PlayStation's.
 - Retail Saturn draws this door brighter than the PlayStation does; not looked into.
-=======
 ### 495. With Multiply Light, single walls and floors shaded wrong: a speckled bright strip of floor in the Caves
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
 
@@ -779,7 +777,6 @@ files (and PC TR1, which TRX plays) still have.
 - **Cause:** what 488's fix left. The wall's texture was given room for 1 strength, as 24% of its texels are past full at 2 and 12% was the most allowed; the face needs 2.
 - **Fix (ROOM_LOSS, `tools/pack_hue.py`):** the room goes by the light lost, no more than one entry (a tenth) a texel on average at the brightest corner. Data only: the levels must be packed again, no code changed.
 - Seen, Mednafen, New Order 5 against the same with the fix: the strip gone; 756 views from the ledge and a pillar, black added on the turning crystal alone in the worst four; 508 views in 15 levels, 456 the same to the pixel, no face with more black, 62 views with less.
->>>>>>> black-rows
 
 ### 488. With Multiply Light, black jagged parts on dark walls that come and go with her distance
 *Severity: visible - Confidence: confirmed (Mednafen) - Fix: merged (black-squares, 2026-12-26) with Alan's OK; not run on the Saturn*
@@ -856,6 +853,15 @@ files (and PC TR1, which TRX plays) still have.
 - 67 of the 68 crystals from up to 8 sides, 275 views, computed: against the PlayStation's way, contrast with what is behind them off by 4.5 before, 3.1 after; in the 77 darkest views 3.3 before, 2.0 after.
 - In the game beside the PlayStation: LEVEL8C rooms 40, 15 and 21, LEVEL6 room 7, LEVEL5 room 27, and LEVEL8B room 59 for a bright one.
 - Still dark: LEVEL8C room 21, as on the PlayStation, and room 15, where the PlayStation's has brighter glints.
+### 496. The last cutscene with Natla: her clothes flicker
+*Severity: visible - Confidence: confirmed (Mednafen; Alan saw it on the Saturn) - Fix: on branch cutscene-sort, not merged; not run on the Saturn*
+
+- Alan, 2026-12-28, New Order 5 on the Saturn: the cutscene after Atlantis (CUT4), "a flickering mess on her clothing".
+- **Cause:** the new order's. It sorts a face by two of its corners, into buckets 19.5 units deep, and had dropped main's order by depth inside a bucket: her skirt's, sleeves' and fringe's faces swapped from frame to frame.
+- **Fix:** in cutscenes, characters with a body (15 meshes or more; not the egg or the altars) have their own faces sorted exactly, by the middle of all corners (`facesMeshExact`, `renderer/blocks.cpp`), and each face up to 96 units farther or nearer than that, as fitted offline to the scene's own frames (`tools/facedepths.py`, `saturn/face_depths/`). It sits in unused bits of the face records.
+- Pixels off a frame, Natla, her two worst shots: the new order 286 and 404, main's rule on the same frames 146 and 295, now 123 and 156. Lara and Natla over the whole scene: 259 to 131. The other cutscenes' characters: CUT1 585 to 321, CUT2 57 to 30, CUT3 99 to 70, against the new order's rule worked out on the same frames.
+- What is left: the skirt and her thighs run through each other, which no order of whole faces draws right.
+- Cost, Mednafen slowed to the Saturn: at most some 5 ms of the slave in CUT4 (camera frame 1191), 30 fps, with 12 ms or more idle on both; CUT1, the heaviest, 30 fps at four places. The other levels' data doesn't change; their speed wasn't measured.
 
 ### 481. Red shadows under water
 *Merged b784896 (2026-12-26), Alan chose the milder strength: water's rooms draw their stone with its red held to 16 of 31 (tools/pack_level.py WET_CAP)*

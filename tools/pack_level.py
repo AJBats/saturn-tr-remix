@@ -2477,6 +2477,7 @@ class Packer:
             print(f"{lvl.name}: {ordered} meshes' faces in the order of tools/faceorder.txt")
         faceorder.lengthen(lvl, self.meshes, TRIANGLE_VARIANT)
         cut_statics(lvl, self.meshes)
+        facepack.read_face_depths(lvl.name)
         trim_statics(lvl, self.meshes)
         part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
