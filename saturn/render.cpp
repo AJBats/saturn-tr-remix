@@ -470,7 +470,7 @@ static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorAt(cons
     return item->room->getRoom(x, floor - 16, z)->getSector(x, z)->getFloor(x, floor - 16, z);
 }
 
-// The middle, from the item's place, of the nearest to the camera of the floor's squares Lara's shadow, or a pickup, lies on,
+// The middle of the nearest to the camera of the floor's squares Lara's shadow, or a pickup, lies on,
 // whole or in the four pieces a near one is drawn in (faces.h NEAR_SPLIT): sorted by it, that square would be drawn over
 // the thing. Returns how much nearer to the camera along the floor it is, 0 if none is.
 static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
@@ -482,44 +482,37 @@ static __attribute__((section(".blockdraw"), noinline, cold)) int32 floorNearest
     }
     const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
     const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
-    to.x = to.y = to.z = 0;
-    if (!length)
-        return 0;
     int32 nearest = -0x7FFFFFFF;
     for (int32 size = 1024; size >= 512; size >>= 1)
     {
         // the middle of hers, and the ones beside it that the shadow reaches into on the camera's side
         const int32 half = size >> 1;
-        const int32 sx = (px & -size) + half - px, sz = (pz & -size) + half - pz;
-        const int32 dx = cx > 0 ? (sx + half < REACH ? size : 0) : (sx - half > -REACH ? -size : 0);
-        const int32 dz = cz > 0 ? (sz + half < REACH ? size : 0) : (sz - half > -REACH ? -size : 0);
+        const int32 mx = (px & -size) + half, mz = (pz & -size) + half;
+        const int32 dx = cx > 0 ? (mx + half - px < REACH ? size : 0) : (px - mx + half < REACH ? -size : 0);
+        const int32 dz = cz > 0 ? (mz + half - pz < REACH ? size : 0) : (pz - mz + half < REACH ? -size : 0);
         for (int32 i = 0; i < 4; i++)
         {
-            const int32 x = sx + (i & 1 ? dx : 0), z = sz + (i & 2 ? dz : 0);
-            const int32 towards = x * cx + z * cz;
+            const int32 x = mx + (i & 1 ? dx : 0), z = mz + (i & 2 ? dz : 0);
+            const int32 towards = (x - px) * cx + (z - pz) * cz;
             if (towards <= nearest)
                 continue;
-            const int32 wx = px + x, wz = pz + z;
-            if (((wx ^ px) | (wz ^ pz)) >> 10)
-            {
-                // a square her floor goes on into, not a step's: as high where it's nearest to her
-                const int32 height = floorAt(item, floor, X_CLAMP(px, wx & ~1023, wx | 1023), X_CLAMP(pz, wz & ~1023, wz | 1023));
-                if (abs(height - floor) > STEP)
-                    continue;
-            }
+            // a square her floor goes on into, not a step's: as high where it's nearest to her
+            const int32 height = floorAt(item, floor, X_CLAMP(px, x & ~1023, x | 1023), X_CLAMP(pz, z & ~1023, z | 1023));
+            if (i && abs(height - floor) > STEP)
+                continue;
             nearest = towards;
-            to.x = wx - item->pos.x;
-            to.z = wz - item->pos.z;
+            to.x = x;
+            to.z = z;
         }
     }
-    return nearest / length;
+    return nearest / (length | 1);
 }
 
 // The bucket of the floor's face that Lara stands on, as the rooms' list has it (renderer/faces.h facesFan, MESH_ON_PLACE):
-// from its middle, 'to' from the floor at her place. 0: behind the camera, or past what the flags hold.
-static __attribute__((section(".blockdraw"), noinline, cold)) uint32 floorPlace(const ItemObj* item, int32 floor, const vec3i &to)
+// from its middle, to. 0: behind the camera, or past what the flags hold.
+static inline uint32 floorPlace(const vec3i &to)
 {
-    const int32 dx = item->pos.x + to.x - gCameraViewPos.x, dy = floor + to.y - gCameraViewPos.y, dz = item->pos.z + to.z - gCameraViewPos.z;
+    const int32 dx = to.x - gCameraViewPos.x, dy = to.y - gCameraViewPos.y, dz = to.z - gCameraViewPos.z;
     const int16* v = gViewRotation;
     const int32 depth = (v[6] * dx + v[7] * dy + v[8] * dz) >> FIXED_SHIFT;
     if (depth < 64)
@@ -540,10 +533,12 @@ static __attribute__((section(".blockdraw"), noinline, cold)) void laraPlace(con
     if (++turn & 1)
     {
         floorNearest(item, floor, to);
-        const int32 rise = floorAt(item, floor, item->pos.x + to.x, item->pos.z + to.z) - floor;
-        to.y = abs(rise) <= 512 ? rise : 0;     // its middle, where it slopes
+        to.y = floorAt(item, floor, to.x, to.z);    // its middle, where it slopes
+        if (abs(to.y - floor) > 512) {
+            to.y = floor;
+        }
     }
-    const uint32 place = floorPlace(item, floor, to);
+    const uint32 place = floorPlace(to);
     c->flags |= place;
     if (floor - item->pos.y < OFF_FLOOR && c[-1].flags & MESH_AS_ONE) {
         c[-1].flags |= place;
