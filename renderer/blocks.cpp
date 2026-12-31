@@ -318,19 +318,6 @@ static void facesMeshPartly(const FaceSet* set, const Vertex* vertices, uint32_t
     list->tails -= by;
 }
 
-// ... so many buckets nearer, but no farther than the lists reach: a shadow's eight corners' nearest bucket on from
-// their start.
-BLOCK_CODE
-static int32_t bucketsReached(const Vertex* vertices, int32_t on)
-{
-    int32_t first = on;
-    for (uint32_t i = 0; i < 8; i++) {
-        const int32_t to = facesFan(vertices + i, vertices + i) + OT_MESH_LEAD - MESH_NUDGE;
-        first = to < first ? to : first;
-    }
-    return max(first, MESH_SORTED_BUCKETS);
-}
-
 // Lara's parts come here each frame, so it is short, and apart from the others' work and their stack.
 BLOCK_CODE
 void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags)
@@ -361,19 +348,8 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         return;
     }
     int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
-    if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF)
-    {
-        // a corner this deep lies that far on from the lists' start wherever it is on the frame: 19.5 units a bucket or fewer
-        const int32_t deep = on * 20;
-        by = -max(on, MESH_SORTED_BUCKETS);
-        for (const Vertex* v = vertices; v != vertices + 8; v++)
-        {
-            if (v->z < deep)
-            {
-                by = -bucketsReached(vertices, on);
-                break;
-            }
-        }
+    if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF) {
+        by = -on;
     }
     list->heads += by;
     list->tails += by;

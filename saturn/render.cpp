@@ -504,6 +504,32 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 floorPlace(const 
     return place <= MESH_PLACE_BITS ? MESH_ON_PLACE | place << MESH_ON_FLOOR_SHIFT : 0;
 }
 
+// Lara's shadow's call c, and her model's before it, given her floor's bucket. Its square is looked up every other frame,
+// its place every frame. Not for her boots when she's off the floor: they may hang behind a ledge between it and the camera.
+static __attribute__((section(".blockdraw"), noinline)) void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
+{
+    enum { OFF_FLOOR = 192 };
+    static uint32 turn;
+    static vec3i to;
+    if (++turn & 1)
+    {
+        floorNearest(item, floor, to);
+        // its middle's height, where it slopes
+        const int32 x = item->pos.x + to.x, z = item->pos.z + to.z;
+        const Sector* sector = item->room->getRoom(x, floor - 16, z)->getSector(x, z);
+        if (sector->floorIndex)
+        {
+            const int32 height = sector->getFloor(x, floor - 16, z);
+            to.y = abs(height - floor) <= 512 ? height - floor : 0;
+        }
+    }
+    const uint32 place = floorPlace(item, floor, to);
+    c->flags |= place;
+    if (floor - item->pos.y < OFF_FLOOR && c[-1].flags & MESH_AS_ONE) {
+        c[-1].flags |= place;
+    }
+}
+
 // A pickup's sprite, the last call made: before the middle of its square of the floor as Lara's shadow is, or the
 // near half of the square covers what of it hangs below its place. Seen from under that floor, which then isn't
 // drawn, it goes farther instead: behind the front of the ledge it lies on.
@@ -528,28 +554,7 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         // sorted as what casts it
         c->flags |= c[-1].flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR) ? c[-1].flags & (FACE_GRID | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_BEHIND) : 0;
         if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
-            // the floor's square is looked up every other frame, its place every frame. Not for her boots when she's off
-            // the floor: they may hang behind a ledge between it and the camera
-            enum { OFF_FLOOR = 192 };
-            static uint32 turn;
-            static vec3i to;
-            if (++turn & 1)
-            {
-                floorNearest(item, floor, to);
-                // its middle's height, where it slopes
-                const int32 x = item->pos.x + to.x, z = item->pos.z + to.z;
-                const Sector* sector = item->room->getRoom(x, floor - 16, z)->getSector(x, z);
-                if (sector->floorIndex)
-                {
-                    const int32 height = sector->getFloor(x, floor - 16, z);
-                    to.y = abs(height - floor) <= 512 ? height - floor : 0;
-                }
-            }
-            const uint32 place = floorPlace(item, floor, to);
-            c->flags |= place;
-            if (floor - item->pos.y < OFF_FLOOR && c[-1].flags & MESH_AS_ONE) {
-                c[-1].flags |= place;
-            }
+            laraPlace(item, floor, c);
         }
         c->args[0] = floor;
         c->args[1] = size;

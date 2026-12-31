@@ -409,6 +409,66 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 #define LEAD_FLAGS  (FACE_GRID | FACE_ON_TOP | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_AS_ONE)
 #define LEAD_ASKED  (FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE)
 
+// Her shins and boots (her model's joints 2, 3, 5, 6): none of a mesh's corners farther than right after the floor she
+// stands on (faces.h MESH_ON_PLACE), or the floor's near half, sorted by its middle, would be drawn over them. Their
+// depths have no other use once projected.
+#define FEET_JOINTS 0x6Cu
+#define FEET_END    7
+
+// The draws whose vertices are projected before their faces are made: each
+// half's code then stays in the 4 KB cache from draw to draw, where a draw's
+// two halves in turn put each other's out.
+#ifndef DRAWS_AHEAD
+#define DRAWS_AHEAD 32
+#endif
+
+// The draws whose vertices are made, up to end, and the run of hers they reach into (frameLead's), none past its end.
+struct FeetDraws
+{
+    const DrawScene* draws;
+    const Vertex** made;
+    uint32_t from, end;
+    uint32_t run, runEnd;
+};
+static FeetDraws gFeet;
+
+static __attribute__((section(".blockdraw"), noinline)) void frameFeet()
+{
+    for (uint32_t joint = 0; joint < FEET_END; joint++)
+    {
+        const uint32_t i = gFeet.run + joint;
+        if (!(FEET_JOINTS >> joint & 1) || i < gFeet.from || i >= gFeet.end || i >= gFeet.runEnd)
+            continue;
+        const uint32_t flags = gFeet.draws[i].flags;
+        Vertex* v = const_cast<Vertex*>(gFeet.made[i % DRAWS_AHEAD]);
+        if (!v || !(flags & MESH_ON_PLACE))
+            continue;
+        // facesFan backwards, at the first corner's place across the frame
+        int32_t x = 2 * v->x - OT_CENTRE;
+        x = x < -OT_CENTRE || x > OT_CENTRE ? OT_CENTRE : x;
+        const uint32_t place = (flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - (OT_MESH_LEAD - MESH_SORTED_BUCKETS);
+        const int32_t most = int32_t((place << 15) / (OT_FAN + (uint32_t(x * x) >> 8)));
+        for (int32_t k = verticesCountOf(i); k > 0; k--, v++)
+        {
+            if (v->z > most) {
+                v->z = int16_t(most);
+            }
+        }
+    }
+}
+
+// verticesDraws, and her shins and boots among them where her run goes on into these.
+static __attribute__((section(".blockdraw"), noinline)) void frameDrawsMade(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait)
+{
+    verticesDraws(from, to, made, wait);
+    gFeet.made = made;
+    gFeet.from = from;
+    gFeet.end = to;
+    if (from && gFeet.runEnd > from) {
+        frameFeet();
+    }
+}
+
 static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by)
 {
     uint32_t end = i + 1;
@@ -418,27 +478,11 @@ static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const
     by = MESH_SORTED_BUCKETS;
     gMeshList.heads -= by;
     gMeshList.tails -= by;
+    gFeet.draws = draws;
+    gFeet.run = i;
+    gFeet.runEnd = end;
+    frameFeet();
     return end;
-}
-
-// Lara's shins and boots (her model's joints 2, 3, 5, 6): none of a mesh's corners farther than right after the floor she
-// stands on (faces.h MESH_ON_PLACE), or the floor's near half, sorted by its middle, would be drawn over them. Their
-// depths have no other use once projected.
-#define FEET_JOINTS 0x6Cu
-
-static __attribute__((section(".blockdraw"), noinline)) void frameFeet(Vertex* v, int32_t count, uint32_t flags)
-{
-    // facesFan backwards, at the first corner's place across the frame
-    int32_t x = 2 * v->x - OT_CENTRE;
-    x = x < -OT_CENTRE || x > OT_CENTRE ? OT_CENTRE : x;
-    const uint32_t place = (flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - (OT_MESH_LEAD - MESH_SORTED_BUCKETS);
-    const int32_t most = int32_t((place << 15) / (OT_FAN + (uint32_t(x * x) >> 8)));
-    for (; count > 0; count--, v++)
-    {
-        if (v->z > most) {
-            v->z = int16_t(most);
-        }
-    }
 }
 
 static __attribute__((section(".blockdraw"), noinline)) void frameLeadBack(int32_t &by)
@@ -446,6 +490,7 @@ static __attribute__((section(".blockdraw"), noinline)) void frameLeadBack(int32
     gMeshList.heads += by;
     gMeshList.tails += by;
     by = 0;
+    gFeet.runEnd = 0;
 }
 
 void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
@@ -936,12 +981,6 @@ static uint32_t slaveShare(int32_t &part)
     return slaveItems;
 }
 
-// The draws whose vertices are projected before their faces are made: each
-// half's code then stays in the 4 KB cache from draw to draw, where a draw's
-// two halves in turn put each other's out.
-#ifndef DRAWS_AHEAD
-#define DRAWS_AHEAD 32
-#endif
 
 // Stages 1, 2 and 3 together (calls: the draw list made and posed here, the
 // slave walking meanwhile), or 2 and 3 on draws given.
@@ -1090,7 +1129,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     }
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
     uint32_t madeEnd = 0;
-    uint32_t leadStart = 0, leadEnd = 0;    // frameLead's
+    uint32_t leadEnd = 0;               // frameLead's
     int32_t lead = 0;
     uint32_t stop = 0;                  // the draw that either ends at, whichever's first
     for (uint32_t i = 0; i < drawCount; i++)
@@ -1103,7 +1142,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             if (i == madeEnd)
             {
                 madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
-                verticesDraws(i, madeEnd, made, s.masterWait);
+                frameDrawsMade(i, madeEnd, made, s.masterWait);
             }
             stop = lead && leadEnd < madeEnd ? leadEnd : madeEnd;
         }
@@ -1141,15 +1180,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                 if ((d.flags & LEAD_FLAGS) != LEAD_ASKED) {
                     mode |= MESH_GRID | (d.flags >> FACE_HIDDEN_SHIFT & ((1 << MESH_HIDDEN_BITS) - 1)) << MESH_HIDDEN_SHIFT;
                 }
-                else if (lead)
+                else if (!lead)
                 {
-                    if (d.flags & MESH_ON_PLACE && i - leadStart < 7 && FEET_JOINTS >> (i - leadStart) & 1) {
-                        frameFeet(const_cast<Vertex*>(vertices), verticesCountOf(i), d.flags);
-                    }
-                }
-                else
-                {
-                    leadStart = i;
                     leadEnd = frameLead(draws, drawCount, i, lead);
                     if (leadEnd < stop) {
                         stop = leadEnd;
