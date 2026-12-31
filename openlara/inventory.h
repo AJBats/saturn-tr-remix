@@ -89,6 +89,11 @@ static const uint8 kControlMethods[3][8] = {
     { CTRL_ROLL, CTRL_ACTION, CTRL_JUMP, CTRL_DRAW, CTRL_WALK, CTRL_LOOK, CTRL_STEP_LEFT, CTRL_STEP_RIGHT }
 };
 
+extern uint8 gFinished;     // game.h
+void osMarkFinished();      // saturn/os.cpp
+
+#define SAVE_WAIT   30      // ticks (1/30 s) "Save Game?" ignores A for at a level's end
+
 enum PassportPage {
     PASSPORT_PAGE_LOAD_GAME,
     PASSPORT_PAGE_RESTART,
@@ -216,6 +221,7 @@ struct Inventory
 
     PassportPage passportPage;
     bool hasSave;               // a saved game is in backup RAM, the passport's Load Game page there
+    bool newPlus;               // the title's Start Game page is at New Game+
 
     // the passport's Load Game list: the saved game's progress and level
     Progress fileProgress;
@@ -550,6 +556,10 @@ struct Inventory
             hasSave = osCheckSave();
             passportPage = hasSave ? PASSPORT_PAGE_LOAD_GAME : PASSPORT_PAGE_RESTART;
             frameTarget += passportPage * 5;
+            newPlus = false;
+            if (hasSave && page == INV_PAGE_TITLE) {
+                readSaveProgress(fileProgress, fileLevel);  // whether it's a finished game's (gFinished)
+            }
         }
     }
 
@@ -852,7 +862,7 @@ struct Inventory
         page = INV_PAGE_SAVE;
         state = INV_STATE_READY;
         nextState = INV_STATE_NONE;
-        timer = 0;
+        timer = progressOnly ? SAVE_WAIT : 0;
         savePrompt = SAVE_ASK;
         saveCrystal = crystal;
         saveProgressOnly = progressOnly;
@@ -887,11 +897,22 @@ struct Inventory
             soundPlay(SND_INV_PAGE, NULL);
         }
 
+        // a level's end asks right after its statistics: a second press meant
+        // for those doesn't answer it, YES chosen, unseen
+        if (timer > 0)
+        {
+            timer -= frames;
+            return;
+        }
+
         if (!lara->isKeyHit(IN_ACTION))
             return;
 
         if (optionIndex == 1)
         {
+            if (saveProgressOnly && gFinished) {
+                osMarkFinished();   // New Game+ stays offered without this save
+            }
             closeSave(false);
             return;
         }
@@ -1411,6 +1432,13 @@ struct Inventory
             soundPlay(SND_INV_PAGE, NULL);
         }
 
+        // Start Game or, the game once finished, New Game+
+        if (choosesPlus() && (lara->isKeyHit(IN_UP) || lara->isKeyHit(IN_DOWN)))
+        {
+            newPlus = !newPlus;
+            soundPlay(SND_INV_PAGE, NULL);
+        }
+
         if (!lara->isKeyHit(IN_ACTION))
             return;
 
@@ -1435,7 +1463,11 @@ struct Inventory
         }
         else if (passportPage == PASSPORT_PAGE_RESTART)
         {
-            if (page == INV_PAGE_TITLE)
+            if (choosesPlus() && newPlus)
+            {
+                startNewPlus();
+            }
+            else if (page == INV_PAGE_TITLE)
             {
 #ifndef NO_LEVEL_STARTS
                 if (!listOpen) {
@@ -1465,6 +1497,27 @@ struct Inventory
         initOptions();              // the list shut
         frameTarget = animEnd();    // the book closed forward
         nextState = INV_STATE_CLOSE;
+    }
+
+    bool choosesPlus() const
+    {
+        return gFinished && page == INV_PAGE_TITLE && passportPage == PASSPORT_PAGE_RESTART && !listOpen;
+    }
+
+    // New Game+: the bonus game from the Caves, the levels a finished game reached still reached
+    void startNewPlus()
+    {
+        if (!gProgress.bonus && hasSave && fileProgress.bonus) {
+            gProgress = fileProgress;
+            progressGraphics();
+        }
+        if (!gProgress.bonus)
+        {
+            startInfoNewGame();
+            gProgress.bonus = 1;
+        }
+        gProgress.position = 0;
+        gameStartLevel(LVL_TR1_1);
     }
 
     // The Load Game list (retail's 06016a58, after reading the file,
@@ -1519,7 +1572,7 @@ struct Inventory
     // the PlayStation's: the next level loaded has it. Anti-Crunch, where
     // the disc has its levels, is the crunch lab's room textures or not, the
     // same way: the Remix levels' alone, so Off and held there at Original. Multiply Light (HUE_ROWS) is as
-    // Anti-Crunch, and one of the two on turns the other off. Shadows are retail's solid black or
+    // Anti-Crunch, and a set of levels has both. Shadows are retail's solid black or
     // every other pixel of it, at once. Resolution is the original's 224
     // lines or 240, the same view over them, from the next frame
     // (saturn/main.cpp).
@@ -1552,12 +1605,9 @@ struct Inventory
                 gAntiCrunchWanted = gPs1ColoursWanted && !gAntiCrunchWanted;
                 gGraphicsChanged |= GRAPHICS_ANTI_CRUNCH;
 #ifdef HUE_ROWS
-                gHueWanted &= !gAntiCrunchWanted;
-                gGraphicsChanged |= GRAPHICS_HUE;
             } else if (opt.str == STR_OPT_DETAIL_HUE) {
                 gHueWanted = gPs1ColoursWanted && !gHueWanted;
-                gAntiCrunchWanted &= !gHueWanted;
-                gGraphicsChanged |= GRAPHICS_HUE | GRAPHICS_ANTI_CRUNCH;
+                gGraphicsChanged |= GRAPHICS_HUE;
 #endif
             } else if (opt.str == STR_OPT_RESOLUTION) {
                 opt.value = gResolutionTall ^= 1;
@@ -2331,6 +2381,14 @@ struct Inventory
             if ((frameIndex == frameTarget) && (state != INV_STATE_SPIN))
             {
                 const char* str = STR[getItemStr()];
+                if (state == INV_STATE_SHOW && itemsList[itemIndex] == SLOT_PASSPORT && choosesPlus())
+                {
+                    // the other choice is up or down from this one: an arrow beside it
+                    if (newPlus) {
+                        str = "New Game+";
+                    }
+                    drawText(getTextWidth(str) / 2 + 14, LAYOUT_HEIGHT - 8, newPlus ? "[" : "]", TEXT_ALIGN_CENTER);
+                }
 
                 drawText(0, LAYOUT_HEIGHT - 8, str, TEXT_ALIGN_CENTER);
             }
@@ -2385,15 +2443,10 @@ void startInfoModify(LevelID id)
 }
 
 // A new game (retail's InitialiseStartInfo, 0602c088): every level's start
-// as a new game gives it, the Gym and the Caves the only ones reached.
+// as a new game gives it, the Gym and the Caves the only ones reached. Retail
+// keeps the bonus game on once it is; here that's New Game+ (startNewPlus).
 void startInfoNewGame()
 {
-    if (gProgress.bonus)
-    {
-        gProgress.position = 0;
-        return;
-    }
-
     memset(&gProgress, 0, sizeof(gProgress));
     for (int32 i = 0; i < LVL_MAX; i++)
     {

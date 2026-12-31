@@ -107,7 +107,8 @@ CFLAGS  += -DPAL_BLEND
 endif
 
 # HUE_ROWS=1: the experimental Multiply Light choice under Remix (openlara/common.h gHueWanted), its code and a
-# fourth set of levels (build/data_hue); 0 leaves out both, and the program is as if it had never been there
+# fourth and fifth set of levels (build/data_hue, build/data_both); 0 leaves them out,
+# and the program is as if it had never been there
 HUE_ROWS ?= 1
 ifeq ($(HUE_ROWS),1)
 CFLAGS  += -DHUE_ROWS -Wa,--defsym,HUE_ROWS=1
@@ -448,14 +449,27 @@ endif
 ifeq ($(HUE_ROWS)$(PS1_PALETTE)$(PS1_LIGHTING),111)
 GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,HUEDATA/$(l).$(e)=build/data_hue/$(l).$(e)))
 GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,HUEDATA/$(l).$(e)=build/data_hue/$(l).$(e)))
-# the data track these four sets need, not mkdisc.py's own length: with the retail videos in it, or without
-GAME_DATA_SECTORS := $(if $(FMV_PS1),50000,125000)
+# and a fifth time with both, for the two choices together (build/data_both, below)
+ifneq ($(CRUNCH_LAB),1)
+GAME_DISC += $(foreach l,$(LEVELS),$(foreach e,PKD TEX SUB ITX MSH,BOTHDATA/$(l).$(e)=build/data_both/$(l).$(e)))
+GAME_DISC += $(foreach l,$(PLANE_LEVELS),$(foreach e,PLC PLN,BOTHDATA/$(l).$(e)=build/data_both/$(l).$(e)))
+endif
+# the data track these five sets need, not mkdisc.py's own length: with the retail videos in it, or without
+GAME_DATA_SECTORS := $(if $(FMV_PS1),62000,137000)
 endif
 endif
 endif
 # the title and loading pictures (saturn/screen.h)
 PICTURES := USATIT USAOPT GYM224 AZTEC224 GREEK224 EGYPT224 ATLAN224 EIDOS224 CRED224 ENDPG224
 GAME_DISC += $(foreach p,$(PICTURES),BINDATA/$(p).BIN=$(DISC)/files/BINDATA/$(p).BIN)
+# the PlayStation's "THE END", before the credits
+PS1_END := $(PS1OUT)/files/DELDATA/END.RAW
+ifneq ($(wildcard $(PS1_END)),)
+GAME_DISC += BINDATA/THEEND.BIN=build/pictures/THEEND.BIN
+endif
+build/pictures/THEEND.BIN: $(PS1_END) tools/ps1picture.py
+	@mkdir -p $(@D)
+	$(PY) tools/ps1picture.py "$<" $@
 # the attract demos' pad input (openlara/game.h)
 DEMOS := LEVEL2 LEVEL3A
 GAME_DISC += $(foreach d,$(DEMOS),DEMODATA/$(d).DEM=$(DISC)/files/DEMODATA/$(d).DEM)
@@ -482,6 +496,7 @@ $(shell mkdir -p build/data_ps1 && (echo $(CRUNCH_LAB) $(PS1_PALETTE) $(PS1_LIGH
 $(shell mkdir -p build/data_anti && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_anti/switches || echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_anti/switches))
 ifeq ($(HUE_ROWS),1)
 $(shell mkdir -p build/data_hue && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_hue/switches || echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_hue/switches))
+$(shell mkdir -p build/data_both && (echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) | cmp -s - build/data_both/switches || echo $(PS1_PALETTE) $(PS1_LIGHTING) $(FINE_LIGHT) $(FINE_STEPS) > build/data_both/switches))
 endif
 # Each level keeps its own line of saturn/planes.txt (build/planes/<level>, empty if it has none) and is packed
 # again when that line changes, not another level's. A line seen for the first time takes the file's date.
@@ -507,6 +522,7 @@ build/data/%.PKD: | build/data/%.made ;
 build/data_ps1/%.PKD: | build/data_ps1/%.made ;
 build/data_anti/%.PKD: | build/data_anti/%.made ;
 build/data_hue/%.PKD: | build/data_hue/%.made ;
+build/data_both/%.PKD: | build/data_both/%.made ;
 
 # A level is packed again when one of its own mesh edits changes (tools/mesh_edits/<level>/, tools/trsat.py):
 # the level's name is known only as the rule is used, hence the second expansion.
@@ -514,7 +530,7 @@ build/data_hue/%.PKD: | build/data_hue/%.made ;
 
 build/data/%.made: $$(if $$(wildcard build/data/$$*.PKD),,FORCE) \
 		tools/pack_level.py tools/ps1art.py tools/lightfix.py tools/itemtables.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/face_depths/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data/object_art build/data/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) OBJECT_ART=$(OBJECT_ART) CRUNCH_LAB=$(CRUNCH_LAB) PS1_PALETTE=0 PS1_LIGHTING=0 $(call PACK,data)
@@ -525,7 +541,7 @@ build/data/%.made: $$(if $$(wildcard build/data/$$*.PKD),,FORCE) \
 # on its Gamma item, is between the two sets (saturn/os.cpp).
 build/data_ps1/%.made: $$(if $$(wildcard build/data_ps1/$$*.PKD),,FORCE) \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/face_depths/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
@@ -537,7 +553,7 @@ build/data_ps1/%.made: $$(if $$(wildcard build/data_ps1/$$*.PKD),,FORCE) \
 # the second set's, so a level takes the same RAM and VRAM either way.
 build/data_anti/%.made: $$(if $$(wildcard build/data_anti/$$*.PKD),,FORCE) \
 		tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py $$(if $$(filter $$*,$(PLANE_LEVELS)),tools/planepack.py) build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/face_depths/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
@@ -548,12 +564,22 @@ build/data_anti/%.made: $$(if $$(wildcard build/data_anti/$$*.PKD),,FORCE) \
 # Anti-Crunch. More of VDP1's memory and 15.4 KB of high work RAM than the second set, in every level.
 build/data_hue/%.made: $$(if $$(wildcard build/data_hue/$$*.PKD),,FORCE) \
 		tools/pack_hue.py tools/huerows.py tools/planehue.py tools/planepack.py tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
-		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/face_depths/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
 		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
 		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
 		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
 		build/data_hue/switches | check-python
 	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=0 HUE_CURVE=ps1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_hue,pack_hue.py)
+
+# Both of those: the room textures of the third set, on hue rows, for the two choices together.
+build/data_both/%.made: $$(if $$(wildcard build/data_both/$$*.PKD),,FORCE) \
+		tools/pack_hue.py tools/huerows.py tools/planehue.py tools/planepack.py tools/pack_level.py tools/ps1art.py tools/texart.py tools/diet.py tools/trsat.py tools/trpsx.py tools/sfx.py tools/meshstore.py \
+		tools/facepack.py tools/faceorder.py tools/faceorder.txt tools/crystalart.py tools/viewfaces.py tools/waterline.py tools/links.py build/planes/$$* $$(wildcard saturn/plane_paint/$$*.txt) $$(wildcard saturn/wall_cuts/$$*.txt) $$(wildcard saturn/view_faces/$$*.txt) $$(wildcard saturn/face_splits/$$*.txt) $$(wildcard saturn/static_trims/$$*.txt) $$(wildcard saturn/static_cuts/$$*.txt) $$(wildcard saturn/face_depths/$$*.txt) $$(wildcard saturn/static_parts/$$*.txt) $$(wildcard saturn/wall_fixes/$$*.txt) $$(wildcard saturn/no_fast/$$*.txt) $$(wildcard saturn/mips/$$*.txt saturn/mips/$$*/*.png) $$(wildcard saturn/ps1_gaps/$$*.txt) $(wildcard saturn/ps1_gaps/LARA.txt) $$(wildcard tools/mesh_edits/$$*/*.json) \
+		tools/lightfix.py tools/cornerfit.py $$(wildcard saturn/lights/$$*.json) \
+		tools/itemtables.py build/planes/object_curve $$(wildcard saturn/item_lights/$$*.txt) \
+		openlara/common.h saturn/vram.h saturn/sound.h build/planes/header_numbers $(DISC)/filelist.txt $(wildcard $(PSXDATA)/*.PSX) \
+		build/data_both/switches | check-python
+	FINE_LIGHT=$(FINE_LIGHT) FINE_STEPS=$(FINE_STEPS) CRUNCH_LAB=1 HUE_CURVE=ps1 PS1_PALETTE=$(PS1_PALETTE) PS1_LIGHTING=$(PS1_LIGHTING) $(call PACK,data_both,pack_hue.py)
 
 # The PlayStation's videos re-encoded for the Saturn (tools/fmvpack.py, docs/ps1-fmv.md), built when the
 # PlayStation disc (PS1TRACK) and ffmpeg (on the PATH, or in FFMPEG_DIR) are there: a Form 2 track after the

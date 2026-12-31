@@ -76,7 +76,7 @@ change, and it's saved with your game.
 - Lighting: Original (the Saturn's) or Remix (the PlayStation's colours and light).
 - Anti-Crunch: smoother room textures. Remix only.
 - Multiply Light: light that works as the PlayStation's does. An experiment. Remix
-  only.
+  only. It can be on together with Anti-Crunch.
 
 
 THE DEBUG BUILD

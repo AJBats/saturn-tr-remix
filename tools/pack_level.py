@@ -2477,11 +2477,15 @@ class Packer:
             print(f"{lvl.name}: {ordered} meshes' faces in the order of tools/faceorder.txt")
         faceorder.lengthen(lvl, self.meshes, TRIANGLE_VARIANT)
         cut_statics(lvl, self.meshes)
+        facepack.read_face_depths(lvl.name)
         trim_statics(lvl, self.meshes)
         part_statics(lvl, self.meshes)
         flush_doors(lvl, self.meshes)
         if os.environ.get("DIET") != "0" and os.environ.get("VINE_MERGE") != "0":
             diet.vine_merge_plan(lvl, self.meshes)
+        if os.environ.get("DIET") != "0":
+            diet.egg_still(lvl, self.meshes, ITEM["MUTANT_EGG_SMALL"], ITEM["MUTANT_EGG_STILL"],
+                           viewfaces.eggs(lvl.name)[0])
         self.palette = []           # RGB555 colours of coloured faces
         self.textures = TextureTable(lvl)
         self.no_fast = no_fast(lvl.name)

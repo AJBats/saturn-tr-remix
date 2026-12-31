@@ -36,6 +36,7 @@ RoomRun gRoomRun;
 static uint16_t gHeads[2][OT_BUCKETS + 1] __attribute__((aligned(4)));
 static uint16_t gTails[2][OT_BUCKETS + 1] __attribute__((aligned(4)));
 static FrameLevel gLevel;
+static decltype(&facesJoinPairs) gJoin;     // the level's
 static Command gClear;          // the list's first command, jumping to the first bucket's
 
 #ifdef RENDER_LAB
@@ -64,9 +65,10 @@ void frameClearLines(int32_t lines)
 #else
 #define EDGE_ONE EDGE_SLIVERS
 #endif
-void frameInit(const FrameLevel &level)
+LEVEL_START void frameInit(const FrameLevel &level)
 {
     gLevel = level;
+    gJoin = level.meshesByDepth ? facesJoinPairsByDepth : facesJoinPairs;
     gClear = level.clear;
     gClear.w[0] |= 0x1000 << 16;
 
@@ -854,7 +856,7 @@ static void slaveRooms(void*)
             cachePurge();       // the master's mesh list
             stageEnd(STAGE_DRAWS_WAIT);
             stageBegin(STAGE_SLAVE_JOIN);
-            shared->nearLast = facesJoinPairs(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
+            shared->nearLast = gJoin(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
                                               (uint16_t*)&shared->nearHead, JOIN_SPLIT - 1);
             stageEnd(STAGE_SLAVE_JOIN);
             shared->joined = 1;
@@ -893,7 +895,7 @@ static void slaveRooms(void*)
     cachePurge();       // the master's mesh list
     stageEnd(STAGE_DRAWS_WAIT);
     stageBegin(STAGE_SLAVE_JOIN);
-    shared->nearLast = facesJoinPairs(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
+    shared->nearLast = gJoin(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
                                       (uint16_t*)&shared->nearHead, JOIN_SPLIT - 1);
     stageEnd(STAGE_SLAVE_JOIN);
     shared->work = ticksCycles(t0, ticks()) - wait;
@@ -1169,7 +1171,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     cachePurge();       // the slave's room list
     stageEnd(STAGE_SLAVE_WAIT);
     stageBegin(STAGE_JOIN);
-    uint16_t* farLast = facesJoinPairs(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
+    uint16_t* farLast = gJoin(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
                                        facesLinkField(gFrameCmds, 0), JOIN_SPLIT << 16 | (JOIN_PAIRS - 1));
     stageEnd(STAGE_JOIN);
     if (!*uncached(&gNextWork))
@@ -1194,7 +1196,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     {
         // the near half too: the slave is on the next frame's work
         stageBegin(STAGE_JOIN);
-        shared->nearLast = facesJoinPairs(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
+        shared->nearLast = gJoin(&gRoomList, &gMeshList, facesLinkBase(gFrameCmds),
                                           (uint16_t*)&shared->nearHead, JOIN_SPLIT - 1);
         stageEnd(STAGE_JOIN);
     }

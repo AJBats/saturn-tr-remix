@@ -18,11 +18,12 @@ reads what os.cpp took for it:
 Before that, the program's own high work RAM from its ELF: code and data,
 bss (its biggest buffers), the arena and the stack.
 
-    ramaudit.py [--build build/ramaudit] [--top 12] [--ps1 [--hue]] [--pictures DIR] [LEVEL ...]
+    ramaudit.py [--build build/ramaudit] [--top 12] [--ps1 [--hue] [--anti]] [--pictures DIR] [LEVEL ...]
 
 --ps1 loads each level with the Lighting choice at Remix (the disc's second
 set of level files); without it at Original (gPs1ColoursWanted set before
-the loads either way). --hue too: with Multiply Light on, the disc's fourth.
+the loads either way). --hue too: with Multiply Light on, the disc's fourth; --anti: with
+Anti-Crunch on, the third, or with --hue the fifth, of both.
 --pictures: a picture of each level a moment after it starts, DIR/LEVEL.png.
 
 The build is made first (make BUILD=... START_LEVEL=LVL_TR1_GYM disc).
@@ -88,11 +89,12 @@ def main():
     ap.add_argument('--top', type=int, default=12)
     ap.add_argument('--ps1', action='store_true', help="the levels in the PlayStation's colours")
     ap.add_argument('--hue', action='store_true', help='with --ps1: and Multiply Light on')
+    ap.add_argument('--anti', action='store_true', help='with --ps1: and Anti-Crunch on')
     ap.add_argument('--pictures')
     ap.add_argument('levels', nargs='*', default=LEVELS)
     args = ap.parse_args()
-    if args.hue and not args.ps1:
-        ap.error('--hue goes with --ps1')
+    if (args.hue or args.anti) and not args.ps1:
+        ap.error('--hue and --anti go with --ps1')
     if args.pictures:
         os.makedirs(args.pictures, exist_ok=True)
     for name in args.levels:
@@ -131,11 +133,12 @@ def main():
             med.send(f"poke {capture.symbol(syms, '_gHueWanted'):08X} {int(args.hue):02X}", 'ok poke', 10)
         elif args.hue:
             sys.exit('--hue: a build with HUE_ROWS=0')
+        med.send(f"poke {capture.symbol(syms, '_gAntiCrunchWanted'):08X} {int(args.anti):02X}", 'ok poke', 10)
         level_dir = capture.symbol(syms, '__ZL9gLevelDir')
         boot_set = med.read(capture.symbol(syms, '_gPs1Colours'), 1)[0]     # the set the Gym came up in
         for name in args.levels:
             lid = LEVEL_IDS[name]
-            if args.hue or boot_set != int(args.ps1) or name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
+            if args.hue or args.anti or boot_set != int(args.ps1) or name != 'GYM' or struct.unpack('>I', med.read(level_id, 4))[0] != lid:
                 med.send(f'poke {skip:08X} 01', 'ok poke', 10)
                 med.send(f'poke {next_level:08X} 00 00 00 {lid:02X}', 'ok poke', 10)
                 drawn = None
@@ -156,7 +159,7 @@ def main():
             if args.pictures:
                 med.send(f"screenshot {os.path.abspath(args.pictures).replace(os.sep, '/')}/{name}.png", 'screenshot', 30)
             from_dir = med.read(struct.unpack('>I', med.read(level_dir, 4))[0], 12).split(b'/')[0].decode('latin1')
-            if from_dir != ('HUEDATA' if args.hue else 'PS1DATA' if args.ps1 else 'DATA'):
+            if from_dir != ('BOTHDATA' if args.hue and args.anti else 'HUEDATA' if args.hue else 'ANTIDATA' if args.anti else 'PS1DATA' if args.ps1 else 'DATA'):
                 print(f"  {name:8s} loaded from {from_dir}: the disc has not the set asked for?", flush=True)
                 continue
             high = struct.unpack('>I', med.read(high_free, 4))[0] - arena_start

@@ -238,6 +238,7 @@ static bool hostSaveRead();
 bool osSaveGame() { gHostSaved = true; return hostSaveWrite(); }
 bool osLoadGame() { return hostSaveRead(); }
 bool osReadSave() { return hostSaveRead(); }
+void osMarkFinished() {}
 BackupState osBackupState(int32, uint32*) { return BACKUP_READY; }
 void osBackupUse(int32) {}
 bool osBackupOn() { return true; }
