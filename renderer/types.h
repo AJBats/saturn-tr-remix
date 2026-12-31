@@ -20,6 +20,9 @@
 // The game's divide table (common.cpp): the projection's and the pose's.
 extern uint16_t divTable[];
 
+// What runs once as a level starts, for size: high work RAM it leaves is the level's
+#define LEVEL_START __attribute__((optimize("Os")))
+
 namespace render {
 
 struct Vertex

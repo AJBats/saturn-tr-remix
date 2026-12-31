@@ -477,7 +477,7 @@ void* verticesRoomsRoom(uint32_t &bytes)
     return gRoomRotated;
 }
 
-const char* verticesInit(const VerticesLevel &level)
+LEVEL_START const char* verticesInit(const VerticesLevel &level)
 {
     gStore = (const uint8_t*)level.store;
     gMeshCount = level.store->recordCount;

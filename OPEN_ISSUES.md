@@ -618,7 +618,7 @@ files (and PC TR1, which TRX plays) still have.
 - Seen, Mednafen: Lara running the whole corridor, every vertical blank, main beside this: no square, no sweep. Atlantis's lava (LEVEL10B room 71) looks the same before and after from the front, its sides being against the walls.
 - Not touched: ADAM's meshes 183, 187 and 189 have triangles with the same missing cut, 16 x 16. Not looked at in the game.
 ### 491. Atlantis: Lara slides off a shut trap door as off a slope
-*Severity: gameplay - Confidence: confirmed (ours, retail Saturn and PlayStation) - Fix: done on branch `trapdoor-slide`, waiting for Alan's OK; not run on the Saturn*
+*Severity: gameplay - Confidence: confirmed (ours, retail Saturn and PlayStation) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
 
 - Alan, 2026-12-27, playing on the Saturn: LEVEL10B's throne room (47) has two wall switches with a trap door before each. Lara can't stand on the left one (item 102), so its switch can't be thrown. The right one (item 103) is fine, and both ways lead to the same place.
 - **Cause:** ours. The floor of the shaft 2,816 under trap door 102 slopes by 3, a steep one, and Lara was given that slope on the lid. Under 103 it slopes by 2.
@@ -753,7 +753,7 @@ files (and PC TR1, which TRX plays) still have.
 - Left: the Cistern stays at 17,408 (17 squares, the PS1 20): beside the PS1, 2026-12-28, both lightings, Alan saw no difference in distance; 17,920 costs its room 99 0.8 ms of master work for those 18 pixels. Places in flipped rooms weren't looked at. The Saturn not run.
 
 ### 490. Items too dark with Multiply Light, and Atlantis's red pyramid door in Remix too
-*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation) - Fix: on branch `door-light` (2026-12-27), in the level data; not merged, not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen beside the PlayStation) - Fix: on main (2026-12-31, Alan's OK), in the level data; not run on the Saturn*
 
 - Alan, 2026-12-27, from a picture of the shut red door by the pyramid pool (LEVEL10B item 46): its texture looks different in ours; the tan swirls at the lower right are almost black.
 - **Cause:** 446's lights (`saturn/item_lights/`) make an item darker or brighter so that the steps the additive light takes off bring it near the PlayStation's colours. The door's went from 216 to 226, darker; its mesh is darkest at that corner, so the dim swirls fell to black. Multiply Light's levels took the same lights, though the light multiplies there as on the PlayStation.
@@ -761,7 +761,7 @@ files (and PC TR1, which TRX plays) still have.
 - **Multiply Light over the 656 items with a light of their own** (worked out from the level data, near, mean brightness against the PlayStation's): 117 were more than 8 of 255 off, the worst 33 (the red door's line already at 216); now none, 1.0 off on average, the worst 5.4. The same door in pictures at four lights is within 2.2 of the PlayStation's.
 - Retail Saturn draws this door brighter than the PlayStation does; not looked into.
 ### 495. With Multiply Light, single walls and floors shaded wrong: a speckled bright strip of floor in the Caves
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
 
 - Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL1 room 21 (the pillared hall), Lara about 7680, 3840, 57177 facing 0x8000. The far floor tiles are speckled and lighter, with a hard edge to the next ones.
 - **Cause:** a dark corner moves its texels down their colour row, and those that reach the row's first entry stay there: too bright, or black on a row that ends in black. 488's and 498's fixes were for the coarse rows only; most faces are on the fine ones, whose steps are half as long.
@@ -771,7 +771,7 @@ files (and PC TR1, which TRX plays) still have.
 - Cost, Mednafen with the caches modelled, 9 spots in the Caves and Atlantis: no lower frame rate; the slave -0.5 to +0.5 ms, +1.0 ms at one (LEVEL10B room 9 at 60928, 10240, 36352, facing 0x4000, the master +0.9 ms there).
 
 ### 498. With Multiply Light, a black jagged strip on a wall in Atlantis's lava room
-*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on branch black-rows, not merged; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
 
 - Alan, 2026-12-27, New Order 5 on the Saturn, with a video: LEVEL10B room 87 with the pillars out (room 88's switch pulled), Lara at 50308, -5120, 44544 looking at the wall by the pillar. The strip comes and goes as the camera tilts.
 - **Cause:** what 488's fix left. The wall's texture was given room for 1 strength, as 24% of its texels are past full at 2 and 12% was the most allowed; the face needs 2.
@@ -854,7 +854,7 @@ files (and PC TR1, which TRX plays) still have.
 - In the game beside the PlayStation: LEVEL8C rooms 40, 15 and 21, LEVEL6 room 7, LEVEL5 room 27, and LEVEL8B room 59 for a bright one.
 - Still dark: LEVEL8C room 21, as on the PlayStation, and room 15, where the PlayStation's has brighter glints.
 ### 496. The last cutscene with Natla: her clothes flicker
-*Severity: visible - Confidence: confirmed (Mednafen; Alan saw it on the Saturn) - Fix: on branch cutscene-sort, not merged; not run on the Saturn*
+*Severity: visible - Confidence: confirmed (Mednafen; Alan saw it on the Saturn) - Fix: on main (2026-12-31, Alan's OK); not run on the Saturn*
 
 - Alan, 2026-12-28, New Order 5 on the Saturn: the cutscene after Atlantis (CUT4), "a flickering mess on her clothing".
 - **Cause:** the new order's. It sorts a face by two of its corners, into buckets 19.5 units deep, and had dropped main's order by depth inside a bucket: her skirt's, sleeves' and fringe's faces swapped from frame to frame.
@@ -5305,7 +5305,7 @@ SND-10*
 ### 156. The bonus game after finishing is missing
 *Closed 2026-11-17: as retail, e77434b; checked in the host through the Pyramid's end into a bonus Vilcabamba.*
 
-*2026-12-28, branch bonus-level1 (Alan's asks): every gun from the Caves on, as the PlayStation (its statistics, 80028228, redo levels 1-15 once the Pyramid is finished; retail Saturn's 06016558 only sets the flag, so its Caves stay pistols only). The title's Start Game page has New Game+ on up and down once the game has been finished, with an arrow beside the name; Start Game is always a normal game. Finished is bit 7 of the save's `shadows` byte, in every save made since, and an older save with the bonus game counts. Mednafen, over a power-off: a New Game+ save, a normal save made after finishing, an older finished save, and an unfinished one (no choice shown). "Save Game?" answered No at the end: the save already there gets that bit alone (osMarkFinished), its level and position kept; with no save nothing is written. Mednafen, down the Pyramid's real last slope and over a power-off: No with a crystal save (position and health as saved, New Game+ offered), No with a level-end save, No with none, and Yes. The prompt comes after the statistics, before the film, as retail's; at a level's end it ignores A for its first second (SAVE_WAIT), as a second quick press for the statistics answered it Yes unseen; with no backup memory chosen at boot it does not come.*
+*2026-12-28, Alan's asks, on main 2026-12-31: every gun from the Caves on, as the PlayStation (its statistics, 80028228, redo levels 1-15 once the Pyramid is finished; retail Saturn's 06016558 only sets the flag, so its Caves stay pistols only). The title's Start Game page has New Game+ on up and down once the game has been finished, with an arrow beside the name; Start Game is always a normal game. Finished is bit 7 of the save's `shadows` byte, in every save made since, and an older save with the bonus game counts. Mednafen, over a power-off: a New Game+ save, a normal save made after finishing, an older finished save, and an unfinished one (no choice shown). "Save Game?" answered No at the end: the save already there gets that bit alone (osMarkFinished), its level and position kept; with no save nothing is written. Mednafen, down the Pyramid's real last slope and over a power-off: No with a crystal save (position and health as saved, New Game+ offered), No with a level-end save, No with none, and Yes. The prompt comes after the statistics, before the film, as retail's; at a level's end it ignores A for its first second (SAVE_WAIT), as a second quick press for the statistics answered it Yes unseen; with no backup memory chosen at boot it does not come.*
 
 *Severity: gameplay · Confidence: confirmed (decoded) · Fix: medium · Audit:
 INV-19*

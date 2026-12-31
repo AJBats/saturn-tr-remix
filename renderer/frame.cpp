@@ -65,7 +65,7 @@ void frameClearLines(int32_t lines)
 #else
 #define EDGE_ONE EDGE_SLIVERS
 #endif
-void frameInit(const FrameLevel &level)
+LEVEL_START void frameInit(const FrameLevel &level)
 {
     gLevel = level;
     gJoin = level.meshesByDepth ? facesJoinPairsByDepth : facesJoinPairs;

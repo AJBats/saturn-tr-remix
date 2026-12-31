@@ -311,7 +311,7 @@ template <class CodeOf> static void hueRow(HueRow* row, int32_t r, int32_t n, ui
     }
 }
 
-void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb, uint32_t fine)
+LEVEL_START void facesHueInit(uint8_t* memory, const uint8_t* levelCodes, uint32_t rgb, uint32_t fine)
 {
     if (!memory)
     {
@@ -2629,7 +2629,7 @@ static void shimmersBag(int32_t pieces)
     }
 }
 
-void facesShimmersInit(uint32_t vram, const uint8_t* art)
+LEVEL_START void facesShimmersInit(uint32_t vram, const uint8_t* art)
 {
     // the frame's area of a square sector at depth z from a height h is 1024^2 F^2 h / z^3, F^2 about
     // 210 x 256; sectors owe one lit shimmer for so many pixels, and more so as they go off into the distance

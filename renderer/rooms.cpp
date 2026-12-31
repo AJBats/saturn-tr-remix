@@ -98,7 +98,7 @@ static uint8_t gReach[MAX_LEVEL_ROOMS];
 static uint8_t gFaded[MAX_LEVEL_ROOMS];
 static uint8_t gShown[MAX_LEVEL_ROOMS];
 
-void roomsInit(const RoomsLevel &level)
+LEVEL_START void roomsInit(const RoomsLevel &level)
 {
     gCtx.level = level.level;
     gCtx.portals = level.portals;
