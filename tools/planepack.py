@@ -598,7 +598,7 @@ PS1_DITHER = (-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2)
 
 
 def ps1_channel(v, light):
-    """saturn/render.cpp ps1Channel: a channel of v (of 31) as the PlayStation draws it under a light of
+    """A channel of v (of 31) as the PlayStation draws it under a light of
     PS1_BASE, the mean over its dither's 16 pixels, in 1/16 steps."""
     lit = v * 8 * light // PS1_BASE
     return sum(max(lit + d, 0) >> 3 for d in PS1_DITHER)
@@ -609,10 +609,10 @@ PS1_CHANNELS = np.array([[ps1_channel(v, light) for v in range(32)] for light in
 
 
 def rebase_curve(colours, counts):
-    """saturn/render.cpp rebaseCurve: the steps off at light 0 .. PS1_BASE for a texture of these colours
+    """The steps off at light 0 .. PS1_BASE for a texture of these colours
     (RGB 555) used counts[i] times: the least squared difference from the PlayStation's brightness as the
-    eye sees it (luma), texel by texel with its dither, never lighter as the light falls. In integers, as
-    the game works it out at level load (here every step's error at once, the least the first of equals)."""
+    eye sees it (luma), texel by texel with its dither, never lighter as the light falls: every step's error
+    at once, the least the first of equals."""
     total = sum(counts)
     used = [([(c >> s) & 31 for s in (0, 5, 10)], n * 256 // total) for c, n in zip(colours, counts) if n]
     top = max((max(ch) for ch, _ in used), default=0)
@@ -665,7 +665,7 @@ ROCK_BASE = 16      # the light the dark rock's colours are held at (pack_level.
 
 def rock_adds(colours, rows):
     """rebase_adds for a dark rock, its colours held at ROCK_BASE: the least squared difference from the
-    PlayStation's brightness at every light, past the base too (saturn/render.cpp rockCurve)."""
+    PlayStation's brightness at every light, past the base too."""
     counts = np.bincount(np.array(rows).ravel(), minlength=16)
     channels = np.array([[(c >> s) & 31 for s in (0, 5, 10)] for c in colours], np.int64)
     luma, last, adds = np.array(LUMA, np.int64), -15, [0] * LEVELS
@@ -694,6 +694,50 @@ def rebase_adds(colours, rows, curve=None):
                 counts[i] += 1
         curve = rebase_curve(colours, counts)
     return [-curve[level] if level < PS1_BASE else min(level - PS1_BASE, 31 - GOURAUD_NEUTRAL) for level in range(LEVELS)]
+
+
+def shade_picks(colours, counts):
+    """The table for a face's darkest corner at 17 .. 31 steps down, its lightest more than 16 above that: the
+    larger of two errors over the texels the least, at a corner as lit as the texture (the gouraud lifts the
+    channels the table took to 0), and at one so far down (past what it can darken)."""
+    channels = [0] * 32
+    for c, n in zip(colours, counts):
+        for s in (0, 5, 10):
+            channels[(c >> s) & 31] += n
+    k, picks = 0, []
+    for hi in range(17, 32):
+        while k < hi - 16 and k < 15:
+            dark = sum(channels[v] * (v - k - 16 - max(v - hi, 0)) for v in range(k + 17, 32))
+            if dark <= sum(channels[v] * (k + 1 - v) for v in range(k + 1)):
+                break
+            k += 1
+        picks.append(k)
+    return picks
+
+
+def shade_tables(sources):
+    """What the game reads of the room textures' shades (saturn/os.cpp osShadeTables, render.cpp rebaseInit), the
+    end of a level's .SUB. sources: each room texture's (colours, how many texels take each, whether a dark rock, the
+    level's curve or None), or None for one with no texels of its own. Textures of the same steps and picks share a table."""
+    place, table_of = {}, []
+    for source in sources:
+        if not source:
+            table_of.append(0)
+            continue
+        colours, counts, rock, curve = source
+        if rock:
+            steps = [-a for a in rock_adds(colours, np.repeat(np.arange(16), counts))]
+        else:
+            steps = list(curve or rebase_curve(colours, counts))
+            steps += [-min(light - PS1_BASE, 15) for light in range(PS1_BASE + 1, LEVELS)]
+        table = struct.pack(">B33b15B", rock, *steps, steps[-1], *shade_picks(colours, counts))
+        table_of.append(place.setdefault(table, len(place)))
+    if len(place) > 256:
+        raise ValueError(f"{len(place)} tables of room shades: a texture's is a byte")
+    out = struct.pack(">2H", len(table_of), len(place)) + bytes(table_of)
+    out += bytes(-len(out) % 4) + b"".join(place)
+    out += bytes(-len(out) % 4)
+    return out + struct.pack(">I", len(out) + 4) if place else struct.pack(">I", 4)
 
 
 def add_at(adds, level):
@@ -923,7 +967,7 @@ def write_art(base, lvl, textures, tiled):
 
     def adds(tex):
         if tex not in adds_of:
-            adds_of[tex] = rebase_adds(textures.sources[tex][1], picture(tex), level_curve(lvl.name))
+            adds_of[tex] = textures.shade_adds(tex, picture(tex))
         return adds_of[tex]
     for (tex, kq), p in palette_of.items():
         k = round(add_at(adds(tex), kq * step))

@@ -101,7 +101,9 @@ def pack(level):
         with contextlib.redirect_stdout(io.StringIO()):
             pack_level.main()
         blob = os.path.getsize(os.path.join(tmp, level + '.TEX'))
-        sub = os.path.getsize(os.path.join(tmp, level + '.SUB'))
+        with open(os.path.join(tmp, level + '.SUB'), 'rb') as f:
+            sub = f.read()
+        sub = len(sub) - int.from_bytes(sub[-4:], 'big')    # without its shades' tables (planepack.shade_tables)
         items = os.path.getsize(os.path.join(tmp, level + '.ITX'))
     written = [t for t in tables if len(t.blob) == blob]
     segments = written[-1].study

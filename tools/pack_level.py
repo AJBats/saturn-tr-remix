@@ -53,7 +53,7 @@ holds of the level's object textures what those records' faces read
 
 usage: python tools/pack_level.py <DATA dir> <LEVEL> <out.PKD> [<PSXDATA dir>]
        (also writes <out>.TEX, the texture blob loaded at VRAM_TEX_BASE,
-       <out>.SUB, the full-resolution room textures and their mip levels, <out>.SFX, the sound
+       <out>.SUB, the full-resolution room textures, their mip levels and their shades' tables, <out>.SFX, the sound
        samples, <out>.ITX, the inventory item textures, and <out>.MSH, the
        meshes as the renderer reads them: tools/meshstore.py)
 
@@ -1843,6 +1843,11 @@ def empty_share(pixels):
     return sum((byte >> 4 == 0) + (byte & 15 == 0) for byte in pixels) / (2 * len(pixels))
 
 
+def hue_rows():
+    """Whether the level is packed on hue rows (tools/pack_hue.py), which fade by VDP2 and take no tables of shades."""
+    return "HUE_CURVE" in os.environ
+
+
 def crunch_lab():
     """Whether the room textures take the crunch lab's rework (CRUNCH_LAB=1, read at the call)."""
     return os.environ.get("CRUNCH_LAB") == "1"
@@ -1861,6 +1866,7 @@ class TextureTable:
         self.lvl = lvl
         self.sub = bytearray(whole_textures(lvl))
         self.mips = {}      # (full-res offset, factor) -> a mip level's 4-bit texels (room_art)
+        self.plain = None   # the room textures' sources before room_art's rework (shade_source)
         self.blob = bytearray()
         self.obj_off = self.add_segment(lvl.object_tex_data)
         self.room_off = self.add_segment(b"".join(lvl.room_tex_qtr[self.room_lut(t):self.room_lut(t) + TABLE_BYTES]
@@ -2122,6 +2128,8 @@ class TextureTable:
         its own (own_palette), the tables side by side in the blob. Textures
         sharing texels must share their table. Call after the rooms are
         packed (faces mark textures see-through) and before pack."""
+        if not hue_rows():
+            self.plain = list(self.sources[:len(self.lvl.room_textures)])
         groups = {}
         for i, t in enumerate(self.lvl.room_textures):
             if "derived" not in t:
@@ -2160,8 +2168,39 @@ class TextureTable:
                 continue
             pixels, colors, colr, ends = self.sources[i]
             self.sources[i] = (pixels, tuple(wet(c) for c in colors), colr, ends)
+            if self.plain:
+                pixels, colors = self.plain[i][:2]
+                self.plain[i] = (pixels, tuple(wet(c) for c in colors), colr, ends)
             words = struct.unpack_from(f">{16 * ROOM_TABLES}H", self.blob, colr)
             struct.pack_into(f">{16 * ROOM_TABLES}H", self.blob, colr, *(wet(c) for c in words))
+
+    def shade_source(self, i):
+        """The picture (its 4-bit pixels) and colours room texture i's shades are fitted to: its own, or before
+        room_art's rework, so a level with it fades as the one without and needs no more tables of shades."""
+        return (self.plain or self.sources)[i][:2]
+
+    def shade_adds(self, i, rows):
+        """planepack.rebase_adds of room texture i, its own picture's rows given."""
+        pixels, colors = self.shade_source(i)
+        if self.plain:
+            t = self.lvl.room_textures[i]
+            rows = texart.texels_of(bytes(pixels), t["w"] * 2, t["h"] * 2).tolist()
+        return planepack.rebase_adds(colors, rows, planepack.level_curve(self.lvl.name))
+
+    def shade_tables(self):
+        """The room textures' shades as the game reads them after the .SUB (planepack.shade_tables), or only their
+        length where the light isn't the PlayStation's or the hue rows fade. Call after pack."""
+        off = os.environ.get("PS1_LIGHTING") != "1" or os.environ.get("NO_REBASE") == "1" or hue_rows()
+        sources = []
+        for i, t in enumerate(() if off else self.lvl.room_textures):
+            pixels, colors = self.shade_source(i)
+            if not self.entries[i][4] or pixels is None:
+                sources.append(None)
+                continue
+            counts = np.bincount(texart.texels_of(bytes(pixels), t["w"] * 2, t["h"] * 2).ravel(), minlength=16)
+            sources.append((colors, counts.tolist(), bool(self.entries[i][3] & TEX_ATTR_DARK_ROCK),
+                            planepack.level_curve(self.lvl.name)))
+        return planepack.shade_tables(sources)
 
     def derived_follow(self):
         """Each derived room texture (split_faces) as its parent now stands: its texels cut from the parent's, its
@@ -4079,7 +4118,7 @@ def main():
     sub_path = os.path.splitext(out_path)[0] + ".SUB"
     detail = packer.textures.detail_set()
     with trsat.write_new(sub_path) as f:
-        f.write(detail)
+        f.write(detail + packer.textures.shade_tables())
     spare = vram_check(name, len(packer.textures.blob), len(detail), len(lvl.item_tex_data))
     sfx_path = os.path.splitext(out_path)[0] + ".SFX"
     with trsat.write_new(sfx_path) as f:

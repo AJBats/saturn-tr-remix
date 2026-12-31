@@ -37,6 +37,28 @@ void* osLowAlloc(uint32 bytes)
     return p;
 }
 
+// The room shades' tables, after the room textures while the level starts: uint16 textures, uint16 tables, each
+// texture's table (a byte), padded to 4 bytes, the tables, padded, and in the last word how many bytes that is
+static const uint8* gShadeTables;
+static const uint8* gShadeEnd;
+
+const void* osShadeTables(const uint8* &tableOf)
+{
+    const uint16* head = (const uint16*)gShadeTables;
+    if (gShadeTables == gShadeEnd)
+        return nullptr;
+    tableOf = gShadeTables + 4;
+    return tableOf + ((head[0] + 3) & ~3);
+}
+
+// Their low work RAM is the level's again, unless something has come after them
+void osShadeTablesDone()
+{
+    if (gLowFree == (uint8*)((uint32(gShadeEnd) + 4 + 15) & ~15)) {
+        gLowFree = (uint8*)((uint32(gShadeTables) + 15) & ~15);
+    }
+}
+
 uint32 osLowLeft()
 {
     return LOW_LEVEL_TOP - uint32(gLowFree);
@@ -500,8 +522,13 @@ const void* osLoadLevel(LevelID id)
     uint32 levelSize = (loadOrHalt(name, ".PKD", LEVEL_ADDR, LEVEL_MAX) + 15) & ~15;
     uint8* subData = LEVEL_ADDR + levelSize;
     uint32 subSize = loadOrHalt(name, ".SUB", subData, LEVEL_MAX - levelSize);
+    // its last word: the bytes of the room shades' tables at its end, given back once the renderer has them
+    gShadeEnd = subData + subSize - 4;
+    const uint32 shadeBytes = *(const uint32*)gShadeEnd;
+    subSize -= shadeBytes;
+    gShadeTables = subData + subSize;
     detailInit(VRAM_TEX_BASE + texSize, subData, subSize);
-    gLowFree = (uint8*)((uint32(subData) + subSize + 15) & ~15);
+    gLowFree = (uint8*)((uint32(gShadeEnd) + 4 + 15) & ~15);
 
     // the title's two pictures held: its pages change pictures with no CD read,
     // which would stop its music and start it over (osPressStart, osLoadScreen)
