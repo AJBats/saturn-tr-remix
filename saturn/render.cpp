@@ -443,16 +443,16 @@ void renderMeshSwap(int32 a, int32 b)
 // The middle, from the item's place, of the nearest to the camera of the floor's squares Lara's shadow, or a pickup, lies on,
 // whole or in the four pieces a near one is drawn in (faces.h NEAR_SPLIT): sorted by it, that square would be drawn over
 // the thing. Returns how much nearer to the camera along the floor it is, 0 if none is.
-static __attribute__((section(".blockdraw"), noinline)) int32 floorNearest(const ItemObj* item, int32 floor, int32 &toX, int32 &toZ)
+static __attribute__((section(".blockdraw"), noinline)) int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
 {
-    enum { REACH = 170, STEP = 128, SLOPE = 512 };
+    enum { REACH = 170, STEP = 128 };
     int32 px = item->pos.x, pz = item->pos.z;
     if (item->type == ITEM_LARA && uint32(item->state - 36) < 2) {     // lara.h STATE_BLOCK_PUSH, STATE_BLOCK_PULL: her body's away from her place
         blockMiddle(item, item->getBoundingBox(false), px, pz);
     }
     const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
     const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
-    toX = toZ = 0;
+    to.x = to.y = to.z = 0;
     if (!length)
         return 0;
     int32 nearest = -0x7FFFFFFF;
@@ -472,24 +472,28 @@ static __attribute__((section(".blockdraw"), noinline)) int32 floorNearest(const
             const int32 wx = px + x, wz = pz + z;
             if (((wx ^ px) | (wz ^ pz)) >> 10)
             {
-                // a square her floor goes on into, not a step's
+                // a square her floor goes on into, not a step's: as high where it's nearest to her
                 const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
-                if (sector->floor == NO_FLOOR || abs((sector->floor << 8) - floor) > (sector->floorIndex ? SLOPE : STEP))
+                if (sector->floor == NO_FLOOR)
+                    continue;
+                const int32 height = !sector->floorIndex ? sector->floor << 8
+                    : sector->getFloor(X_CLAMP(px, wx & ~1023, wx | 1023), floor - 16, X_CLAMP(pz, wz & ~1023, wz | 1023));
+                if (abs(height - floor) > STEP)
                     continue;
             }
             nearest = towards;
-            toX = wx - item->pos.x;
-            toZ = wz - item->pos.z;
+            to.x = wx - item->pos.x;
+            to.z = wz - item->pos.z;
         }
     }
     return nearest / length;
 }
 
 // The bucket of the floor's face that Lara stands on, as the rooms' list has it (renderer/faces.h facesFan, MESH_ON_PLACE):
-// from its middle, x and z from her place. 0: behind the camera, or past what the flags hold.
-static __attribute__((section(".blockdraw"), noinline)) uint32 floorPlace(const ItemObj* item, int32 floor, int32 toX, int32 toZ)
+// from its middle, 'to' from the floor at her place. 0: behind the camera, or past what the flags hold.
+static __attribute__((section(".blockdraw"), noinline)) uint32 floorPlace(const ItemObj* item, int32 floor, const vec3i &to)
 {
-    const int32 dx = item->pos.x + toX - gCameraViewPos.x, dy = floor - gCameraViewPos.y, dz = item->pos.z + toZ - gCameraViewPos.z;
+    const int32 dx = item->pos.x + to.x - gCameraViewPos.x, dy = floor + to.y - gCameraViewPos.y, dz = item->pos.z + to.z - gCameraViewPos.z;
     const int16* v = gViewRotation;
     const int32 depth = (v[6] * dx + v[7] * dy + v[8] * dz) >> FIXED_SHIFT;
     if (depth < 64)
@@ -508,9 +512,9 @@ __attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const Ite
     if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
         return;
     enum { UNDER_FARTHER = 120 };
-    int32 x, z;
+    vec3i to;
     // 5 buckets of 20 for its own middle, less the head start every thing has
-    const int32 nearer = floorNearest(item, item->pos.y, x, z) + 20 * (5 - (OT_LEAD - OT_MESH_LEAD));
+    const int32 nearer = floorNearest(item, item->pos.y, to) + 20 * (5 - (OT_LEAD - OT_MESH_LEAD));
     gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER : nearer > 20 * MESH_SORTED_BUCKETS ? -nearer : 0;
 }
 
@@ -528,11 +532,20 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
             // the floor: they may hang behind a ledge between it and the camera
             enum { OFF_FLOOR = 192 };
             static uint32 turn;
-            static int32 toX, toZ;
-            if (++turn & 1) {
-                floorNearest(item, floor, toX, toZ);
+            static vec3i to;
+            if (++turn & 1)
+            {
+                floorNearest(item, floor, to);
+                // its middle's height, where it slopes
+                const int32 x = item->pos.x + to.x, z = item->pos.z + to.z;
+                const Sector* sector = item->room->getRoom(x, floor - 16, z)->getSector(x, z);
+                if (sector->floorIndex)
+                {
+                    const int32 height = sector->getFloor(x, floor - 16, z);
+                    to.y = abs(height - floor) <= 512 ? height - floor : 0;
+                }
             }
-            const uint32 place = floorPlace(item, floor, toX, toZ);
+            const uint32 place = floorPlace(item, floor, to);
             c->flags |= place;
             if (floor - item->pos.y < OFF_FLOOR && c[-1].flags & MESH_AS_ONE) {
                 c[-1].flags |= place;
