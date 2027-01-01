@@ -408,7 +408,7 @@ __attribute__((noinline, section(".itemsight"))) void renderModelTween(const Ite
 
 // The place in the level's orders (tools/ringorder.py section) of the one for the item under the matrix on top, or 0:
 // by its frame once it opens, else by which eighth of a turn round it the camera is in.
-static const uint16* gRingTable;    // in VDP2's VRAM with the ring's meshes: read here before they're copied (ringCopy)
+static const uint16* gRingTable;    // with the ring's meshes: read here before they're copied (ringCopy)
 
 static __attribute__((section(".lowcode"), noinline, optimize("Os"))) int32 ringOrder(const ItemObj* item)
 {
@@ -2634,7 +2634,7 @@ static bool gCrystalStaged;
 
 // --- the inventory ring's meshes ----------------------------------------------
 
-// Those only the ring draws lie in VDP2's VRAM (os.cpp osRingMeshes), and are read in the rooms' rotations
+// Those only the ring draws lie in VDP2's VRAM or low work RAM (os.cpp osRingMeshes), and are read in the rooms' rotations
 // (verticesRoomsRoom), which the ring's frames don't use: copied there before the first of them, and again
 // after any frame with rooms (the scene behind the ring drawn again).
 static const void* gRing;       // none: with the level's others
