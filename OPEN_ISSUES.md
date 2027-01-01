@@ -556,7 +556,7 @@ Fix: medium, parked*
 ## Inventory, HUD, saves and game flow
 
 ### 497. The inventory's items sorted wrong as they turn, the guns worst
-*Severity: visible · Confidence: confirmed · Fix: on branch inventory-sort, timed on the Saturn*
+*Severity: visible · Confidence: confirmed · Fix: on main (2026-12-31, Alan's OK), timed on the Saturn*
 
 - Reported 2026-12-28 (playtest): "As the guns rotate they have very bad depth failures."
 - **Cause:** each face went into a bucket by its own depth. A gun's faces are long and thin and lie within a few buckets of
