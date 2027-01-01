@@ -50,6 +50,11 @@ def under(path, folder):
     return norm(path).startswith(norm(folder) + os.sep)
 
 
+def ours(path):
+    """In the checkout, and not of a Python that lies in it (Prime's, tools/primebuild.py): that one's versions are in the key."""
+    return under(path, ROOT) and not under(path, norm(sys.base_prefix))
+
+
 def in_part(name, inputs):
     """The files a level is made from in part, that part being an INPUT of its own: its lines of planes.txt, the one table
     of render.cpp, the headers' numbers. And planepack.py for a level with no plane, which gets two empty files from it."""
@@ -220,7 +225,7 @@ def main():
             os.remove(record)
             known = {norm(p) for p in inputs} | in_part(name, inputs)
             others = {p for p in opened if under(p, game) and norm(p) not in known}
-            stray = sorted({source_of(p) for p in opened if under(p, ROOT) and p not in others and not under(p, work)
+            stray = sorted({source_of(p) for p in opened if ours(p) and p not in others and not under(p, work)
                             and norm(source_of(p)) not in known} - {os.path.abspath(__file__)})
             files = {}
             for f in os.listdir(work):
@@ -228,7 +233,7 @@ def main():
                 os.rename(os.path.join(work, f), os.path.join(work, 'LEVEL' + ext))
                 files[ext] = sha(os.path.join(work, 'LEVEL' + ext))
             manifest = {'level': name, 'files': files, 'game': {os.path.relpath(p, game): dated(p) for p in others}, 'missing': sorted(
-                {os.path.relpath(p, ROOT).replace(os.sep, '/') for p in missing if under(p, ROOT) and not under(p, work)})}
+                {os.path.relpath(p, ROOT).replace(os.sep, '/') for p in missing if ours(p) and not under(p, work)})}
             if stray or appeared or fingerprint(name, inputs, game, packer) != key:
                 why = [os.path.relpath(p, ROOT) if under(p, ROOT) else p for p in stray] or appeared
                 print(f'{base}: packed, not shared: ' + (f'it is made from {", ".join(why)} too, which the Makefile '

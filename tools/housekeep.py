@@ -110,7 +110,10 @@ MB = 1024 ** 2
 
 
 def git(*args, cwd=HERE):
-    return subprocess.run(['git', '-C', cwd] + list(args), capture_output=True, text=True, errors='replace')
+    try:
+        return subprocess.run(['git', '-C', cwd] + list(args), capture_output=True, text=True, errors='replace')
+    except FileNotFoundError:           # Prime has none, and no checkouts to keep in order: tools/primebuild.py
+        return subprocess.CompletedProcess(args, 1, '', 'no git')
 
 
 def worktrees():
@@ -1070,6 +1073,8 @@ def main():
     if args.asked or args.branch:
         ap.error('--asked and --branch go with drop')
     if args.if_due:
+        if not worktrees():
+            return
         stamp = os.path.join(worktrees()[0][0], 'build', 'housekeep.stamp')
         try:
             if time.time() - os.path.getmtime(stamp) < DUE_SECONDS:
