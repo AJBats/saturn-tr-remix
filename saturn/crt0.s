@@ -10,7 +10,7 @@ start:
     mov     #0x11, r0
     mov.b   r0, @r1
 
-    ! zero .bss, past the code waiting at its start (os.cpp lowCodeMove)
+    ! zero .bss, past the code waiting at its start (os.cpp lowCodeMove, fmv.cpp videoCodeStore)
     mov.l   bss_start, r1
     mov.l   bss_end, r2
     mov     #0, r0
