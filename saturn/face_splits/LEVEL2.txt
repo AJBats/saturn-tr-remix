@@ -1,0 +1,15 @@
+# The side walls of doorways that an open door lies along (tools/pack_level.py split_faces): room, quad (retail numbers), u|v, strips.
+# Each is as long as the door, which is two halves; whole, its middle counted as nearer than the far half, and the
+# wall was painted over it. In two, wall and door compare half with half.
+40 48 u 2    # door 8
+18 2 u 2    # door 15
+3 4 u 2 up    # door 22
+88 2 u 2    # door 32
+44 6 u 2    # door 49
+45 8 u 2 up    # door 50
+87 15 u 2    # door 78
+71 8 u 2    # door 80
+13 105 u 2    # door 92
+13 106 u 2    # door 92
+13 168 u 2    # door 94
+13 169 u 2    # door 94
