@@ -556,24 +556,27 @@ Fix: medium, parked*
 ## Inventory, HUD, saves and game flow
 
 ### 497. The inventory's items sorted wrong as they turn, the guns worst
-*Severity: visible · Confidence: confirmed · Fix: on branch inventory-sort, Mednafen only*
+*Severity: visible · Confidence: confirmed · Fix: on branch inventory-sort, timed on the Saturn*
 
 - Reported 2026-12-28 (playtest): "As the guns rotate they have very bad depth failures."
 - **Cause:** each face went into a bucket by its own depth. A gun's faces are long and thin and lie within a few buckets of
   one another, so what lay behind was drawn over what lay before.
-- **Now:** on the ring's frames alone each pair of an item's faces is compared where they overlap (`renderer/ringsort.cpp`), and
-  the item is drawn far to near in one bucket (`renderer/ring.cpp`). Level data is unchanged. The item in front is sorted
-  each frame, one of those round the back a frame; past a time limit faces keep their places in the item's last order.
-- **Wrong pixels a frame** against the nearest face at each pixel, the item in front spinning (mean of 8 frames, before / after;
-  Mednafen, Caves, ten items): pistols 35.0 / 2.0, shotgun 49.6 / 1.2, magnums 36.2 / 4.5, uzis 29.9 / 5.4, large medipack
-  12.8 / 0, small 37.2 / 0, compass 1.4 / 0.1. While the ring turns, the items round the back are no better than before in
-  one case, the magnums (21 / 33).
-- **Time to make a frame's list**, of 33.4 ms: 14 to 28 ms in Mednafen, 16 to 32 with its CPUs slowed to the Saturn's; no
-  frame dropped in either.
-- The sort works in the end of the buffer the ring's meshes are read in. The fullest level, the Cistern, leaves it 0.7 KB to
-  spare; a level with less would draw its ring in the old order (`gRingSorts`). Opened, turned and closed in all 15 levels
-  with every gun, medipack and key (Mednafen).
-- Not run on the Saturn.
+- **Now:** each item has one to three orders of all its faces, by the side it is seen from, and up to two for its opening,
+  worked out on the PC against a depth test (`tools/ringorder.py`, kept in `tools/ringorder.txt`, packed with the ring's
+  meshes). The game follows the list, the whole item in one bucket (`renderer/ring.cpp`): nothing is compared as it runs.
+- **Wrong pixels a frame** against the nearest face at each pixel, the item in front spinning, new orders (the game's own
+  frames, Mednafen, Caves; mean of 8, the most): pistols 1.4, 9; shotgun 1.0, 5; magnums 5.9, 25; uzis 1.4, 4; large
+  medipack 1.0, 8; small 0.2, 2; compass 0.2, 2. As items open, by the PC's sums only: uzis 19.5 a view and the compass 8.1
+  (102 at the most), the rest under 8.
+- **Memory:** no high work RAM, to the byte, in every build: the ring's code (1.6 KB) runs from low work RAM (saturn.ld
+  .lowcode), which has 2 KB less for it. The orders take 2.2 to 2.7 KB a level in VDP2's memory, beside the ring's meshes. In
+  the Caves with Multiply Light off (Remix, and Anti-Crunch) the meshes were in high work RAM already, and there the orders
+  are too (2.5 KB, of about 76 to spare).
+- **Time**, on the Saturn, the ring turning in the Caves with seven items: 15.1 ms of 33.4 a frame, 15.7 at the most, against
+  10.9 with the faces' own buckets; no frame dropped (MEASURE_PAD=8, MEASURE_RING=0 for the old order).
+- Opened, turned round and closed in all 16 levels in all five sets of levels, with every gun, medipack and key (Mednafen).
+- Before it a sort that compared each pair of faces as the game ran: 7 KB of high work RAM and 17 to 26 ms, as good to a
+  pixel or two. Kept in `lab/ringsort`.
 
 ### 396. A load puts back the Lighting and Shadows choices the game was saved with
 *Severity: usability · Confidence: confirmed · Fix: small, the user's call on the rule*
