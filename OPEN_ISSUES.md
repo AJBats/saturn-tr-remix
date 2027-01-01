@@ -763,6 +763,19 @@ files (and PC TR1, which TRX plays) still have.
 - Seen in Mednafen beside the PlayStation (`tools/ps1spot.py`), before and after: the four keyholes of St. Francis' Folly (room 42 @ 33500, 23296, 42000, heading C000), Vilcabamba's switch in room 67, the Caves' big medipack in room 33 (less washed out, still paler than the PlayStation's: adding steps fades a colour, multiplying doesn't).
 - Tried and dropped (commits 0f670dd to 57bcfcb): pickups fogged in draws.s and a new `kObjectCurve`; +0.21 ms of the master at the ledge on the Saturn, nearly all cache misses in code not changed.
 
+### 499. Vilcabamba: a strip of wall painted over an open door
+*Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: on branch vilca-door, not merged; not run on the Saturn*
+
+- Alan, 2027-01-01, New Order 8 on the Saturn, with a photo: LEVEL2 item 22 (DOOR_2, 70144, -768, 23040), open.
+- **Cause:** ours, from the new order (a7ad686). The open door lies along its doorway's side wall, one quad as long as the door's two halves. The wall's middle counts as nearer than the door's far half, so the wall was painted over it. The order before had none of this strip.
+- **Fix:** LEVEL2's 12 such walls cut in two (`saturn/face_splits/LEVEL2.txt`), so halves compare with halves. A door's thin edges are pushed back 12 buckets, not 14 (`DOOR_EDGE_BUCKETS`, every level): at 14 they went behind the near half of a cut wall.
+- This door from 72 places with it open and 48 with it shut: up to 3,957 pixels wrong over a set of views before, 0 after (the build with the edges at 14; worked out on the same frames, 0 at 12 too).
+- All LEVEL2's doors held open, 131 views: 9,144 pixels wrong before, 7,700 after; 14 views better, 4 worse (three at item 94's double door, up to 889 pixels of the door's edge; one at item 22 from the far side, 104 to 339).
+- The edges at 12: nothing changed at the 16 door moments known from the earlier work (LEVEL2, 3B, 4, 7A, 8A, 8C, 10A, 10C). Held-open doors, worked out on frames of the old build: LEVEL1 and 7A the same, LEVEL5 9,727 to 9,495. At 10 or 11, LEVEL10C's 1184812 and 1185237 go wrong (1,931 and 954).
+- The PlayStation draws the open door whole, from three places.
+- Cost, Mednafen slowed to the Saturn, by the door, walls cut: 30 fps, second CPU +0.08 ms, main CPU +0.01, VDP1 the same. 16.2 KB of LEVEL2's low work RAM, 127.5 KB left at its start (ramaudit --ps1): 15.75 KB is six wall textures stored a second time in halves, with their mips, 2.6 KB each however many walls draw it. Uploading the halves out of the whole texture would save that; not built.
+- Left: 157 more such walls in the other levels (`LEVEL10B` 33, `LEVEL5` 17, `LEVEL7B` 15), by the geometry; not looked at in the game. The RAM goes by the textures, not the walls: LEVEL7B's 15 walls draw 11, 25.3 KB where it has 24.2 left, so it can't be done there this way. LEVEL4 and 10B's doors weren't held open.
+
 ### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
 *Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
 

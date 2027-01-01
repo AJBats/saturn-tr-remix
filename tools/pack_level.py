@@ -909,6 +909,8 @@ def cut_walls(lvl):
 # colour tables and mip levels the parent's, whatever the art passes make of the parent. A strip's texture must
 # leave the game's near split (2x2, then 2x2 again) tiles 8 texels wide, VDP1's least: its full-res width (the cut
 # axis u) at least 32. The quad keeps its number as the first strip; the others go after the room's last quad.
+# A line "room quad u N up" cuts a wall whose top slopes: a new corner off the grid goes to the next step of it above,
+# behind the sloped ceiling or floor that meets the wall there.
 # A line "room quad near" was the farthest corner's order's (the Cistern hall's arch slopes): checked, and left at that.
 FACE_SPLIT_MIN = 32
 
@@ -918,12 +920,12 @@ def face_splits(name):
     for words in level_lines("face_splits", name):
         room, quad, axis = int(words[0]), int(words[1]), words[2]
         if axis == "near" and len(words) == 3:
-            out.append((room, quad, axis, None))
+            out.append((room, quad, axis, None, False))
             continue
         parts = int(words[3])
-        if axis not in ("u", "v") or parts < 2 or len(words) != 4:
-            raise ValueError(f"{name}: face split {words}: 'room quad u|v N', N 2 or more, or 'room quad near'")
-        out.append((room, quad, axis, parts))
+        if axis not in ("u", "v") or parts < 2 or words[4:] not in ([], ["up"]):
+            raise ValueError(f"{name}: face split {words}: 'room quad u|v N [up]', N 2 or more, or 'room quad near'")
+        out.append((room, quad, axis, parts, bool(words[4:])))
     if len({(room, quad) for room, quad, *_ in out}) != len(out):
         raise ValueError(f"{name}: a quad split or marked twice")
     return out
@@ -942,7 +944,7 @@ def split_faces(lvl):
         animated.update(range(first, last + 1))
     derived = {}                # (parent, axis, parts, part) -> texture index
     made = nearest = 0
-    for index, number, axis, parts in splits:
+    for index, number, axis, parts, up in splits:
         room = next(r for r in lvl.rooms if r.index == index)
         fine = getattr(room, "fine", None)
         quad = room.quads[number]
@@ -974,6 +976,8 @@ def split_faces(lvl):
                 return quad[b]
             pa, pb = v[a], v[b]
             pos = tuple(pa[j] + (pb[j] - pa[j]) * k // parts for j in range(3))
+            if up:      # y grows downwards
+                pos = (pos[0], pos[1] & -256, pos[2])
             if any((pb[j] - pa[j]) * k % parts for j in range(3)) or any(c % 256 for c in pos):
                 raise ValueError(f"{lvl.name} room {index} quad {number}: a cut corner off the 256 grid: {pos}")
             for i, rv in enumerate(room.vertices):
@@ -2497,7 +2501,7 @@ GLASSES_NORMALS = 0.4
 GLASSES_COLOURS = {0x8C83: ((5, 5, 5), (8, 8, 8)), 0x8C49: ((10, 2, 4), (13, 4, 7))}
 
 
-DOOR_EDGE_BUCKETS = 14
+DOOR_EDGE_BUCKETS = 12
 CART_TOP_BUCKETS = 6            # no more than types.h OT_MESH_LEAD
 
 
