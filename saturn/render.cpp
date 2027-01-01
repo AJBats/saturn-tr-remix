@@ -569,7 +569,9 @@ static inline uint32 floorPlace(const vec3i &to)
 }
 
 // Lara's shadow's call c, and her model's before it, given her floor's bucket. Its square is looked up every other frame,
-// its place every frame. Not for her boots when she's off the floor: they may hang behind a ledge between it and the camera.
+// its place every frame. gLaraFloor: how much nearer than her it is. Not for her boots when she's off the floor: they may
+// hang behind a ledge between it and the camera.
+static int32 gLaraFloor FLOOR_KEPT;
 static FLOOR_CODE void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
 {
     enum { OFF_FLOOR = 192 };
@@ -577,7 +579,7 @@ static FLOOR_CODE void laraPlace(const ItemObj* item, int32 floor, render::CallR
     static vec3i to FLOOR_KEPT;
     if (++turn & 1)
     {
-        floorNearest(item, floor, to);
+        gLaraFloor = floorNearest(item, floor, to);
         to.y = floorAt(item, floor, to.x, to.z);    // its middle, where it slopes
         if (abs(to.y - floor) > 512) {
             to.y = floor;
@@ -597,11 +599,24 @@ __attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const Ite
 {
     if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
         return;
-    enum { UNDER_FARTHER = 120 };
+    enum { UNDER_FARTHER = 120, LARA_NEAR = 768, HEAD_START = 20 * (OT_LEAD - OT_MESH_LEAD), LARA_LEAST = 20 * 4 };
     vec3i to;
-    // 5 buckets of 20 for its own middle, less the head start every thing has
-    const int32 nearer = floorNearest(item, item->pos.y, to) + 20 * (5 - (OT_LEAD - OT_MESH_LEAD));
-    gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER : nearer > 20 * MESH_SORTED_BUCKETS ? -nearer : 0;
+    int32 nearer = floorNearest(item, item->pos.y, to);
+    const ItemObj* lara = (const ItemObj*)players[0];
+    if (abs(lara->pos.x - item->pos.x) < LARA_NEAR && abs(lara->pos.z - item->pos.z) < LARA_NEAR)
+    {
+        // beside her: as much nearer as she is (frame.cpp frameLeadOf), so that the two sort by their own depths
+        nearer = X_MAX(X_MAX(nearer + 20, gLaraFloor), LARA_LEAST) - HEAD_START;
+    }
+    else
+    {
+        // 5 buckets of 20 for its own middle, less the head start every thing has
+        nearer += 20 * 5 - HEAD_START;
+        if (nearer <= 20 * MESH_SORTED_BUCKETS) {
+            nearer = 0;
+        }
+    }
+    gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER : -nearer;
 }
 
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
