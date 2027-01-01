@@ -23,8 +23,8 @@ faces; then the crystal's section (renderer/types.h CrystalArt); then the
 distant dead bodies' table (renderer/bodies.h BodyFar); then the waterline's
 (renderer/types.h MeshWaterline: tools/waterline.py's masks by record); then
 the panels drawn simpler far off (renderer/types.h MeshMip); then the trees (renderer/types.h MeshPlant); then the
-statics reaching through a portal of their room (renderer/types.h MeshStore.reach); last, from a 16-byte boundary, the
-records and faces of ring's meshes (indices into meshes: those only the inventory's ring draws), which the game keeps
+statics reaching through a portal of their room (renderer/types.h MeshStore.reach); last, from a 16-byte boundary, orders
+(the orders of the ring's items' faces, tools/ringorder.py section, 16-byte), then the records and faces of ring's meshes (indices into meshes: those only the inventory's ring draws), which the game keeps
 away from the rest (renderer/types.h MeshStore.ring). nudges: {a mesh: its faces' nudges} (facepack.nudged).
 """
 import struct
@@ -81,7 +81,8 @@ def waterline_section(dry):
 
 
 def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=None, mips=b'', plants=b'',
-          reach=b'', view=b'', ring=(), nudges=None):
+          reach=b'', view=b'', ring=(), nudges=None,
+          orders=b''):
     materials = facepack.Materials(textures, palette, pmod)
     records = []
     for mesh in meshes:
@@ -131,7 +132,7 @@ def build(meshes, index, textures, palette, pmod, crystal=b'', bodies=b'', dry=N
     view = view + bytes(-len(view) % 4)
     end = at + len(body) + len(crystal) + len(bodies) + len(waterline) + len(mips) + len(plants) + len(reach) + len(view)
     ring_at = (end + 15) & ~15 if ring else 0
-    ring_body = lay(sorted(ring), ring_at)
+    ring_body = orders + lay(sorted(ring), ring_at + len(orders))
     out = bytearray(HEADER.pack(MAGIC, len(index), len(records), len(material_bytes) // facepack.MATERIAL.size,
                                 index_at, meshes_at, sets_at, materials_at, crystal_at, bodies_at, waterline_at,
                                 mips_at, plants_at, reach_at, view_at, ring_at))

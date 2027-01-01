@@ -22,6 +22,19 @@
 #define LEVEL_ADDR  ((uint8*)0x00200000)
 #define LEVEL_MAX   (LOW_LEVEL_TOP - uint32(LEVEL_ADDR))
 
+// Code only the inventory runs goes to low work RAM (saturn.ld .lowcode) from where the BIOS put it, over the start of
+// .bss, which is then cleared: before main and every other constructor.
+extern "C" uint32 _low_code_start[], _low_code_end[], _low_code_load[];
+__attribute__((constructor(101), section(".unpause"), optimize("Os"))) static void lowCodeMove()
+{
+    volatile uint32* from = _low_code_load;
+    for (volatile uint32* to = _low_code_start; to != _low_code_end; from++)
+    {
+        *to++ = *from;
+        *from = 0;
+    }
+}
+
 static uint8* gLowFree;     // the low work RAM the level leaves, from here to LOW_LEVEL_TOP
 
 void* osLowAlloc(uint32 bytes)
