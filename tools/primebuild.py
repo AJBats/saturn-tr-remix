@@ -116,6 +116,11 @@ def needs(root, main, settings):
     viewfaces.program()
     for name in ('viewfaces.exe', 'viewfaces.sha1'):
         files[f'build/viewfaces/{name}'] = os.path.join(root, 'build', 'viewfaces', name)
+    for setting in settings or []:          # a file a setting names that git doesn't keep: REPLAY=build/bot/X.rpl
+        name = setting.partition('=')[2]
+        path = next((p for p in (os.path.join(r, name) for r in (root, main)) if os.path.isfile(p)), None) if name else None
+        if path:
+            files.setdefault(name, path)
     described = subprocess.run(['git', 'describe', '--always', '--dirty', '--abbrev=7'], cwd=root, capture_output=True, text=True).stdout.strip()
     return files, own + [f'BUILD_ID={described or "unknown"}']
 
