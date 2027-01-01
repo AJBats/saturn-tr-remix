@@ -3419,8 +3419,7 @@ const void* osLoadLevel(LevelID id);
 void* osHighAlloc(uint32 bytes);
 void* osLowAlloc(uint32 bytes);     // from the low work RAM the level leaves, all of it again for the next
 uint32 osLowLeft();
-const void* osShadeTables(const uint8* &tableOf);     // the level's room shades' tables (tools/planepack.py shade_tables), or none; until osShadeTablesDone
-void osShadeTablesDone();
+const void* osShadeTables(const uint8* &tableOf);     // the level's room shades' tables (tools/planepack.py shade_tables), or none; until the last of high work RAM is taken
 extern Sector* dynSectors;          // the rooms' changeable sectors (Room::modify), in low work RAM
 extern Nav::Cell* gLaraNavCells;
 extern int32 dynSectorsCount;

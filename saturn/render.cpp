@@ -1682,7 +1682,7 @@ void renderHolesShown(bool shown)
 // PS1_BASE leaves a colour table as it is, each light above it is a level brighter; below it, the steps
 // to take off every channel that put the texels nearest what the PlayStation's multiply and dither
 // draw. The packer works them out (tools/planepack.py shade_tables), the pictures with the same steps
-// sharing a table, and lays them after the level's .SUB, only while the level starts (os.cpp osShadeTables).
+// sharing a table, and lays them after the level's .SUB, and they last until the rooms' stream is claimed (os.cpp osShadeTables).
 static int32 rebaseClasses;
 
 struct ShadeTable
@@ -1691,6 +1691,7 @@ struct ShadeTable
     int8 steps[33];             // the steps off at light 0 .. 31 (and 31 again); a rock's all, else to PS1_BASE
     uint8 picks[REBASE_PICKS];
 };
+static_assert(256 * sizeof(ShadeTable) + 1024 <= ROOM_STREAM_BYTES, "the packed shade tables run below the rooms' stream");
 
 #ifdef FINE_LIGHT
 namespace render { void facesStepShades(); }
@@ -2313,7 +2314,6 @@ LEVEL_START void renderLevelInit()
     shadesBuild(gShadesFaded);  // the level's colours may not be the last one's
 #endif
     rebaseInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
-    osShadeTablesDone();
     roomsDarkInit(X_MIN(roomTextures, MAX_ROOM_TEXTURES));
 
 #ifdef TICK_REPLAY
