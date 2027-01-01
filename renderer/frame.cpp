@@ -431,10 +431,11 @@ int32_t gFloorFarther;
 static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(uint32_t flags, const Vertex* const* made, uint32_t i, uint32_t end)
 {
     gFloorFarther = 0;
+    const int32_t least = flags & MESH_BEHIND ? -MESH_BEHIND_BUCKETS : LARA_LEAST - (OT_LEAD - OT_MESH_LEAD);
     if (!(flags & MESH_ON_PLACE) || i + 6 >= end)
-        return MESH_SORTED_BUCKETS;
+        return flags & MESH_BEHIND ? least : MESH_SORTED_BUCKETS;
     const int32_t place = flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS;
-    int32_t nearer = LARA_LEAST;
+    int32_t nearer = least;
     for (uint32_t joint = 3; joint <= 6; joint += 3)
     {
         const Vertex* v = made[joint];
@@ -449,10 +450,9 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
             hi = z > hi ? z : hi;
         }
         // the middle of its farthest face, near enough; twice that, as facesFan has it
-        const int32_t far = (((3 * hi + lo) >> 1) * (OT_FAN + (x * x >> 8)) >> 16) + OT_LEAD - place;
+        const int32_t far = (((3 * hi + lo) >> 1) * (OT_FAN + (x * x >> 8)) >> 16) + OT_MESH_LEAD - place;
         nearer = far > nearer ? far : nearer;
     }
-    nearer -= OT_LEAD - OT_MESH_LEAD;
     if (nearer > OT_MESH_LEAD)
     {
         gFloorFarther = nearer - OT_MESH_LEAD;

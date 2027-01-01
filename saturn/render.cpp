@@ -288,7 +288,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
                 return FACE_GRID | MESH_SORTED_FAR | MESH_BEHIND;
             break;
         case ITEM_LARA:
-            return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR | MESH_AS_ONE);
+            return FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE | (behindBlock(item) ? MESH_BEHIND : 0);
         case ITEM_KEYHOLE_1:
         case ITEM_KEYHOLE_2:
         case ITEM_KEYHOLE_3:
