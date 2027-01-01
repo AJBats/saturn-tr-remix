@@ -569,9 +569,10 @@ Fix: medium, parked*
   medipack 1.0, 8; small 0.2, 2; compass 0.2, 2. As items open, by the PC's sums only: uzis 19.5 a view and the compass 8.1
   (102 at the most), the rest under 8.
 - **Memory:** no high work RAM, to the byte, in every build: the ring's code (1.6 KB) runs from low work RAM (saturn.ld
-  .lowcode), which has 2 KB less for it. The orders take 2.2 to 2.7 KB a level in VDP2's memory, beside the ring's meshes. In
-  the Caves with Multiply Light off (Remix, and Anti-Crunch) the meshes were in high work RAM already, and there the orders
-  are too (2.5 KB, of about 76 to spare).
+  .lowcode), which has 2 KB less for it. The orders take 2.2 to 2.7 KB a level in VDP2's memory, beside the ring's meshes. The Caves
+  at Remix with Multiply Light off have no room there for either, and keep both in low work RAM (26 KB, of 190 to spare): they
+  were in high work RAM, which has 26 KB more for it. The first frame of the ring is about 5 ms longer there for the copy
+  (91 to 96), which every other level makes from VDP2's memory.
 - **Time**, on the Saturn, the ring turning in the Caves with seven items: 15.1 ms of 33.4 a frame, 15.7 at the most, against
   10.9 with the faces' own buckets; no frame dropped (MEASURE_PAD=8, MEASURE_RING=0 for the old order).
 - Opened, turned round and closed in all 16 levels in all five sets of levels, with every gun, medipack and key (Mednafen).

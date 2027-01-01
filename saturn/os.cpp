@@ -438,7 +438,8 @@ const void* osMeshStore()
     return gMeshStore;
 }
 
-// The meshes only the inventory's ring draws, in VDP2's VRAM, and their bytes; none: they're in the store.
+// The meshes only the inventory's ring draws, in VDP2's VRAM or low work RAM, and their bytes; none: they're in the store.
+#define RING_LOW_KEPT   0x10000     // the low work RAM they leave for the path searches and the changeable sectors
 static uint8* gRingMeshes;
 static uint32 gRingBytes;
 
@@ -558,13 +559,17 @@ const void* osLoadLevel(LevelID id)
     detailItemInit(items, X_MAX(0, cdLoadFile(path, items, itemSize)));
 
     // the meshes only the inventory's ring draws, the store's last, beside them: their high work RAM is the
-    // level's (saturn/render.cpp ringLevel). Without the room there (Caves) they stay with the others
+    // level's (saturn/render.cpp ringLevel). Without the room there (Caves) they go in low work RAM, and where that
+    // has little to spare they stay with the others
     gRingMeshes = nullptr;
     const uint32 ring = ((const render::MeshStore*)gMeshStore)->ring;
     if (ring)
     {
         gRingBytes = (storeSize - ring + 15) & ~15;
         gRingMeshes = planeRingAt(items, gRingBytes);
+        if (!gRingMeshes && osLowLeft() >= gRingBytes + RING_LOW_KEPT) {
+            gRingMeshes = (uint8*)osLowAlloc(gRingBytes);
+        }
     }
     if (gRingMeshes)
     {
@@ -578,7 +583,7 @@ const void* osLoadLevel(LevelID id)
     if (planeLevel()) {
         traceLevel((const void*)VDP2_BITMAP_TAIL(SCREEN_HEIGHT), (const void*)VDP2_BANK_B);
     } else {
-        traceLevel((const void*)VDP2_BANK_B, gRingMeshes ? gRingMeshes : items);
+        traceLevel((const void*)VDP2_BANK_B, gRingMeshes && gRingMeshes < items && uint32(gRingMeshes) >= VDP2_BANK_B ? gRingMeshes : items);
     }
 
     planeReady();
