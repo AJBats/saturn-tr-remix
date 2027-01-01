@@ -368,7 +368,7 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
                                     // of them (frame.cpp frameLead)
 #define MESH_ON_PLACE       4u      // ... with MESH_SORTED_NEAR, Lara and her shadow: from MESH_ON_FLOOR_SHIFT up, 10 bits, the bucket of the
                                     // floor's face she stands on, as the rooms' list has it (saturn/render.cpp floorPlace). The shadow goes
-                                    // right after it, her boots and shins no farther than right after the shadow
+                                    // right after it, and all of her as much nearer as her boots need to come after the shadow (frame.cpp frameLeadOf)
 #define MESH_PLACE_BITS     0x3FF
 #define MESH_EXACT          16u     // ... a cutscene's actor, whose faces are sorted among themselves exactly (facesMeshExact): in the
                                     // 8 bits its item, for the faces half of what its place to the side adds to OT_FAN (verticesFlagsOf)

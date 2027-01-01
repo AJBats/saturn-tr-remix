@@ -412,14 +412,6 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 #define LEAD_FLAGS  (FACE_GRID | FACE_ON_TOP | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_AS_ONE)
 #define LEAD_ASKED  (FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE)
 
-// Her shins and boots (her model's joints 2, 3, 5, 6): none of a mesh's corners farther than right after the floor she
-// stands on (faces.h MESH_ON_PLACE), or the floor's near half, sorted by its middle, would be drawn over them. Their
-// depths have no other use once projected.
-#define FEET_JOINTS 0x6Cu
-#define FEET_END    7
-// ... and at their own depth among the room's faces: what every mesh, and she, is drawn nearer by, taken back
-#define FEET_BACK   uint32_t(OT_LEAD - OT_MESH_LEAD + MESH_SORTED_BUCKETS)
-
 // The draws whose vertices are projected before their faces are made: each
 // half's code then stays in the 4 KB cache from draw to draw, where a draw's
 // two halves in turn put each other's out.
@@ -427,66 +419,64 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 #define DRAWS_AHEAD 32
 #endif
 
-// The draws whose vertices are made, up to end, and the run of hers they reach into (frameLead's), none past its end.
-struct FeetDraws
+// How many buckets nearer than the other meshes all of Lara is sorted, by one number so that her parts keep their order:
+// what it takes for her boots (her model's joints 3 and 6) to come right after the floor she stands on (faces.h
+// MESH_ON_PLACE), and no more, or she'd be drawn over a step she stands behind. LARA_LEAST: the least she's nearer than
+// the rooms' faces. Never 0, which is no run of hers to frameStages.
+#ifndef LARA_LEAST
+#define LARA_LEAST  4
+#endif
+static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(uint32_t flags, const Vertex* const* made, uint32_t i, uint32_t end)
 {
-    const DrawScene* draws;
-    const Vertex** made;
-    uint32_t from, end;
-    uint32_t run, runEnd;
-};
-static FeetDraws gFeet __attribute__((section(".blockbss,\"aw\",@nobits!")));
-
-static __attribute__((section(".floorsquare"), noinline)) void frameFeet()
-{
-    for (uint32_t joint = 0; joint < FEET_END; joint++)
+    if (!(flags & MESH_ON_PLACE) || i + 6 >= end)
+        return MESH_SORTED_BUCKETS;
+    const int32_t place = flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS;
+    int32_t nearer = LARA_LEAST;
+    for (uint32_t joint = 3; joint <= 6; joint += 3)
     {
-        const uint32_t i = gFeet.run + joint;
-        if (!(FEET_JOINTS >> joint & 1) || i < gFeet.from || i >= gFeet.end || i >= gFeet.runEnd)
+        const Vertex* v = made[joint];
+        if (!v)
             continue;
-        const uint32_t flags = gFeet.draws[i].flags;
-        Vertex* v = const_cast<Vertex*>(gFeet.made[i % DRAWS_AHEAD]);
-        if (!v || !(flags & MESH_ON_PLACE))
-            continue;
-        // facesFan backwards, at the first corner's place across the frame
-        int32_t x = 2 * v->x - OT_CENTRE;
+        int32_t x = 2 * v->x - OT_CENTRE, lo = v->z, hi = lo;
         x = x < -OT_CENTRE || x > OT_CENTRE ? OT_CENTRE : x;
-        const uint32_t place = (flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - (OT_MESH_LEAD - MESH_SORTED_BUCKETS);
-        const uint32_t rate = OT_FAN + (uint32_t(x * x) >> 8);
-        const int32_t most = int32_t((place << 15) / rate), back = int32_t((FEET_BACK << 15) / rate);
-        for (int32_t k = verticesCountOf(i); k > 0; k--, v++)
+        for (int32_t k = verticesCountOf(i + joint); k > 0; k--, v++)
         {
-            const int32_t z = v->z + back;
-            v->z = int16_t(z < most ? z : most);
+            const int32_t z = v->z;
+            lo = z < lo ? z : lo;
+            hi = z > hi ? z : hi;
         }
+        // the middle of its farthest face, near enough; twice that, as facesFan has it
+        const int32_t far = (((3 * hi + lo) >> 1) * (OT_FAN + (x * x >> 8)) >> 16) + OT_LEAD - place;
+        nearer = far > nearer ? far : nearer;
     }
+    nearer -= OT_LEAD - OT_MESH_LEAD;
+    return nearer > OT_MESH_LEAD ? OT_MESH_LEAD : nearer ? nearer : 1;
 }
 
-// verticesDraws, and her shins and boots among them where her run goes on into these.
-static __attribute__((section(".floorsquare"), noinline)) void frameDrawsMade(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait)
+// Where the draws made together from i on end: before Lara if she'd go on past it, so that her boots are made when her
+// first draw asks for them (frameLeadOf).
+static __attribute__((section(".floorsquare"), noinline)) uint32_t frameDrawsEnd(const DrawScene* draws, uint32_t count, uint32_t i)
 {
-    verticesDraws(from, to, made, wait);
-    gFeet.made = made;
-    gFeet.from = from;
-    gFeet.end = to;
-    if (from && gFeet.runEnd > from) {
-        frameFeet();
+    const uint32_t end = i + DRAWS_AHEAD;
+    if (end >= count)
+        return count;
+    uint32_t k = end;
+    while (k > i && (draws[k].flags & LEAD_FLAGS) == LEAD_ASKED && (draws[k - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
+        k--;
     }
+    return k > i ? k : end;
 }
 
-static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by)
+static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by,
+                                                                              const Vertex* const* made, uint32_t madeEnd)
 {
     uint32_t end = i + 1;
     while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
         end++;
     }
-    by = MESH_SORTED_BUCKETS;
+    by = frameLeadOf(draws[i].flags, made, i, end < madeEnd ? end : madeEnd);
     gMeshList.heads -= by;
     gMeshList.tails -= by;
-    gFeet.draws = draws;
-    gFeet.run = i;
-    gFeet.runEnd = end;
-    frameFeet();
     return end;
 }
 
@@ -495,7 +485,6 @@ static __attribute__((section(".blockdraw"), noinline)) void frameLeadBack(int32
     gMeshList.heads += by;
     gMeshList.tails += by;
     by = 0;
-    gFeet.runEnd = 0;
 }
 
 void frameMesh(uint32_t i, const FaceSet* set, const Vertex* vertices, uint32_t mode, uint32_t run)
@@ -1139,7 +1128,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         }
     }
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
-    uint32_t madeEnd = 0;
+    uint32_t madeFrom = 0, madeEnd = 0;
     uint32_t leadEnd = 0;               // frameLead's
     int32_t lead = 0;
     uint32_t stop = 0;                  // the draw that either ends at, whichever's first
@@ -1152,8 +1141,9 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             }
             if (i == madeEnd)
             {
-                madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
-                frameDrawsMade(i, madeEnd, made, s.masterWait);
+                madeFrom = i;
+                madeEnd = frameDrawsEnd(draws, drawCount, i);
+                verticesDraws(i, madeEnd, made, s.masterWait);
             }
             stop = lead && leadEnd < madeEnd ? leadEnd : madeEnd;
         }
@@ -1176,7 +1166,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             }
             continue;
         }
-        const Vertex* vertices = made[i % DRAWS_AHEAD];
+        const Vertex* vertices = made[i - madeFrom];
         if (!vertices)
             continue;
         const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
@@ -1193,7 +1183,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                 }
                 else if (!lead)
                 {
-                    leadEnd = frameLead(draws, drawCount, i, lead);
+                    leadEnd = frameLead(draws, drawCount, i, lead, made + (i - madeFrom), madeEnd);
                     if (leadEnd < stop) {
                         stop = leadEnd;
                     }
