@@ -422,12 +422,15 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 // How many buckets nearer than the other meshes all of Lara is sorted, by one number so that her parts keep their order:
 // what it takes for her boots (her model's joints 3 and 6) to come right after the floor she stands on (faces.h
 // MESH_ON_PLACE), and no more, or she'd be drawn over a step she stands behind. LARA_LEAST: the least she's nearer than
-// the rooms' faces. Never 0, which is no run of hers to frameStages.
+// the rooms' faces. Never 0, which is no run of hers to frameStages. gFloorFarther: what she's short of it, on a steep
+// slope near the camera, which her shadow, drawn next, goes farther by to stay under her boots.
 #ifndef LARA_LEAST
 #define LARA_LEAST  4
 #endif
+int32_t gFloorFarther;
 static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(uint32_t flags, const Vertex* const* made, uint32_t i, uint32_t end)
 {
+    gFloorFarther = 0;
     if (!(flags & MESH_ON_PLACE) || i + 6 >= end)
         return MESH_SORTED_BUCKETS;
     const int32_t place = flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS;
@@ -450,7 +453,12 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
         nearer = far > nearer ? far : nearer;
     }
     nearer -= OT_LEAD - OT_MESH_LEAD;
-    return nearer > OT_MESH_LEAD ? OT_MESH_LEAD : nearer ? nearer : 1;
+    if (nearer > OT_MESH_LEAD)
+    {
+        gFloorFarther = nearer - OT_MESH_LEAD;
+        return OT_MESH_LEAD;
+    }
+    return nearer ? nearer : 1;
 }
 
 // Where the draws made together from i on end: before Lara if she'd go on past it, so that her boots are made when her

@@ -417,6 +417,7 @@ bool facesUnlink(CommandList &list, uint32_t link, int32_t depth);
 // A push block's faces: hidden, its draw's flags (saturn/blocks.cpp blockFaces: MESH_BLOCK_BITS bits).
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden);
 // ... or a thing's sorted nearer or farther than the others (MESH_SORTED_NEAR), by its draw's flags.
+extern int32_t gFloorFarther;   // frame.cpp frameLeadOf
 void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags);
 
 // The shadows' faces: an octagon's three quads.

@@ -399,7 +399,7 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         for (uint32_t i = 0; i < 8; i++) {
             v[i].z = 0;
         }
-        const int32_t to = int32_t(flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - OT_MESH_LEAD;
+        const int32_t to = int32_t(flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - OT_MESH_LEAD + gFloorFarther;
         list->heads += to;
         list->tails += to;
         facesMeshAsm(set, vertices, mode, list);
