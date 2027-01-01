@@ -17,7 +17,7 @@
 //
 // The game's fog, and under water its fading red, darken the plane by depth. The room shades take
 // a texel down by steps off each channel that its texture's curve sets by its light (render.cpp
-// rebaseCurve), the fog taking its light down a level each 256 units; the plane takes the same
+// rebaseInit), the fog taking its light down a level each 256 units; the plane takes the same
 // steps off every pixel at a depth, so the packer gives each set the steps its tiles lose at each
 // level of fog, on average over their lights and curves. Two ways, planes.txt's `fog` choosing:
 //

@@ -50,6 +50,20 @@ void* osLowAlloc(uint32 bytes)
     return p;
 }
 
+// The room shades' tables, from the end of the level's .SUB: uint16 textures, uint16 tables, each texture's table
+// (a byte), padded to 4 bytes, the tables, padded. They wait at the top of high work RAM, which the level claims
+// last of all, for the rooms' stream (render.cpp renderLevelInit).
+static const uint8* gShadeTables;
+
+const void* osShadeTables(const uint8* &tableOf)
+{
+    const uint16* head = (const uint16*)gShadeTables;
+    if (!head)
+        return nullptr;
+    tableOf = gShadeTables + 4;
+    return tableOf + ((head[0] + 3) & ~3);
+}
+
 uint32 osLowLeft()
 {
     return LOW_LEVEL_TOP - uint32(gLowFree);
@@ -514,6 +528,16 @@ const void* osLoadLevel(LevelID id)
     uint32 levelSize = (loadOrHalt(name, ".PKD", LEVEL_ADDR, LEVEL_MAX) + 15) & ~15;
     uint8* subData = LEVEL_ADDR + levelSize;
     uint32 subSize = loadOrHalt(name, ".SUB", subData, LEVEL_MAX - levelSize);
+    // its last word: the bytes of the room shades' tables at its end, that word among them (4: no tables)
+    const uint32 shadeBytes = *(const uint32*)(subData + subSize - 4);
+    subSize -= shadeBytes;
+    gShadeTables = nullptr;
+    if (shadeBytes > 4)
+    {
+        uint8* kept = (uint8*)((uint32(_stack_top) - MASTER_STACK - shadeBytes) & ~3);
+        memcpy(kept, subData + subSize, shadeBytes);
+        gShadeTables = kept;
+    }
     detailInit(VRAM_TEX_BASE + texSize, subData, subSize);
     gLowFree = (uint8*)((uint32(subData) + subSize + 15) & ~15);
 
