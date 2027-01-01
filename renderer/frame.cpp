@@ -420,45 +420,63 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 #endif
 
 // How many buckets nearer than the other meshes all of Lara is sorted, by one number so that her parts keep their order:
-// what it takes for her boots (her model's joints 3 and 6) to come right after the floor she stands on (faces.h
-// MESH_ON_PLACE), and no more, or she'd be drawn over a step she stands behind. LARA_LEAST: the least she's nearer than
-// the rooms' faces. Never 0, which is no run of hers to frameStages. gFloorFarther: what she's short of it, on a steep
-// slope near the camera, which her shadow, drawn next, goes farther by to stay under her boots.
+// what it takes for a boot (her model's joints 3 and 6) to come right after the floor she stands on (faces.h
+// MESH_ON_PLACE), and no more, or she'd be drawn over a step she stands behind: the boot that needs the less, and the
+// other goes the rest of its way alone (gBootLead), as in a stride one may hang behind a step that the other is past.
+// LARA_LEAST: the least she's nearer than the rooms' faces. Never 0, which is no run of hers to frameStages.
+// gFloorFarther: what a boot is short of it, on a steep slope near the camera, which her shadow, drawn next, goes
+// farther by to stay under it.
 #ifndef LARA_LEAST
 #define LARA_LEAST  4
 #endif
 int32_t gFloorFarther;
+static int32_t gBootLead[2];
+static uint32_t gLeadLast;      // the draw after her run, once its numbers are made in this frame
 static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(uint32_t flags, const Vertex* const* made, uint32_t i, uint32_t end)
 {
     gFloorFarther = 0;
-    const int32_t least = flags & MESH_BEHIND ? -MESH_BEHIND_BUCKETS : LARA_LEAST - (OT_LEAD - OT_MESH_LEAD);
+    int32_t least = flags & MESH_BEHIND ? -MESH_BEHIND_BUCKETS : LARA_LEAST - (OT_LEAD - OT_MESH_LEAD);
     if (!(flags & MESH_ON_PLACE) || i + 6 >= end)
-        return flags & MESH_BEHIND ? least : MESH_SORTED_BUCKETS;
-    const int32_t place = flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS;
-    int32_t nearer = least;
-    for (uint32_t joint = 3; joint <= 6; joint += 3)
     {
-        const Vertex* v = made[joint];
+        least = flags & MESH_BEHIND ? least : MESH_SORTED_BUCKETS;
+        gBootLead[0] = gBootLead[1] = least;
+        return least;
+    }
+    const int32_t place = flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS;
+    int32_t all = OT_MESH_LEAD + 1;
+    for (uint32_t foot = 0; foot < 2; foot++)
+    {
+        const Vertex* v = made[3 + 3 * foot];
+        gBootLead[foot] = 0;
         if (!v)
             continue;
         int32_t x = 2 * v->x - OT_CENTRE, lo = v->z, hi = lo;
         x = x < -OT_CENTRE || x > OT_CENTRE ? OT_CENTRE : x;
-        for (int32_t k = verticesCountOf(i + joint); k > 0; k--, v++)
+        for (int32_t k = verticesCountOf(i + 3 + 3 * foot); k > 0; k--, v++)
         {
             const int32_t z = v->z;
             lo = z < lo ? z : lo;
             hi = z > hi ? z : hi;
         }
         // the middle of its farthest face, near enough; twice that, as facesFan has it
-        const int32_t far = (((3 * hi + lo) >> 1) * (OT_FAN + (x * x >> 8)) >> 16) + OT_MESH_LEAD - place;
-        nearer = far > nearer ? far : nearer;
+        int32_t nearer = (((3 * hi + lo) >> 1) * (OT_FAN + (x * x >> 8)) >> 16) + OT_MESH_LEAD - place;
+        nearer = nearer > least ? nearer : least;
+        if (nearer > OT_MESH_LEAD)
+        {
+            gFloorFarther = nearer - OT_MESH_LEAD > gFloorFarther ? nearer - OT_MESH_LEAD : gFloorFarther;
+            nearer = OT_MESH_LEAD;
+        }
+        nearer = nearer ? nearer : 1;
+        gBootLead[foot] = nearer;
+        all = nearer < all ? nearer : all;
     }
-    if (nearer > OT_MESH_LEAD)
-    {
-        gFloorFarther = nearer - OT_MESH_LEAD;
-        return OT_MESH_LEAD;
+    if (all > OT_MESH_LEAD) {
+        all = least ? least : 1;
     }
-    return nearer ? nearer : 1;
+    for (uint32_t foot = 0; foot < 2; foot++) {
+        gBootLead[foot] = gBootLead[foot] ? gBootLead[foot] : all;
+    }
+    return all;
 }
 
 // Where the draws made together from i on end: before Lara if she'd go on past it, so that her boots are made when her
@@ -476,13 +494,31 @@ static __attribute__((section(".floorsquare"), noinline)) uint32_t frameDrawsEnd
 }
 
 static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by,
-                                                                              const Vertex* const* made, uint32_t madeEnd)
+                                                                              const Vertex* const* made, uint32_t madeFrom, uint32_t madeEnd)
 {
+    // her run of draws, from first on (draw i is a later one where those before it are off the frame), and the number for
+    // all of it but a boot
+    static uint32_t first;
+    static int32_t all;
     uint32_t end = i + 1;
-    while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
-        end++;
+    if (i >= gLeadLast)
+    {
+        first = i;
+        while (first > madeFrom && (draws[first - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
+            first--;
+        }
+        while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
+            end++;
+        }
+        gLeadLast = end;
+        all = frameLeadOf(draws[i].flags, made + (first - madeFrom), first, end < madeEnd ? end : madeEnd);
     }
-    by = frameLeadOf(draws[i].flags, made, i, end < madeEnd ? end : madeEnd);
+    // a boot with a number of its own ends the run before it, and is one by itself
+    const uint32_t joint = i - first;
+    const bool left = gBootLead[0] != all, right = gBootLead[1] != all;
+    by = joint == 3 ? gBootLead[0] : joint == 6 ? gBootLead[1] : all;
+    end = left && joint < 3 ? first + 3 : left && joint == 3 ? first + 4
+        : right && joint < 6 ? first + 6 : right && joint == 6 ? first + 7 : gLeadLast;
     gMeshList.heads -= by;
     gMeshList.tails -= by;
     return end;
@@ -1138,6 +1174,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
     uint32_t madeFrom = 0, madeEnd = 0;
     uint32_t leadEnd = 0;               // frameLead's
+    gLeadLast = 0;
     int32_t lead = 0;
     uint32_t stop = 0;                  // the draw that either ends at, whichever's first
     for (uint32_t i = 0; i < drawCount; i++)
@@ -1191,7 +1228,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                 }
                 else if (!lead)
                 {
-                    leadEnd = frameLead(draws, drawCount, i, lead, made + (i - madeFrom), madeEnd);
+                    leadEnd = frameLead(draws, drawCount, i, lead, made, madeFrom, madeEnd);
                     if (leadEnd < stop) {
                         stop = leadEnd;
                     }
