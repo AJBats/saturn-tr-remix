@@ -755,7 +755,7 @@ static uint8_t gStreamBooks[2 * FMV_BOOK_BYTES] FMV_TABLE __attribute__((aligned
 #define VIDEO_STORE ((volatile uint32_t*)LOW_RAM_TOP)
 #define VIDEO_STR2(x) #x
 #define VIDEO_STR(x) VIDEO_STR2(x)
-asm(".global __fmv_store_bytes\n.set __fmv_store_bytes, " VIDEO_STR(LOW_CODE_BYTES));
+asm(".global __fmv_store_bytes\n.set __fmv_store_bytes, " VIDEO_STR(VIDEO_CODE_BYTES));
 extern "C" uint32_t _fmv_code_start[], _fmv_code_end[], _fmv_code_load[];
 
 __attribute__((constructor(101), optimize("Os"))) static void videoCodeStore()
