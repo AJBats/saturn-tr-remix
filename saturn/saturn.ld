@@ -6,6 +6,7 @@ ENTRY(start)
 MEMORY
 {
     HWRAM (rwx) : ORIGIN = 0x06004000, LENGTH = 0x000FC000
+    LWCODE (rwx) : ORIGIN = 0x002FF700, LENGTH = 0x800      /* common.h LOW_CODE_BYTES, under the trace's header */
 }
 
 SECTIONS
@@ -71,7 +72,8 @@ SECTIONS
         *gamemeshxform.s.o(.text)
         *gamexform.s.o(.text)
         __hot_end = .;
-        *(.text .text.*)
+        *bench/obj/*(.text .text.*)      /* a bench's, player and all: nothing moves its code (.fmvcode) */
+        *(EXCLUDE_FILE(*fmvplay.cpp.o *cinepak.cpp.o) .text EXCLUDE_FILE(*fmvplay.cpp.o *cinepak.cpp.o) .text.*)
         *(.hue)                 /* what only hue rows take (faces.h HueShading), moving nothing */
         *(.itemsight)                    /* openlara/item.h floorHides: no code that runs each frame moved */
         *(.blockdraw)                    /* push blocks' own (renderer/blocks.cpp, saturn/blocks.cpp): after the
@@ -86,11 +88,15 @@ SECTIONS
 
     /* on a 1 KB boundary (the cache's sets repeat every 1 KB): as code grows
        or shrinks, the data after it keeps its sets */
-    .rodata ALIGN(1024) : { *(.rodata .rodata.*) } > HWRAM
+    .rodata ALIGN(1024) : {
+        *bench/obj/*(.rodata .rodata.*)
+        *(EXCLUDE_FILE(*fmvplay.cpp.o *cinepak.cpp.o) .rodata EXCLUDE_FILE(*fmvplay.cpp.o *cinepak.cpp.o) .rodata.*)
+    } > HWRAM
 
     .init_array : {
         . = ALIGN(4);
         __init_array_start = .;
+        KEEP(*(.ctors.65434))           /* priority 101: os.cpp lowCodeMove, fmv.cpp videoCodeStore, before all others */
         KEEP(*(SORT(.init_array.*)))
         KEEP(*(.init_array))
         KEEP(*(.ctors))
@@ -106,6 +112,18 @@ SECTIONS
         KEEP(*(.resfix))
         __resfix_end = .;
     } > HWRAM
+
+    /* Code that only the inventory runs, in low work RAM: slower to fetch, and there is room. The BIOS loads it where
+       .bss starts, and it is moved before anything uses that (os.cpp lowCodeMove) */
+    .lowcode : AT(__resfix_end) {
+        __low_code_start = .;
+        *(.lowcode)
+        . = ALIGN(4);
+        __low_code_end = .;
+    } > LWCODE
+    __low_code_load = LOADADDR(.lowcode);
+    __bss_clear = __resfix_end + SIZEOF(.lowcode) + SIZEOF(.fmvcode);   /* crt0 clears from here, past the code the BIOS loaded; its movers clear the rest */
+    ASSERT(__init_array_end - __init_array_start >= 8, "lowCodeMove isn't among the constructors")
 
     /* what lives from boot to power-off; the renderer's buffers come last, in .levelbss */
     .bss (NOLOAD) : {
@@ -128,9 +146,25 @@ SECTIONS
         __bss_end = .;
     } > HWRAM
 
-    /* tables a video needs while it plays (cinepak.h FMV_TABLE), filled again for each: over the renderer's
-       buffers, its picture after them */
-    .fmvbss __levelbss_start (NOLOAD) : {
+    /* The PlayStation videos' player, over the renderer's buffers too: copied there for each video (saturn/fmv.cpp
+       fmvPlay) from low work RAM, where it waits. The BIOS loads it after .lowcode, where .bss starts, and it is moved before
+       anything uses that (videoCodeStore) */
+    .fmvcode __levelbss_start : AT(__resfix_end + SIZEOF(.lowcode)) {
+        __fmv_code_start = .;
+        *fmvplay.cpp.o(.text .text.* .rodata .rodata.*)
+        *cinepak.cpp.o(.text .text.* .rodata .rodata.*)
+        *(.fmvcode)
+        . = ALIGN(16);
+        __fmv_code_end = .;
+    }
+    __fmv_code_load = LOADADDR(.fmvcode);
+    PROVIDE(__fmv_store_bytes = 0);
+    ASSERT(SIZEOF(.fmvcode) <= __fmv_store_bytes, "the video player outgrew its place in low work RAM (common.h VIDEO_CODE_BYTES)")
+    ASSERT(SIZEOF(.fmvcode) == 0 || __init_array_end - __init_array_start >= 12, "videoCodeStore isn't among the constructors")
+
+    /* tables a video needs while it plays (cinepak.h FMV_TABLE), filled again for each: after its code, its picture
+       after them */
+    .fmvbss __fmv_code_end (NOLOAD) : {
         *(.fmvbss .fmvbss.*)
         . = ALIGN(16);
         __fmvbss_end = .;
