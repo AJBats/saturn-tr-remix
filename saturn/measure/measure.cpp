@@ -120,7 +120,8 @@ DATA static uint16_t (*volatile gKeepPad)() = __real__Z10padButtonsv;     // kep
 // 4 for a start out of the water beside it (90@23040:3840:81408, START_TRIGGER=73 there waking the centaur): moved
 // over it as 3 does, her fall and dive, up to the surface and treading, her health kept;
 // 5 her guns drawn where she stands, the health bar shown with them; 6 look held from the start's place, down for
-// MEASURE_LOOK vertical blanks first; 7 the same, up
+// MEASURE_LOOK vertical blanks first; 7 the same, up; 8 the inventory opened with every gun and both medipacks, and
+// turned one item on every 2.1 s (MEASURE_RING=0: its items in the old order, by their faces' own buckets)
 CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
 #if MEASURE_PAD == 4
     { 0, 260 }, { PAD_DOWN, 100 }, { PAD_A, 0 }     // held until she is up
@@ -130,6 +131,8 @@ CONST static const struct { uint16_t buttons, vblanks; } kPad[] = {
     { PAD_Y, 6 }, { PAD_Y | PAD_UP, MEASURE_LOOK }, { PAD_Y, 0 }
 #elif MEASURE_PAD == 7
     { PAD_Y, 6 }, { PAD_Y | PAD_DOWN, MEASURE_LOOK }, { PAD_Y, 0 }
+#elif MEASURE_PAD == 8
+    { PAD_START, 6 }, { 0, 0 }
 #else
     { PAD_DOWN, 24 }, { PAD_A, 50 }, { 0, 80 },
 #if MEASURE_PAD == 1
@@ -150,6 +153,10 @@ CODE uint16_t __wrap__Z10padButtonsv()
     if (!from)
         return 0;
     uint32_t t = gVblankCount - from;
+#if MEASURE_PAD == 8
+    if (t >= 128)
+        return (t & 127) < 6 ? PAD_RIGHT : 0;
+#endif
     const auto* p = kPad;
     while (p->vblanks && t >= p->vblanks) {
         t -= p++->vblanks;
@@ -159,6 +166,19 @@ CODE uint16_t __wrap__Z10padButtonsv()
         return 0;
 #endif
     return p->buttons;
+}
+#endif
+
+#if MEASURE_PAD == 8
+extern uint8_t inventory[];     // its counts of each item, 16 bits, from byte 8
+#ifdef MEASURE_RING
+namespace render { extern const uint8_t* gRingOrders; }
+#endif
+
+CODE static void measureItems()
+{
+    volatile uint16_t* const counts = (volatile uint16_t*)(uint32_t(inventory + 8) | 0x20000000);
+    counts[11] = counts[13] = counts[15] = counts[17] = counts[19] = counts[20] = 1;    // SLOT_PISTOLS and on
 }
 #endif
 
@@ -226,6 +246,9 @@ CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
 #if MEASURE_PAD == 3 || MEASURE_PAD == 4
     measureMove();
 #endif
+#if MEASURE_PAD == 8 && defined(MEASURE_RING) && !MEASURE_RING
+    *(const uint8_t* volatile*)(uint32_t(&render::gRingOrders) | 0x20000000) = nullptr;
+#endif
     const uint32_t frames = gStats.frames;
 #ifdef MEASURE_TALL
     if (frames < MEASURE_FROM) {
@@ -234,6 +257,9 @@ CODE void __wrap_vblankInHandler(const uint32_t* irqStack)
 #endif
 #ifdef MEASURE_PAD
     if (!gPadFrom && frames >= MEASURE_PAD_FROM) {
+#if MEASURE_PAD == 8
+        measureItems();
+#endif
         gPadFrom = gVblankCount;
     }
 #endif

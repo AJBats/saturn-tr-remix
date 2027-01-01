@@ -617,7 +617,8 @@ struct MeshStore
                                 // uint16 pairs in order; then each door's item and the room it swings into
                                 // (doors_reach_out; saturn/render.cpp renderWalkDoors), in order; 0: none
     uint32_t view;              // the ViewFaces' offset; 0: none
-    uint32_t ring;              // the records and faces only the inventory's ring draws, to the store's end
+    uint32_t ring;              // the orders of the ring's items' faces (tools/ringorder.py section), then the records and
+                                // faces only the ring draws, to the store's end
                                 // (saturn/render.cpp ringLevel); 0: none
 };
 
