@@ -773,8 +773,8 @@ files (and PC TR1, which TRX plays) still have.
 - All LEVEL2's doors held open, 131 views: 9,144 pixels wrong before, 7,700 after; 14 views better, 4 worse (three at item 94's double door, up to 889 pixels of the door's edge; one at item 22 from the far side, 104 to 339).
 - The edges at 12: nothing changed at the 16 door moments known from the earlier work (LEVEL2, 3B, 4, 7A, 8A, 8C, 10A, 10C). Held-open doors, worked out on frames of the old build: LEVEL1 and 7A the same, LEVEL5 9,727 to 9,495. At 10 or 11, LEVEL10C's 1184812 and 1185237 go wrong (1,931 and 954).
 - The PlayStation draws the open door whole, from three places.
-- Cost, Mednafen slowed to the Saturn, by the door, walls cut: 30 fps, second CPU +0.08 ms, main CPU +0.01, VDP1 the same. 16 KB of LEVEL2's low work RAM.
-- Left: 157 more such walls in the other levels (`LEVEL10B` 33, `LEVEL5` 17, `LEVEL7B` 15), by the geometry; not looked at in the game. About 1.3 KB of low work RAM a wall. LEVEL4 and 10B's doors weren't held open.
+- Cost, Mednafen slowed to the Saturn, by the door, walls cut: 30 fps, second CPU +0.08 ms, main CPU +0.01, VDP1 the same. 16.2 KB of LEVEL2's low work RAM, 127.5 KB left at its start (ramaudit --ps1): 15.75 KB is six wall textures stored a second time in halves, with their mips, 2.6 KB each however many walls draw it. Uploading the halves out of the whole texture would save that; not built.
+- Left: 157 more such walls in the other levels (`LEVEL10B` 33, `LEVEL5` 17, `LEVEL7B` 15), by the geometry; not looked at in the game. The RAM goes by the textures, not the walls: LEVEL7B's 15 walls draw 11, 25.3 KB where it has 24.2 left, so it can't be done there this way. LEVEL4 and 10B's doors weren't held open.
 
 ### 494. With Multiply Light, the tunnel out of the Caves' first cave pops in piece by piece
 *Severity: visible - Confidence: confirmed (Mednafen, the PlayStation beside it) - Fix: merged (hue-fog-line, 2026-12-28) with Alan's OK; not run on the Saturn*
