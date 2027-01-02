@@ -423,6 +423,8 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 // what it takes for a boot (her model's joints 3 and 6) to come right after the floor she stands on (faces.h
 // MESH_ON_PLACE), and no more, or she'd be drawn over a step she stands behind: the boot that needs the less, and the
 // other goes the rest of its way alone (gBootLead), as in a stride one may hang behind a step that the other is past.
+// But never level with the nearer leg, which it would be drawn over: no farther ahead than the boots lie apart, less
+// LEG_ROOM for the shin, and all of her goes what that leaves.
 // LARA_LEAST: the least she's nearer than the rooms' faces. Never 0, which is no run of hers to frameStages.
 // gFloorFarther: what a boot is short of it, on a steep slope near the camera, which her shadow, drawn next, goes
 // farther by to stay under it.
@@ -443,7 +445,9 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
         return least;
     }
     const int32_t place = flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS;
+    enum { LEG_ROOM = 3 };
     int32_t all = OT_MESH_LEAD + 1;
+    int32_t nearest[2], farthest[2];    // the boots' corners' depths
     for (uint32_t foot = 0; foot < 2; foot++)
     {
         const Vertex* v = made[3 + 3 * foot];
@@ -458,6 +462,8 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
             lo = z < lo ? z : lo;
             hi = z > hi ? z : hi;
         }
+        nearest[foot] = lo;
+        farthest[foot] = hi;
         // the middle of its farthest face, near enough; twice that, as facesFan has it
         int32_t nearer = (((3 * hi + lo) >> 1) * (OT_FAN + (x * x >> 8)) >> 16) + OT_MESH_LEAD - place;
         nearer = nearer > least ? nearer : least;
@@ -472,6 +478,18 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
     }
     if (all > OT_MESH_LEAD) {
         all = least ? least : 1;
+    }
+    if (gBootLead[0] && gBootLead[1] && gBootLead[0] != gBootLead[1])
+    {
+        const uint32_t far = gBootLead[1] > gBootLead[0];
+        int32_t ahead = ((nearest[far] - farthest[far ^ 1]) * (2 * OT_FAN) >> 16) - LEG_ROOM;
+        ahead = ahead > 0 ? ahead : 0;
+        if (gBootLead[far] - all > ahead)
+        {
+            all = gBootLead[far] - ahead;
+            all = all ? all : 1;
+            gBootLead[far ^ 1] = all;
+        }
     }
     for (uint32_t foot = 0; foot < 2; foot++) {
         gBootLead[foot] = gBootLead[foot] ? gBootLead[foot] : all;
