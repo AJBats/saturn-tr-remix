@@ -599,7 +599,7 @@ __attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const Ite
 {
     if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
         return;
-    enum { UNDER_FARTHER = 120, LARA_NEAR = 768, HEAD_START = 20 * (OT_LEAD - OT_MESH_LEAD), LARA_LEAST = 20 * 4 };
+    enum { UNDER_FARTHER = 120, LARA_NEAR = 768, HEAD_START = 20 * (OT_LEAD - OT_MESH_LEAD), LARA_LEAST = 20 * 9 };
     vec3i to;
     int32 nearer = floorNearest(item, item->pos.y, to);
     const ItemObj* lara = (const ItemObj*)players[0];

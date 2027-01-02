@@ -425,11 +425,12 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 // other goes the rest of its way alone (gBootLead), as in a stride one may hang behind a step that the other is past.
 // But never level with the nearer leg, which it would be drawn over: no farther ahead than the boots lie apart, less
 // LEG_ROOM for the shin, and all of her goes what that leaves.
-// LARA_LEAST: the least she's nearer than the rooms' faces. Never 0, which is no run of hers to frameStages.
+// LARA_LEAST: the least she's nearer than the rooms' faces: one bucket beyond the other meshes' head start, or the
+// keyholes she walks past, sorted nearer too, are drawn over her back. Never 0, which is no run of hers to frameStages.
 // gFloorFarther: what a boot is short of it, on a steep slope near the camera, which her shadow, drawn next, goes
 // farther by to stay under it.
 #ifndef LARA_LEAST
-#define LARA_LEAST  4
+#define LARA_LEAST  9
 #endif
 int32_t gFloorFarther;
 static int32_t gBootLead[2];
