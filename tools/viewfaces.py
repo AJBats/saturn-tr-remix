@@ -4,6 +4,9 @@ what no camera there can see isn't drawn (renderer/types.h ViewFaces, rooms.cpp 
 
     python -I tools/viewfaces.py make LEVEL     writes the faces of saturn/view_faces/LEVEL.txt from its boxes and
                                                 rooms (MinGW's gcc in WSL makes tools/viewfaces.c, into build/viewfaces)
+    python -I tools/viewfaces.py make LEVEL 24 0-3      only runs 0 to 3 of viewfaces.c, of 24 that share the cameras, kept in
+                                                build/viewfaces/LEVEL: a large level in jobs of Prime's fast lane, two hours
+                                                of it otherwise; then "make LEVEL 24" with that folder along (docs/prime.md)
     pack_level.py                               packs them with the level
 
 The file, in world units, a box's sides multiples of 1024 and its heights of 256, all boxes' heights the same:
@@ -33,6 +36,8 @@ looking all round, over both states of a flip map. Only the listed rooms' own fa
 or a see-through face never does, nor what is within 256 units of the camera: the game can't draw a wall that near
 whole, and the rooms behind it show (viewfaces.c CUT). A box where no view is heavy is left out.
 """
+import concurrent.futures
+import hashlib
 import math
 import multiprocessing
 import os
@@ -41,6 +46,7 @@ import random
 import struct
 import subprocess
 import sys
+import tempfile
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -532,26 +538,67 @@ def room_faces(room):
                    normal.astype("<f4").tobytes())
 
 
-def looked(out, faces, cameras, of, boxes, parts):
-    """The pixels each box's cameras see of each face, by viewfaces.c in out, parts programs at once."""
+def workers():
+    """How many programs at once: on Prime, the testing PC, the job's places."""
+    return int(os.environ.get("PRIME_PLACES", 8))
+
+
+def looked(out, faces, cameras, of, boxes, parts, only):
+    """The pixels each box's cameras see of each face, by viewfaces.c in out: parts runs of it, each kept there by what it was
+    made from. None if only some runs were asked for (only)."""
     import numpy as np
-    with open("faces.bin", "wb") as f:
-        f.write(struct.pack("<i", len(faces)) + b"".join(faces))
-    runs = []
-    for k in range(parts):
+    shape = struct.pack("<i", len(faces)) + b"".join(faces)
+    with open(program(), "rb") as f:
+        text = shape + f.read()
+
+    def run(k):
         c, g = np.array(cameras[k::parts], "<f4"), of[k::parts].astype("<i4")
-        with open(f"cameras{k}.bin", "wb") as f:
-            f.write(struct.pack("<ii", len(c), boxes) + c.tobytes() + g.tobytes())
-        runs.append(subprocess.Popen([os.path.join(out, "viewfaces.exe"), "faces.bin", f"cameras{k}.bin", f"out{k}.bin"],
-                                     creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS))
-    if any([p.wait() for p in runs]):
-        sys.exit("viewfaces.c failed")
-    return np.sum([np.fromfile(f"out{k}.bin", "<i8").reshape(boxes, len(faces)) for k in range(parts)], axis=0)
+        mine = struct.pack("<ii", len(c), boxes) + c.tobytes() + g.tobytes()
+        seen = os.path.join(out, f"seen_{hashlib.sha1(text + mine).hexdigest()[:16]}.bin")
+        if not os.path.exists(seen):
+            looks, got = os.path.join(work, f"cameras{k}.bin"), os.path.join(work, f"out{k}.bin")
+            with open(looks, "wb") as f:
+                f.write(mine)
+            # this PC's own programs come first; Prime's places are the job's
+            quiet = 0 if "PRIME_WORK" in os.environ else subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            subprocess.run([program(), all_faces, looks, got], creationflags=quiet, check=True)
+            os.replace(got, seen)
+        return seen
+    with tempfile.TemporaryDirectory(dir=out) as work, concurrent.futures.ThreadPoolExecutor(workers()) as pool:
+        all_faces = os.path.join(work, "faces.bin")
+        with open(all_faces, "wb") as f:
+            f.write(shape)
+        made = list(pool.map(run, only or range(parts)))
+    print(f"{len(made)} of {parts} runs of viewfaces.c", flush=True)
+    return None if only else np.sum([np.fromfile(seen, "<i8").reshape(boxes, len(faces)) for seen in made], axis=0)
 
 
-def make(name):
+def program():
+    """viewfaces.c as a Windows program, for its low priority to hold (WSL's run at the usual one). Prime, the testing PC, has no
+    compiler for it: tools/primebuild.py sends it made."""
+    folder = os.path.join(ROOT, "build", "viewfaces")
+    source, exe = os.path.join(ROOT, "tools", "viewfaces.c"), os.path.join(folder, "viewfaces.exe")
+    with open(source, "rb") as f:
+        text = f.read()
+    made = os.path.join(folder, "viewfaces.sha1")
+    key = hashlib.sha1(text.replace(b"\r\n", b"\n")).hexdigest()
+    if os.path.exists(exe) and os.path.exists(made) and open(made).read() == key:
+        return exe
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "viewfaces.c"), "wb") as f:
+        f.write(text)
+    # x86-64-v3: what this PC and Prime both run
+    subprocess.run(["wsl", "--", "x86_64-w64-mingw32-gcc", "-O3", "-march=x86-64-v3", "-fno-trapping-math",
+                    "-Wa,-muse-unaligned-vector-move", "-static", "-w", "-o", "viewfaces.exe", "viewfaces.c", "-lm"], check=True, cwd=folder)
+    with open(made, "w") as f:
+        f.write(key)
+    return exe
+
+
+def make(name, parts=8, only=None):
     import numpy as np
     sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import maintree
     import pack_level
 
     class Ready(Exception):
@@ -561,7 +608,7 @@ def make(name):
         raise Ready(lvl)
     # the level as the packer has it, its cuts and splits made
     pack_level.Packer = ready
-    disc, psx = (os.path.join(os.environ.get("ER", os.path.join(ROOT, "external_resources")), *p)
+    disc, psx = (os.path.join(os.environ.get("ER") or os.path.join(maintree.MAIN, "external_resources"), *p)
                  for p in (("disc", "files", "DATA"), ("ps1", "files", "files", "PSXDATA")))
     sys.argv = ["pack_level.py", disc, name, "-", psx]
     os.environ.update(FINE_LIGHT="1", FINE_STEPS="4", PS1_PALETTE="1", PS1_LIGHTING="1")
@@ -570,15 +617,10 @@ def make(name):
     except Ready as e:
         lvl = e.args[0]
     own, asked, rooms, limit, _, _ = read(name)
-    out = os.path.join(ROOT, "build", "viewfaces")
+    out = os.path.join(ROOT, "build", "viewfaces", name)       # a level's own: several may run side by side
     os.makedirs(out, exist_ok=True)
     here = os.getcwd()
     os.chdir(out)
-    with open(os.path.join(ROOT, "tools", "viewfaces.c")) as f, open("viewfaces.c", "w", newline="\n") as g:
-        g.write(f.read())
-    # a Windows program, for its low priority to hold (WSL's run at the usual one)
-    subprocess.run(["wsl", "--", "x86_64-w64-mingw32-gcc", "-O3", "-march=native", "-fno-trapping-math",
-                    "-Wa,-muse-unaligned-vector-move", "-static", "-w", "-o", "viewfaces.exe", "viewfaces.c", "-lm"], check=True)
 
     rng = random.Random(1)
     boxes, cameras, of = [], [], []
@@ -616,7 +658,6 @@ def make(name):
     pair = lambda r: lvl.rooms[r].alternate if 0 <= lvl.rooms[r].alternate < 255 else None     # noqa: E731
     swapped = [pair(r) if pair(r) is not None else r for r in rooms]
     shown, views = {}, []       # by face, pixels shown a box; loads'
-    parts = int(os.environ.get("PARTS", 8))
     if os.path.exists(cache):
         with open(cache, "rb") as f:
             shown, views = pickle.load(f)
@@ -628,19 +669,23 @@ def make(name):
             for p, normal in bounds(lvl, i):
                 faces.append(struct.pack("<ii", 4, 0) + p.astype("<f4").tobytes() + normal.astype("<f4").tobytes())
                 ids.append((ITEM | i, "i", 0))
-        got = looked(out, faces, cameras, of, len(boxes), parts)
+        got = looked(out, faces, cameras, of, len(boxes), parts, only)
+        if only:
+            continue
         for i, face in enumerate(ids):
             shown[face] = shown.get(face, 0) + got[:, i]
-    if not views:
+    if not views and not only:
         some = [(k, [cameras[i] for i in np.flatnonzero(of == k)]) for k in range(len(boxes))]
-        with multiprocessing.Pool(parts) as pool:
+        many = workers()
+        with multiprocessing.Pool(many) as pool:
             if held:
                 price = held[:LOOK_PRICED]
-                views = sum(pool.map(looks, [(lvl, price[k::parts]) for k in range(parts)]), [])
+                views = sum(pool.map(looks, [(lvl, price[k::many]) for k in range(many)]), [])
             else:
-                views = sum(pool.map(loads, [(lvl, boxes, some[k::parts]) for k in range(parts)]), [])
-    with open(cache, "wb") as f:
-        pickle.dump((shown, views), f)
+                views = sum(pool.map(loads, [(lvl, boxes, some[k::many]) for k in range(many)]), [])
+    if not only:
+        with open(cache, "wb") as f:
+            pickle.dump((shown, views), f)
     # the eggs: each behind the rooms' faces and its own alone
     if waiting:
         most, waiting = waiting[0], waiting[1:]
@@ -658,7 +703,10 @@ def make(name):
                 faces += [struct.pack("<ii", len(p), 2 * n + 2 + hides) +
                           np.vstack([p] + [p[:1]] * (4 - len(p))).astype("<f4").tobytes() + normal.astype("<f4").tobytes()
                           for n, body in enumerate(bodies) for p, normal, hides in body]
-                there = there + looked(out, faces, cameras[::EGG_LOOKS], of[::EGG_LOOKS], len(boxes), parts)[:, rock:]
+                got = looked(out, faces, cameras[::EGG_LOOKS], of[::EGG_LOOKS], len(boxes), parts, only)
+                there = there if only else there + got[:, rock:]
+            if only:
+                return
             with open(cache, "wb") as f:
                 pickle.dump(there, f)
         n = len(bodies[0])
@@ -676,6 +724,8 @@ def make(name):
               f"seen: {drawn_:.0f} drawn with sets of {', '.join(str(int(s.sum())) for s in sets[1:])}")
         chosen = chosen.reshape(len(waiting), len(boxes))
     os.chdir(here)
+    if only:
+        return
 
     # the boxes with a view heavy enough, all of them if none has, and the faces worth leaving out there
     full = next((float(line.split()[1]) for line in own if line.startswith("full")), FULL)
@@ -711,6 +761,7 @@ def make(name):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "make":
+    if len(sys.argv) not in (3, 4, 5) or sys.argv[1] != "make":
         sys.exit(__doc__)
-    make(sys.argv[2])
+    first, _, last = sys.argv[4].partition("-") if len(sys.argv) == 5 else ("", "", "")
+    make(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 8, range(int(first), int(last) + 1) if first else None)

@@ -8,6 +8,11 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import primebuild  # noqa: E402
+
+SENT = json.loads(sys.argv[1])
+BUILDS, KEEP = SENT.get('builds'), SENT.get('keep')     # a job with the game's source and compiler; its disc goes back
 WORK = os.path.abspath(os.environ['PRIME_WORK'])
 RESULTS = os.path.abspath(os.environ['PRIME_RESULTS'])
 
@@ -15,12 +20,13 @@ RESULTS = os.path.abspath(os.environ['PRIME_RESULTS'])
 def left_out(rel):
     """An emulator's home and automation folder, and the shared BIOS: of no use once it has ended."""
     parts = rel.split('/')
-    return any(p.endswith(('_home', '_ipc', '__pycache__')) for p in parts) or parts[:2] == ['build', 'shared']
+    return any(p.endswith(('_home', '_ipc', '__pycache__')) for p in parts) or parts[:2] == ['build', 'shared'] or \
+        BUILDS and (parts[1] in primebuild.SETS + ('planes', 'pictures', 'fmv') or parts[2:3] in (['obj'], ['gen']) or not KEEP and 'disc' in parts)
 
 
 def files():
     found = {}
-    for folder, _, names in os.walk(os.path.join(WORK, 'build')):
+    for folder, _, names in [at for top in (('build', 'saturn') if BUILDS else ('build',)) for at in os.walk(os.path.join(WORK, top))]:
         for name in names:
             path = os.path.join(folder, name)
             rel = os.path.relpath(path, WORK).replace(os.sep, '/')
@@ -67,14 +73,23 @@ def hollow(made, prints):
 
 
 def main():
-    sent = json.loads(sys.argv[1])
+    sent = SENT
     move_paths(sent['roots'])
     before = files()
     os.chdir(WORK)
-    env = dict(os.environ, **{k: v.replace('{work}', WORK) for k, v in sent['env'].items()})
-    code = subprocess.run([sys.executable, '-I'] + sys.argv[2:], env=env).returncode
+    if BUILDS:
+        primebuild.dates(WORK)
+    levels = os.path.join('build', 'shared', 'levels')
+    had = os.listdir(levels) if os.path.isdir(levels) else []
+    code = primebuild.make(WORK, sent['make'], sent['own'], sent['jobs']) if sent.get('make') is not None else 0
+    env = dict(primebuild.environment(WORK, sent['own']) if BUILDS else os.environ, **{k: v.replace('{work}', WORK) for k, v in sent['env'].items()})
+    if not code and sys.argv[2:]:
+        code = subprocess.run([primebuild.python(WORK) if BUILDS else sys.executable, '-I'] + sys.argv[2:], env=env).returncode
     made = [rel for rel, seen in files().items() if before.get(rel) != seen]
-    for rel in made:
+    if BUILDS:
+        made = [rel for rel in made if not code or '/disc/' not in rel]
+        primebuild.hand_back(WORK, RESULTS, had, sent['tracks'], made, KEEP and not code)
+    for rel in () if BUILDS else made:
         target = os.path.join(RESULTS, 'checkout', rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(os.path.join(WORK, rel), target)

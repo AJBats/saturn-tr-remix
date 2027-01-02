@@ -318,19 +318,6 @@ static void facesMeshPartly(const FaceSet* set, const Vertex* vertices, uint32_t
     list->tails -= by;
 }
 
-// ... so many buckets nearer, but no farther than the lists reach: a shadow's eight corners' nearest bucket on from
-// their start.
-BLOCK_CODE
-static int32_t bucketsReached(const Vertex* vertices, int32_t on)
-{
-    int32_t first = on;
-    for (uint32_t i = 0; i < 8; i++) {
-        const int32_t to = facesFan(vertices + i, vertices + i) + OT_MESH_LEAD - MESH_NUDGE;
-        first = to < first ? to : first;
-    }
-    return max(first, MESH_SORTED_BUCKETS);
-}
-
 // A cutscene's actor's mesh (MESH_EXACT): each face sorted by the middle of all its corners' depths, not of two, with
 // one place to the side for the whole actor, and its place within the bucket kept for the join (facesJoinPairsByDepth):
 // so the actor's own faces go strictly by depth. A call a face: up to 5 ms with three actors on screen, where 20 are spare.
@@ -405,20 +392,24 @@ void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, 
         facesMeshPartly(set, vertices, mode, list, flags);
         return;
     }
-    int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
-    if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF)
+    if (flags & MESH_ON_PLACE)
     {
-        // a corner this deep lies that far on from the lists' start wherever it is on the frame: 19.5 units a bucket or fewer
-        const int32_t deep = on * 20;
-        by = -max(on, MESH_SORTED_BUCKETS);
-        for (const Vertex* v = vertices; v != vertices + 8; v++)
-        {
-            if (v->z < deep)
-            {
-                by = -bucketsReached(vertices, on);
-                break;
-            }
+        // Lara's shadow, whole in one bucket: its corners' depths have no more use
+        Vertex* v = const_cast<Vertex*>(vertices);
+        for (uint32_t i = 0; i < 8; i++) {
+            v[i].z = 0;
         }
+        const int32_t to = int32_t(flags >> MESH_ON_FLOOR_SHIFT & MESH_PLACE_BITS) - OT_MESH_LEAD + gFloorFarther;
+        list->heads += to;
+        list->tails += to;
+        facesMeshAsm(set, vertices, mode, list);
+        list->heads -= to;
+        list->tails -= to;
+        return;
+    }
+    int32_t by = flags & MESH_SORTED_NEAR ? -MESH_SORTED_BUCKETS : flags & MESH_BEHIND ? MESH_BEHIND_BUCKETS : MESH_SORTED_BUCKETS;
+    if (const int32_t on = flags >> MESH_ON_FLOOR_SHIFT & 0xFF) {
+        by = -on;
     }
     list->heads += by;
     list->tails += by;

@@ -288,7 +288,7 @@ static __attribute__((section(".blockdraw"), noinline)) uint32 itemFlags(const I
                 return FACE_GRID | MESH_SORTED_FAR | MESH_BEHIND;
             break;
         case ITEM_LARA:
-            return FACE_GRID | (behindBlock(item) ? MESH_SORTED_FAR | MESH_BEHIND : MESH_SORTED_NEAR | MESH_AS_ONE);
+            return FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE | (behindBlock(item) ? MESH_BEHIND : 0);
         case ITEM_KEYHOLE_1:
         case ITEM_KEYHOLE_2:
         case ITEM_KEYHOLE_3:
@@ -496,48 +496,94 @@ void renderMeshSwap(int32 a, int32 b)
     gMeshIndex[b] = t;
 }
 
-// How many buckets nearer than a thing's Lara's shadow, or a pickup, is sorted (faces.h MESH_ON_FLOOR_SHIFT): before the middle of the
-// nearest of the floor's squares it lies on, which it would be cut off by, whole or in the four pieces a near one is
-// drawn in (faces.h NEAR_SPLIT).
-static __attribute__((section(".blockdraw"), noinline)) uint32 shadowBuckets(const ItemObj* item, int32 floor)
+// Lara's floor square's code and numbers, after all the others': no address that every frame runs or reads moves
+#define FLOOR_CODE  __attribute__((section(".floorsquare"), noinline, cold))
+#define FLOOR_KEPT  __attribute__((section(".blockbss,\"aw\",@nobits!")))
+
+// The floor at x, z round the item, seen from 'floor'.
+static FLOOR_CODE int32 floorAt(const ItemObj* item, int32 floor, int32 x, int32 z)
 {
-    enum { REACH = 170, STEP = 128, SLOPE = 512 };
+    return item->room->getRoom(x, floor - 16, z)->getSector(x, z)->getFloor(x, floor - 16, z);
+}
+
+// The middle of the nearest to the camera of the floor's squares Lara's shadow, or a pickup, lies on,
+// whole or in the four pieces a near one is drawn in (faces.h NEAR_SPLIT): sorted by it, that square would be drawn over
+// the thing. Returns how much nearer to the camera along the floor it is, 0 if none is.
+static FLOOR_CODE int32 floorNearest(const ItemObj* item, int32 floor, vec3i &to)
+{
+    enum { REACH = 170, STEP = 128 };
     int32 px = item->pos.x, pz = item->pos.z;
     if (item->type == ITEM_LARA && uint32(item->state - 36) < 2) {     // lara.h STATE_BLOCK_PUSH, STATE_BLOCK_PULL: her body's away from her place
         blockMiddle(item, item->getBoundingBox(false), px, pz);
     }
     const int32 cx = gCameraViewPos.x - px, cz = gCameraViewPos.z - pz;
     const int32 ax = abs(cx), az = abs(cz), length = X_MAX(ax, az) + (X_MIN(ax, az) * 3 >> 3);
-    if (!length)
-        return 0;
-    int32 nearest = 0;
+    // where her floor slopes, a piece higher up it can be the nearer one
+    int32 up = 0;
+    if (item->type == ITEM_LARA)
+    {
+        floorAt(item, floor, px, pz);
+        up = gLastFloorSlant ? gCameraViewPos.y - floor : 0;
+    }
+    int32 nearest = -0x7FFFFFFF;
     for (int32 size = 1024; size >= 512; size >>= 1)
     {
         // the middle of hers, and the ones beside it that the shadow reaches into on the camera's side
         const int32 half = size >> 1;
-        const int32 sx = (px & -size) + half - px, sz = (pz & -size) + half - pz;
-        const int32 dx = cx > 0 ? (sx + half < REACH ? size : 0) : (sx - half > -REACH ? -size : 0);
-        const int32 dz = cz > 0 ? (sz + half < REACH ? size : 0) : (sz - half > -REACH ? -size : 0);
+        const int32 mx = (px & -size) + half, mz = (pz & -size) + half;
+        const int32 dx = cx > 0 ? (mx + half - px < REACH ? size : 0) : (px - mx + half < REACH ? -size : 0);
+        const int32 dz = cz > 0 ? (mz + half - pz < REACH ? size : 0) : (pz - mz + half < REACH ? -size : 0);
         for (int32 i = 0; i < 4; i++)
         {
-            const int32 x = sx + (i & 1 ? dx : 0), z = sz + (i & 2 ? dz : 0);
-            const int32 towards = x * cx + z * cz;
+            const int32 x = mx + (i & 1 ? dx : 0), z = mz + (i & 2 ? dz : 0);
+            int32 towards = (x - px) * cx + (z - pz) * cz;
+            if (up) {
+                towards += (floorAt(item, floor, x, z) - floor) * up;
+            }
             if (towards <= nearest)
                 continue;
-            const int32 wx = px + x, wz = pz + z;
-            if (((wx ^ px) | (wz ^ pz)) >> 10)
-            {
-                // a square her floor goes on into, not a step's
-                const Sector* sector = item->room->getRoom(wx, floor - 16, wz)->getSector(wx, wz);
-                if (sector->floor == NO_FLOOR || abs((sector->floor << 8) - floor) > (sector->floorIndex ? SLOPE : STEP))
-                    continue;
-            }
+            // a square her floor goes on into, not a step's: as high where it's nearest to her
+            if (((x ^ px) | (z ^ pz)) >> 10 && abs(floorAt(item, floor, X_CLAMP(px, x & ~1023, x | 1023), X_CLAMP(pz, z & ~1023, z | 1023)) - floor) > STEP)
+                continue;
             nearest = towards;
+            to.x = x;
+            to.z = z;
         }
     }
-    // 19.5 units a bucket; 5 for its own faces' middles, past the head start every thing has
-    const int32 buckets = (nearest / length * 105 >> 11) + 5 - (OT_LEAD - OT_MESH_LEAD);
-    return buckets > MESH_SORTED_BUCKETS ? buckets << MESH_ON_FLOOR_SHIFT : 0;
+    return nearest / (length | 1);
+}
+
+// The bucket of the floor's face that Lara stands on, as the rooms' list has it (renderer/faces.h facesFan, MESH_ON_PLACE):
+// from its middle, to. 0: behind the camera, or past what the flags hold.
+static inline uint32 floorPlace(const vec3i &to)
+{
+    const int32 dx = to.x - gCameraViewPos.x, dy = to.y - gCameraViewPos.y, dz = to.z - gCameraViewPos.z;
+    const int16* v = gViewRotation;
+    const int32 depth = (v[6] * dx + v[7] * dy + v[8] * dz) >> FIXED_SHIFT;
+    if (depth < 64)
+        return 0;
+    int32 x = 2 * (((v[0] * dx + v[1] * dy + v[2] * dz) >> FIXED_SHIFT) << 8) / depth;
+    x = X_CLAMP(x, -OT_CENTRE, OT_CENTRE);
+    const int32 place = (depth * (OT_FAN + (x * x >> 8)) >> 15) + OT_LEAD - 1;     // (1: the corners' own rounding)
+    return place <= MESH_PLACE_BITS ? MESH_ON_PLACE | place << MESH_ON_FLOOR_SHIFT : 0;
+}
+
+// The flags for Lara's floor's bucket. Its square is looked up every other frame, its place every frame. gLaraFloor: how
+// much nearer than her it is.
+static int32 gLaraFloor;
+static FLOOR_CODE uint32 laraPlace(const ItemObj* item, int32 floor)
+{
+    static uint32 turn;
+    static vec3i to FLOOR_KEPT;
+    if (++turn & 1)
+    {
+        gLaraFloor = floorNearest(item, floor, to);
+        to.y = floorAt(item, floor, to.x, to.z);    // its middle, where it slopes
+        if (abs(to.y - floor) > 512) {
+            to.y = floor;
+        }
+    }
+    return floorPlace(to);
 }
 
 // A pickup's sprite, the last call made: before the middle of its square of the floor as Lara's shadow is, or the
@@ -547,9 +593,24 @@ __attribute__((section(".blockdraw"), noinline)) void renderPickupNear(const Ite
 {
     if (!gCallCount || gCalls[gCallCount - 1].kind != render::CALL_SPRITE)
         return;
-    enum { UNDER_FARTHER = 120 };
-    gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER
-        : -20 * int32(shadowBuckets(item, item->pos.y) >> MESH_ON_FLOOR_SHIFT);    // 19.5 units a bucket
+    enum { UNDER_FARTHER = 120, LARA_NEAR = 768, HEAD_START = 20 * (OT_LEAD - OT_MESH_LEAD), LARA_LEAST = 20 * 9 };
+    vec3i to;
+    int32 nearer = floorNearest(item, item->pos.y, to);
+    const ItemObj* lara = (const ItemObj*)players[0];
+    if (abs(lara->pos.x - item->pos.x) < LARA_NEAR && abs(lara->pos.z - item->pos.z) < LARA_NEAR)
+    {
+        // beside her: as much nearer as she is (frame.cpp frameLeadOf), so that the two sort by their own depths
+        nearer = X_MAX(X_MAX(nearer + 20, gLaraFloor), LARA_LEAST) - HEAD_START;
+    }
+    else
+    {
+        // 5 buckets of 20 for its own middle, less the head start every thing has
+        nearer += 20 * 5 - HEAD_START;
+        if (nearer <= 20 * MESH_SORTED_BUCKETS) {
+            nearer = 0;
+        }
+    }
+    gCalls[gCallCount - 1].args[5] = gCameraViewPos.y > item->pos.y ? UNDER_FARTHER : -nearer;
 }
 
 void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
@@ -562,13 +623,14 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         // sorted as what casts it
         c->flags |= c[-1].flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR) ? c[-1].flags & (FACE_GRID | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_BEHIND) : 0;
         if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
-            // before the floor's near squares: looked up every other frame. Her boots go before it by her model's own
-            // data (tools/faceorder.txt)
-            static uint32 turn, by;
-            if (++turn & 1) {
-                by = shadowBuckets(item, floor);
+            // her shadow's, and her model's: not when she's off the floor, where her boots may hang behind a ledge between
+            // it and the camera
+            enum { OFF_FLOOR = 192 };
+            const uint32 place = laraPlace(item, floor);
+            c->flags |= place;
+            if (floor - item->pos.y < OFF_FLOOR) {
+                c[-1].flags |= place;
             }
-            c->flags |= by;
         }
         c->args[0] = floor;
         c->args[1] = size;

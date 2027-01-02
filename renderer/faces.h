@@ -360,12 +360,17 @@ void facesListStart(CommandList &list, Command* cmds, uint32_t (*grd)[2], int32_
 #define MESH_SORTED_NEAR    (1u << 25)
 #define MESH_SORTED_FAR     (1u << 26)
 #define MESH_SORTED_BUCKETS 5
-#define MESH_BEHIND         2u      // ... with MESH_SORTED_FAR: MESH_BEHIND_BUCKETS farther in its place (Lara, a push block before her)
+#define MESH_BEHIND         2u      // ... with MESH_SORTED_FAR: MESH_BEHIND_BUCKETS farther in its place.
+                                    // With MESH_AS_ONE: Lara, a push block before her, so much farther unless her boots need more
 #define MESH_BEHIND_BUCKETS 12
 #define MESH_FLAT           1u      // ... with one of those: only its faces that don't stand upright
 #define MESH_ON_FLOOR_SHIFT 8       // ... and with MESH_SORTED_NEAR: if not 0, so many buckets nearer in its place, 8 bits (Lara's shadow)
 #define MESH_AS_ONE         8u      // ... that for all her parts by one number, the list's heads moved once for the run
-                                    // of them (frame.cpp frameLead): her feet stand on the shadow, the rest goes along
+                                    // of them (frame.cpp frameLead)
+#define MESH_ON_PLACE       4u      // ... with MESH_SORTED_NEAR, Lara and her shadow: from MESH_ON_FLOOR_SHIFT up, 10 bits, the bucket of the
+                                    // floor's face she stands on, as the rooms' list has it (saturn/render.cpp floorPlace). The shadow goes
+                                    // right after it, and all of her as much nearer as her boots need to come after the shadow (frame.cpp frameLeadOf)
+#define MESH_PLACE_BITS     0x3FF
 #define MESH_EXACT          16u     // ... a cutscene's actor, whose faces are sorted among themselves exactly (facesMeshExact): in the
                                     // 8 bits its item, for the faces half of what its place to the side adds to OT_FAN (verticesFlagsOf)
 #define BEHIND_FOOT         1
@@ -413,6 +418,7 @@ bool facesUnlink(CommandList &list, uint32_t link, int32_t depth);
 // A push block's faces: hidden, its draw's flags (saturn/blocks.cpp blockFaces: MESH_BLOCK_BITS bits).
 void facesMeshBlock(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t hidden);
 // ... or a thing's sorted nearer or farther than the others (MESH_SORTED_NEAR), by its draw's flags.
+extern int32_t gFloorFarther;   // frame.cpp frameLeadOf
 void facesMeshSorted(const FaceSet* set, const Vertex* vertices, uint32_t mode, CommandList* list, uint32_t flags);
 
 // The shadows' faces: an octagon's three quads.
