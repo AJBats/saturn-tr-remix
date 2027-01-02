@@ -412,13 +412,6 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 #define LEAD_FLAGS  (FACE_GRID | FACE_ON_TOP | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_AS_ONE)
 #define LEAD_ASKED  (FACE_GRID | MESH_SORTED_NEAR | MESH_AS_ONE)
 
-// The draws whose vertices are projected before their faces are made: each
-// half's code then stays in the 4 KB cache from draw to draw, where a draw's
-// two halves in turn put each other's out.
-#ifndef DRAWS_AHEAD
-#define DRAWS_AHEAD 32
-#endif
-
 // How many buckets nearer than the other meshes all of Lara is sorted, by one number so that her parts keep their order:
 // what it takes for a boot (her model's joints 3 and 6) to come right after the floor she stands on (faces.h
 // MESH_ON_PLACE), and no more, or she'd be drawn over a step she stands behind: the boot that needs the less, and the
@@ -432,10 +425,64 @@ static __attribute__((noinline)) bool frameWindow(const DrawScene &d, uint32_t d
 #ifndef LARA_LEAST
 #define LARA_LEAST  9
 #endif
-int32_t gFloorFarther;
-static int32_t gBootLead[2];
-static uint32_t gLeadLast;      // the draw after her run, once its numbers are made in this frame
-static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(uint32_t flags, const Vertex* const* made, uint32_t i, uint32_t end)
+#define LEAD_CODE   __attribute__((section(".floorsquare"), noinline))
+#define LEAD_KEPT   __attribute__((section(".blockbss,\"aw\",@nobits!")))    // after all the others: none moves
+int32_t gFloorFarther LEAD_KEPT;
+static int32_t gBootLead[2] LEAD_KEPT;
+static uint32_t gLeadLast LEAD_KEPT;    // the draw after her run, once its numbers are made in this frame
+
+// The draws made last (drawsMade), from gMadeFrom to gMadeTo, and those of her run past them made early, to gMadeEnd.
+enum { EARLY = 16 };
+static const Vertex** gMade LEAD_KEPT;
+static const Vertex* gMadeEarly[EARLY] LEAD_KEPT;
+static uint32_t gMadeFrom LEAD_KEPT, gMadeTo LEAD_KEPT, gMadeEnd LEAD_KEPT;
+#ifdef RENDER_LAB
+static const FrameDraws* gGiven;    // the draws given to frameDraws while it runs
+#endif
+
+// verticesDraws, and the rest of Lara's run too where these end within it: her boots are made when her first draw asks
+// for them (frameLeadOf).
+static LEAD_CODE void drawsMade(uint32_t from, uint32_t to, const Vertex** made, uint32_t &wait)
+{
+#ifdef RENDER_LAB
+    const DrawScene* draws = gGiven ? gGiven->draws : drawsList().draws;
+    const uint32_t count = gGiven ? gGiven->count : drawsList().drawCount;
+#else
+    const DrawScene* draws = drawsList().draws;
+    const uint32_t count = drawsList().drawCount;
+#endif
+    if (!from) {
+        gLeadLast = gMadeEnd = 0;
+    }
+    uint32_t k = from;
+    for (; k < gMadeEnd && k < to; k++) {
+        made[k - from] = gMadeEarly[k - from];
+    }
+    if (k < to) {
+        verticesDraws(k, to, made + (k - from), wait);
+    }
+    uint32_t end = to;
+    if (to < count && (draws[to - 1].flags & LEAD_FLAGS) == LEAD_ASKED)
+    {
+        while (end < count && end - to < EARLY && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
+            end++;
+        }
+        if (end > to) {
+            verticesDraws(to, end, gMadeEarly, wait);
+        }
+    }
+    gMade = made;
+    gMadeFrom = from;
+    gMadeTo = to;
+    gMadeEnd = end;
+}
+
+static inline const Vertex* madeOf(uint32_t k)
+{
+    return k < gMadeFrom || k >= gMadeEnd ? nullptr : k < gMadeTo ? gMade[k - gMadeFrom] : gMadeEarly[k - gMadeTo];
+}
+
+static LEAD_CODE int32_t frameLeadOf(uint32_t flags, uint32_t i, uint32_t end)
 {
     gFloorFarther = 0;
     int32_t least = flags & MESH_BEHIND ? -MESH_BEHIND_BUCKETS : LARA_LEAST - (OT_LEAD - OT_MESH_LEAD);
@@ -451,7 +498,7 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
     int32_t nearest[2], farthest[2];    // the boots' corners' depths
     for (uint32_t foot = 0; foot < 2; foot++)
     {
-        const Vertex* v = made[3 + 3 * foot];
+        const Vertex* v = madeOf(i + 3 + 3 * foot);
         gBootLead[foot] = 0;
         if (!v)
             continue;
@@ -498,39 +545,24 @@ static __attribute__((section(".floorsquare"), noinline)) int32_t frameLeadOf(ui
     return all;
 }
 
-// Where the draws made together from i on end: before Lara if she'd go on past it, so that her boots are made when her
-// first draw asks for them (frameLeadOf).
-static __attribute__((section(".floorsquare"), noinline)) uint32_t frameDrawsEnd(const DrawScene* draws, uint32_t count, uint32_t i)
-{
-    const uint32_t end = i + DRAWS_AHEAD;
-    if (end >= count)
-        return count;
-    uint32_t k = end;
-    while (k > i && (draws[k].flags & LEAD_FLAGS) == LEAD_ASKED && (draws[k - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
-        k--;
-    }
-    return k > i ? k : end;
-}
-
-static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by,
-                                                                              const Vertex* const* made, uint32_t madeFrom, uint32_t madeEnd)
+static __attribute__((section(".blockdraw"), noinline)) uint32_t frameLead(const DrawScene* draws, uint32_t count, uint32_t i, int32_t &by)
 {
     // her run of draws, from first on (draw i is a later one where those before it are off the frame), and the number for
     // all of it but a boot
-    static uint32_t first;
-    static int32_t all;
+    static uint32_t first LEAD_KEPT;
+    static int32_t all LEAD_KEPT;
     uint32_t end = i + 1;
     if (i >= gLeadLast)
     {
         first = i;
-        while (first > madeFrom && (draws[first - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
+        while (first && (draws[first - 1].flags & LEAD_FLAGS) == LEAD_ASKED) {
             first--;
         }
         while (end < count && (draws[end].flags & LEAD_FLAGS) == LEAD_ASKED) {
             end++;
         }
         gLeadLast = end;
-        all = frameLeadOf(draws[i].flags, made + (first - madeFrom), first, end < madeEnd ? end : madeEnd);
+        all = frameLeadOf(draws[i].flags, first, end);
     }
     // a boot with a number of its own ends the run before it, and is one by itself
     const uint32_t joint = i - first;
@@ -1038,6 +1070,12 @@ static uint32_t slaveShare(int32_t &part)
     return slaveItems;
 }
 
+// The draws whose vertices are projected before their faces are made: each
+// half's code then stays in the 4 KB cache from draw to draw, where a draw's
+// two halves in turn put each other's out.
+#ifndef DRAWS_AHEAD
+#define DRAWS_AHEAD 32
+#endif
 
 // Stages 1, 2 and 3 together (calls: the draw list made and posed here, the
 // slave walking meanwhile), or 2 and 3 on draws given.
@@ -1191,9 +1229,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
         }
     }
     const Vertex* made[DRAWS_AHEAD];    // the vertices of the draws up to madeEnd (verticesDraws)
-    uint32_t madeFrom = 0, madeEnd = 0;
+    uint32_t madeEnd = 0;
     uint32_t leadEnd = 0;               // frameLead's
-    gLeadLast = 0;
     int32_t lead = 0;
     uint32_t stop = 0;                  // the draw that either ends at, whichever's first
     for (uint32_t i = 0; i < drawCount; i++)
@@ -1205,9 +1242,8 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             }
             if (i == madeEnd)
             {
-                madeFrom = i;
-                madeEnd = frameDrawsEnd(draws, drawCount, i);
-                verticesDraws(i, madeEnd, made, s.masterWait);
+                madeEnd = i + DRAWS_AHEAD < drawCount ? i + DRAWS_AHEAD : drawCount;
+                drawsMade(i, madeEnd, made, s.masterWait);
             }
             stop = lead && leadEnd < madeEnd ? leadEnd : madeEnd;
         }
@@ -1230,7 +1266,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
             }
             continue;
         }
-        const Vertex* vertices = made[i - madeFrom];
+        const Vertex* vertices = made[i % DRAWS_AHEAD];
         if (!vertices)
             continue;
         const FaceSet* set = d.type == DRAW_SHADOW ? facesShadow()
@@ -1247,7 +1283,7 @@ static FrameTimes stagesTogether(const FrameCalls* calls, const FrameDraws* give
                 }
                 else if (!lead)
                 {
-                    leadEnd = frameLead(draws, drawCount, i, lead, made, madeFrom, madeEnd);
+                    leadEnd = frameLead(draws, drawCount, i, lead);
                     if (leadEnd < stop) {
                         stop = leadEnd;
                     }
@@ -1480,7 +1516,14 @@ FrameTimes frameRun(const FrameCalls &calls, int32_t bias)
 
 FrameTimes frameDraws(const FrameDraws &draws, int32_t bias)
 {
+#ifdef RENDER_LAB
+    gGiven = &draws;
+    const FrameTimes times = stagesTogether(nullptr, &draws, bias);
+    gGiven = nullptr;
+    return times;
+#else
     return stagesTogether(nullptr, &draws, bias);
+#endif
 }
 
 void framePlan(int32_t bias, bool posed, bool started)

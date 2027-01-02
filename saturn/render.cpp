@@ -568,14 +568,12 @@ static inline uint32 floorPlace(const vec3i &to)
     return place <= MESH_PLACE_BITS ? MESH_ON_PLACE | place << MESH_ON_FLOOR_SHIFT : 0;
 }
 
-// Lara's shadow's call c, and her model's before it, given her floor's bucket. Its square is looked up every other frame,
-// its place every frame. gLaraFloor: how much nearer than her it is. Not for her boots when she's off the floor: they may
-// hang behind a ledge between it and the camera.
-static int32 gLaraFloor FLOOR_KEPT;
-static FLOOR_CODE void laraPlace(const ItemObj* item, int32 floor, render::CallRecord* c)
+// The flags for Lara's floor's bucket. Its square is looked up every other frame, its place every frame. gLaraFloor: how
+// much nearer than her it is.
+static int32 gLaraFloor;
+static FLOOR_CODE uint32 laraPlace(const ItemObj* item, int32 floor)
 {
-    enum { OFF_FLOOR = 192 };
-    static uint32 turn FLOOR_KEPT;
+    static uint32 turn;
     static vec3i to FLOOR_KEPT;
     if (++turn & 1)
     {
@@ -585,11 +583,7 @@ static FLOOR_CODE void laraPlace(const ItemObj* item, int32 floor, render::CallR
             to.y = floor;
         }
     }
-    const uint32 place = floorPlace(to);
-    c->flags |= place;
-    if (floor - item->pos.y < OFF_FLOOR && c[-1].flags & MESH_AS_ONE) {
-        c[-1].flags |= place;
-    }
+    return floorPlace(to);
 }
 
 // A pickup's sprite, the last call made: before the middle of its square of the floor as Lara's shadow is, or the
@@ -629,7 +623,14 @@ void renderShadowCall(const ItemObj* item, int32 floor, int32 size)
         // sorted as what casts it
         c->flags |= c[-1].flags & (MESH_SORTED_NEAR | MESH_SORTED_FAR) ? c[-1].flags & (FACE_GRID | MESH_SORTED_NEAR | MESH_SORTED_FAR | MESH_BEHIND) : 0;
         if (item->type == ITEM_LARA && c->flags & MESH_SORTED_NEAR) {
-            laraPlace(item, floor, c);
+            // her shadow's, and her model's: not when she's off the floor, where her boots may hang behind a ledge between
+            // it and the camera
+            enum { OFF_FLOOR = 192 };
+            const uint32 place = laraPlace(item, floor);
+            c->flags |= place;
+            if (floor - item->pos.y < OFF_FLOOR) {
+                c[-1].flags |= place;
+            }
         }
         c->args[0] = floor;
         c->args[1] = size;
