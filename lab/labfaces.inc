@@ -283,8 +283,8 @@ int32_t facesChainCheck()
     if (!cmds)
     {
         cmds = (Command*)sceneAllocLow(CHAIN_COMMANDS * sizeof(Command));
-        heads = (uint16_t*)sceneAllocLow((OT_SIZE + 1) * sizeof(uint16_t));
-        tails = (uint16_t*)sceneAllocLow(OT_SIZE * sizeof(uint16_t));
+        heads = (uint16_t*)sceneAllocLow((OT_BUCKETS + 1) * sizeof(uint16_t));
+        tails = (uint16_t*)sceneAllocLow((OT_BUCKETS + 1) * sizeof(uint16_t));
         if (!tails)
             return 1;
     }
@@ -296,7 +296,7 @@ int32_t facesChainCheck()
     {
         static uint32_t (*grd)[2] = (uint32_t (*)[2])sceneAllocLow(CHAIN_COMMANDS * 8);
         CommandList list;
-        facesListInit(list, cmds, grd, 0, CHAIN_COMMANDS, heads, tails, nullptr, nullptr, nullptr, nullptr, nullptr);
+        facesListInit(list, cmds, grd, 0, CHAIN_COMMANDS, heads, tails, nullptr, nullptr, nullptr, nullptr, nullptr, 0);
         // the model: each bucket's commands, newest first; a command's bucket
         int8_t chain[CHAIN_BUCKETS][CHAIN_COMMANDS];
         int32_t length[CHAIN_BUCKETS] = {};
@@ -648,8 +648,8 @@ int32_t facesCardsCheck(const Material* materials, uint32_t materialCount, const
         {
             s.cmds = (Command*)sceneAllocLow((CARD_COMMANDS + 1) * sizeof(Command));
             s.grd = (uint32_t (*)[2])sceneAllocLow((CARD_COMMANDS + 1) * 8);
-            s.heads = (uint16_t*)sceneAllocLow((OT_SIZE + 1) * sizeof(uint16_t));
-            s.tails = (uint16_t*)sceneAllocLow(OT_SIZE * sizeof(uint16_t));
+            s.heads = (uint16_t*)sceneAllocLow((OT_BUCKETS + 1) * sizeof(uint16_t));
+            s.tails = (uint16_t*)sceneAllocLow((OT_BUCKETS + 1) * sizeof(uint16_t));
             s.vertices = (Vertex*)sceneAllocLow(4 * CARD_CARDS * sizeof(Vertex));
         }
         set = (FaceSet*)sceneAllocLow(sizeof(FaceSet) + CARD_CARDS * sizeof(FaceQuad) +
@@ -750,7 +750,7 @@ int32_t facesCardsCheck(const Material* materials, uint32_t materialCount, const
                 side.grd[c][0] = side.grd[c][1] = ~fill + uint32_t(c);
             }
             facesListInit(side.list, side.cmds, side.grd, 0, CARD_COMMANDS, side.heads, side.tails, materials,
-                          shadeGouraud, nullptr, nullptr, nullptr);
+                          shadeGouraud, nullptr, nullptr, nullptr, 0);
             if (s)
             {
                 facesMeshCardsAsm(set, side.vertices, mode, divTable, shade);
@@ -767,7 +767,7 @@ int32_t facesCardsCheck(const Material* materials, uint32_t materialCount, const
         for (int32_t k = 0; k <= CARD_COMMANDS; k++) {
             bad += memcmp(c.cmds[k].w, a.cmds[k].w, sizeof(Command)) != 0 || memcmp(c.grd[k], a.grd[k], 8) != 0;
         }
-        bad += memcmp(c.heads, a.heads, (OT_SIZE + 1) * sizeof(uint16_t)) != 0;
+        bad += memcmp(c.heads, a.heads, (OT_BUCKETS + 1) * sizeof(uint16_t)) != 0;
     }
     return bad;
 }
@@ -792,8 +792,8 @@ int32_t facesOtherCheck(const uint16_t* shadeGouraud)
         {
             s.cmds = (Command*)sceneAllocLow((OTHER_COMMANDS + 1) * sizeof(Command));
             s.grd = (uint32_t (*)[2])sceneAllocLow((OTHER_COMMANDS + 1) * 8);
-            s.heads = (uint16_t*)sceneAllocLow((OT_SIZE + 1) * sizeof(uint16_t));
-            s.tails = (uint16_t*)sceneAllocLow(OT_SIZE * sizeof(uint16_t));
+            s.heads = (uint16_t*)sceneAllocLow((OT_BUCKETS + 1) * sizeof(uint16_t));
+            s.tails = (uint16_t*)sceneAllocLow((OT_BUCKETS + 1) * sizeof(uint16_t));
         }
         vertices = (Vertex*)sceneAllocLow(OTHER_VERTICES * sizeof(Vertex));
         sprites = (Sprite*)sceneAllocLow(OTHER_SPRITES * sizeof(Sprite));
@@ -875,7 +875,7 @@ int32_t facesOtherCheck(const uint16_t* shadeGouraud)
                 side.grd[c][0] = side.grd[c][1] = ~fill + uint32_t(c);
             }
             facesListInit(side.list, side.cmds, side.grd, 0, OTHER_COMMANDS, side.heads, side.tails, nullptr,
-                          shadeGouraud, nullptr, nullptr, sprites);
+                          shadeGouraud, nullptr, nullptr, sprites, 0);
             for (int32_t f = 0; f < OTHER_FACES; f++)
             {
                 if (s) {
@@ -889,9 +889,9 @@ int32_t facesOtherCheck(const uint16_t* shadeGouraud)
         for (int32_t k = 0; k <= OTHER_COMMANDS; k++) {
             bad += memcmp(c.cmds[k].w, a.cmds[k].w, sizeof(Command)) != 0 || memcmp(c.grd[k], a.grd[k], 8) != 0;
         }
-        bad += memcmp(c.heads, a.heads, (OT_SIZE + 1) * sizeof(uint16_t)) != 0;
-        for (int32_t b = 0; b < 6; b++) {
-            bad += c.heads[kBuckets[b]] && c.tails[kBuckets[b]] != a.tails[kBuckets[b]];
+        bad += memcmp(c.heads, a.heads, (OT_BUCKETS + 1) * sizeof(uint16_t)) != 0;
+        for (int32_t b = 0; b <= OT_BUCKETS; b++) {
+            bad += c.heads[b] && c.tails[b] != a.tails[b];
         }
         bad += c.list.cmd - c.cmds[0].w != a.list.cmd - a.cmds[0].w || c.list.grd - c.grd[0] != a.list.grd - a.grd[0] ||
                c.list.link != a.list.link || c.list.grdLink != a.list.grdLink;
